@@ -22,6 +22,7 @@
 #include "dxtc.h"
 #include <math.h>
 #include <algorithm>
+#include <functional>
 #include <set>
 #include <deque>
 #include <unordered_map>
@@ -560,6 +561,55 @@ static std::string DxcDir() {
     }
     return d;
 }
+// 6.93: a pool of worker threads, one per processor core but one (at most 15), made once and kept: the picture work
+//  (texture compression, the sky, the sea...) is spread over all the cores without making new threads each time.
+//  One job at a time; a second caller meanwhile (another thread) does its rows itself.
+namespace wpool {
+static CRITICAL_SECTION cs; static bool init = false; static HANDLE sem = 0, done = 0; static int nw = 0;
+static std::function<void(int)>* job = nullptr; static volatile LONG next = 0, rows = 0, active = 0;
+static DWORD WINAPI Worker(LPVOID) {
+    for (;;) {
+        WaitForSingleObject(sem, INFINITE);
+        for (;;) { LONG y = InterlockedIncrement(&next) - 1; if (y >= rows) break; (*job)((int)y); }
+        if (InterlockedDecrement(&active) == 0) SetEvent(done);
+    }
+}
+static void Start() {
+    if (init) return; init = true;
+    InitializeCriticalSection(&cs);
+    SYSTEM_INFO si; GetSystemInfo(&si);
+    int n = std::max(0, std::min(15, (int)si.dwNumberOfProcessors - 1));
+    sem = CreateSemaphoreA(NULL, 0, 64, NULL); done = CreateEventA(NULL, FALSE, FALSE, NULL);
+    for (int i = 0; i < n && sem && done; i++) { HANDLE h = CreateThread(NULL, 64 * 1024, Worker, NULL, 0, NULL); if (h) { SetThreadPriority(h, THREAD_PRIORITY_BELOW_NORMAL); CloseHandle(h); nw++; } }
+    Diag("Worker threads: %d (of %lu processor cores) for textures, sky and water pictures", nw, (unsigned long)si.dwNumberOfProcessors);
+}
+static void Rows(int H, std::function<void(int)> fn) {
+    Start();
+    if (nw == 0 || H < 2 || !TryEnterCriticalSection(&cs)) { for (int y = 0; y < H; y++) fn(y); return; }
+    job = &fn; next = 0; rows = H; active = nw; ResetEvent(done);
+    ReleaseSemaphore(sem, nw, NULL);
+    for (;;) { LONG y = InterlockedIncrement(&next) - 1; if (y >= rows) break; fn((int)y); }
+    WaitForSingleObject(done, INFINITE);
+    job = nullptr;
+    LeaveCriticalSection(&cs);
+}
+}  // namespace wpool
+// DXT compression of one level, its block rows over the worker threads (large pictures)
+static void CompressPar(const uint32_t* px, int w, int h, bool dxt5, std::vector<uint8_t>& out) {
+    int bw = (w + 3) / 4, bh = (h + 3) / 4, bs = dxt5 ? 16 : 8;
+    if ((size_t)w * h < 128 * 128) { dxtc::Compress(px, w, h, dxt5, out); return; }
+    size_t base = out.size(); out.resize(base + (size_t)bw * bh * bs);
+    uint8_t* o0 = out.data() + base;
+    wpool::Rows(bh, [&](int by) {
+        uint8_t* o = o0 + (size_t)by * bw * bs;
+        for (int bx = 0; bx < bw; bx++) {
+            uint32_t blk[16];
+            for (int y = 0; y < 4; y++) for (int x = 0; x < 4; x++) blk[y * 4 + x] = px[(size_t)std::min(h - 1, by * 4 + y) * w + std::min(w - 1, bx * 4 + x)];
+            if (dxt5) { dxtc::AlphaBlock(blk, o); dxtc::ColourBlock(blk, o + 8); o += 16; }
+            else { dxtc::ColourBlock(blk, o); o += 8; }
+        }
+    });
+}
 static bool UploadDXT(Tex& t, const wl::Image& im) {
     uint64_t h = 1469598103934665603ull;
     auto mix = [&](const void* p, size_t n) { const uint8_t* b = (const uint8_t*)p; for (size_t i = 0; i < n; i++) { h ^= b[i]; h *= 1099511628211ull; } };
@@ -586,7 +636,7 @@ static bool UploadDXT(Tex& t, const wl::Image& im) {
         data.clear();
         std::vector<uint32_t> cur = im.px, nxt; int w = im.w, hh = im.h;
         for (int l = 0; l < levels; l++) {
-            dxtc::Compress(cur.data(), w, hh, dxt5, data);
+            CompressPar(cur.data(), w, hh, dxt5, data);
             if (l + 1 < levels) { int w2, h2; dxtc::Half(cur, w, hh, nxt, w2, h2); cur.swap(nxt); w = w2; hh = h2; }
         }
         if (g_cfg.texDiskCache) {
@@ -699,7 +749,16 @@ static Tex* Upload(const std::string& key, const wl::Image& srcIn) {
     t.cut = cut;
     wl::Image cap; const wl::Image* pim = &src;
     bool priv = C == &ctxHD;
-    int lim = priv ? 512 : key.compare(0, 2, "s:") == 0 ? 512 : 1024;    // (the private device: menus / clicks, 512 is plenty)
+    // 6.93: with a graphics card of 4 GB or more (as Direct3D 9 reports it), world textures up to 2048 (the enhancer's
+    //  HD textures at full size) instead of 1024. [Display] TextureMaxSize = 1024 / 2048
+    static int bigLim = 0;
+    if (!bigLim) {
+        UINT avail = texDev ? texDev->GetAvailableTextureMem() : 0;
+        int def = avail >= 3500u * 1024 * 1024 ? 2048 : 1024;
+        bigLim = GetPrivateProfileIntA("Display", "TextureMaxSize", def, (ExeDirPath() + "MM6_DX9.ini").c_str()) >= 2048 ? 2048 : 1024;
+        Diag("GPU world: world textures up to %d (the graphics card reports %u MB for textures)", bigLim, avail >> 20);
+    }
+    int lim = priv ? 512 : key.compare(0, 2, "s:") == 0 ? 512 : bigLim;    // (the private device: menus / clicks, 512 is plenty)
     if (key.compare(0, 4, "sky:") == 0) lim = 2048;                      // (6.00: the painted sky full size everywhere - RTX's sky comes from the private device)
     if (src.w > lim || src.h > lim) { cap = src; Shrink(cap, lim); pim = &cap; }
     const wl::Image& im = *pim;
@@ -898,6 +957,7 @@ template <class F> static DWORD WINAPI RowWork(LPVOID p) { RowJob<F>* j = (RowJo
 #endif
 template <class F> static void ParallelRows(int H, F& fn) {
 #ifdef _WIN32
+    if (true) { wpool::Rows(H, [&](int y) { fn(y); }); return; }      // (6.93: the kept worker threads)
     SYSTEM_INFO si; GetSystemInfo(&si);
     int n = std::max(1, std::min(16, (int)si.dwNumberOfProcessors - 1));
     volatile LONG next = 0; RowJob<F> job{&fn, &next, H};
@@ -5373,7 +5433,17 @@ static bool DrawImpl(IDirect3DDevice9* d, int vx, int vy, int vw, int vh, int fw
                                                          : Rd<uint32_t>(mm::INDOOR + 636) ^ Rd<uint32_t>(mm::INDOOR + 624) << 12);
         static uint32_t lastKey = 0;
         if (C == &ctxMain && key != lastKey) {
-            if (lastKey && texBytesMain > 300u * 1024 * 1024) { Diag("GPU world: textures past 300 MB - released on entering a new map"); ReleaseAll(); texDev = d; }
+            // 6.93: how much texture memory is kept between maps: 300 MB before; with MM6 Large Address Aware (4 GB to
+            //  use, launch.exe sets it) 700 MB - fewer textures made again on entering a map. [Display] TextureBudgetMB
+            static size_t budget = 0;
+            if (!budget) {
+                bool laa = false; HMODULE exe = GetModuleHandleA(NULL);
+                if (exe) { const IMAGE_DOS_HEADER* dh = (const IMAGE_DOS_HEADER*)exe; const IMAGE_NT_HEADERS* nh = (const IMAGE_NT_HEADERS*)((const uint8_t*)exe + dh->e_lfanew); laa = (nh->FileHeader.Characteristics & IMAGE_FILE_LARGE_ADDRESS_AWARE) != 0; }
+                int mb = GetPrivateProfileIntA("Display", "TextureBudgetMB", laa ? 700 : 300, (ExeDirPath() + "MM6_DX9.ini").c_str());
+                budget = (size_t)std::max(100, std::min(1500, mb)) * 1024 * 1024;
+                Diag("GPU world: textures kept between maps up to %u MB (Large Address Aware %s)", (unsigned)(budget >> 20), laa ? "on" : "off");
+            }
+            if (lastKey && texBytesMain > budget) { Diag("GPU world: textures past %u MB - released on entering a new map", (unsigned)(budget >> 20)); ReleaseAll(); texDev = d; }
             lastKey = key;
         }
     }

@@ -1,4 +1,4 @@
-MM6 DX9 v6.92 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v6.93 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,23 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+MORE CORES AND MORE GRAPHICS MEMORY (6.93)
+  MM6 itself (its game logic and its own drawing) is one 32-bit thread
+  and stays so; what MM6 DX9 does beside it now uses more of the computer:
+  - Worker threads: one per processor core but one (up to 15), made once
+    and kept. Texture compression (every new texture: it was one core)
+    and the sky and sea pictures (before: new threads each time) run on
+    all of them, at below-normal priority so the game keeps its core.
+    Fewer hitches when a map's textures are made the first time.
+  - Graphics memory: with a card of 4 GB or more, world textures up to
+    2048 pixels (the enhancer's HD textures at full size, before cut to
+    1024). [Display] TextureMaxSize = 1024 / 2048.
+  - Kept between maps: up to 700 MB of textures (before 300 MB) when MM6
+    is Large Address Aware (launch.exe makes it so), so going back to a
+    map does not make them all again. [Display] TextureBudgetMB.
+  The render log says what was found ("Worker threads: ...", "world
+  textures up to ...", "textures kept between maps up to ...").
 
 NUMBER PAD FOR THE BANK (6.92)
   When MM6 asks for an amount (deposit or withdraw at the bank, or any
