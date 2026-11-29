@@ -1293,6 +1293,24 @@ static bool WaterLifeOn() { static int v = -1; if (v < 0) v = GetPrivateProfileI
 // 7.02: all water alike - the clear teal of the rivers in the sea too (the sea went dark navy with depth: a dark band
 //  out from the shore). [Display] WaterDepthTint = 1: darker with depth as before.
 static bool WaterDepthTintOn() { static int v = -1; if (v < 0) v = GetPrivateProfileIntA("Display", "WaterDepthTint", 0, (ExeDirPath() + "MM6_DX9.ini").c_str()) ? 1 : 0; return v == 1; }
+// 7.03: all water one thing - the whole sea, every bay, lake and river one flat surface in one piece, with one
+//  texture laid over all of it (a slightly darker, greener teal, see-through, one picture spread over 8 x 8 tiles so it
+//  does not show as tiles), no waves, no rising and falling at the shore, no foam strip; before, the water was drawn in
+//  pieces (near rings, far blocks, depth bands) that showed as patches. [Display] WaterOnePiece = 0: the old water.
+static bool OneWaterOn() { static int v = -1; if (v < 0) v = GetPrivateProfileIntA("Display", "WaterOnePiece", 1, (ExeDirPath() + "MM6_DX9.ini").c_str()) ? 1 : 0; return v == 1; }
+static Tex* OneWaterTex() {
+    auto it = texCache.find("w:one1"); if (it != texCache.end()) return it->second.ok ? &it->second : nullptr;
+    const int N = 512; wl::Image im; im.w = im.h = N; im.px.resize((size_t)N * N);
+    for (int y = 0; y < N; y++) for (int x = 0; x < N; x++) {
+        float u = x / (float)N, v = y / (float)N;
+        // (very soft, large cloudy shading only - no ripples, nothing that reads as waves)
+        float n = 0.55f * sinf(6.2831853f * (u + 0.3f * sinf(6.2831853f * v))) + 0.45f * sinf(6.2831853f * (2 * v + 0.25f * sinf(6.2831853f * 2 * u)));
+        n = n * 0.5f + 0.5f;
+        float r = 46 + 10 * n, g = 150 + 14 * n, b = 132 + 12 * n, a = 168 + 10 * n;
+        im.px[(size_t)y * N + x] = (uint32_t)a << 24 | (uint32_t)r << 16 | (uint32_t)g << 8 | (uint32_t)b;
+    }
+    return Upload("w:one1", im);
+}
 static int Dx9WaterLook() { static int v = -1; if (v < 0) v = GetPrivateProfileIntA("Display", "Dx9WaterLook", 1, (ExeDirPath() + "MM6_DX9.ini").c_str()) ? 1 : 0; return v; }
 static Tex* WaterTexTurq() {
     auto it = texCache.find(WaterReflOn() ? "w:turq2" : "w:turq2m");
@@ -4982,6 +5000,7 @@ static void DrawWater(IDirect3DDevice9* d, float ex, float ey, const wl::Mat& V)
     }
     // 4.97: the water laps - its whole level rising and falling a few units, so its edge creeps up the beach and back
     float lap = 1.0f * sinf(tsec * 0.85f) + 0.4f * sinf(tsec * 2.1f + 1.3f);   // (5.27: a little - against the beach's edge)
+    if (OneWaterOn()) lap = 0;                                           // (7.03: still at the shore)
     waterLap = lap;
     // the waves: four, mostly one way (the wind), long and short; they fade out towards the edge of the wavy ring and
     // at the map's edge (the flat water and the sea beyond meet them without a step)
@@ -4996,6 +5015,7 @@ static void DrawWater(IDirect3DDevice9* d, float ex, float ey, const wl::Mat& V)
     const float RW = 3200.0f;
     auto wave = [&](float x, float y, float& h, float& gx, float& gy) {
         h = gx = gy = 0;
+        if (OneWaterOn()) return;                                        // (7.03: no waves)
         float dc = sqrtf((x - ex) * (x - ex) + (y - ey) * (y - ey));
         float f = std::max(0.0f, std::min(1.0f, (RW - dc) / (RW * 0.4f)));
         float de = std::min(std::min(x + 32768.0f, 32256.0f - x), std::min(y + 32256.0f, 32768.0f - y));
@@ -5238,6 +5258,33 @@ static void DrawWater(IDirect3DDevice9* d, float ex, float ey, const wl::Mat& V)
     }
     d->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE); d->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA); d->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
     (void)rtx;
+    if (OneWaterOn() && !waterTris.empty()) {
+        // 7.03: the one water - every water triangle of the map, flat at its level, one texture over all of it
+        static std::vector<BedV> one; static uint32_t oneGen = 0xFFFFFFFFu; static size_t oneN = 0; static KeptVB oneVB;
+        if (oneGen != bedGen || oneN != waterTris.size()) {
+            oneGen = bedGen; oneN = waterTris.size(); one.clear(); KeptRelease(oneVB);
+            for (size_t i = 0; i + 2 < waterTris.size(); i += 3)
+                for (int k = 0; k < 3; k++) { const wl::Vtx& q = waterTris[i + k]; one.push_back(BedV{q.x, q.y, q.z, 0, 0, 1, 0xFFFFFFFFu, q.x / 4096.0f, -q.y / 4096.0f}); }
+            Diag("GPU world: the water as one surface, %u triangles, one texture", (unsigned)(one.size() / 3));
+        }
+        Tex* ot = OneWaterTex();
+        if (ot) {
+            d->SetTexture(0, ot->t);
+            d->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_SELECTARG1); d->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_TEXTURE);
+            d->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_SELECTARG1); d->SetTextureStageState(0, D3DTSS_ALPHAARG1, D3DTA_TEXTURE);
+            d->SetTextureStageState(0, D3DTSS_TEXTURETRANSFORMFLAGS, D3DTTFF_DISABLE);
+            d->SetTextureStageState(1, D3DTSS_COLOROP, D3DTOP_DISABLE);
+            d->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_WRAP); d->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_WRAP);
+            d->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE); d->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA); d->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
+            d->SetRenderState(D3DRS_ALPHATESTENABLE, FALSE);
+            DWORD zw1; d->GetRenderState(D3DRS_ZWRITEENABLE, &zw1); d->SetRenderState(D3DRS_ZWRITEENABLE, TRUE);
+            d->SetFVF(D3DFVF_XYZ | D3DFVF_NORMAL | D3DFVF_DIFFUSE | D3DFVF_TEX1);
+            D3DMATRIX W1 = {}; W1._11 = W1._22 = W1._33 = W1._44 = 1; d->SetTransform(D3DTS_WORLD, &W1);
+            if (KeptReady(oneVB, d, one, D3DFVF_XYZ | D3DFVF_NORMAL | D3DFVF_DIFFUSE | D3DFVF_TEX1)) KeptDraw(d, oneVB, sizeof(BedV));
+            else for (size_t i = 0; i < one.size(); i += 3 * 20000) d->DrawPrimitiveUP(D3DPT_TRIANGLELIST, (UINT)std::min<size_t>(20000, (one.size() - i) / 3), &one[i], sizeof(BedV));
+            d->SetRenderState(D3DRS_ZWRITEENABLE, zw1);
+        }
+    } else
     for (int bk = 0; bk < 3; bk++) {
         // (6.13: RTX - each depth its own water; without RTX the one water picture as before)
         Tex* wk = drawLit ? WaterTexK(bk) : nullptr; d->SetTexture(0, wk ? wk->t : w->t);
@@ -5298,7 +5345,7 @@ static void DrawWater(IDirect3DDevice9* d, float ex, float ey, const wl::Mat& V)
     // over the whole sea as one solid 3D surface, drifting as its waves do - [Display] RtxEnhancerWater=0: 6.48's sea
     static int encW = -1; if (encW < 0) encW = GetPrivateProfileIntA("Display", "RtxEnhancerWater", 0, (ExeDirPath() + "MM6_DX9.ini").c_str()) != 0;
     bool encDone = false;
-    if (drawLit && encW && !rtxCaps.empty() && waterTexId >= 0) {
+    if (drawLit && encW && !rtxCaps.empty() && waterTexId >= 0 && !OneWaterOn()) {
         Tex* wt = BitmapTex(waterTexId);
         if (wt && wt->t && KeptReady(rtxCapsVB, d, rtxCaps, D3DFVF_XYZ | D3DFVF_NORMAL | D3DFVF_DIFFUSE | D3DFVF_TEX1)) {
             d->SetTexture(0, wt->t);
@@ -5318,7 +5365,7 @@ static void DrawWater(IDirect3DDevice9* d, float ex, float ey, const wl::Mat& V)
             static bool said = false; if (!said) { said = true; Diag("RTX water: the enhancer's water picture (bitmap %d, %dx%d) over the whole sea", waterTexId, wt->w, wt->h); }
         }
     }
-    if (drawLit && !rtxSea.empty() && !encDone) {
+    if (drawLit && !rtxSea.empty() && !encDone && !OneWaterOn()) {
         // (6.47: RTX Remix's own water material (the mod, on WaterTexK(1)'s picture): real water - it reflects the trees,
         //  shores and sky, bends the view of the bed and darkens with depth; a see-through blended surface took the
         //  trees' shadows as black patches instead)
@@ -5884,6 +5931,7 @@ static bool DrawImpl(IDirect3DDevice9* d, int vx, int vy, int vw, int vh, int fw
                             d->DrawPrimitive(D3DPT_TRIANGLELIST, r.second.first + k, std::min<UINT>(20000, (r.second.second - k) / 3));
                         SetMat(d, D3DTS_WORLD, I);
                     }
+                    if (OneWaterOn() && !waterTris.empty()) continue;      // (7.03: the bed only - the water itself is the one surface)
                     d->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE); d->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA); d->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
                 }
                 d->SetTexture(0, t->t);
@@ -5951,7 +5999,7 @@ static bool DrawImpl(IDirect3DDevice9* d, int vx, int vy, int vw, int vh, int fw
             // 4.92: the surf: foam running up the shore and back (three groups a little apart in time)
             // (4.97: a thin line of foam right at the shore, riding the water's lapping up the beach and back - blended,
             //  not cut out, so RTX Remix shows it right too)
-            if (g_cfg.realWater && !shoreQ.empty() && !drawLit) {   // (5.00: not RTX Remix - white outlines and seams there)
+            if (g_cfg.realWater && !shoreQ.empty() && !drawLit && !OneWaterOn()) {   // (5.00: not RTX Remix - white outlines and seams there; 7.03: no foam strip)
                 d->SetRenderState(D3DRS_ALPHATESTENABLE, FALSE); d->SetRenderState(D3DRS_ZWRITEENABLE, FALSE);
                 d->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE); d->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA); d->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
                 d->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP); d->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);

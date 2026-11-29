@@ -1,4 +1,4 @@
-MM6 DX9 v7.02 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v7.03 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,20 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+THE WATER AS ONE PIECE (7.03)
+  All of a map's water (the sea, the bays, lakes and rivers) is now one
+  flat surface, made once and kept on the graphics card, with one
+  texture laid over all of it: a slightly darker, greener teal, see-
+  through, with only very soft large shading, and one picture spread over
+  8 x 8 tiles so no tile pattern shows. Before, the water was drawn in
+  several pieces (a ring of waves round you, blocks further out, depth
+  bands, the water tiles' own layer), and they showed as patches.
+  - No waves, and no rising and falling of the water at the shore.
+  - No foam strip along the shore (Direct3D 9).
+  - The sea bed under it still shows through.
+  The same in RTX and Direct3D 9. [Display] WaterOnePiece = 0 brings back
+  the old water.
 
 ALL WATER LIKE THE RIVERS (7.02)
   - RTX: the sea's colour went from the clear teal of the shallows to a
