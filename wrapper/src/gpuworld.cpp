@@ -594,20 +594,37 @@ static void Rows(int H, std::function<void(int)> fn) {
     LeaveCriticalSection(&cs);
 }
 }  // namespace wpool
+// 6.95: the newer processor's instructions (AVX2 / FMA: 256-bit vectors) where the processor has them - the hot loops
+//  are built twice, for it and for any SSE2 processor, and the right one is picked when the game starts
+static bool CpuAvx2() {
+    static int v = -1;
+    if (v < 0) {
+        __builtin_cpu_init();
+        v = (__builtin_cpu_supports("avx2") && __builtin_cpu_supports("fma") && GetPrivateProfileIntA("General", "UseAVX2", 1, (ExeDirPath() + "MM6_DX9.ini").c_str())) ? 1 : 0;
+        Diag("Processor: AVX2 / FMA %s (texture compression and picture work built for it as well)", v ? "used" : "not used (not there, or [General] UseAVX2=0)");
+    }
+    return v == 1;
+}
+static inline __attribute__((always_inline)) void CompressRowBody(const uint32_t* px, int w, int h, int by, int bw, bool dxt5, uint8_t* o) {
+    for (int bx = 0; bx < bw; bx++) {
+        uint32_t blk[16];
+        for (int y = 0; y < 4; y++) for (int x = 0; x < 4; x++) blk[y * 4 + x] = px[(size_t)std::min(h - 1, by * 4 + y) * w + std::min(w - 1, bx * 4 + x)];
+        if (dxt5) { dxtc::AlphaBlock(blk, o); dxtc::ColourBlock(blk, o + 8); o += 16; }
+        else { dxtc::ColourBlock(blk, o); o += 8; }
+    }
+}
+__attribute__((target("avx2,fma"), optimize("O3"), force_align_arg_pointer)) static void CompressRowAvx2(const uint32_t* px, int w, int h, int by, int bw, bool dxt5, uint8_t* o) { CompressRowBody(px, w, h, by, bw, dxt5, o); }
+__attribute__((optimize("O3"))) static void CompressRowBase(const uint32_t* px, int w, int h, int by, int bw, bool dxt5, uint8_t* o) { CompressRowBody(px, w, h, by, bw, dxt5, o); }
 // DXT compression of one level, its block rows over the worker threads (large pictures)
 static void CompressPar(const uint32_t* px, int w, int h, bool dxt5, std::vector<uint8_t>& out) {
     int bw = (w + 3) / 4, bh = (h + 3) / 4, bs = dxt5 ? 16 : 8;
     if ((size_t)w * h < 128 * 128) { dxtc::Compress(px, w, h, dxt5, out); return; }
     size_t base = out.size(); out.resize(base + (size_t)bw * bh * bs);
     uint8_t* o0 = out.data() + base;
+    const bool avx2 = CpuAvx2();
     wpool::Rows(bh, [&](int by) {
         uint8_t* o = o0 + (size_t)by * bw * bs;
-        for (int bx = 0; bx < bw; bx++) {
-            uint32_t blk[16];
-            for (int y = 0; y < 4; y++) for (int x = 0; x < 4; x++) blk[y * 4 + x] = px[(size_t)std::min(h - 1, by * 4 + y) * w + std::min(w - 1, bx * 4 + x)];
-            if (dxt5) { dxtc::AlphaBlock(blk, o); dxtc::ColourBlock(blk, o + 8); o += 16; }
-            else { dxtc::ColourBlock(blk, o); o += 8; }
-        }
+        if (avx2) CompressRowAvx2(px, w, h, by, bw, dxt5, o); else CompressRowBase(px, w, h, by, bw, dxt5, o);
     });
 }
 static bool UploadDXT(Tex& t, const wl::Image& im) {
@@ -688,7 +705,7 @@ static bool SmoothSpritesOn() {
     static int v = -1; if (v < 0) v = GetPrivateProfileIntA("Display", "SmoothSprites", 1, (ExeDirPath() + "MM6_DX9.ini").c_str()) ? 1 : 0;
     return v == 1;
 }
-static bool SmoothSprite(const wl::Image& src, wl::Image& im) {
+static inline __attribute__((always_inline)) bool SmoothSpriteBody(const wl::Image& src, wl::Image& im) {
     int big = std::max(src.w, src.h);
     if (big < 8 || big > 300) return false;                              // (already large: the enhancer's HD pictures)
     int f = big * 4 <= 512 ? 4 : big * 2 <= 512 ? 2 : 1;
@@ -721,6 +738,10 @@ static bool SmoothSprite(const wl::Image& src, wl::Image& im) {
     }
     return true;
 }
+static bool CpuAvx2();
+__attribute__((target("avx2,fma"), optimize("O3"), force_align_arg_pointer)) static bool SmoothSpriteAvx2(const wl::Image& src, wl::Image& im) { return SmoothSpriteBody(src, im); }
+__attribute__((optimize("O3"))) static bool SmoothSpriteBase(const wl::Image& src, wl::Image& im) { return SmoothSpriteBody(src, im); }
+static bool SmoothSprite(const wl::Image& src, wl::Image& im) { return CpuAvx2() ? SmoothSpriteAvx2(src, im) : SmoothSpriteBase(src, im); }
 static Tex* Upload(const std::string& key, const wl::Image& srcIn) {
     Tex& t = texCache[key];
     if (srcIn.w <= 0 || srcIn.h <= 0) return &t;

@@ -1,4 +1,4 @@
-MM6 DX9 v6.94 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v6.95 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,18 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+NEWER PROCESSORS' INSTRUCTIONS (6.95)
+  MM6 DX9's heavy picture work (texture compression for every new
+  texture, the smoothing of every monster / people sprite) is now built
+  twice: once for AVX2 / FMA (the 256-bit vector instructions of
+  processors since about 2013 / 2015) and once for any SSE2 processor.
+  The one that fits your processor is picked when the game starts, and
+  it also runs on all cores (6.93). The render log says which:
+  "Processor: AVX2 / FMA used". [General] UseAVX2 = 0 forces the plain
+  version.
+  MM6.exe itself is 1998 machine code and cannot be rebuilt. RTX Remix's
+  own renderer already runs as a separate modern 64-bit process.
 
 THE MOST OUT OF THE GRAPHICS CARD AND PROCESSOR (6.94)
   Asked of Windows once when the game starts (each step is in
