@@ -1,4 +1,4 @@
-MM6 DX9 v6.63 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v6.64 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,11 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+B SKIPS CUT SCENES (6.64)
+  Controller: B skips MM6's movies and cut scenes (the death movie, the
+  intro, any other) instead of Start. While a movie plays B only skips it -
+  nothing else gets the press - and Start does nothing. Nothing else changed.
 
 FLUFFIER CLOUDS (6.63)
   The painted sky dome's clouds and RTX mode's 3D cloud sheets are fluffy
@@ -753,7 +758,7 @@ RB ONLY OPENS REST, R3 = RIGHT CLICK, START SKIPS MOVIES, SAND STORM (5.89)
       - The right stick pressed in, on every screen other than the game
         view (menus, houses, chests, character pages): a right click, held
         as long as the stick is.
-      - Start skips MM6's movies (the death movie, the intro) as Escape
+      - B skips MM6's movies (the death movie, the intro) as Escape (Start until 6.63)
         does.
   * RTX mode: MM6's movies (the death movie, the intro, the ending) fill
     the whole screen now, stretched and smoothed - before they were shown
