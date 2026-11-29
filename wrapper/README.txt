@@ -1,4 +1,4 @@
-MM6 DX9 v7.00 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v7.01 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,20 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+WATER WITHOUT REFLECTIONS OR THE EXTRA WATER LIFE (7.01)
+  - No reflections on the water, in both modes. Direct3D 9: the sky's
+    mirror on the water is off and the bright wave crests are toned
+    down. RTX: the water's surface is flat to the light (no glints off
+    the waves), and RTX Remix's layered water normals are switched off
+    in rtx.conf (by launch.exe). The water's colour and see-through stay
+    as they are: its textures are not changed, so what you tagged in
+    ALT+X still applies.
+  - The water life extras are gone: the fish schools, the sea grass and
+    shell cards under the water, their faint shapes on the surface, and
+    the bright web of light on the sea bed.
+  [Display] WaterReflections = 1 and [Display] WaterLife = 1 bring them
+  back.
 
 RTX-STYLE WATER WITHOUT RTX (7.00, Direct3D 9 mode)
   The water in Direct3D 9 mode now looks like RTX mode's: a bright, milky

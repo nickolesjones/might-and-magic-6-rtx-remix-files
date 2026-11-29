@@ -991,7 +991,8 @@ static void SyncIniFiles(const std::string& dir, bool companion) {
         addIfMissing("rtx.volumetrics.enableFogRemap", "True");
         addIfMissing("rtx.volumetrics.enableFogColorRemap", "True");
         // 5.00: water tagged "Animated Water" (ALT+X) gets moving wave normals - reflective, rippled water
-        addIfMissing("rtx.opaqueMaterial.layeredWaterNormalEnable", "True");
+        // 7.01: no - the water without reflections (its wave normals glinted): off unless [Display] WaterReflections = 1
+        setLine("rtx.opaqueMaterial.layeredWaterNormalEnable", GetPrivateProfileIntA("Display", "WaterReflections", 0, ini.c_str()) ? "True" : "False");
         // 5.08: the sky dome told apart by its own camera (the eye at its centre, no depth test) - the HUD is a screen-space
         //  draw now (interface, rtx.preTransformedVerticesIsUI), so it is no longer taken for sky as with 4.24's mode 1
         // 5.13 (RTX Remix's option list): the sky also by draw order - MM6 DX9 draws it as the first 5 draw calls of

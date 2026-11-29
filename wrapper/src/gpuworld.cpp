@@ -1285,9 +1285,14 @@ static Tex* DepthTintTex() {
 // 7.00: Direct3D 9 (not RTX): the water as RTX mode shows it - a bright, milky Caribbean turquoise, clear enough for
 //  the sandy bed to show through, light ripples and soft white crests - instead of 6.12's deep blue under a strong
 //  sky mirror. [Display] Dx9WaterLook = 0: the old blue water.
+// 7.01: the water without reflections or glints of any kind, and without the "water life" extras (fish schools, sea
+//  grass and shells cards, their faint shapes on the surface, the bright web of light on the bed). [Display]
+//  WaterReflections = 1 / WaterLife = 1 bring them back.
+static bool WaterReflOn() { static int v = -1; if (v < 0) v = GetPrivateProfileIntA("Display", "WaterReflections", 0, (ExeDirPath() + "MM6_DX9.ini").c_str()) ? 1 : 0; return v == 1; }
+static bool WaterLifeOn() { static int v = -1; if (v < 0) v = GetPrivateProfileIntA("Display", "WaterLife", 0, (ExeDirPath() + "MM6_DX9.ini").c_str()) ? 1 : 0; return v == 1; }
 static int Dx9WaterLook() { static int v = -1; if (v < 0) v = GetPrivateProfileIntA("Display", "Dx9WaterLook", 1, (ExeDirPath() + "MM6_DX9.ini").c_str()) ? 1 : 0; return v; }
 static Tex* WaterTexTurq() {
-    auto it = texCache.find("w:turq1");
+    auto it = texCache.find(WaterReflOn() ? "w:turq1" : "w:turq1m");
     if (it != texCache.end()) return it->second.ok ? &it->second : nullptr;
     const int N = 512; wl::Image im; im.w = im.h = N; im.px.resize((size_t)N * N);
     std::vector<float> hgt((size_t)N * N);
@@ -1306,12 +1311,12 @@ static Tex* WaterTexTurq() {
         auto H = [&](int X, int Y) { return hgt[(size_t)((Y + N) % N) * N + (X + N) % N]; };
         float h = H(x, y), gx = H(x + 1, y) - H(x - 1, y), gy = H(x, y + 1) - H(x, y - 1);
         float shade = std::max(0.0f, std::min(1.0f, 0.5f + (gx * 0.7f - gy * 0.7f) * 38.0f));
-        float crest = std::max(0.0f, h - 0.62f) * 3.0f; crest *= crest;
+        float crest = std::max(0.0f, h - 0.62f) * 3.0f; crest *= crest; if (!WaterReflOn()) crest *= 0.35f;   // (7.01: no bright glinting crests)
         float r = 78 + 40 * shade + 120 * crest, g = 200 + 30 * shade + 40 * crest, b = 192 + 22 * shade + 40 * crest;
         float al = std::min(235.0f, 132 + 40 * (1 - shade) + 90 * crest);   // (milky, the bed showing through)
         im.px[(size_t)y * N + x] = (uint32_t)al << 24 | (uint32_t)std::min(255.0f, r) << 16 | (uint32_t)std::min(255.0f, g) << 8 | (uint32_t)std::min(255.0f, b);
     }
-    return Upload("w:turq1", im);
+    return Upload(WaterReflOn() ? "w:turq1" : "w:turq1m", im);
 }
 static Tex* WaterTex() {
     if (!drawLit && Dx9WaterLook()) { Tex* t = WaterTexTurq(); if (t) return t; }
@@ -4918,7 +4923,7 @@ static void DrawWater(IDirect3DDevice9* d, float ex, float ey, const wl::Mat& V)
         d->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_SELECTARG1);
         // 6.13: the light playing on the bed (RTX Remix: added on = light of its own; by day only, faint at dawn / dusk)
         Tex* cau = CausticTex(); int palC = SkyPal();
-        if (cau && palC != 0 && C == &ctxMain && bedVB && bedVBDev == d) {
+        if (cau && palC != 0 && C == &ctxMain && bedVB && bedVBDev == d && WaterLifeOn()) {
             float kc = palC == 2 ? 0.42f : 0.16f;   // (6.18: the bright play of light of clear tropical water)
             DWORD zwC; d->GetRenderState(D3DRS_ZWRITEENABLE, &zwC); d->SetRenderState(D3DRS_ZWRITEENABLE, FALSE);
             d->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE); d->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA); d->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_ONE);
@@ -4941,7 +4946,7 @@ static void DrawWater(IDirect3DDevice9* d, float ex, float ey, const wl::Mat& V)
         d->SetFVF(D3DFVF_XYZ | D3DFVF_NORMAL | D3DFVF_TEX1);
         (void)lt0;
     }
-    if (skyPassMode != 1) DrawSeaLife(d);                               // (5.40)
+    if (skyPassMode != 1 && WaterLifeOn()) DrawSeaLife(d);                               // (5.40; 7.01: off unless WaterLife = 1)
     // 6.17: the depth's colour, under the surface (RTX Remix)
     if (false && drawLit && waterDepth.size() == waterTris.size() && !waterTris.empty()) {
         // (6.19: made every frame - away from the eye the water's top turns solid turquoise whatever the depth, as a
@@ -5146,6 +5151,7 @@ static void DrawWater(IDirect3DDevice9* d, float ex, float ey, const wl::Mat& V)
             wl::Vtx o(A.x * w0 + B.x * u + Cv.x * v, A.y * w0 + B.y * u + Cv.y * v, A.z * w0 + B.z * u + Cv.z * v, A.u * w0 + B.u * u + Cv.u * v, A.v * w0 + B.v * u + Cv.v * v);
             float h, gx, gy; wave(o.x, o.y, h, gx, gy);
             if (drawLit) { gx *= 0.45f; gy *= 0.45f; }                    // (6.28: gentler slopes - the light glinted off them as you moved)
+            if (!WaterReflOn()) { gx = 0; gy = 0; }                       // (7.01: flat to the light - no glints off the waves)
             o.z += h + lap; float nl = sqrtf(gx * gx + gy * gy + 1); o.nx = -gx / nl; o.ny = -gy / nl; o.nz = 1 / nl;
             WV r{o.x, o.y, o.z, o.nx, o.ny, o.nz, colOf(dA * w0 + dB * u + dC * v), o.u, o.v};
             return r;
@@ -5158,7 +5164,7 @@ static void DrawWater(IDirect3DDevice9* d, float ex, float ey, const wl::Mat& V)
     // the texture drifting, the sky's mirror (not RTX Remix: it makes its own)
     D3DMATRIX m = {}; m._11 = m._22 = m._33 = m._44 = 1; m._31 = tsec * 0.010f; m._32 = tsec * 0.006f;
     d->SetTransform(D3DTS_TEXTURE0, &m); d->SetTextureStageState(0, D3DTSS_TEXTURETRANSFORMFLAGS, D3DTTFF_COUNT2);
-    bool mirror = !drawLit && g_cfg.realSky;
+    bool mirror = !drawLit && g_cfg.realSky && WaterReflOn();
     if (mirror) {
         IDirect3DCubeTexture9* cube = SkyCube(d, SkyWeatherId(SkyPal()));
         if (cube) {
@@ -5901,7 +5907,7 @@ static bool DrawImpl(IDirect3DDevice9* d, int vx, int vy, int vw, int vh, int fw
                     d->SetTextureStageState(0, D3DTSS_TEXTURETRANSFORMFLAGS, D3DTTFF_COUNT2);
                 }
                 // 4.91: the sky mirrored in the water (not for RTX Remix: it makes its own reflections)
-                bool mirror = realW && !drawLit && g_cfg.realSky;
+                bool mirror = realW && !drawLit && g_cfg.realSky && WaterReflOn();
                 if (mirror) {
                     IDirect3DCubeTexture9* cube = SkyCube(d, SkyWeatherId(SkyPal()));
                     if (cube) {
