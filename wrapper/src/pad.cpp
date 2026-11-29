@@ -121,6 +121,36 @@ static void PageTick() {
 
 static DWORD menuWantAt = 0, menuSentAt = 0; static int menuTries = 0;
 static int MM6Screen() { return *(volatile int32_t*)0x4BCDD8; }
+// 6.67: MM6's own windows - whether the open one has a button doing this action (its dialogs at 0x4D48F8, 0x54 bytes
+// each, controls listed from +0x4C: action at +0x20, the next at +0x30), and pressing one through MM6's action queue
+// (0x4D5F48 count, 0x4D5F4C its 40 entries of action, param, param2 - as a click on the button does)
+static bool Mm6Readable(uint32_t a, size_t n) {
+    MEMORY_BASIC_INFORMATION mi;
+    if (!VirtualQuery((void*)(uintptr_t)a, &mi, sizeof mi) || mi.State != MEM_COMMIT || (mi.Protect & (PAGE_NOACCESS | PAGE_GUARD))) return false;
+    return (uintptr_t)mi.BaseAddress + mi.RegionSize >= a + n;
+}
+static bool Mm6HasButton(int action) {
+    for (int i = 0; i < 7; i++) {
+        uint32_t d = 0x4D48F8 + i * 0x54;
+        if (!Mm6Readable(d, 0x54)) continue;
+        uint32_t ptr = *(volatile uint32_t*)(uintptr_t)(d + 0x4C); int n = 0;
+        while (ptr && n++ < 64 && Mm6Readable(ptr, 0x34)) {
+            if (*(volatile int32_t*)(uintptr_t)(ptr + 0x20) == action) return true;
+            ptr = *(volatile uint32_t*)(uintptr_t)(ptr + 0x30);
+        }
+    }
+    return false;
+}
+static bool Mm6Action(int action, int param = 0) {
+    const uint32_t CNT = 0x4D5F48, ITEMS = 0x4D5F4C;
+    if (!Mm6Readable(CNT, 4 + 40 * 12)) return false;
+    int n = *(volatile int32_t*)(uintptr_t)CNT;
+    if (n < 0 || n >= 40) return false;
+    volatile int32_t* it = (volatile int32_t*)(uintptr_t)(ITEMS + n * 12);
+    it[0] = action; it[1] = param; it[2] = 0;
+    *(volatile int32_t*)(uintptr_t)CNT = n + 1;
+    return true;
+}
 static void Fire(uint16_t code, bool down) {
     if (code == BC_NONE) return;
     int& hc = holdCount[code < 0x300 ? code : 0];
@@ -318,7 +348,23 @@ void Pad_Poll() {
     if (inGm && scr < 0 && g_companion) scr = Snap_Screen();
     static bool pageHeld[PI_COUNT];
     bool onPage = Pad_PageScreen() && !pgState && NowMs() - pageAt > 450;   // (not while the last step is still switching)
+    // 6.67: the main menu's Load Game (MM6's own window, the tick and the cross): A is a plain short click (no Space
+    // key with it - Space and a click held across the window closing glitched the controller), B presses the cross
+    // (Cancel), Start / Y the tick (Load), straight as MM6's own buttons; each press is kept until it is let go
+    const bool mmLoad = g_companion && !inGame && gmScr == 12 && Mm6HasButton(164);
     for (int i = 0; i < PI_COUNT; i++) {
+        {
+            static bool lgHeld[PI_COUNT];
+            if (i == PI_A || i == PI_B || i == PI_Y || i == PI_START || i == PI_X) {
+                if (mmLoad && in[i] && !prevIn_tmp[i]) {
+                    if (i == PI_A) { Fire(BC_LCLICK, true); Schedule(60, 1, BC_LCLICK, false); }
+                    else if (i == PI_B) { if (!Mm6Action(166)) { Schedule(0, 0, VK_ESCAPE, true); Schedule(40, 0, VK_ESCAPE, false); } Log("controller: Load Game - B: cancel"); }
+                    else if (i != PI_X) { Mm6Action(164); Log("controller: Load Game - load"); }
+                    lgHeld[i] = true; continue;
+                }
+                if (lgHeld[i]) { if (!in[i]) lgHeld[i] = false; continue; }
+            }
+        }
         // 4.71: the pages with the controller - LT / RT previous / next hero, A click, Y item info (right click; in the
         // spellbook the next school, as Tab), X sort the backpack, D-pad left / right Stats - Skills - Inventory - Awards
         // 4.72: the left stick left / right on the pages does what the D-pad does there

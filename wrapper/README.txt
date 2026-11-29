@@ -1,4 +1,4 @@
-MM6 DX9 v6.66 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v6.67 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,19 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+MAIN MENU LOAD GAME: THE TICK AND THE CROSS WITH THE CONTROLLER (6.67)
+  In the main menu's Load Game window (MM6's own):
+    * A is a plain short click - no Space key sent with it any more. A held
+      click plus Space carried over when the window closed (loading, or
+      back to the main menu) and the controller acted up after it.
+    * B presses the cross (back to the main menu), Start or Y the tick
+      (load the chosen game) - pressed as MM6's own buttons, wherever the
+      cursor is.
+    * Each press is kept until the button is let go, so nothing of it
+      reaches the next screen.
+  Choosing a saved game: the sticks / D-pad and A as before. Nothing else
+  changed.
 
 MORE KEPT ON THE GRAPHICS CARD (6.66)
   Faster in both modes, the same picture - nothing looks different, no
