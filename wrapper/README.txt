@@ -1,4 +1,4 @@
-MM6 DX9 v6.78 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v6.79 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,16 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+PUZZLE BUTTONS LINE UP WITH CLICKS AGAIN (6.79, RTX mode)
+  6.76 raised each puzzle button's picture out of the wall and shrank it a
+  little. MM6 works out what the mouse is on from its own flat faces, so
+  from any angle except straight on, the picture you saw was off to one
+  side of where MM6 had the button, and clicks on a panel of buttons hit
+  the next one. Each button's picture now sits exactly where MM6 has the
+  face, at full size. The 3D look comes from a bevelled rim round the
+  button's own edge (it sinks lower when the button is pressed), and lit
+  buttons still glow. [Display] Buttons3D = 0 shows the flat faces as before.
 
 SMOOTHER MONSTERS AND PEOPLE (6.78)
   MM6's monsters, people, items and spells are small palette pictures; up

@@ -3007,25 +3007,28 @@ static void EmitButtons(wl::Geo& g, std::vector<BtnFace>& bf) {
             for (int k = 0; k < 4; k++) { cx += b.p[k].x / 4; cy += b.p[k].y / 4; cz += b.p[k].z / 4; cu += b.p[k].u / 4; cv += b.p[k].v / 4; }
             float e0 = sqrtf(powf(b.p[1].x - b.p[0].x, 2) + powf(b.p[1].y - b.p[0].y, 2) + powf(b.p[1].z - b.p[0].z, 2));
             float e1 = sqrtf(powf(b.p[2].x - b.p[1].x, 2) + powf(b.p[2].y - b.p[1].y, 2) + powf(b.p[2].z - b.p[1].z, 2));
-            float H = std::min(e0, e1) * (lit ? 0.05f : 0.13f);              // (lit: pressed in)
-            // the plate the button sits in: the face as it was, pushed back a little - its rim shows round the button
+            // 6.79: the picture stays exactly where MM6 has the face - MM6 finds what the mouse is on from its own faces,
+            //  and 6.76's raised, inset top was seen off to one side of them from any angle but straight on (on a panel
+            //  of buttons the clicks hit the next one). The relief is a bevelled rim round the button's own edge now,
+            //  standing out a little (less when it is pressed): the picture's middle, where it is clicked, is untouched.
+            float H = std::min(e0, e1) * (lit ? 0.015f : 0.05f);
             g.Poly(b.tex, b.p, 4, N);
-            wl::Vtx top[4], base[4];
-            for (int k = 0; k < 4; k++) {
+            auto At = [&](int k, float in, float up) {
                 const wl::Vtx& q = b.p[k];
-                float in = 0.07f, inB = 0.03f;
-                base[k] = wl::Vtx(q.x + (cx - q.x) * inB + N[0] * 0.5f, q.y + (cy - q.y) * inB + N[1] * 0.5f, q.z + (cz - q.z) * inB + N[2] * 0.5f, q.u, q.v);
-                top[k] = wl::Vtx(q.x + (cx - q.x) * in + N[0] * H, q.y + (cy - q.y) * in + N[1] * H, q.z + (cz - q.z) * in + N[2] * H, q.u + (cu - q.u) * 0.02f, q.v + (cv - q.v) * 0.02f);
-            }
-            g.Poly(b.tex, top, 4, N);
-            for (int k = 0; k < 4; k++) {                                     // the four sides (a slight bevel)
+                wl::Vtx o(q.x + (cx - q.x) * in + N[0] * up, q.y + (cy - q.y) * in + N[1] * up, q.z + (cz - q.z) * in + N[2] * up,
+                          q.u + (cu - q.u) * in, q.v + (cv - q.v) * in);
+                return o;
+            };
+            for (int k = 0; k < 4; k++) {
                 int k1 = (k + 1) % 4;
                 float mx = (b.p[k].x + b.p[k1].x) * 0.5f - cx, my = (b.p[k].y + b.p[k1].y) * 0.5f - cy, mz = (b.p[k].z + b.p[k1].z) * 0.5f - cz;
-                float ml = sqrtf(mx * mx + my * my + mz * mz) + 1e-4f, sn[3] = {mx / ml * 0.8f + N[0] * 0.2f, my / ml * 0.8f + N[1] * 0.2f, mz / ml * 0.8f + N[2] * 0.2f};
-                wl::Vtx sq[4] = {base[k], base[k1], top[k1], top[k]};
-                sq[2].u = base[k1].u + (cu - base[k1].u) * 0.12f; sq[2].v = base[k1].v + (cv - base[k1].v) * 0.12f;
-                sq[3].u = base[k].u + (cu - base[k].u) * 0.12f; sq[3].v = base[k].v + (cv - base[k].v) * 0.12f;
-                g.Poly(b.tex, sq, 4, sn);
+                float ml = sqrtf(mx * mx + my * my + mz * mz) + 1e-4f, ox = mx / ml, oy = my / ml, oz = mz / ml;
+                float sOut[3] = {ox * 0.85f + N[0] * 0.35f, oy * 0.85f + N[1] * 0.35f, oz * 0.85f + N[2] * 0.35f};
+                float sIn[3] = {-ox * 0.6f + N[0] * 0.8f, -oy * 0.6f + N[1] * 0.8f, -oz * 0.6f + N[2] * 0.8f};
+                wl::Vtx q0[4] = {At(k, 0.0f, 0.3f), At(k1, 0.0f, 0.3f), At(k1, 0.02f, H), At(k, 0.02f, H)};      // outer side
+                wl::Vtx q1[4] = {At(k, 0.02f, H), At(k1, 0.02f, H), At(k1, 0.07f, H), At(k, 0.07f, H)};         // the rim's top
+                wl::Vtx q2[4] = {At(k, 0.07f, H), At(k1, 0.07f, H), At(k1, 0.11f, 0.3f), At(k, 0.11f, 0.3f)};   // down to the picture
+                g.Poly(b.tex, q0, 4, sOut); g.Poly(b.tex, q1, 4, N); g.Poly(b.tex, q2, 4, sIn);
             }
             if (lit) {                                                        // its glow: a soft light over it
                 wl::Vtx gq[4];
