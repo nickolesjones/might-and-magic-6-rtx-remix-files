@@ -1,4 +1,4 @@
-MM6 DX9 v6.96 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v6.97 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -90,6 +90,18 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
 
+GROUND AND GRASS: LIT, BUT NO REFLECTIONS (6.97, RTX mode)
+  The ground still shone after 6.96. Textures tagged as terrain in RTX
+  Remix (ALT+X, "Terrain") are baked into one terrain texture with a
+  material of its own (roughness 0.7, metal 0.1), and 6.96's setting did
+  not reach it. launch.exe now also makes that terrain material fully
+  rough and not metal: roads, earth and meadows take sun, shade and
+  light, but reflect nothing. Everything else (grass, walls, wood) is
+  rougher too: 0.95 instead of 6.96's 0.88.
+  MM6_DX9.ini [Display] RtxGroundRoughness (percent, 100) for the ground,
+  [Display] RtxRoughness (percent, 95) for the rest. Lower is shinier.
+  Takes effect when the game is started with launch.exe.
+
 NOT EVERY SURFACE A MIRROR (6.96, RTX mode)
   RTX Remix gives every one of MM6's textures its default material:
   roughness 0.7 and a touch of metal (0.1). Every wall, floor and road
@@ -99,7 +111,7 @@ NOT EVERY SURFACE A MIRROR (6.96, RTX mode)
   touched, and RTX Remix's graphics preset is not touched either). Its
   surface is less of a mirror too, as RTX Remix has no separate
   roughness for water.
-  MM6_DX9.ini [Display] RtxRoughness = 0 ... 100 (percent, 88): lower is
+  MM6_DX9.ini [Display] RtxRoughness = 0 ... 100 (percent, 95 since 6.97): lower is
   shinier. Takes effect when the game is started with launch.exe. A value
   you set yourself in rtx.conf (without MM6 DX9's note) is kept.
 

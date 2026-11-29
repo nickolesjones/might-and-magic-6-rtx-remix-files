@@ -1012,15 +1012,27 @@ static void SyncIniFiles(const std::string& dir, bool companion) {
         //  materials" with its default roughness 0.7 and metallic 0.1 - every wall and floor came out glossy, reflecting
         //  the world. Rough and not metal now: matte stone and wood. The water is a translucent material of its own
         //  (rtx.translucentMaterial) and keeps its reflections and see-through. MM6_DX9.ini [Display] RtxRoughness =
-        //  0 ... 100 (percent, 88); the lines are only written by MM6 DX9 (a line you set yourself without the marker stays).
+        //  0 ... 100 (percent, 95; 6.97); the lines are only written by MM6 DX9 (a line you set yourself without the marker stays).
         {
-            int rp = GetPrivateProfileIntA("Display", "RtxRoughness", 88, ini.c_str()); rp = rp < 0 ? 0 : rp > 100 ? 100 : rp;
+            int rp = GetPrivateProfileIntA("Display", "RtxRoughness", 95, ini.c_str()); rp = rp < 0 ? 0 : rp > 100 ? 100 : rp;
             char rv[16]; snprintf(rv, sizeof rv, "%.2f", rp / 100.0);
             bool mine = rt.find("# MM6 DX9 6.96: surfaces") != std::string::npos;
             if (mine || rt.find("rtx.legacyMaterial.roughnessConstant") == std::string::npos) {
                 if (!mine) add += "# MM6 DX9 6.96: surfaces rough and not metal (MM6_DX9.ini [Display] RtxRoughness)\r\n";
                 setLine("rtx.legacyMaterial.roughnessConstant", rv);
                 setLine("rtx.legacyMaterial.metallicConstant", "0.0");
+            }
+            // 6.97: the ground - textures tagged as terrain (ALT+X, "Terrain") are baked by RTX Remix into one terrain
+            //  texture with a material of its own (rtx.terrainBaker.material.properties: roughness 0.7, metallic 0.1 by
+            //  default), not the one above: the roads and meadows still shone and reflected. Fully rough, no metal: the
+            //  ground takes light and shade but reflects nothing. [Display] RtxGroundRoughness (percent, 100)
+            int gp = GetPrivateProfileIntA("Display", "RtxGroundRoughness", 100, ini.c_str()); gp = gp < 0 ? 0 : gp > 100 ? 100 : gp;
+            char gv[16]; snprintf(gv, sizeof gv, "%.2f", gp / 100.0);
+            bool mineG = rt.find("# MM6 DX9 6.97: ground") != std::string::npos;
+            if (mineG || rt.find("rtx.terrainBaker.material.properties.roughnessConstant") == std::string::npos) {
+                if (!mineG) add += "# MM6 DX9 6.97: ground matte (MM6_DX9.ini [Display] RtxGroundRoughness)\r\n";
+                setLine("rtx.terrainBaker.material.properties.roughnessConstant", gv);
+                setLine("rtx.terrainBaker.material.properties.metallicConstant", "0.0");
             }
         }
         // 6.62: 6.60 / 6.61 undone. Their "RTX speed" wrote RTX Remix's graphics preset and DLSS lines into rtx.conf -
