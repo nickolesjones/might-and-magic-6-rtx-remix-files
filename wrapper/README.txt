@@ -1,4 +1,4 @@
-MM6 DX9 v6.99 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v7.00 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,16 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+RTX-STYLE WATER WITHOUT RTX (7.00, Direct3D 9 mode)
+  The water in Direct3D 9 mode now looks like RTX mode's: a bright, milky
+  Caribbean turquoise, clear enough for the sandy bed (and the sea grass)
+  to show through, with light ripples and soft white crests drifting.
+  It stays turquoise with depth instead of going blue, and the sky's
+  reflection on it is a light sheen (about a quarter) instead of the
+  strong mirror that hid the colour. The rivers, the sea and running
+  water all get it. RTX mode is unchanged.
+  [Display] Dx9WaterLook = 0 brings back the old blue water.
 
 FASTER DIRECT3D 9 MODE (6.99)
   Three things the Direct3D 9 output (not RTX) did every frame that it

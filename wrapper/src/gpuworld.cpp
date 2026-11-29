@@ -1282,7 +1282,39 @@ static Tex* DepthTintTex() {
     }
     return Upload("w:dtint4", im);
 }
+// 7.00: Direct3D 9 (not RTX): the water as RTX mode shows it - a bright, milky Caribbean turquoise, clear enough for
+//  the sandy bed to show through, light ripples and soft white crests - instead of 6.12's deep blue under a strong
+//  sky mirror. [Display] Dx9WaterLook = 0: the old blue water.
+static int Dx9WaterLook() { static int v = -1; if (v < 0) v = GetPrivateProfileIntA("Display", "Dx9WaterLook", 1, (ExeDirPath() + "MM6_DX9.ini").c_str()) ? 1 : 0; return v; }
+static Tex* WaterTexTurq() {
+    auto it = texCache.find("w:turq1");
+    if (it != texCache.end()) return it->second.ok ? &it->second : nullptr;
+    const int N = 512; wl::Image im; im.w = im.h = N; im.px.resize((size_t)N * N);
+    std::vector<float> hgt((size_t)N * N);
+    struct Wv { int kx, ky; float a, ph; };
+    std::vector<Wv> wv;
+    for (int i = 0; i < 28; i++) {
+        float ang = 0.6f + (sky::H2(i, 1, 5) - 0.5f) * 1.8f, f = 1.5f + i * 0.45f + sky::H2(i, 2, 5) * 1.5f;
+        wv.push_back({(int)lroundf(cosf(ang) * f), (int)lroundf(sinf(ang) * f), 1.0f / (1.0f + i * 0.35f), sky::H2(i, 3, 5) * 6.2831853f});
+    }
+    for (int y = 0; y < N; y++) for (int x = 0; x < N; x++) {
+        float u = x / (float)N * 6.2831853f, v = y / (float)N * 6.2831853f, h = 0, n = 0;
+        for (const Wv& w : wv) { float p = sinf(w.kx * u + w.ky * v + w.ph) * 0.5f + 0.5f; h += powf(p, 2.2f) * w.a; n += w.a; }
+        hgt[(size_t)y * N + x] = h / n;
+    }
+    for (int y = 0; y < N; y++) for (int x = 0; x < N; x++) {
+        auto H = [&](int X, int Y) { return hgt[(size_t)((Y + N) % N) * N + (X + N) % N]; };
+        float h = H(x, y), gx = H(x + 1, y) - H(x - 1, y), gy = H(x, y + 1) - H(x, y - 1);
+        float shade = std::max(0.0f, std::min(1.0f, 0.5f + (gx * 0.7f - gy * 0.7f) * 38.0f));
+        float crest = std::max(0.0f, h - 0.62f) * 3.0f; crest *= crest;
+        float r = 78 + 40 * shade + 120 * crest, g = 200 + 30 * shade + 40 * crest, b = 192 + 22 * shade + 40 * crest;
+        float al = std::min(235.0f, 132 + 40 * (1 - shade) + 90 * crest);   // (milky, the bed showing through)
+        im.px[(size_t)y * N + x] = (uint32_t)al << 24 | (uint32_t)std::min(255.0f, r) << 16 | (uint32_t)std::min(255.0f, g) << 8 | (uint32_t)std::min(255.0f, b);
+    }
+    return Upload("w:turq1", im);
+}
 static Tex* WaterTex() {
+    if (!drawLit && Dx9WaterLook()) { Tex* t = WaterTexTurq(); if (t) return t; }
     auto it = texCache.find("w:real8");
     if (it != texCache.end()) return it->second.ok ? &it->second : nullptr;
     const int N = 512; wl::Image im; im.w = im.h = N; im.px.resize((size_t)N * N);
@@ -4982,6 +5014,7 @@ static void DrawWater(IDirect3DDevice9* d, float ex, float ey, const wl::Mat& V)
     auto colOf = [&](float dep) {
         float t = std::max(0.0f, std::min(1.0f, dep / (drawLit ? 900.0f : 300.0f)));   // (6.38: RTX - to 900 deep)
         int r = (int)(255 - 60 * t), g = (int)(255 - 40 * t), b = 255;
+        if (!drawLit && Dx9WaterLook()) { r = (int)(255 - 40 * t); g = (int)(255 - 12 * t); b = (int)(255 - 8 * t); }   // (7.00: turquoise to the depth, not blue)
         return D3DCOLOR_ARGB(255, r, g, b);
     };
     // 6.13: the water in three depths (shallow, middling, deep) - each with its own clearness and colour
@@ -5134,7 +5167,7 @@ static void DrawWater(IDirect3DDevice9* d, float ex, float ey, const wl::Mat& V)
             D3DMATRIX m2 = {}; for (int i = 0; i < 4; i++) for (int j = 0; j < 4; j++) { float s2 = 0; for (int k = 0; k < 4; k++) s2 += (&inv._11)[i * 4 + k] * (&sw._11)[k * 4 + j]; (&m2._11)[i * 4 + j] = s2; }
             d->SetTexture(1, cube); d->SetTransform(D3DTS_TEXTURE1, &m2);
             d->SetTextureStageState(1, D3DTSS_TEXCOORDINDEX, D3DTSS_TCI_CAMERASPACEREFLECTIONVECTOR); d->SetTextureStageState(1, D3DTSS_TEXTURETRANSFORMFLAGS, D3DTTFF_COUNT3);
-            d->SetRenderState(D3DRS_TEXTUREFACTOR, D3DCOLOR_ARGB(175, 255, 255, 255));
+            d->SetRenderState(D3DRS_TEXTUREFACTOR, D3DCOLOR_ARGB(Dx9WaterLook() ? 60 : 175, 255, 255, 255));   // (7.00: a light sky sheen, the turquoise showing)
             d->SetTextureStageState(1, D3DTSS_COLOROP, D3DTOP_BLENDFACTORALPHA); d->SetTextureStageState(1, D3DTSS_COLORARG1, D3DTA_TEXTURE); d->SetTextureStageState(1, D3DTSS_COLORARG2, D3DTA_CURRENT);
             d->SetTextureStageState(1, D3DTSS_ALPHAOP, D3DTOP_SELECTARG1); d->SetTextureStageState(1, D3DTSS_ALPHAARG1, D3DTA_CURRENT);
             d->SetSamplerState(1, D3DSAMP_MINFILTER, D3DTEXF_LINEAR); d->SetSamplerState(1, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR);
@@ -5882,7 +5915,7 @@ static bool DrawImpl(IDirect3DDevice9* d, int vx, int vy, int vw, int vh, int fw
                         d->SetTransform(D3DTS_TEXTURE1, &m2);
                         d->SetTextureStageState(1, D3DTSS_TEXCOORDINDEX, D3DTSS_TCI_CAMERASPACEREFLECTIONVECTOR);
                         d->SetTextureStageState(1, D3DTSS_TEXTURETRANSFORMFLAGS, D3DTTFF_COUNT3);
-                        d->SetRenderState(D3DRS_TEXTUREFACTOR, D3DCOLOR_ARGB(175, 255, 255, 255));   // (4.93: more mirror-like still)
+                        d->SetRenderState(D3DRS_TEXTUREFACTOR, D3DCOLOR_ARGB(Dx9WaterLook() ? 60 : 175, 255, 255, 255));   // (4.93: more mirror-like still; 7.00: a light sheen)
                         d->SetTextureStageState(1, D3DTSS_COLOROP, D3DTOP_BLENDFACTORALPHA);
                         d->SetTextureStageState(1, D3DTSS_COLORARG1, D3DTA_TEXTURE); d->SetTextureStageState(1, D3DTSS_COLORARG2, D3DTA_CURRENT);
                         d->SetTextureStageState(1, D3DTSS_ALPHAOP, D3DTOP_SELECTARG1); d->SetTextureStageState(1, D3DTSS_ALPHAARG1, D3DTA_CURRENT);
