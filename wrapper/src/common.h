@@ -63,6 +63,7 @@ struct Config {
     int rtxStillGrass;            // 4.83: RTX - grass as still crossed tufts (no turning with the camera, no wind poses)
     int lookSmooth;               // 4.82: RTX - looking around eased over this many ms (0 off)
     int rtxPickEvery;             // 4.81: RTX - MM6's picking buffer made every n-th frame (3)
+    int loadNew;                  // 6.61: the main menu's Load Game as MM6 DX9's own Full HD screen
     int showStats;                // 6.60: statistics overlay: 0 off, 1 FPS, 2 full (FPS, CPU, RAM, VRAM, GPU, frame times)
     int rtxPerf;                  // 6.60: RTX speed: 0 RTX Remix's own settings, 1 balanced, 2 fast (60 fps), 3 fastest
     int smoothMenus;              // 4.79: RTX - the last picture fades out when the game view / a menu changes
@@ -203,6 +204,8 @@ bool GpuWorld_IconFile(const std::string& name, std::string& out);
 bool Gfx_CharData(std::string& out, int& seq, int& tab, int& player);
 void Gfx_CharWant(int on);
 void Menu_CharWatch();
+void Menu_LoadWatch();                // 6.61: MM6's Load Game window in the main menu -> MM6 DX9's own
+bool Companion_ClickGame(int gx, int gy);
 bool Gfx_HudData(std::string& out, int& seq);
 bool Gfx_Weather(float& cloud, float& rain, float& storm, int& mode, bool& roof, bool& flash);   // 4.93
 void Gfx_HudWant(int on);

@@ -873,6 +873,17 @@ static bool RenderRect(RECT& r) {
     r = RECT{(w - fw) / 2, (h - fh) / 2, (w - fw) / 2 + fw, (h - fh) / 2 + fh};
     return fw > 0;
 }
+// 6.61: a click on a place of MM6's 640x480 picture, posted to the game window (the real cursor is not moved: MM6 takes
+// the place from the message, as the enhancer's own menus do)
+bool Companion_ClickGame(int gx, int gy) {
+    RECT rr; if (!g_hwnd || !RenderRect(rr)) return false;
+    int x = rr.left + (int)((gx + 0.5f) * (rr.right - rr.left) / 640.0f), y = rr.top + (int)((gy + 0.5f) * (rr.bottom - rr.top) / 480.0f);
+    LPARAM lp = MAKELPARAM(x, y);
+    PostMessageA(g_hwnd, WM_MOUSEMOVE, 0, lp);
+    PostMessageA(g_hwnd, WM_LBUTTONDOWN, MK_LBUTTON, lp);
+    PostMessageA(g_hwnd, WM_LBUTTONUP, 0, lp);
+    return true;
+}
 static bool CursorGame(float& gx, float& gy) {
     RECT rr; POINT p;
     if (!g_hwnd || !RenderRect(rr) || !GetCursorPos(&p) || !ScreenToClient(g_hwnd, &p)) return false;

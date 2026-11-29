@@ -1008,28 +1008,46 @@ static void SyncIniFiles(const std::string& dir, bool companion) {
         { int sad = GetPrivateProfileIntA("Display", "RtxSkyAutoDetect", 1, ini.c_str()); sad = sad < 0 ? 0 : sad > 2 ? 2 : sad;
           setLine("rtx.skyAutoDetect", std::to_string(sad)); }
         setLine("rtx.skyForceAutoDetectedToReproject", "False");
-        // 6.60: RTX speed (MM6_DX9.ini [Display] RtxPerformance): RTX Remix's graphics preset and DLSS scaling. 2 = fast
-        //  (low preset, DLSS performance: about 60 fps), 1 = balanced (medium, DLSS balanced), 3 = fastest (low, DLSS
-        //  ultra performance), 0 = RTX Remix's own (our lines taken out again). Its user.conf (the ALT+X menu's saved
-        //  choices) comes after rtx.conf, so the same lines are set there too when it has them.
+        // 6.60: RTX speed (MM6_DX9.ini [Display] RtxPerformance): DLSS's scaling only. 2 = fast (DLSS performance), 1 =
+        //  balanced (DLSS balanced), 3 = fastest (DLSS ultra performance), 0 = RTX Remix's own (our lines taken out).
+        //  Its user.conf (the ALT+X menu's saved choices) comes after rtx.conf, so the same lines are set there too when
+        //  it has them.
+        // 6.61: no longer RTX Remix's graphics preset - 6.60 set its Low / Medium preset, which turns off its stochastic
+        //  alpha blending, reflection reprojection and post effects: the translucent sea looked different. The preset
+        //  line 6.60 wrote is taken out of rtx.conf, and out of user.conf where it still holds 6.60's value.
         {
             int perf = GetPrivateProfileIntA("Display", "RtxPerformance", 2, ini.c_str());
-            static const char* keys[3] = {"rtx.graphicsPreset", "rtx.dlssPreset", "rtx.qualityDLSS"};
-            const char* vals[4][3] = {{"", "", ""}, {"2", "2", "2"}, {"3", "2", "1"}, {"3", "2", "0"}};
-            auto dropLine = [&](std::string& t, const std::string& key) {
-                bool did = false; size_t p = 0;
+            static const char* keys[2] = {"rtx.dlssPreset", "rtx.qualityDLSS"};
+            const char* vals[4][2] = {{"", ""}, {"2", "2"}, {"2", "1"}, {"2", "0"}};
+            auto lineOf = [](const std::string& t, const std::string& key, size_t& p0, size_t& p1) {
+                size_t p = 0;
                 while ((p = t.find(key, p)) != std::string::npos) {
-                    if (p > 0 && t[p - 1] != '\n') { p += key.size(); continue; }
-                    size_t e = t.find('\n', p); e = e == std::string::npos ? t.size() : e + 1;
-                    std::string k2 = t.substr(p, t.find_first_of(" =", p) - p);
-                    if (k2 != key) { p += key.size(); continue; }
-                    t.erase(p, e - p); did = true;
+                    size_t ke = t.find_first_of(" =\t", p);
+                    if ((p == 0 || t[p - 1] == '\n') && ke != std::string::npos && t.compare(p, ke - p, key) == 0) {
+                        p0 = p; size_t e = t.find('\n', p); p1 = e == std::string::npos ? t.size() : e + 1; return true;
+                    }
+                    p += key.size();
                 }
-                return did;
+                return false;
             };
-            if (perf >= 1 && perf <= 3) for (int i = 0; i < 3; i++) setLine(keys[i], vals[perf][i]);
-            else if (perf == 0 && GetPrivateProfileIntA("Setup", "RtxPerfWritten", 0, ini.c_str())) {
-                for (int i = 0; i < 3; i++) if (dropLine(rt, keys[i])) { changed = true; g_syncLog += std::string("rtx.conf: ") + keys[i] + " taken out (RTX speed: RTX Remix's own)\r\n"; }
+            auto valueOf = [](const std::string& line) { size_t q = line.find('='); std::string v = q == std::string::npos ? "" : line.substr(q + 1); while (!v.empty() && (v[0] == ' ' || v[0] == '\t')) v.erase(0, 1); while (!v.empty() && (v.back() == '\r' || v.back() == '\n' || v.back() == ' ')) v.pop_back(); return v; };
+            bool wrote = GetPrivateProfileIntA("Setup", "RtxPerfWritten", 0, ini.c_str()) != 0;
+            if (wrote && !GetPrivateProfileIntA("Setup", "RtxPresetUndone", 0, ini.c_str())) {
+                size_t p0, p1;
+                if (lineOf(rt, "rtx.graphicsPreset", p0, p1)) { rt.erase(p0, p1 - p0); changed = true; g_syncLog += "rtx.conf: rtx.graphicsPreset taken out (6.61: RTX Remix's own preset again)\r\n"; }
+                std::string uf = dir + "user.conf", ut; std::vector<char> uc;
+                if (ReadFile(uf, uc)) {
+                    ut.assign(uc.begin(), uc.end());
+                    if (lineOf(ut, "rtx.graphicsPreset", p0, p1)) {
+                        std::string v = valueOf(ut.substr(p0, p1 - p0));
+                        if (v == "2" || v == "3") { ut.erase(p0, p1 - p0); SaveText(uf, ut); g_syncLog += "user.conf: rtx.graphicsPreset taken out (6.61: was 6.60's)\r\n"; }
+                    }
+                }
+                WritePrivateProfileStringA("Setup", "RtxPresetUndone", "1", ini.c_str());
+            }
+            if (perf >= 1 && perf <= 3) for (int i = 0; i < 2; i++) setLine(keys[i], vals[perf][i]);
+            else if (perf == 0 && wrote) {
+                for (int i = 0; i < 2; i++) { size_t p0, p1; if (lineOf(rt, keys[i], p0, p1)) { rt.erase(p0, p1 - p0); changed = true; g_syncLog += std::string("rtx.conf: ") + keys[i] + " taken out (RTX speed: RTX Remix's own)\r\n"; } }
                 WritePrivateProfileStringA("Setup", "RtxPerfWritten", NULL, ini.c_str());
             }
             if (perf >= 1 && perf <= 3) {
@@ -1037,14 +1055,11 @@ static void SyncIniFiles(const std::string& dir, bool companion) {
                 std::string uf = dir + "user.conf", ut; std::vector<char> uc;
                 if (ReadFile(uf, uc)) {
                     ut.assign(uc.begin(), uc.end()); bool uch = false;
-                    for (int i = 0; i < 3; i++) {
-                        size_t p = ut.find(keys[i]);
-                        while (p != std::string::npos && p > 0 && ut[p - 1] != '\n') p = ut.find(keys[i], p + 1);
-                        if (p == std::string::npos) continue;                        // (not there: rtx.conf's line counts)
-                        size_t e = ut.find('\n', p); if (e == std::string::npos) e = ut.size();
-                        std::string line = ut.substr(p, e - p); while (!line.empty() && line.back() == '\r') line.pop_back();
+                    for (int i = 0; i < 2; i++) {
+                        size_t p0, p1; if (!lineOf(ut, keys[i], p0, p1)) continue;      // (not there: rtx.conf's line counts)
+                        std::string line = ut.substr(p0, p1 - p0); while (!line.empty() && (line.back() == '\r' || line.back() == '\n')) line.pop_back();
                         std::string want = std::string(keys[i]) + " = " + vals[perf][i];
-                        if (line != want) { ut.replace(p, line.size(), want); uch = true; g_syncLog += "user.conf: " + want + "\r\n"; }
+                        if (line != want) { ut.replace(p0, line.size(), want); uch = true; g_syncLog += "user.conf: " + want + "\r\n"; }
                     }
                     if (uch) SaveText(uf, ut);
                 }

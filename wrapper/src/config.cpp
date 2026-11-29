@@ -66,7 +66,7 @@ static bool EnhancerInstalled() {
 void Cfg_Defaults() {
     Config& c = g_cfg;
     c.fullscreen = 1; c.scale = 2; c.shape = 1; c.filter = 2; c.vsync = 0; c.softCursor = 1; c.resW = c.resH = 0; c.refresh = 0; c.monitor = 0; c.compFull = -1; c.winW = c.winH = 0; c.aspect = 0; c.stretch = 0;
-    c.controllerOn = 1; c.cursorSpeed = 10; c.deadzone = 25; c.remapOn = 1; c.skipIntro = 1; c.pauseInMenus = 1; c.snapDpad = 1; c.snapMagnet = 1; c.dx9Output = 1; c.gpuDraw = 1; c.hiHz = 1; c.gpuWorld = 1; c.rtxMenuWorld = 1; c.hudStyle = 1; c.smoothMenus = 1; c.showStats = 0; c.rtxPerf = 2; c.rtxPickEvery = 3; c.lookSmooth = 30; c.rtxStillGrass = 1; c.ownHud = 1; c.sprites3D = 1; c.sprites3DAll = 1; c.steadySprites = 1; c.realGrass = 1; c.realSky = 1; c.realWater = 1; c.realTrees = 1; c.realWeather = 1; c.texCompress = 1; c.texDiskCache = 1; c.tessellate = 1; c.hdGpu = 1; c.renderH = 0; c.escNewMenu = 0; c.charNew = 0; c.hudNew = 0;
+    c.controllerOn = 1; c.cursorSpeed = 10; c.deadzone = 25; c.remapOn = 1; c.skipIntro = 1; c.pauseInMenus = 1; c.snapDpad = 1; c.snapMagnet = 1; c.dx9Output = 1; c.gpuDraw = 1; c.hiHz = 1; c.gpuWorld = 1; c.rtxMenuWorld = 1; c.hudStyle = 1; c.smoothMenus = 1; c.showStats = 0; c.loadNew = 1; c.rtxPerf = 2; c.rtxPickEvery = 3; c.lookSmooth = 30; c.rtxStillGrass = 1; c.ownHud = 1; c.sprites3D = 1; c.sprites3DAll = 1; c.steadySprites = 1; c.realGrass = 1; c.realSky = 1; c.realWater = 1; c.realTrees = 1; c.realWeather = 1; c.texCompress = 1; c.texDiskCache = 1; c.tessellate = 1; c.hdGpu = 1; c.renderH = 0; c.escNewMenu = 0; c.charNew = 0; c.hudNew = 0;
     // 6.56: the player's own controller layout (sent back from MM6_DX9_controls.txt) is the default now
     uint16_t d[PI_COUNT] = {
         VK_SPACE,      // A  interact (second binding: left click)
@@ -145,6 +145,7 @@ void Cfg_Load() {
     c.hudStyle = RdI("Display", "HudStyle", 1) ? 1 : 0;
     c.smoothMenus = RdI("Display", "SmoothMenus", 1) ? 1 : 0;
     c.showStats = std::max(0, std::min(2, RdI("Display", "Statistics", 0)));
+    c.loadNew = RdI("Display", "LoadScreenNew", 1) ? 1 : 0;
     c.rtxPerf = std::max(0, std::min(3, RdI("Display", "RtxPerformance", 2)));
     c.rtxPickEvery = std::max(1, std::min(8, RdI("Display", "RtxPickEvery", 3)));
     c.lookSmooth = std::max(0, std::min(100, RdI("Display", "LookSmoothing", 30)));
@@ -249,8 +250,9 @@ void Cfg_Save() {
     WrI("Display", "SteadySprites", c.steadySprites, "GPU world: 1 = monsters and items turn towards where you stand, not where you look (no swaying while looking around), 0 = as 4.87");
     WrI("Display", "LookSmoothing", c.lookSmooth, "RTX Remix: looking around is eased over this many ms (0 = off, 30 = default, up to 100 = very soft)");
     WrI("Display", "RtxPickEvery", c.rtxPickEvery, "RTX Remix: what is under the mouse is worked out on the graphics card every n-th frame (1 - 8; 3 = smooth, 1 = every frame but slower)");
+    WrI("Display", "LoadScreenNew", c.loadNew, "1 = the main menu's Load Game as MM6 DX9's own Full HD screen (list, picture, place, date; controller), 0 = MM6's own window");
     WrI("Display", "Statistics", c.showStats, "0 = off, 1 = FPS in the corner, 2 = full statistics: FPS and averages, CPU, RAM, VRAM, graphics card, MM6 DX9's own time per frame");
-    WrI("Display", "RtxPerformance", c.rtxPerf, "RTX mode speed (written into RTX Remix's settings by launch.exe): 0 = RTX Remix's own, 1 = balanced, 2 = fast (about 60 fps), 3 = fastest");
+    WrI("Display", "RtxPerformance", c.rtxPerf, "RTX mode speed, DLSS scaling only (written into RTX Remix's settings by launch.exe): 0 = RTX Remix's own, 1 = DLSS Balanced, 2 = DLSS Performance, 3 = DLSS Ultra Performance");
     WrI("Display", "SmoothMenus", c.smoothMenus, "1 = opening / closing the game menu and other screens fades smoothly (the last picture fades out, about 0.25 s)");
     WrI("Display", "HudStyle", c.hudStyle, "1 = the Graphics Enhancer's character / spellbook / info screens in MM6 DX9's style: blue see-through glass, black panels, blue grid lines, gold trim (0 = the enhancer's own look)");
     WrI("Display", "Stretch", c.stretch, "with GrayFace's patch: 1 = stretch 4:3 pictures to fill the screen (no black bars)");
