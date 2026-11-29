@@ -1,4 +1,4 @@
-MM6 DX9 v6.97 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v6.98 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,23 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+MM6'S OWN LIGHTS AS REAL LIGHTS, FEWER LIGHTS TO TRACE (6.98, RTX mode)
+  - MM6's lit places now really light the world in RTX mode. Before,
+    only the party's torch (indoors) and the sky did, and the rest was
+    only painted brighter. A dungeon's own lights (from the map itself)
+    and every burning decoration (torches, camp fires, braziers, fire
+    pans, lamps, candles) near the party become warm point lights where
+    they stand: up to 5 indoors and 3 outdoors, the nearest ones. They
+    are chosen again twice a second and only changed when the set
+    changes, and they stand still (no shimmering).
+    [Display] RtxMapLights = 0 ... 200 (percent, 100; 0 = off).
+  - Less work for the graphics card: the sky's fill light outdoors is 3
+    lights instead of 5 (as much light in all, fewer for RTX Remix to
+    sample and shadow). The swaying grass made anew each frame reaches
+    1000 instead of 1400 units (about half as much); beyond it the
+    grass stays as before.
+  RTX Remix's own quality settings are not touched.
 
 GROUND AND GRASS: LIT, BUT NO REFLECTIONS (6.97, RTX mode)
   The ground still shone after 6.96. Textures tagged as terrain in RTX

@@ -4056,7 +4056,7 @@ static void DrawGrass(IDirect3DDevice9* d, float ex, float ey, float yaw) {
     //  meadow), the rest stays still and kept on the card as before. [Display] RtxGrassSway = 0: all still.
     static int swayCfg = -1; if (swayCfg < 0) swayCfg = GetPrivateProfileIntA("Display", "RtxGrassSway", 1, (ExeDirPath() + "MM6_DX9.ini").c_str()) ? 1 : 0;
     const bool swayNear = useCache && swayCfg == 1;
-    const float swayR = 1400.0f, swayR2 = swayR * swayR;
+    const float swayR = 1000.0f, swayR2 = swayR * swayR;   // (6.98: 1400 -> 1000: less grass made anew every frame)
     int swayMode = 0;                                             // 1: the still, kept part (beyond swayR), 2: the swaying part
     static float swayAX = 0, swayAY = 0;
     bool rtxStill = (drawLit || skyPassMode == 1) && g_cfg.rtxStillGrass;   // RTX Remix's picture (drawLit): still, crossed tufts (6.02: the sky check too - the same grass)
@@ -5686,12 +5686,82 @@ static bool DrawImpl(IDirect3DDevice9* d, int vx, int vy, int vw, int vh, int fw
             float tw = std::max(0.0f, std::min(1.0f, (sinf(a) + 0.15f) / 0.35f));
             float f = where == 2 ? (0.10f + 0.20f * tw) * (1.0f - 0.30f * wx::cur.cloud) * fillPct / 100.0f : 0.0f;
             f = floorf(f * 40 + 0.5f) / 40;                               // (in steps: no new lights every frame)
-            static const float dirs[5][3] = {{0.819f, 0.0f, -0.574f}, {-0.819f, 0.0f, -0.574f}, {0.0f, 0.819f, -0.574f}, {0.0f, -0.819f, -0.574f}, {0.0f, 0.0f, -1.0f}};
-            for (int i = 0; i < 5; i++) {
+            // 6.98: three lights instead of five, as much light in all (fewer lights for RTX Remix to sample: less work
+            //  for the graphics card) - one from above, two low from opposite sides
+            static const float dirs[3][3] = {{0.0f, 0.0f, -1.0f}, {0.579f, 0.579f, -0.574f}, {-0.579f, -0.579f, -0.574f}};
+            const float fk[3] = {1.4f, 1.8f, 1.8f};
+            for (int i = 0; i < 3; i++) {
                 if (f <= 0.001f) { d->LightEnable(2 + i, FALSE); continue; }
                 D3DLIGHT9 S = {}; S.Type = D3DLIGHT_DIRECTIONAL; S.Direction = {dirs[i][0], dirs[i][1], dirs[i][2]};
-                S.Diffuse = {0.80f * f, 0.90f * f, 1.10f * f, 1}; S.Specular = {0, 0, 0, 1};
+                float g = f * fk[i];
+                S.Diffuse = {0.80f * g, 0.90f * g, 1.10f * g, 1}; S.Specular = {0, 0, 0, 1};
                 d->SetLight(2 + i, &S); d->LightEnable(2 + i, TRUE);
+            }
+            if (where != 2) for (int i = 2; i < 5; i++) d->LightEnable(i, FALSE);
+        }
+        // 6.98: MM6's own lights as real lights for RTX Remix - before, only the party's torch (indoors) and the sky lit
+        //  the world; MM6's lit places (a dungeon's lamps and braziers, torches on walls, camp fires, fire pans outdoors)
+        //  were only painted brighter. Indoors the map's own lights (0x5F7AA8 + 656: x y z, bits (8 = off), brightness,
+        //  radius), and everywhere the burning decorations (torches, fires, braziers, lamps, candles) by their pictures'
+        //  names: the nearest of them (up to 5 indoors, 3 outdoors) become warm point lights where they stand. Chosen
+        //  again twice a second and only changed when the set changes, standing still (no shimmering).
+        //  [Display] RtxMapLights = 0 ... 200 (percent, 100; 0 = off)
+        {
+            static int mlPct = -1; if (mlPct < 0) mlPct = std::max(0, std::min(200, (int)GetPrivateProfileIntA("Display", "RtxMapLights", 100, (ExeDirPath() + "MM6_DX9.ini").c_str())));
+            static int maxL = -1;
+            if (maxL < 0) { D3DCAPS9 caps; maxL = SUCCEEDED(d->GetDeviceCaps(&caps)) ? (int)caps.MaxActiveLights : 8; if (maxL <= 0 || maxL > 64) maxL = 8; Diag("RTX lighting: the device takes %d lights at once", maxL); }
+            const int first = where == 2 ? 5 : 2, last = std::min(maxL, 8) - 1;
+            struct ML { float x, y, z, r, k; };
+            static std::vector<ML> chosen; static DWORD pickAt = 0; static int pickWhere = -1;
+            DWORD nowL = GetTickCount();
+            if (mlPct > 0 && (nowL - pickAt > 500 || pickWhere != where)) {
+                pickAt = nowL; pickWhere = where;
+                std::vector<ML> cand;
+                if (where != 2) {
+                    int nl = Rd<int32_t>(mm::INDOOR + 656); uint32_t lp = Rd<uint32_t>(mm::INDOOR + 660);
+                    if (nl > 0 && nl < 4000 && Readable((void*)(uintptr_t)lp, (size_t)nl * 12))
+                        for (int i = 0; i < nl; i++) {
+                            const uint8_t* q = (const uint8_t*)(uintptr_t)lp + (size_t)i * 12;
+                            if (Get<uint16_t>(q + 6) & 0x8) continue;
+                            float br = (float)Get<int16_t>(q + 8), rad = (float)Get<int16_t>(q + 10);
+                            cand.push_back({(float)Get<int16_t>(q), (float)Get<int16_t>(q + 2), (float)Get<int16_t>(q + 4), rad > 0 ? rad : 512.0f, std::max(0.35f, std::min(1.3f, 0.45f + br / 40.0f))});
+                        }
+                }
+                for (const Bill& b : bills) {
+                    if ((b.pid & 7) != 5 || !b.t) continue;
+                    const std::string& nm = b.t->name;
+                    if (nm.find("torch") == std::string::npos && nm.find("fire") == std::string::npos && nm.find("fyr") == std::string::npos && nm.find("brzier") == std::string::npos
+                        && nm.find("brazier") == std::string::npos && nm.find("lamp") == std::string::npos && nm.find("candl") == std::string::npos && nm.find("fpan") == std::string::npos) continue;
+                    cand.push_back({b.x, b.y, b.z + b.h * 0.65f, 900.0f, 1.1f});
+                }
+                float ex0 = ex, ey0 = ey, ez0 = ez;
+                std::sort(cand.begin(), cand.end(), [&](const ML& a, const ML& c) { return (a.x - ex0) * (a.x - ex0) + (a.y - ey0) * (a.y - ey0) + (a.z - ez0) * (a.z - ez0) < (c.x - ex0) * (c.x - ex0) + (c.y - ey0) * (c.y - ey0) + (c.z - ez0) * (c.z - ez0); });
+                std::vector<ML> pick;
+                for (const ML& c : cand) {
+                    if ((int)pick.size() >= last - first + 1) break;
+                    float dd = sqrtf((c.x - ex0) * (c.x - ex0) + (c.y - ey0) * (c.y - ey0) + (c.z - ez0) * (c.z - ez0));
+                    if (dd > 4000) break;
+                    bool dup = false; for (const ML& p2 : pick) if (fabsf(p2.x - c.x) + fabsf(p2.y - c.y) + fabsf(p2.z - c.z) < 64) dup = true;
+                    if (!dup) pick.push_back(c);
+                }
+                // keep the old order where the same lights are still chosen (no light moving to another slot)
+                std::vector<ML> ord;
+                for (const ML& o2 : chosen) for (const ML& p2 : pick) if (fabsf(o2.x - p2.x) + fabsf(o2.y - p2.y) + fabsf(o2.z - p2.z) < 1) ord.push_back(p2);
+                for (const ML& p2 : pick) { bool in = false; for (const ML& o2 : ord) if (fabsf(o2.x - p2.x) + fabsf(o2.y - p2.y) + fabsf(o2.z - p2.z) < 1) in = true; if (!in) ord.push_back(p2); }
+                static size_t saidN = (size_t)-1;
+                if (ord.size() != saidN) { saidN = ord.size(); Diag("RTX lighting: %u of MM6's own lights near the party lit (of %u candidates)", (unsigned)ord.size(), (unsigned)cand.size()); }
+                chosen.swap(ord);
+            }
+            if (mlPct == 0) chosen.clear();
+            for (int i = first; i <= last; i++) {
+                int k = i - first;
+                if (k >= (int)chosen.size()) { d->LightEnable(i, FALSE); continue; }
+                const ML& c = chosen[k];
+                D3DLIGHT9 P = {}; P.Type = D3DLIGHT_POINT; P.Position = {c.x, c.y, c.z};
+                P.Range = std::max(600.0f, std::min(3000.0f, c.r * 2.2f)); P.Attenuation0 = 1; P.Attenuation1 = 0.0009f;
+                float g = c.k * mlPct / 100.0f;
+                P.Diffuse = {1.0f * g, 0.74f * g, 0.45f * g, 1}; P.Specular = {0, 0, 0, 1};
+                d->SetLight(i, &P); d->LightEnable(i, TRUE);
             }
         }
         D3DMATERIAL9 m = {}; m.Diffuse = {1, 1, 1, 1}; m.Ambient = {1, 1, 1, 1};
@@ -5712,7 +5782,7 @@ static bool DrawImpl(IDirect3DDevice9* d, int vx, int vy, int vw, int vh, int fw
             float k = std::min(1.0f, 1.0f - 0.38f * c - 0.12f * wx::cur.storm + 0.9f * fl);
             int g = (int)(255 * k);
             D3DMATERIAL9 m = {}; m.Diffuse = {1, 1, 1, 1}; m.Ambient = {1, 1, 1, 1}; d->SetMaterial(&m);
-            for (int i = 0; i < 7; i++) d->LightEnable(i, FALSE);
+            for (int i = 0; i < 8; i++) d->LightEnable(i, FALSE);
             d->SetRenderState(D3DRS_LIGHTING, TRUE); d->SetRenderState(D3DRS_AMBIENT, D3DCOLOR_XRGB(g, g, std::min(255, g + 6)));
         }
         float dens = 0.04f + 0.25f * c + 0.55f * wx::cur.rain + 0.8f * wx::cur.storm;
@@ -5927,7 +5997,7 @@ static bool DrawImpl(IDirect3DDevice9* d, int vx, int vy, int vw, int vh, int fw
     if (fogOn) d->SetRenderState(D3DRS_FOGENABLE, FALSE);
     if (inScene) d->EndScene();
     d->SetTexture(0, NULL);
-    if (lit) { for (int i = 0; i < 7; i++) d->LightEnable(i, FALSE); d->SetRenderState(D3DRS_LIGHTING, FALSE); }
+    if (lit) { for (int i = 0; i < 8; i++) d->LightEnable(i, FALSE); d->SetRenderState(D3DRS_LIGHTING, FALSE); }
     return true;
 }
 
