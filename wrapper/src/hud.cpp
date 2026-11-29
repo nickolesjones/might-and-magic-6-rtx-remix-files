@@ -1,0 +1,501 @@
+// 4.87: MM6 DX9's own in-game HUD, drawn INTO the picture (not an overlay window).
+// The Graphics Enhancer's New HUD is built on MM6's original one: it draws over it and hands its clicks on to MM6's old
+// buttons underneath. This HUD needs neither: in the game view (the enhancer's keyed frames) the enhancer's HUD areas
+// are made see-through and this one is laid into the frame itself - so it is part of the same picture RTX Remix and
+// Direct3D 9 show, at the frame's resolution - and its clicks never reach MM6's old interface: they act directly
+// (select a hero, open the character screen, the map, the game menu, zoom the minimap).
+// The look follows the enhancer's HUD: round gold-ringed portraits with HP / SP bars along the bottom, food on the left,
+// gold on the right; the minimap in a gold ring top right with a compass, zoom buttons and a clock; the menu plate top
+// left. Everything is drawn here (no picture of the enhancer's is used); the faces and the area map are MM6's own.
+// The data comes from the bridge script ten times a second (party, position, time, monsters near the party).
+// MM6_DX9.ini [Display] OwnHud = 0 gives back the enhancer's HUD.
+#include "common.h"
+#include <algorithm>
+#include <map>
+#include <cmath>
+
+namespace {
+struct HHero { bool ok = false; std::string name, cond; int cls = 0, hp = 0, fhp = 1, sp = 0, fsp = 0, ready = 1, face = 0, expr = 0, exprT = 0; };
+HHero hh[4];
+int hGold, hFood, hCur, hX, hY, hDir, hOutdoor, hHour, hMin, hDay, hMonth, hYear, hSeq = -1;
+bool hIngame = false, hClassic = false; DWORD hLastData = 0;
+std::string hMap;
+struct Dot { int x, y, hostile; };
+std::vector<Dot> hMons;
+
+std::vector<std::string> Split(const std::string& l, char c) {
+    std::vector<std::string> v; size_t a = 0;
+    for (;;) { size_t b = l.find(c, a); v.push_back(l.substr(a, b == std::string::npos ? std::string::npos : b - a)); if (b == std::string::npos) break; a = b + 1; }
+    return v;
+}
+int I(const std::vector<std::string>& v, size_t k) { return k < v.size() ? atoi(v[k].c_str()) : 0; }
+std::string S(const std::vector<std::string>& v, size_t k) { return k < v.size() ? v[k] : std::string(); }
+
+bool Load() {
+    std::string t; int seq;
+    if (!Gfx_HudData(t, seq)) return false;
+    if (seq == hSeq) return false;
+    hSeq = seq; hLastData = GetTickCount();
+    hMons.clear();
+    for (const std::string& l : Split(t, '\n')) {
+        auto v = Split(l, '\t');
+        if (v.empty()) continue;
+        if (v[0] == "H") {
+            hIngame = I(v, 1) != 0; hGold = I(v, 2); hFood = I(v, 3); hCur = I(v, 4); hX = I(v, 5); hY = I(v, 6); hDir = I(v, 7);
+            hMap = S(v, 8); hOutdoor = I(v, 9); hHour = I(v, 10); hMin = I(v, 11); hDay = I(v, 12); hMonth = I(v, 13); hYear = I(v, 14); hClassic = I(v, 15) != 0;
+        } else if (v[0] == "P") {
+            int i = I(v, 1); if (i < 0 || i > 3) continue;
+            HHero& p = hh[i]; p.ok = true; p.name = S(v, 2); p.cls = I(v, 3); p.hp = I(v, 4); p.fhp = std::max(1, I(v, 5));
+            p.sp = I(v, 6); p.fsp = I(v, 7); p.cond = S(v, 8); p.ready = I(v, 9); p.face = I(v, 10); p.expr = I(v, 11); p.exprT = I(v, 12);
+        } else if (v[0] == "M") hMons.push_back({I(v, 1), I(v, 2), I(v, 3)});
+    }
+    return true;
+}
+
+// ---- surfaces (offscreen DIBs; drawn in units of the 480-unit-high frame)
+struct HW { HDC dc = 0; HBITMAP bmp = 0; uint32_t* px = nullptr; int w = 0, h2 = 0; double ox = 0, oy = 0; };
+HW wBar, wMap, wBtn;
+double gS = 1, gWu = 640;
+bool Surface(HW& w, int pw, int ph) {
+    if (w.bmp && w.w == pw && w.h2 == ph) return true;
+    if (w.bmp) DeleteObject(w.bmp);
+    if (!w.dc) { w.dc = CreateCompatibleDC(NULL); SetGraphicsMode(w.dc, GM_ADVANCED); SetBkMode(w.dc, TRANSPARENT); }
+    BITMAPINFO bi = {}; bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER); bi.bmiHeader.biWidth = pw; bi.bmiHeader.biHeight = -ph;
+    bi.bmiHeader.biPlanes = 1; bi.bmiHeader.biBitCount = 32; bi.bmiHeader.biCompression = BI_RGB;
+    w.bmp = CreateDIBSection(NULL, &bi, DIB_RGB_COLORS, (void**)&w.px, NULL, 0);
+    if (!w.bmp) { w.px = nullptr; w.w = w.h2 = 0; return false; }
+    SelectObject(w.dc, w.bmp);
+    w.w = pw; w.h2 = ph;
+    return true;
+}
+const int K = 8;                                           // GDI draws at 8x (integer coordinates), the transform 1/8
+void Begin(HW& w) { memset(w.px, 0, (size_t)w.w * w.h2 * 4); XFORM xf = {(float)(gS / K), 0, 0, (float)(gS / K), (float)(-w.ox * gS), (float)(-w.oy * gS)}; SetWorldTransform(w.dc, &xf); }
+void Opaque(HW& w) { GdiFlush(); for (size_t i = 0, n = (size_t)w.w * w.h2; i < n; i++) { uint32_t c = w.px[i] & 0xFFFFFF; w.px[i] = c ? (c | 0xFF000000u) : 0; } }
+
+// ---- drawing helpers (in units)
+const COLORREF GOLD = RGB(222, 178, 82), GOLD_HI = RGB(255, 226, 140), GOLD_DK = RGB(120, 84, 30), DARK = RGB(12, 12, 16), PLATE = RGB(36, 30, 24);
+const COLORREF TXT = RGB(240, 236, 224), DIM = RGB(170, 160, 140);
+std::map<int, HFONT> fonts;
+HFONT Font(int hl, bool bold) {
+    int key = hl * 2 + (bold ? 1 : 0);
+    auto it = fonts.find(key);
+    if (it != fonts.end()) return it->second;
+    return fonts[key] = CreateFontA(-hl, 0, 0, 0, bold ? FW_BOLD : FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, ANTIALIASED_QUALITY, 0, "Georgia");
+}
+void RR(HDC dc, double l, double t, double r, double b, double rad, COLORREF fill, COLORREF border = CLR_INVALID, double bw = 1) {
+    HBRUSH br = fill == CLR_INVALID ? (HBRUSH)GetStockObject(NULL_BRUSH) : CreateSolidBrush(fill);
+    HPEN pen = CreatePen(PS_SOLID, (int)(bw * K), border == CLR_INVALID ? (fill == CLR_INVALID ? 0 : fill) : border);
+    HGDIOBJ ob = SelectObject(dc, br), op = SelectObject(dc, pen);
+    RoundRect(dc, (int)(l * K), (int)(t * K), (int)(r * K), (int)(b * K), (int)(rad * K), (int)(rad * K));
+    SelectObject(dc, ob); SelectObject(dc, op); if (fill != CLR_INVALID) DeleteObject(br); DeleteObject(pen);
+}
+void Circ(HDC dc, double cx, double cy, double r, COLORREF fill, COLORREF border = CLR_INVALID, double bw = 1) {
+    HBRUSH br = fill == CLR_INVALID ? (HBRUSH)GetStockObject(NULL_BRUSH) : CreateSolidBrush(fill);
+    HPEN pen = CreatePen(PS_SOLID, (int)(bw * K), border == CLR_INVALID ? (fill == CLR_INVALID ? 0 : fill) : border);
+    HGDIOBJ ob = SelectObject(dc, br), op = SelectObject(dc, pen);
+    Ellipse(dc, (int)((cx - r) * K), (int)((cy - r) * K), (int)((cx + r) * K), (int)((cy + r) * K));
+    SelectObject(dc, ob); SelectObject(dc, op); if (fill != CLR_INVALID) DeleteObject(br); DeleteObject(pen);
+}
+void Line(HDC dc, double x0, double y0, double x1, double y1, COLORREF c, double bw) {
+    HPEN pen = CreatePen(PS_SOLID, (int)(bw * K), c); HGDIOBJ op = SelectObject(dc, pen);
+    MoveToEx(dc, (int)(x0 * K), (int)(y0 * K), NULL); LineTo(dc, (int)(x1 * K), (int)(y1 * K));
+    SelectObject(dc, op); DeleteObject(pen);
+}
+void Txt(HDC dc, double x, double y, double wdt, const std::string& s, double hu, bool bold, COLORREF c, UINT align = DT_LEFT) {
+    SelectObject(dc, Font((int)(hu * K), bold));
+    RECT r = {(int)(x * K), (int)(y * K), (int)((x + wdt) * K), (int)((y + hu * 1.5) * K)};
+    SetTextColor(dc, RGB(8, 6, 4));                         // a dark edge so it reads over anything
+    RECT r2 = r; OffsetRect(&r2, K / 2, K / 2); DrawTextA(dc, s.c_str(), -1, &r2, align | DT_SINGLELINE | DT_NOPREFIX);
+    SetTextColor(dc, c); DrawTextA(dc, s.c_str(), -1, &r, align | DT_SINGLELINE | DT_NOPREFIX);
+}
+// a gold ring like the enhancer's frames: dark outer line, gold, highlight, dark inner line
+void GoldRing(HDC dc, double cx, double cy, double r, double w) {
+    Circ(dc, cx, cy, r + w * 0.5, CLR_INVALID, GOLD_DK, w * 0.5);
+    Circ(dc, cx, cy, r, CLR_INVALID, GOLD, w);
+    Circ(dc, cx, cy, r - w * 0.15, CLR_INVALID, GOLD_HI, w * 0.25);
+    Circ(dc, cx, cy, r - w * 0.55, CLR_INVALID, GOLD_DK, w * 0.3);
+}
+void Gem(HDC dc, double cx, double cy, double r, COLORREF c) {
+    Circ(dc, cx, cy, r, c, GOLD_DK, r * 0.3);
+    Circ(dc, cx - r * 0.3, cy - r * 0.3, r * 0.3, RGB(255, 255, 255));
+}
+// a bar in a gold-edged pill, its value written in it
+void Pill(HDC dc, double l, double t, double r, double b, int v, int full, COLORREF fillC, COLORREF edge, bool text) {
+    double h = b - t;
+    RR(dc, l - 1, t - 1, r + 1, b + 1, h + 2, CLR_INVALID, GOLD, 1.4);
+    RR(dc, l, t, r, b, h, RGB(16, 12, 14), edge, 1.0);
+    double w = full > 0 ? (r - l - 2) * std::max(0, std::min(v, full)) / (double)full : 0;
+    if (w > 0.5) RR(dc, l + 1, t + 1, l + 1 + w, b - 1, h - 2, fillC);
+    if (text) Txt(dc, l, t - 0.6, r - l, std::to_string(v) + "/" + std::to_string(full), h * 0.85, true, TXT, DT_CENTER);
+}
+// MM6's icons
+struct Pic { std::vector<uint32_t> px; int w = 0, h = 0; bool ok = false; };
+std::map<std::string, Pic> pics;
+const Pic* GetPic(const std::string& n) {
+    auto it = pics.find(n);
+    if (it != pics.end()) return it->second.ok ? &it->second : nullptr;
+    Pic& p = pics[n];
+    p.ok = GpuWorld_IconPixels(n, p.px, p.w, p.h);
+    return p.ok ? &p : nullptr;
+}
+// a picture into a circle (the face in its ring), filling it
+// 4.88: MM6's face icons are 59x79 portraits in a grey oval frame. 4.87 laid the icon's whole width over the circle:
+// the frame and the grey corners showed as a white zigzag over every head, and the few see-through pixels inside a
+// face (MM6 keys some) as black specks. Now only the face inside the oval is used (smoothly sampled), see-through
+// pixels take their neighbours' colour.
+static uint32_t PicAt(const Pic* p, int x, int y) {
+    x = std::max(0, std::min(p->w - 1, x)); y = std::max(0, std::min(p->h - 1, y));
+    uint32_t c = p->px[(size_t)y * p->w + x];
+    if (c >> 24) return c;
+    for (int r = 1; r <= 4; r++)                                    // a see-through pixel: the nearest opaque one
+        for (int dy = -r; dy <= r; dy++) for (int dx = -r; dx <= r; dx++) {
+            int X = x + dx, Y = y + dy;
+            if (X < 0 || Y < 0 || X >= p->w || Y >= p->h) continue;
+            uint32_t d = p->px[(size_t)Y * p->w + X];
+            if (d >> 24) return d;
+        }
+    return 0xFF202020u;
+}
+void BlitCircle(HW& w, const Pic* p, double cx, double cy, double r) {
+    if (!p || p->w < 4 || p->h < 4) return;
+    int pcx = (int)((cx - w.ox) * gS), pcy = (int)((cy - w.oy) * gS), pr = (int)(r * gS);
+    if (pr < 2) return;
+    bool face = p->h > p->w;                                          // a portrait: the face inside its oval
+    // (6.51: more of the face - the whole head, forehead to chin, not cut off at the ring)
+    double fr = face ? p->w * 0.46 : std::min(p->w, p->h) * 0.5;      // the icon's radius that fills the circle
+    double fcx = (p->w - 1) * 0.5, fcy = face ? p->h * 0.47 : (p->h - 1) * 0.5;
+    double k = fr / pr;
+    for (int y = -pr; y <= pr; y++)
+        for (int x = -pr; x <= pr; x++) {
+            if (x * x + y * y > pr * pr) continue;
+            int X = pcx + x, Y = pcy + y;
+            if (X < 0 || Y < 0 || X >= w.w || Y >= w.h2) continue;
+            double sx = fcx + x * k, sy = fcy + y * k;
+            int x0 = (int)floor(sx), y0 = (int)floor(sy); double ax = sx - x0, ay = sy - y0;
+            uint32_t c00 = PicAt(p, x0, y0), c10 = PicAt(p, x0 + 1, y0), c01 = PicAt(p, x0, y0 + 1), c11 = PicAt(p, x0 + 1, y0 + 1);
+            uint32_t o = 0xFF000000u;
+            for (int sh = 0; sh < 24; sh += 8) {
+                double v = ((c00 >> sh) & 255) * (1 - ax) * (1 - ay) + ((c10 >> sh) & 255) * ax * (1 - ay)
+                         + ((c01 >> sh) & 255) * (1 - ax) * ay + ((c11 >> sh) & 255) * ax * ay;
+                o |= (uint32_t)std::max(1, std::min(255, (int)(v + 0.5))) << sh;
+            }
+            w.px[(size_t)Y * w.w + X] = o;
+        }
+}
+const char* emblems[6] = {"ic_knig", "ic_cler", "ic_sorc", "ic_palad", "ic_arch", "ic_druid"};
+
+// ---- geometry (units of the 480-unit-high frame; the bar on the 640-unit middle, as the enhancer's)
+double Margin() { return std::max(0.0, (gWu - 640) / 2); }
+const double BAR_T = 416, BAR_B = 480, MAP_W = 172, MAP_H = 172, BTN_W = 120, BTN_H = 24;
+double HeroX(int i) { return Margin() + 62 + i * 128; }        // the portrait's centre
+const double HERO_Y = 449, HERO_R = 21;
+double mapSpan = 4600;                                         // world units from the minimap's middle to its edge
+double MapCX() { return gWu - 92; } const double MAP_CY = 72, MAP_R = 56;
+
+// 6.51: the portrait's picture for its expression, as MM6 animates it - MM6's own face frame table (dpft.bin: expression,
+// picture, time, total time, flags; 4 = an expression's first frame, 1 = more frames follow), its time in 1/16 s and the
+// expression's time passed in 1/128 s
+int FaceFrame(int expr, int timePassed) {
+    static std::vector<int16_t> t; static bool tried = false; static int n = 0;
+    if (!tried) {
+        tried = true; std::string f;
+        if (GpuWorld_IconFile("dpft.bin", f) && f.size() >= 4) {
+            n = *(const int32_t*)f.data();
+            if (n > 0 && (size_t)n * 10 + 4 <= f.size()) { t.resize((size_t)n * 5); memcpy(t.data(), f.data() + 4, (size_t)n * 10); } else n = 0;
+        }
+    }
+    if (n <= 0) return 1;
+    int k = -1;
+    for (int i = 0; i < n; i++) if (t[i * 5] == expr && (t[i * 5 + 4] & 4)) { k = i; break; }
+    if (k < 0) return 1;
+    int tick = timePassed / 8, acc = 0;                                   // (1/128 s -> 1/16 s)
+    for (int i = k; i < n; i++) {
+        int pic = t[i * 5 + 1], dur = std::max(1, (int)t[i * 5 + 2]);
+        if (tick < acc + dur || !(t[i * 5 + 4] & 1)) return pic >= 1 && pic <= 99 ? pic : 1;
+        acc += dur;
+    }
+    return 1;
+}
+void DrawBar() {
+    HW& w = wBar; Begin(w); HDC dc = w.dc;
+    double m = Margin();
+    // food (left) and gold (right): a ring each, the number on a dark plate below
+    double fx = m + 20, gx = m + 620;
+    for (double cx : {fx, gx}) { Circ(dc, cx, HERO_Y - 4, 15, PLATE); GoldRing(dc, cx, HERO_Y - 4, 15, 3); }
+    Circ(dc, fx - 3, HERO_Y - 6, 6, RGB(150, 60, 40)); Circ(dc, fx + 4, HERO_Y - 1, 4.5, RGB(200, 40, 40));   // a ham and an apple
+    for (int k = 0; k < 3; k++) Circ(dc, gx - 4 + k * 4, HERO_Y - 2 - k * 3, 5, GOLD, GOLD_DK, 0.8);       // a pile of coins
+    for (double cx : {fx, gx}) { RR(dc, cx - 22, BAR_B - 22, cx + 22, BAR_B - 6, 6, DARK, GOLD, 1.5); }
+    Txt(dc, fx - 22, BAR_B - 22.5, 44, std::to_string(hFood), 12, false, TXT, DT_CENTER);
+    Txt(dc, gx - 22, BAR_B - 22.5, 44, std::to_string(hGold), 12, false, GOLD_HI, DT_CENTER);
+    for (int i = 0; i < 4; i++) {
+        const HHero& p = hh[i]; double cx = HeroX(i);
+        Circ(dc, cx, HERO_Y, HERO_R, RGB(20, 18, 16));
+        if (!p.ok) { GoldRing(dc, cx, HERO_Y, HERO_R, 4); continue; }
+        // HP (red edge) and SP (blue edge) bars beside the portrait
+        double l = cx + HERO_R + 5, r = l + 70;
+        double hr = p.fhp > 0 ? (double)p.hp / p.fhp : 0;
+        COLORREF hc = hr > 0.66 ? RGB(70, 190, 70) : hr > 0.33 ? RGB(230, 200, 40) : RGB(220, 50, 40);
+        Pill(dc, l, HERO_Y - 15, r, HERO_Y - 3, p.hp, p.fhp, hc, RGB(170, 30, 30), true);
+        Pill(dc, l, HERO_Y + 3, r, HERO_Y + 15, p.sp, p.fsp, RGB(60, 100, 230), RGB(30, 50, 170), p.fsp > 0);
+        if (p.cond != "Good") Txt(dc, l, HERO_Y + 16, 80, p.cond, 7.5, false, RGB(250, 150, 120));
+    }
+    Opaque(w);
+    // the faces (MM6's own), then the rings over them
+    for (int i = 0; i < 4; i++) if (hh[i].ok) {
+        const HHero& p = hh[i];
+        std::string n = p.cond == "Dead" ? "dead" : p.cond == "Eradicated" ? "eradcate" : "";
+        if (n.empty() && p.face >= 0 && p.face < 12) { char b[16]; snprintf(b, sizeof b, p.face < 8 ? "male%c%02d" : "girl%c%02d", p.face < 8 ? 'a' + p.face : 'a' + p.face - 8, FaceFrame(p.expr, p.exprT)); n = b; }
+        const Pic* f = GetPic(n);
+        if (!f) f = GetPic(emblems[std::max(0, std::min(5, p.cls / 3))]);
+        BlitCircle(w, f, HeroX(i), HERO_Y, HERO_R - 2);
+    }
+    XFORM xf = {(float)(gS / K), 0, 0, (float)(gS / K), (float)(-w.ox * gS), (float)(-w.oy * gS)}; SetWorldTransform(dc, &xf);
+    std::vector<uint32_t> keep(w.px, w.px + (size_t)w.w * w.h2);
+    for (int i = 0; i < 4; i++) {
+        double cx = HeroX(i); bool s = i == hCur;
+        GoldRing(dc, cx, HERO_Y, HERO_R, s ? 5 : 4);
+        if (s) Circ(dc, cx, HERO_Y, HERO_R + 3.5, CLR_INVALID, GOLD_HI, 1.2);
+        if (hh[i].ok) Gem(dc, cx, HERO_Y - HERO_R - 2, 3.2, hh[i].ready ? RGB(70, 200, 80) : RGB(200, 60, 50));
+        Gem(dc, cx + HERO_R + 1, HERO_Y, 2.4, RGB(60, 120, 230));
+    }
+    GdiFlush();
+    // what GDI drew now is opaque, the rest as it was
+    for (size_t k = 0, n = keep.size(); k < n; k++) { uint32_t c = w.px[k] & 0xFFFFFF; if (c != (keep[k] & 0xFFFFFF)) w.px[k] = c ? (c | 0xFF000000u) : keep[k]; else w.px[k] = keep[k]; }
+}
+void DrawMap() {
+    HW& w = wMap; Begin(w); HDC dc = w.dc;
+    double cx = MapCX(), cy = MAP_CY, R = MAP_R;
+    Opaque(w);
+    // the area map (MM6's picture of the outdoor map: 65536 x 65536 units), north up, the party in the middle
+    const Pic* mp = nullptr;
+    if (hOutdoor) { std::string n = hMap; size_t d = n.find('.'); if (d != std::string::npos) n = n.substr(0, d); mp = GetPic(n); }
+    int pcx = (int)((cx - w.ox) * gS), pcy = (int)((cy - w.oy) * gS), pr = (int)(R * gS);
+    double k = mapSpan / std::max(1, pr);
+    for (int y = -pr; y <= pr; y++)
+        for (int x = -pr; x <= pr; x++) {
+            if (x * x + y * y > pr * pr) continue;
+            int X = pcx + x, Y = pcy + y;
+            if (X < 0 || Y < 0 || X >= w.w || Y >= w.h2) continue;
+            uint32_t c = 0x0c0c10;
+            if (mp) {
+                double wx = hX + x * k, wy = hY - y * k;
+                int mx = (int)((wx + 32768) * mp->w / 65536.0), my = (int)((32768 - wy) * mp->h / 65536.0);
+                if (mx >= 0 && my >= 0 && mx < mp->w && my < mp->h) { uint32_t s = mp->px[(size_t)my * mp->w + mx]; if (s >> 24) c = s & 0xFFFFFF; }
+            }
+            w.px[(size_t)Y * w.w + X] = (c ? c : 0x010101) | 0xFF000000u;
+        }
+    std::vector<uint32_t> keep(w.px, w.px + (size_t)w.w * w.h2);
+    XFORM xf = {(float)(gS / K), 0, 0, (float)(gS / K), (float)(-w.ox * gS), (float)(-w.oy * gS)}; SetWorldTransform(dc, &xf);
+    double ku = mapSpan / R;
+    for (const Dot& d : hMons) {
+        double dx = (d.x - hX) / ku, dy = -(d.y - hY) / ku;
+        if (dx * dx + dy * dy > (R - 3) * (R - 3)) continue;
+        Circ(dc, cx + dx, cy + dy, 1.6, d.hostile ? RGB(230, 60, 50) : RGB(240, 220, 90));
+    }
+    double a = hDir * 3.14159265 / 1024.0, ux = cos(a), uy = -sin(a);
+    POINT tri[3] = {{(int)((cx + ux * 7) * K), (int)((cy + uy * 7) * K)},
+                    {(int)((cx - ux * 4 - uy * 4) * K), (int)((cy - uy * 4 + ux * 4) * K)},
+                    {(int)((cx - ux * 4 + uy * 4) * K), (int)((cy - uy * 4 - ux * 4) * K)}};
+    HBRUSH br = CreateSolidBrush(RGB(255, 255, 255)); HPEN pen = CreatePen(PS_SOLID, K, RGB(20, 20, 20));
+    HGDIOBJ ob = SelectObject(dc, br), op = SelectObject(dc, pen); Polygon(dc, tri, 3); SelectObject(dc, ob); SelectObject(dc, op); DeleteObject(br); DeleteObject(pen);
+    GoldRing(dc, cx, cy, R, 6);
+    for (int q = 0; q < 4; q++) { double qa = q * 1.5707963; Gem(dc, cx + cos(qa) * (R + 1), cy + sin(qa) * (R + 1), 2.6, RGB(220, 200, 120)); }
+    // the compass (top right): the party's facing on a small dial, N above
+    double kx = gWu - 18, ky = 18;
+    Circ(dc, kx, ky, 14, RGB(236, 226, 196)); GoldRing(dc, kx, ky, 14, 3);
+    Txt(dc, kx - 4, ky - 13, 8, "N", 6, true, RGB(60, 40, 20), DT_CENTER);
+    Line(dc, kx - ux * 9, ky - uy * 9, kx + ux * 10, ky + uy * 10, RGB(60, 40, 30), 1.4);
+    Circ(dc, kx + ux * 8, ky + uy * 8, 2.4, RGB(200, 40, 30));
+    // zoom +/-
+    for (int z = 0; z < 2; z++) {
+        double zy = 52 + z * 26;
+        Circ(dc, kx, zy, 9, PLATE); GoldRing(dc, kx, zy, 9, 2.2);
+        Line(dc, kx - 4.5, zy, kx + 4.5, zy, GOLD_HI, 1.6);
+        if (!z) Line(dc, kx, zy - 4.5, kx, zy + 4.5, GOLD_HI, 1.6);
+    }
+    // the clock (bottom right of the cluster): a dial with the hour and minute hands
+    double ccx = gWu - 34, ccy = 136, cr = 28;
+    Circ(dc, ccx, ccy, cr, RGB(240, 232, 208)); GoldRing(dc, ccx, ccy, cr, 4);
+    for (int hN = 1; hN <= 12; hN++) {
+        double ha = hN * 3.14159265 / 6 - 1.5707963;
+        Txt(dc, ccx + cos(ha) * (cr - 8) - 5, ccy + sin(ha) * (cr - 8) - 5, 10, std::to_string(hN), 6, false, RGB(70, 50, 30), DT_CENTER);
+    }
+    double mA = hMin / 60.0 * 6.2831853 - 1.5707963, hA = ((hHour % 12) + hMin / 60.0) / 12.0 * 6.2831853 - 1.5707963;
+    Line(dc, ccx, ccy, ccx + cos(hA) * (cr * 0.45), ccy + sin(hA) * (cr * 0.45), RGB(40, 30, 20), 2.2);
+    Line(dc, ccx, ccy, ccx + cos(mA) * (cr * 0.7), ccy + sin(mA) * (cr * 0.7), RGB(40, 30, 20), 1.4);
+    Circ(dc, ccx, ccy, 2.4, GOLD, GOLD_DK, 0.8);
+    GdiFlush();
+    for (size_t q = 0, n = keep.size(); q < n; q++) { uint32_t c = w.px[q] & 0xFFFFFF; if (c != (keep[q] & 0xFFFFFF)) w.px[q] = c ? (c | 0xFF000000u) : keep[q]; else w.px[q] = keep[q]; }
+}
+void DrawBtn() {
+    HW& w = wBtn; Begin(w); HDC dc = w.dc;
+    RR(dc, -10, -10, BTN_W - 6, BTN_H - 2, 10, PLATE, GOLD, 2.2);
+    RR(dc, -10, -10, BTN_W - 8.5, BTN_H - 4.5, 8, CLR_INVALID, GOLD_DK, 0.8);
+    for (double sx : {14.0, BTN_W - 28.0}) Line(dc, sx, 10, sx + 14, 10, GOLD, 1.2);
+    double cx = BTN_W / 2 - 3, cy = 10.5;
+    Circ(dc, cx, cy, 9, RGB(24, 44, 90)); GoldRing(dc, cx, cy, 9, 2.4);
+    POINT tri[3] = {{(int)((cx - 4) * K), (int)((cy - 2) * K)}, {(int)((cx + 4) * K), (int)((cy - 2) * K)}, {(int)(cx * K), (int)((cy + 3) * K)}};
+    HBRUSH br = CreateSolidBrush(GOLD_HI); HGDIOBJ ob = SelectObject(dc, br); HGDIOBJ op = SelectObject(dc, GetStockObject(NULL_PEN));
+    Polygon(dc, tri, 3); SelectObject(dc, ob); SelectObject(dc, op); DeleteObject(br);
+    Opaque(w);
+}
+
+// ---- the layer the frame gets (frame pixels), swapped in under a lock
+struct Layer { std::vector<uint32_t> px; int x = 0, y = 0, w = 0, h = 0, ver = 0; };
+CRITICAL_SECTION lcs; bool lcsInit = false;
+Layer layers[3]; int layerW = 0, layerH = 0;
+volatile bool g_shown = false;
+volatile int frameW = 0, frameH = 0;                     // the keyed frames' size (from Hud_MaskRow)
+void Publish(int idx, const HW& w, int x, int y) {
+    Layer L; L.x = x; L.y = y; L.w = w.w; L.h = w.h2; L.px.assign(w.px, w.px + (size_t)w.w * w.h2);
+    EnterCriticalSection(&lcs); layers[idx].px.swap(L.px); layers[idx].x = x; layers[idx].y = y; layers[idx].w = L.w; layers[idx].h = L.h; layers[idx].ver++; LeaveCriticalSection(&lcs);
+}
+volatile LONG pendingAct = 0;                              // a click's action, carried out on the companion thread
+volatile LONG pendingArg = 0;
+}  // namespace
+
+bool Hud_Shown() { return g_shown; }
+void Menu_OpenCharFromHud(int hero) {
+    Gfx_Command(3, hero, 0, 0, 0, nullptr);
+    Pad_TapKey(BC_RAWKEY | GF_Key("InventoryKey", 'I'));
+}
+
+// the game view's frame: is this HUD on (also: the enhancer's HUD areas see-through)
+// 4.88: the frame's HUD areas are this HUD's whenever it is on and has been drawn once - every keyed game-view frame
+// (menus are not masked: they come here only as game views). 4.87 also asked for fresh data and the game's screen 0:
+// for a moment after a menu closed, while loading, or when the bridge's data came late, the enhancer's own HUD showed.
+// Those moments now keep the last HUD drawn.
+static volatile bool g_want = false;
+static bool HudInFrame() { return g_want && layerW > 0; }
+bool Hud_Active() { return g_want; }
+static volatile bool g_winMode = false;
+void Hud_WindowMode(bool on) { g_winMode = on; }
+// 4.98: a layer for the window overlay (copied when its version changed); false when there is nothing to draw
+bool Hud_Layer(int i, std::vector<uint32_t>& px, int& x, int& y, int& w, int& h, int& ver, int& refW, int& refH) {
+    if (!lcsInit || i < 0 || i > 2 || !HudInFrame()) return false;
+    EnterCriticalSection(&lcs);
+    const Layer& L = layers[i];
+    bool ok = !L.px.empty() && layerW > 0;
+    if (ok) { if (L.ver != ver) { px = L.px; ver = L.ver; } x = L.x; y = L.y; w = L.w; h = L.h; refW = layerW; refH = layerH; }
+    LeaveCriticalSection(&lcs);
+    return ok;
+}
+// keyed frames of the enhancer: where its HUD lies, see-through (the world shows); this HUD is laid in after
+// 4.89: MM6's original HUD in the frame, told by the frame itself too (the world's see-through box is MM6's 3D view,
+// 8,8 - 468,352 of the 4:3 frame): the old HUD is cleared even before the bridge's first data
+static int rbX0 = 1 << 30, rbX1 = -1, rbY1 = -1; static volatile bool frameClassic = false;
+void Hud_MaskRow(uint32_t* row, int y, int W, int H) {
+    if (H < 100) return;
+    double s = H / 480.0, wu = W / s, m = std::max(0.0, (wu - 640) / 2);
+    if (y == 0) {
+        frameW = W; frameH = H;
+        if (rbX1 >= 0) {
+            double l = rbX0 / s - m, r = rbX1 / s - m, b = rbY1 / s;
+            frameClassic = l > 2 && l < 20 && r > 420 && r < 480 && b > 300 && b < 365;
+        }
+        rbX0 = 1 << 30; rbX1 = -1; rbY1 = -1;
+    }
+    { int a = -1, b = -1;
+      for (int x = 0; x < W; x++) if ((row[x] >> 24) == 0) { a = x; break; }                 // (the world itself: fully see-through)
+      if (a >= 0) { for (int x = W - 1; x >= a; x--) if ((row[x] >> 24) == 0) { b = x; break; }
+                    rbX0 = std::min(rbX0, a); rbX1 = std::max(rbX1, b); rbY1 = y; } }
+    const bool classic = hClassic || frameClassic;
+    if (!g_want || (layerW <= 0 && !classic)) return;
+    double v = y / s;
+    // (4.93: only the solid pixels go - the weather laid over the world there stays: 4.89 - 4.92 cut it away too, lighter
+    //  blocks in the rain where the old HUD had been)
+    auto cut = [&](double l, double r) { int a = std::max(0, (int)(l * s)), b = std::min(W, (int)(r * s + 1)); for (int x = a; x < b; x++) if ((row[x] >> 24) == 0xFF) row[x] = 0; };
+    if (classic) {
+        // 4.89: MM6's original HUD (the enhancer's New HUD off): all of it goes - everything but MM6's 3D view (8,8 -
+        // 468,352 of the 4:3 frame) is cleared, the world is drawn behind the whole picture, this HUD over it
+        if (v < 8 || v >= 352) cut(0, wu);
+        else { cut(0, m + 8); cut(m + 468, wu); }
+    } else {
+        if (v >= BAR_T - 6) cut(m - 4, m + 644);
+        if (v < MAP_H + 4) cut(wu - MAP_W - 4, wu);
+        if (v < BTN_H + 4) cut(0, BTN_W + 4);
+    }
+    // this HUD, row y (4.98: not when it is drawn over the window on its own)
+    if (!lcsInit || g_winMode) return;
+    EnterCriticalSection(&lcs);
+    if (layerW == W && layerH == H)
+        for (const Layer& L : layers) {
+            if (y < L.y || y >= L.y + L.h || L.px.empty()) continue;
+            const uint32_t* s2 = &L.px[(size_t)(y - L.y) * L.w];
+            for (int x = 0; x < L.w; x++) { int X = L.x + x; if (X < 0 || X >= W) continue; uint32_t c = s2[x]; if (c >> 24) row[X] = c; }
+        }
+    LeaveCriticalSection(&lcs);
+}
+
+// clicks in the game window (its procedure, before GrayFace / the enhancer / MM6): on this HUD they act here and go no
+// further - MM6's old interface never gets them
+bool Hud_Mouse(HWND h, UINT m, LPARAM l) {
+    if (!HudInFrame() || m < WM_LBUTTONDOWN || m > WM_MBUTTONDBLCLK) return false;
+    // 5.54: only in the game view. On every other screen (chests, houses, character pages ...) this HUD is not shown,
+    // but its places still took the clicks: the bottom band (the chest window's Loot All / Close), the map corner (the
+    // chest grid's top right cells) - they never reached the game
+    if (Gfx_Screen() > 0) return false;
+    RECT c; if (!GetClientRect(h, &c) || c.bottom < 100) return false;
+    double s = c.bottom / 480.0, u = (short)LOWORD(l) / s, v = (short)HIWORD(l) / s, wu = c.right / s, m0 = std::max(0.0, (wu - 640) / 2);
+    bool down = m == WM_LBUTTONDOWN || m == WM_LBUTTONDBLCLK;
+    auto in = [&](double cx, double cy, double r) { return (u - cx) * (u - cx) + (v - cy) * (v - cy) <= r * r; };
+    int act = 0, arg = 0;
+    if (v >= BAR_T - 6 && u >= m0 - 4 && u <= m0 + 644) {
+        for (int i = 0; i < 4; i++) if (in(m0 + 62 + i * 128, HERO_Y, HERO_R + 3) || (u > m0 + 62 + i * 128 + HERO_R && u < m0 + 62 + i * 128 + HERO_R + 80 && v > HERO_Y - 17 && v < HERO_Y + 17)) { act = 1; arg = i; }
+    } else if (v < MAP_H + 4 && u >= wu - MAP_W - 4) {
+        double kx = wu - 18;
+        if (in(kx, 52, 11)) act = 3; else if (in(kx, 78, 11)) act = 4;
+        else if (in(wu - 92, MAP_CY, MAP_R + 4)) act = 2;
+        else act = -1;                                     // on the cluster: nothing, but not through to MM6
+    } else if (v < BTN_H + 4 && u < BTN_W + 4) act = 5;
+    else if ((hClassic || frameClassic) && !(v >= 8 && v < 352 && u >= m0 + 8 && u < m0 + 468)) act = -1;   // (4.89: MM6's hidden old buttons: not clicked)
+    else return false;
+    if (down && act > 0) { InterlockedExchange(&pendingArg, arg); InterlockedExchange(&pendingAct, act); }
+    return true;                                           // (every button message on the HUD stays here)
+}
+
+void Hud_Tick() {
+    if (!lcsInit) { InitializeCriticalSection(&lcs); lcsInit = true; }
+    bool want = g_companion && g_cfg.ownHud && g_cfg.dx9Output != 0 && GpuWorld_Enabled();
+    Gfx_HudWant(want ? 1 : 0);
+    g_want = want;
+    if (!want) { g_shown = false; return; }
+    // a click's action
+    if (LONG act = InterlockedExchange(&pendingAct, 0)) {
+        int arg = pendingArg;
+        if (act == 1) { if (arg == hCur) Menu_OpenCharFromHud(arg); else { Gfx_Command(3, arg, 0, 0, 0, nullptr); hCur = arg; hSeq = -1; } }
+        else if (act == 2) Pad_TapKey('M');
+        else if (act == 3) mapSpan = std::max(1500.0, mapSpan / 1.4);
+        else if (act == 4) mapSpan = std::min(16000.0, mapSpan * 1.4);
+        else if (act == 5) Pad_TapKey(BC_RAWKEY | VK_ESCAPE);
+    }
+    static DWORD last = 0; DWORD now = GetTickCount();
+    if (now - last < 50) return;
+    last = now;
+    static double lastSpan = 0;
+    bool changed = Load() || lastSpan != mapSpan;
+    lastSpan = mapSpan;
+    g_shown = Gfx_Ready() && hIngame && now - hLastData < 2000 && Gfx_Screen() == 0;
+    { static DWORD lastD = 0;                                 // 4.89: why the HUD is (not) drawn, in the render log
+      if (now - lastD > 10000) { lastD = now; Diag("Own HUD: %s (bridge %s, in game %d, data %lu ms old, screen %d, frame %dx%d, %s HUD under it)", g_shown ? "drawn" : "not drawn",
+          Gfx_Ready() ? "ready" : "not ready", (int)hIngame, hLastData ? (unsigned long)(now - hLastData) : 0ul, Gfx_Screen(), (int)frameW, (int)frameH, hClassic ? "MM6's original" : "the enhancer's New"); } }
+    if (!g_shown) return;
+    int W = frameW, H = frameH;
+    // 4.98: RTX output - the HUD is laid out for the whole window (any shape) and drawn over it on its own
+    if (g_winMode) { RECT rc; if (g_hwnd && GetClientRect(g_hwnd, &rc) && rc.right >= 320 && rc.bottom >= 240) { W = rc.right; H = rc.bottom; } }
+    if (W < 320 || H < 240) { g_shown = false; return; }
+    static int lw = 0, lh = 0; static bool lastPad = false;
+    bool geo = W != lw || H != lh, pad = Pad_InUse();
+    if (geo) { lw = W; lh = H; for (auto& f : fonts) DeleteObject(f.second); fonts.clear(); }
+    if (!changed && !geo && pad == lastPad) return;
+    lastPad = pad;
+    double s = H / 480.0, wu = W / s, m = std::max(0.0, (wu - 640) / 2);
+    gS = s; gWu = wu;
+    wBar.ox = m - 4; wBar.oy = BAR_T - 6;
+    if (Surface(wBar, (int)(648 * s + 1), (int)((BAR_B - BAR_T + 6) * s + 1))) { DrawBar(); Publish(0, wBar, (int)((m - 4) * s), (int)((BAR_T - 6) * s)); }
+    wMap.ox = wu - MAP_W - 4; wMap.oy = 0;
+    if (Surface(wMap, (int)((MAP_W + 4) * s + 1), (int)((MAP_H + 4) * s + 1))) { DrawMap(); Publish(1, wMap, W - wMap.w, 0); }
+    wBtn.ox = 0; wBtn.oy = 0;
+    if (Surface(wBtn, (int)((BTN_W + 4) * s + 1), (int)((BTN_H + 4) * s + 1))) { DrawBtn(); Publish(2, wBtn, 0, 0); }
+    EnterCriticalSection(&lcs); layerW = W; layerH = H; LeaveCriticalSection(&lcs);
+}

@@ -1,0 +1,33 @@
+LIBRARY ddraw.dll
+EXPORTS
+AcquireDDThreadLock=AcquireDDThreadLock@0
+DirectDrawCreate=DirectDrawCreate@12
+DirectDrawCreateClipper=DirectDrawCreateClipper@12
+DirectDrawCreateEx=DirectDrawCreateEx@16
+DirectDrawEnumerateA=DirectDrawEnumerateA@8
+DirectDrawEnumerateExA=DirectDrawEnumerateExA@12
+DirectDrawEnumerateExW=DirectDrawEnumerateExW@12
+DirectDrawEnumerateW=DirectDrawEnumerateW@8
+DllCanUnloadNow=DllCanUnloadNow@0 PRIVATE
+DllGetClassObject=DllGetClassObject@12 PRIVATE
+ReleaseDDThreadLock=ReleaseDDThreadLock@0
+SetAppCompatData=SetAppCompatData@8
+CompleteCreateSysmemSurface=fwd_CompleteCreateSysmemSurface
+D3DParseUnknownCommand=fwd_D3DParseUnknownCommand
+DDGetAttachedSurfaceLcl=fwd_DDGetAttachedSurfaceLcl
+DDInternalLock=fwd_DDInternalLock
+DDInternalUnlock=fwd_DDInternalUnlock
+DSoundHelp=fwd_DSoundHelp
+GetDDSurfaceLocal=fwd_GetDDSurfaceLocal
+GetOLEThunkData=fwd_GetOLEThunkData
+GetSurfaceFromDC=fwd_GetSurfaceFromDC
+RegisterSpecialCase=fwd_RegisterSpecialCase
+MM6DX9_Shared=MM6DX9_Shared@0
+MM6DX9_WorldKey=MM6DX9_WorldKey@0
+MM6DX9_WorldShot=MM6DX9_WorldShot@0
+MM6DX9_HDWorld=MM6DX9_HDWorld@0
+MM6DX9_WorldUnkey=MM6DX9_WorldUnkey@0
+MM6DX9_MovieFrame=MM6DX9_MovieFrame@0
+MM6DX9_CharBuf=MM6DX9_CharBuf@0
+MM6DX9_HudBuf=MM6DX9_HudBuf@0
+MM6DX9_SetBuf=MM6DX9_SetBuf@0

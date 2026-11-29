@@ -1,0 +1,7 @@
+MinGW-w64 (x86_64), in this folder:
+  g++ -O3 -c esr_sse.cpp
+  g++ -O3 -mavx2 -mfma -Wa,-muse-unaligned-vector-move -c esr_avx2.cpp
+  g++ -O3 -c esr.cpp            (embeds esr_weights.bin)
+  g++ -O2 -std=c++17 -c hdup.cpp
+  g++ -static -o MM6HDUpscaler.exe hdup.o esr_sse.o esr_avx2.o esr.o -lz
+esr_weights.bin = Real-ESRGAN realesr-general-x4v3 and realesr-general-wdn-x4v3 mixed 50/50 (BSD-3-Clause).

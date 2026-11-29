@@ -1,0 +1,1124 @@
+// Companion mode: used when GrayFace's MM6 patch (MM6patch.dll) is installed.
+// The patch and mods built on it (MMExtension, MM6 Graphics Enhancer with Full HD) do
+// their own rendering, windowing and mouse handling on top of the real DirectDraw.
+// So in this mode ddraw.dll is a pure pass-through, nothing in the game is hooked, and
+// everything we add runs on our own thread:
+//   * controller -> real input events (SendInput), translated through the patch's key remapping
+//   * pause menu & settings in a transparent overlay window above the game window
+//   * keyboard for the menus via a low-level keyboard hook
+#include "common.h"
+#include <algorithm>
+#include <math.h>
+#include <stddef.h>
+#include "snap_logic.h"
+void Gfx_Pump();
+
+bool g_companion = false;
+static const ULONG_PTR INJECT_TAG = 0x4D4D3644;   // "MM6D" - marks our own injected input
+
+// ------------------------------------------------------------------ paths & mode
+static std::string ExeDir() {
+    char p[MAX_PATH]; GetModuleFileNameA(NULL, p, MAX_PATH);
+    char* s = strrchr(p, '\\'); if (s) s[1] = 0; else p[0] = 0;
+    return p;
+}
+std::string GF_IniPath() { return ExeDir() + "MM6.ini"; }
+
+bool Companion_Detect() {
+    int mode = (int)GetPrivateProfileIntA("General", "Mode", 0, (ExeDir() + "MM6_DX9.ini").c_str());
+    if (mode == 1) return false;           // forced DX9 renderer
+    if (mode == 2) return true;            // forced companion
+    return GetFileAttributesA((ExeDir() + "MM6patch.dll").c_str()) != INVALID_FILE_ATTRIBUTES;
+}
+
+// ------------------------------------------------------------------ real DirectDraw pass-through
+// With "Graphics output: Direct3D 9" (MM6_DX9.ini [General] DirectX9Output=1, the default) GrayFace's DirectDraw
+// calls go to DxWrapper (dxwrapper.dll next to MM6.exe, installed by launch.exe, Dd7to9=1 in dxwrapper.ini), which
+// implements DirectDraw 1-7 / Direct3D 1-7 on Direct3D 9. Otherwise, or if it can't be loaded, Windows' own ddraw.dll.
+static int dx9Active = -1;
+FARPROC RealDDraw(const char* name) {
+    static HMODULE real = nullptr;
+    if (!real) {
+        if (g_cfg.dx9Output) {
+            if (g_cfg.dx9Output == 2) {
+                // RTX Remix: its d3d9.dll (the bridge, with the .trex folder) sits next to MM6.exe. Loaded from there
+                // by full path first, so DxWrapper's Direct3D 9 calls go to it and never to Windows' own d3d9.dll.
+                std::string rd = ExeDir() + "d3d9.dll";
+                HMODULE r = LoadLibraryA(rd.c_str());
+                char got[MAX_PATH] = "";
+                HMODULE cur = GetModuleHandleA("d3d9.dll");
+                if (cur) GetModuleFileNameA(cur, got, MAX_PATH);
+                Log("RTX Remix: %s %s; d3d9.dll in use: %s; .trex folder %s", rd.c_str(), r ? "loaded" : "NOT found",
+                    got[0] ? got : "(none)", GetFileAttributesA((ExeDir() + ".trex").c_str()) != INVALID_FILE_ATTRIBUTES ? "found" : "missing");
+                if (cur) GePresent_HookRemix(cur);
+            }
+            std::string w = ExeDir() + "dxwrapper.dll";
+            if (GetFileAttributesA(w.c_str()) != INVALID_FILE_ATTRIBUTES) {
+                HMODULE m = LoadLibraryA(w.c_str());
+                if (m && GetProcAddress(m, "DirectDrawCreate")) { real = m; dx9Active = 1; Log("DirectDraw -> Direct3D 9 through DxWrapper (%s)", w.c_str()); }
+                else Log("dxwrapper.dll could not be loaded (error %lu) - using Windows' DirectDraw", GetLastError());
+            } else Log("dxwrapper.dll not found - using Windows' DirectDraw");
+        }
+        if (!real) {
+            char p[MAX_PATH]; GetSystemDirectoryA(p, MAX_PATH);   // SysWOW64 for this 32-bit process
+            strcat(p, "\\ddraw.dll");
+            real = LoadLibraryA(p);
+            if (!real) { Log("could not load system ddraw.dll"); return nullptr; }
+            dx9Active = 0;
+        }
+    }
+    FARPROC f = GetProcAddress(real, name);
+    if (!f && dx9Active == 1) {                    // anything DxWrapper lacks still goes to Windows' ddraw
+        static HMODULE sys = nullptr;
+        if (!sys) { char p[MAX_PATH]; GetSystemDirectoryA(p, MAX_PATH); strcat(p, "\\ddraw.dll"); sys = LoadLibraryA(p); }
+        if (sys) f = GetProcAddress(sys, name);
+    }
+    return f;
+}
+// true when this session's DirectDraw really runs through Direct3D 9 (before the first DirectDraw call: the setting)
+bool Companion_DX9Active() { return dx9Active < 0 ? g_cfg.dx9Output != 0 : dx9Active == 1; }
+// RTX Remix's files next to MM6.exe (its d3d9.dll and the .trex folder)
+bool Companion_RemixPresent() {
+    return GetFileAttributesA((ExeDir() + "d3d9.dll").c_str()) != INVALID_FILE_ATTRIBUTES
+        && GetFileAttributesA((ExeDir() + ".trex").c_str()) != INVALID_FILE_ATTRIBUTES;
+}
+
+// ------------------------------------------------------------------ GrayFace patch key bindings (MM6.ini [Controls])
+// "Key38=87" means: the command normally on key 38 (Up) is now on key 87 (W).
+void GF_LoadControls() {
+    std::string ini = GF_IniPath();
+    for (int i = 0; i < g_numActions; i++) {
+        char k[16]; sprintf(k, "Key%d", g_actions[i].vk);
+        int v = (int)GetPrivateProfileIntA("Controls", k, g_actions[i].vk, ini.c_str());
+        g_cfg.keyPhys[i] = (uint8_t)(v > 0 && v < 256 ? v : g_actions[i].vk);
+    }
+}
+void GF_SaveControls() {
+    std::string ini = GF_IniPath();
+    for (int i = 0; i < g_numActions; i++) {
+        char k[16], v[16]; sprintf(k, "Key%d", g_actions[i].vk); sprintf(v, "%d", g_cfg.keyPhys[i]);
+        WritePrivateProfileStringA("Controls", k, g_cfg.keyPhys[i] != g_actions[i].vk ? v : NULL, ini.c_str());
+    }
+}
+int GF_Key(const char* name, int def) {
+    int v = (int)GetPrivateProfileIntA("Settings", name, def, GF_IniPath().c_str());
+    return v > 0 && v < 256 ? v : def;
+}
+// Key the player must press for a game command whose original key is vk.
+int GF_Physical(int vk) {
+    for (int i = 0; i < g_numActions; i++) if (g_actions[i].vk == vk) return g_cfg.keyPhys[i];
+    return vk;
+}
+
+// ------------------------------------------------------------------ injected input
+static bool IsExtended(int vk) {
+    switch (vk) {
+    case VK_UP: case VK_DOWN: case VK_LEFT: case VK_RIGHT: case VK_PRIOR: case VK_NEXT:
+    case VK_HOME: case VK_END: case VK_INSERT: case VK_DELETE: case VK_DIVIDE: case VK_RCONTROL: case VK_RMENU:
+        return true;
+    }
+    return false;
+}
+void Out_Key(int vk, bool down) {
+    INPUT in = {}; in.type = INPUT_KEYBOARD;
+    in.ki.wVk = (WORD)vk;
+    in.ki.wScan = (WORD)MapVirtualKeyA(vk, 0);
+    in.ki.dwFlags = (down ? 0 : KEYEVENTF_KEYUP) | (IsExtended(vk) ? KEYEVENTF_EXTENDEDKEY : 0);
+    in.ki.dwExtraInfo = INJECT_TAG;
+    SendInput(1, &in, sizeof in);
+}
+void Out_MouseButton(int b, bool down) {
+    static const DWORD f[3][2] = {{MOUSEEVENTF_LEFTUP, MOUSEEVENTF_LEFTDOWN}, {MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_RIGHTDOWN}, {MOUSEEVENTF_MIDDLEUP, MOUSEEVENTF_MIDDLEDOWN}};
+    INPUT in = {}; in.type = INPUT_MOUSE; in.mi.dwFlags = f[b][down]; in.mi.dwExtraInfo = INJECT_TAG;
+    SendInput(1, &in, sizeof in);
+}
+void Out_Wheel(int delta) {
+    INPUT in = {}; in.type = INPUT_MOUSE; in.mi.dwFlags = MOUSEEVENTF_WHEEL; in.mi.mouseData = (DWORD)delta; in.mi.dwExtraInfo = INJECT_TAG;
+    SendInput(1, &in, sizeof in);
+}
+// dx, dy in 640x480 game pixels; converted to screen pixels of the game window. Relative motion,
+// so it also drives GrayFace's mouse look.
+void Out_MouseMove(float dx, float dy) {
+    static float ax = 0, ay = 0;
+    float k = 1.0f;
+    if (g_hwnd) { RECT r; GetClientRect(g_hwnd, &r); k = std::max(1.0f, (float)(r.bottom - r.top) / 480.0f); }
+    ax += dx * k; ay += dy * k;
+    int ix = (int)ax, iy = (int)ay;
+    if (!ix && !iy) return;
+    ax -= ix; ay -= iy;
+    INPUT in = {}; in.type = INPUT_MOUSE; in.mi.dx = ix; in.mi.dy = iy; in.mi.dwFlags = MOUSEEVENTF_MOVE | 0x2000 /* MOUSEEVENTF_MOVE_NOCOALESCE */; in.mi.dwExtraInfo = INJECT_TAG;
+    SendInput(1, &in, sizeof in);
+}
+
+// ------------------------------------------------------------------ pausing via the game's own "inactive" state
+static bool paused = false, pauseBroken = false;
+static DWORD pausedAt = 0;
+
+static void ReinstallKeyboardHook();
+static DWORD companionTid = 0;
+bool g_menuNoPause = false;
+void Companion_OnMenuOpen() {
+    // Windows quietly drops a low-level keyboard hook that was slow to answer once too often (e.g. while the game
+    // loaded a map); then Esc and every other key did nothing in the menu. A fresh hook each time the menu opens.
+    if (GetCurrentThreadId() == companionTid) ReinstallKeyboardHook();
+    ClipCursor(NULL);
+    if (g_cfg.pauseInMenus && !g_menuNoPause && !pauseBroken && g_hwnd && !paused) {
+        PostMessageA(g_hwnd, WM_ACTIVATEAPP, FALSE, 0);    // MM6 pauses itself when it is deactivated
+        paused = true; pausedAt = NowMs();
+    }
+}
+void Companion_OnMenuClose() {
+    if (paused && g_hwnd) PostMessageA(g_hwnd, WM_ACTIVATEAPP, TRUE, 0);
+    paused = false;
+}
+static void CheckPause() {
+    // If deactivating makes the window minimise itself, pausing this way isn't safe on this setup.
+    if (paused && g_hwnd && IsIconic(g_hwnd) && NowMs() - pausedAt < 2000) {
+        Log("game minimised when paused; pausing disabled for this session");
+        pauseBroken = true; paused = false;
+        PostMessageA(g_hwnd, WM_ACTIVATEAPP, TRUE, 0);
+        ShowWindow(g_hwnd, SW_RESTORE);
+        SetForegroundWindow(g_hwnd);
+    }
+}
+
+// ------------------------------------------------------------------ overlay window
+// Two windows over the game: a plain black one with constant transparency (the dimmed
+// backdrop - costs nothing to show) and the menu itself, a per-pixel-alpha window exactly the
+// size the menu appears at. The menu is drawn at that size directly, so nothing is resampled.
+static HWND ov = 0, dimWnd = 0;
+static HDC ovDC = 0; static HBITMAP ovBmp = 0; static uint32_t* ovPx = nullptr;
+static int ovW = 0, ovH = 0;
+static RECT ovPlaced = {}, dimPlaced = {};
+static bool ovNeedsCompose = true;
+
+static void OvToCanvas(LPARAM l, int& x, int& y) {
+    int cx = (short)LOWORD(l), cy = (short)HIWORD(l);
+    x = (int)((int64_t)cx * MENU_W / std::max(1, ovW));
+    y = (int)((int64_t)cy * MENU_H / std::max(1, ovH));
+}
+
+static LRESULT CALLBACK OvProc(HWND h, UINT m, WPARAM w, LPARAM l) {
+    switch (m) {
+    case WM_MOUSEACTIVATE: return MA_NOACTIVATE;
+    case WM_SETCURSOR: SetCursor(LoadCursor(NULL, IDC_ARROW)); return TRUE;
+    case WM_MOUSEMOVE: case WM_LBUTTONDOWN: case WM_RBUTTONDOWN:
+        if (h == ov) { int x, y; OvToCanvas(l, x, y); Menu_Mouse(m, x, y, 0); }
+        return 0;
+    case WM_MOUSEWHEEL: Menu_Mouse(m, 0, 0, (short)HIWORD(w)); return 0;
+    case WM_ERASEBKGND: if (h == dimWnd) { RECT r; GetClientRect(h, &r); FillRect((HDC)w, &r, (HBRUSH)GetStockObject(BLACK_BRUSH)); return 1; } break;
+    }
+    return DefWindowProcA(h, m, w, l);
+}
+
+static bool OvCreate() {
+    static bool reg = false;
+    if (!reg) {
+        WNDCLASSA wc = {}; wc.lpfnWndProc = OvProc; wc.hInstance = GetModuleHandleA(NULL);
+        wc.lpszClassName = "MM6DX9Overlay"; wc.hCursor = LoadCursor(NULL, IDC_ARROW);
+        wc.hbrBackground = (HBRUSH)GetStockObject(BLACK_BRUSH);
+        RegisterClassA(&wc); reg = true;
+    }
+    DWORD ex = WS_EX_LAYERED | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST;
+    if (!dimWnd) {
+        dimWnd = CreateWindowExA(ex, "MM6DX9Overlay", "", WS_POPUP, 0, 0, 1, 1, NULL, NULL, GetModuleHandleA(NULL), NULL);
+        if (dimWnd) SetLayeredWindowAttributes(dimWnd, 0, 170, LWA_ALPHA);
+    }
+    if (!ov) ov = CreateWindowExA(ex, "MM6DX9Overlay", "MM6 DX9", WS_POPUP, 0, 0, 1, 1, NULL, NULL, GetModuleHandleA(NULL), NULL);
+    return ov && dimWnd;
+}
+
+static bool OvSurface(int w, int h) {
+    if (w == ovW && h == ovH && ovPx) return true;
+    if (ovBmp) DeleteObject(ovBmp);
+    if (!ovDC) ovDC = CreateCompatibleDC(NULL);
+    BITMAPINFO bi = {}; bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    bi.bmiHeader.biWidth = w; bi.bmiHeader.biHeight = -h; bi.bmiHeader.biPlanes = 1; bi.bmiHeader.biBitCount = 32;
+    ovBmp = CreateDIBSection(NULL, &bi, DIB_RGB_COLORS, (void**)&ovPx, NULL, 0);
+    if (!ovBmp) { ovPx = nullptr; ovW = ovH = 0; return false; }
+    SelectObject(ovDC, ovBmp);
+    ovW = w; ovH = h; ovNeedsCompose = true;
+    return true;
+}
+
+static void OvHide() {
+    if (ov && IsWindowVisible(ov)) ShowWindow(ov, SW_HIDE);
+    if (dimWnd && IsWindowVisible(dimWnd)) ShowWindow(dimWnd, SW_HIDE);
+    ovPlaced = dimPlaced = RECT{};
+}
+
+static void OvUpdate() {
+    if (!Menu_IsOpen() || !g_hwnd || !IsWindow(g_hwnd) || IsIconic(g_hwnd) || !Win_AppActive()) { OvHide(); return; }
+    if (!OvCreate()) return;
+    RECT cr; GetClientRect(g_hwnd, &cr);
+    POINT tl = {0, 0}; ClientToScreen(g_hwnd, &tl);
+    int cw = std::max(320L, cr.right - cr.left), ch = std::max(240L, cr.bottom - cr.top);
+    // the menu keeps its 4:3 shape, centred over the game
+    double s = std::min((double)cw / MENU_W, (double)ch / MENU_H);
+    int mw = (int)(MENU_W * s), mh = (int)(MENU_H * s);
+    RECT mr = {tl.x + (cw - mw) / 2, tl.y + (ch - mh) / 2, tl.x + (cw - mw) / 2 + mw, tl.y + (ch - mh) / 2 + mh};
+    RECT dr = {tl.x, tl.y, tl.x + cw, tl.y + ch};
+
+    Menu_SetCanvas(mw, mh, true, false);
+    if (!OvSurface(mw, mh)) return;
+    bool dirty = false;
+    const uint32_t* px = Menu_Pixels(&dirty);
+    if (!px) return;
+    int pw, ph; Menu_CanvasSize(pw, ph);
+    if (pw != mw || ph != mh) return;
+    bool moved = memcmp(&mr, &ovPlaced, sizeof mr) != 0;
+    if (!dirty && !ovNeedsCompose && !moved) return;          // nothing changed: no work at all
+
+    if (memcmp(&dr, &dimPlaced, sizeof dr)) {
+        SetWindowPos(dimWnd, HWND_TOPMOST, dr.left, dr.top, cw, ch, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        dimPlaced = dr;
+    }
+    if (dirty || ovNeedsCompose) { memcpy(ovPx, px, (size_t)mw * mh * 4); ovNeedsCompose = false; }
+    POINT src = {0, 0}, pos = {mr.left, mr.top}; SIZE sz = {mw, mh};
+    BLENDFUNCTION bf = {AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
+    UpdateLayeredWindow(ov, NULL, &pos, &sz, ovDC, &src, 0, &bf, ULW_ALPHA);
+    if (moved) {
+        SetWindowPos(ov, HWND_TOPMOST, mr.left, mr.top, mw, mh, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        ovPlaced = mr;
+    }
+}
+
+// ------------------------------------------------------------------ keyboard for the menus
+static HHOOK kbHook = 0, msHook = 0;
+static bool swallowF10Up = false;
+static int keyQueue[64]; static int keyQHead = 0, keyQTail = 0;    // handled in the thread loop, not in the hook
+static bool openPauseRequested = false;
+static void ClickTrace(); static void StretchHook(); static void Snap_Tick();
+static bool openGameRequested = false, openGfxRequested = false, swallowEscUp = false, swallowF9Up = false;
+static void QueueKey(int vk) { int n = (keyQTail + 1) % 64; if (n != keyQHead) { keyQueue[keyQTail] = vk; keyQTail = n; } }
+
+static LRESULT CALLBACK LLKeyboard(int code, WPARAM w, LPARAM l) {
+    if (code == HC_ACTION) {
+        KBDLLHOOKSTRUCT* k = (KBDLLHOOKSTRUCT*)l;
+        bool down = (w == WM_KEYDOWN || w == WM_SYSKEYDOWN);
+        if (k->dwExtraInfo != INJECT_TAG) {
+            int vk = (int)k->vkCode;
+            if (down && !(k->flags & LLKHF_INJECTED) && Win_AppActive()) Input_KeyboardMouseUsed();
+            if (vk == VK_LSHIFT || vk == VK_RSHIFT) vk = VK_SHIFT;
+            if (vk == VK_LCONTROL || vk == VK_RCONTROL) vk = VK_CONTROL;
+            if (vk == VK_LMENU || vk == VK_RMENU) vk = VK_MENU;
+            if (Menu_IsOpen()) {
+                if (down) { QueueKey(vk); return 1; }          // key-ups pass, so nothing sticks in the game
+            } else if (vk == VK_F4 && g_cfg.dx9Output == 2 && Win_AppActive()) {
+                return 1;                                       // RTX Remix: F4 would rebuild the device (frozen picture)
+            } else if (vk == VK_F10 && Win_AppActive()) {
+                if (down) { openPauseRequested = true; swallowF10Up = true; }
+                return 1;
+            }
+            // (4.55: the overlay interfaces of 4.48-4.53 - game menu on Esc, graphics on F9, character screen, HUD - are removed)
+            if (!down && vk == VK_ESCAPE && swallowEscUp) { swallowEscUp = false; return 1; }
+            if (!down && vk == VK_F9 && swallowF9Up) { swallowF9Up = false; return 1; }
+            if (!down && vk == VK_F10 && swallowF10Up) { swallowF10Up = false; return 1; }
+        }
+    }
+    return CallNextHookEx(kbHook, code, w, l);
+}
+
+// 4.69: real mouse input (not the controller's injected moves): the keyboard & mouse interface
+static LRESULT CALLBACK LLMouse(int code, WPARAM w, LPARAM l) {
+    if (code == HC_ACTION) {
+        MSLLHOOKSTRUCT* m = (MSLLHOOKSTRUCT*)l;
+        if (m->dwExtraInfo != INJECT_TAG && !(m->flags & LLMHF_INJECTED) && Win_AppActive()) {
+            static POINT last = {-99999, -99999}; static int moved = 0;
+            if (w == WM_MOUSEMOVE) {
+                if (last.x != -99999) moved += abs(m->pt.x - last.x) + abs(m->pt.y - last.y);
+                last = m->pt;
+                if (moved > 12) { moved = 0; Input_KeyboardMouseUsed(); }
+            } else { moved = 0; Input_KeyboardMouseUsed(); }
+        }
+    }
+    return CallNextHookEx(msHook, code, w, l);
+}
+static void ReinstallKeyboardHook() {
+    if (kbHook) UnhookWindowsHookEx(kbHook);
+    kbHook = SetWindowsHookExA(WH_KEYBOARD_LL, LLKeyboard, GetModuleHandleA(NULL), 0);
+    if (!kbHook) Log("keyboard hook could not be installed again (%lu)", GetLastError());
+    if (msHook) UnhookWindowsHookEx(msHook);
+    msHook = SetWindowsHookExA(WH_MOUSE_LL, LLMouse, GetModuleHandleA(NULL), 0);
+}
+
+// ------------------------------------------------------------------ finding the game window
+static BOOL CALLBACK FindProc(HWND h, LPARAM lp) {
+    DWORD pid = 0; GetWindowThreadProcessId(h, &pid);
+    if (pid != GetCurrentProcessId() || h == ov || h == dimWnd || !IsWindowVisible(h) || GetWindow(h, GW_OWNER)) return TRUE;
+    char cls[64]; GetClassNameA(h, cls, sizeof cls);
+    if (!strcmp(cls, "MM6DX9Overlay")) return TRUE;
+    if (!strcmp(cls, "MM6DX9Hud")) return TRUE;
+    // MM6's own window is titled "Might and Magic..."; mods can add windows of the same size over it
+    // (e.g. the Graphics Enhancer's OpenGL output window), so the title wins over size.
+    char title[64] = {0}; GetWindowTextA(h, title, sizeof title);
+    bool isGame = !strncmp(title, "Might and Magic", 15);
+    RECT r; GetWindowRect(h, &r);
+    HWND* best = (HWND*)lp;
+    char bt[64] = {0}; RECT br = {};
+    if (*best) { GetWindowTextA(*best, bt, sizeof bt); GetWindowRect(*best, &br); }
+    bool bestIsGame = *best && !strncmp(bt, "Might and Magic", 15);
+    if (!*best || (isGame && !bestIsGame) ||
+        (isGame == bestIsGame && (r.right - r.left) * (r.bottom - r.top) > (br.right - br.left) * (br.bottom - br.top))) *best = h;
+    return TRUE;
+}
+
+// ------------------------------------------------------------------ window / full screen / display / display mode
+// GrayFace's patch owns the window: F4 switches it between a window and (borderless) full screen on the display the
+// window is on. So: to move to another display it goes to a window first, is moved there, and back; a display mode
+// (resolution / refresh rate) is set on that display with ChangeDisplaySettingsEx while in a window, then full screen
+// fits the new size. The display mode itself is set by launch.exe before the game starts. Runs only while the game is in
+// front and no menu is open (GrayFace reads F4 in its game loop).
+static bool dispPending = false, dispStartupDone = false;
+static DWORD dispAt = 0, dispSince = 0;
+static int dispActions = 0;
+void Companion_DisplayRequest() { dispPending = true; dispActions = 0; dispAt = NowMs() + 400; }
+// full screen: no title bar, or (4.23) a window covering its whole display - GrayFace's full screen in RTX mode kept a
+// style 4.21/4.22 took for a window, and that "window" was then shrunk to the work area (desktop and taskbar showing)
+static bool CoversMonitor(HWND h) {
+    MONITORINFO mi = {sizeof mi};
+    if (!GetMonitorInfoA(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), &mi)) return false;
+    RECT cr; GetClientRect(h, &cr);
+    POINT tl = {0, 0}; ClientToScreen(h, &tl);
+    return tl.x <= mi.rcMonitor.left && tl.y <= mi.rcMonitor.top
+        && tl.x + cr.right >= mi.rcMonitor.right && tl.y + cr.bottom >= mi.rcMonitor.bottom;
+}
+bool Companion_IsFullscreen() { return g_hwnd && (!(GetWindowLongA(g_hwnd, GWL_STYLE) & WS_CAPTION) || CoversMonitor(g_hwnd)); }
+static void TapF4() { Pad_TapKey(BC_RAWKEY | VK_F4); dispActions++; }
+// Puts the game window (when it is a window) to the size chosen in the menu, client area, centred on its display.
+void Companion_ResizeWindow() {
+    if (!g_hwnd || Companion_IsFullscreen() || IsIconic(g_hwnd)) return;
+    MonDesc t = Disp_Target();
+    int w = g_cfg.winW, h = g_cfg.winH;
+    if (w <= 0) Disp_AutoWindow(t, w, h);
+    else w = ((int)(h * Disp_WorldRatio() + 4) / 8) * 8;     // same shape as the 3D world (click areas)
+    RECT cr; GetClientRect(g_hwnd, &cr);
+    if (cr.right - cr.left == w && cr.bottom - cr.top == h) return;
+    RECT r = {0, 0, w, h};
+    AdjustWindowRectEx(&r, (DWORD)GetWindowLongA(g_hwnd, GWL_STYLE), GetMenu(g_hwnd) != NULL, (DWORD)GetWindowLongA(g_hwnd, GWL_EXSTYLE));
+    int ww = r.right - r.left, wh = r.bottom - r.top;
+    int x = t.work.left + std::max(0L, ((t.work.right - t.work.left) - ww) / 2), y = t.work.top + std::max(0L, ((t.work.bottom - t.work.top) - wh) / 2);
+    SetWindowPos(g_hwnd, NULL, x, y, ww, wh, SWP_NOZORDER | SWP_NOACTIVATE);
+    Log("window resized to %dx%d", w, h);
+}
+// ---- RTX mode: the game window keeps the size it started with. RTX Remix draws into one back buffer of exactly that
+// size (launch.exe sets it, DdrawOverrideWidth / Height); maximizing or dragging the frame made DxWrapper show only the
+// top-left part of a picture GrayFace had drawn for the bigger window (a cut-off corner, black elsewhere). So: no
+// maximize box, no sizing frame, and size changes are refused. A bigger picture: Window size, Resolution or full screen
+// in Settings (the game restarts).
+static WNDPROC lockOld = nullptr;
+static int lockW = 0, lockH = 0;                 // outer size the window keeps
+static LRESULT CALLBACK LockProc(HWND h, UINT m, WPARAM w, LPARAM l) {
+    switch (m) {
+    case WM_WINDOWPOSCHANGING: {
+        WINDOWPOS* p = (WINDOWPOS*)l;
+        if (lockW > 0 && !(p->flags & SWP_NOSIZE)) { p->cx = lockW; p->cy = lockH; }
+        break;
+    }
+    case WM_SYSCOMMAND: {
+        UINT c = (UINT)(w & 0xFFF0);
+        if (c == SC_MAXIMIZE || c == SC_SIZE || c == SC_RESTORE) return 0;
+        break;
+    }
+    case WM_NCLBUTTONDBLCLK: if (w == HTCAPTION) return 0; break;    // double click on the title bar maximizes
+    case WM_NCHITTEST: {                                                // the frame's edges: no sizing cursor / drag
+        LRESULT r = CallWindowProcA(lockOld, h, m, w, l);
+        if (r >= HTLEFT && r <= HTBOTTOMRIGHT) return HTBORDER;
+        return r;
+    }
+    case WM_GETMINMAXINFO: {
+        LRESULT r = CallWindowProcA(lockOld, h, m, w, l);
+        if (lockW > 0) { MINMAXINFO* mm = (MINMAXINFO*)l; mm->ptMinTrackSize.x = mm->ptMaxTrackSize.x = lockW; mm->ptMinTrackSize.y = mm->ptMaxTrackSize.y = lockH; }
+        return r;
+    }
+    }
+    return CallWindowProcA(lockOld, h, m, w, l);
+}
+static void RemixLockWindow() {
+    static HWND done = NULL;
+    if (!g_hwnd || done == g_hwnd || IsIconic(g_hwnd)) return;
+    if (IsZoomed(g_hwnd) && !Companion_IsFullscreen() && g_cfg.compFull != 1) { ShowWindow(g_hwnd, SW_RESTORE); return; }      // started maximized: back to its own size first
+    // (4.14: the window's style is left alone - taking the sizing frame away changed the inside of the window by a few
+    //  pixels, and RTX Remix, whose picture must match it, stayed black after that; sizing is only refused below)
+    // 4.21: the inside of the window must be exactly RTX Remix's picture (DxWrapper's back buffer). When it is not -
+    // Windows display scaling, a frame bigger than launch.exe allowed for, a window the screen could not hold - the
+    // picture came out shifted under a black band and cut off. So the window is first given that inside size once.
+    RECT cr0; GetClientRect(g_hwnd, &cr0);
+    static int tries = 0;
+    if (Companion_IsFullscreen() && g_remixBBW > 0 && (cr0.right != g_remixBBW || cr0.bottom != g_remixBBH))
+        Diag("PROBLEM: RTX full screen - screen %ldx%ld but RTX Remix's picture %dx%d (zoomed / cut off). Start once more with launch.exe.",
+             (long)cr0.right, (long)cr0.bottom, g_remixBBW, g_remixBBH);
+    if (!Companion_IsFullscreen() && g_cfg.compFull != 1 && (GetWindowLongA(g_hwnd, GWL_STYLE) & WS_CAPTION) && g_remixBBW >= 320 && g_remixBBH >= 240 && cr0.right > 0 && cr0.bottom > 0 && tries < 3) {
+        MONITORINFO mi = {sizeof mi};
+        RECT wa = Disp_Target().work;
+        if (GetMonitorInfoA(MonitorFromWindow(g_hwnd, MONITOR_DEFAULTTONEAREST), &mi)) wa = mi.rcWork;
+        RECT wr; GetWindowRect(g_hwnd, &wr);
+        double rb = (double)g_remixBBW / g_remixBBH, rc = (double)cr0.right / cr0.bottom;
+        bool shape = fabs(rb - rc) > rb * 0.005;                  // not the picture's shape: shifted / cut off
+        bool off = wr.bottom > wa.bottom + 2 || wr.right > wa.right + 2 || wr.top < wa.top - 2 || wr.left < wa.left - 2;
+        if (shape || off) {
+            tries++;
+            DWORD st = (DWORD)GetWindowLongA(g_hwnd, GWL_STYLE), ex = (DWORD)GetWindowLongA(g_hwnd, GWL_EXSTYLE);
+            RECT f = {0, 0, 0, 0}; AdjustWindowRectEx(&f, st, GetMenu(g_hwnd) != NULL, ex);
+            int fw = f.right - f.left, fh = f.bottom - f.top;
+            int aw = (wa.right - wa.left) - fw, ah = (wa.bottom - wa.top) - fh;
+            int w = g_remixBBW, h = g_remixBBH;                       // the picture's size, or as big as fits in its shape
+            if (w > aw || h > ah) { h = ah; w = (int)(h * rb + 0.5); if (w > aw) { w = aw; h = (int)(w / rb + 0.5); } }
+            int ww = w + fw, wh = h + fh;
+            int x = wa.left + std::max(0L, ((wa.right - wa.left) - ww) / 2), y = wa.top + std::max(0L, ((wa.bottom - wa.top) - wh) / 2);
+            SetWindowPos(g_hwnd, NULL, x, y, ww, wh, SWP_NOZORDER | SWP_NOACTIVATE);
+            Log("RTX mode: window inside %ldx%ld -> %dx%d (RTX Remix's picture %dx%d)", (long)cr0.right, (long)cr0.bottom, w, h, g_remixBBW, g_remixBBH);
+            Diag("RTX mode: window inside was %ldx%ld%s, RTX Remix's picture %dx%d - window set to %dx%d", (long)cr0.right, (long)cr0.bottom,
+                 off ? " and reached off the screen" : "", g_remixBBW, g_remixBBH, w, h);
+            return;                                    // locked on the next tick, at the new size
+        }
+    }
+    RECT r; GetWindowRect(g_hwnd, &r);
+    lockW = r.right - r.left; lockH = r.bottom - r.top;
+    lockOld = (WNDPROC)SetWindowLongPtrA(g_hwnd, GWLP_WNDPROC, (LONG_PTR)LockProc);
+    done = g_hwnd;
+    RECT cr; GetClientRect(g_hwnd, &cr);
+    Log("RTX mode: window size locked at %ldx%ld (picture %ldx%ld)", (long)lockW, (long)lockH, (long)cr.right, (long)cr.bottom);
+    Diag("RTX mode: window kept at its size - inside %ldx%ld (RTX Remix's picture must match it)", (long)cr.right, (long)cr.bottom);
+}
+
+static void DisplayTick() {
+    DWORD now = NowMs();
+    if (!g_hwnd || !IsWindow(g_hwnd)) return;
+    if (g_cfg.dx9Output == 2) {                   // RTX Remix: no switching or resizing while the game runs (see RemixStartMode)
+        static DWORD seen = 0;
+        if (!seen) seen = now;
+        if (now - seen > 1500) RemixLockWindow();  // (once GrayFace has given the window its size)
+        return;
+    }
+    bool front = GetForegroundWindow() == g_hwnd || GetWindow(GetForegroundWindow(), GW_OWNER) == g_hwnd;
+    if (!dispStartupDone) {                     // settings saved last time: applied once the game has been up 3 s
+        if (!front) { dispSince = 0; return; }
+        if (!dispSince) dispSince = now;
+        if (now - dispSince < 3000) return;
+        dispStartupDone = true;
+        if (g_cfg.compFull >= 0 || g_cfg.monitor > 0 || g_cfg.resW > 0) Companion_DisplayRequest();
+    }
+    static int lastFs = -1;
+    int fsNow = Companion_IsFullscreen() ? 1 : 0;
+    if (lastFs == 1 && fsNow == 0 && !Menu_IsOpen()) { static DWORD due = 0; if (!due) due = now + 300; if (now >= due) { due = 0; lastFs = fsNow; Companion_ResizeWindow(); } }
+    else lastFs = fsNow;
+    if (!dispPending || now < dispAt || Menu_IsOpen() || !front || IsIconic(g_hwnd)) return;
+    if (dispActions > 8) { dispPending = false; Log("display: gave up (window state did not follow)"); return; }
+    MonDesc t = Disp_Target();
+    bool fs = Companion_IsFullscreen();
+    bool wantFs = g_cfg.compFull < 0 ? fs : g_cfg.compFull == 1;
+    // 1. the right display
+    if (MonitorFromWindow(g_hwnd, MONITOR_DEFAULTTONEAREST) != t.h) {
+        if (fs) { TapF4(); dispAt = now + 800; return; }
+        RECT wr; GetWindowRect(g_hwnd, &wr);
+        int w = wr.right - wr.left, h = wr.bottom - wr.top;
+        int x = t.work.left + std::max(0L, ((t.work.right - t.work.left) - w) / 2), y = t.work.top + std::max(0L, ((t.work.bottom - t.work.top) - h) / 2);
+        SetWindowPos(g_hwnd, NULL, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        Log("display: window moved to %s", t.dev.c_str());
+        dispActions++; dispAt = now + 400; return;
+    }
+    // 2. the display mode is not changed here: switching it under the running game (Direct3D 9 device, the enhancer's
+    //    OpenGL window) made the picture flicker and could crash. launch.exe sets it before the game starts instead.
+    // 3. window or full screen
+    if (fs != wantFs) { TapF4(); dispAt = now + 800; return; }
+    if (!fs) Companion_ResizeWindow();
+    dispPending = false;
+    Log("display: %s on %s", fs ? "full screen" : "window", t.dev.c_str());
+}
+
+static void NativeMenuTick(); static void (*volatile nativeMenuKeep)() = NativeMenuTick;
+static DWORD WINAPI CompanionThread(LPVOID) {
+    companionTid = GetCurrentThreadId();
+    kbHook = SetWindowsHookExA(WH_KEYBOARD_LL, LLKeyboard, GetModuleHandleA(NULL), 0);
+    msHook = SetWindowsHookExA(WH_MOUSE_LL, LLMouse, GetModuleHandleA(NULL), 0);
+    Log("companion thread started, keyboard hook %s, mouse hook %s", kbHook ? "ok" : "failed", msHook ? "ok" : "failed");
+    DWORD lastFind = 0;
+    // 1 ms timer resolution so the stick is read every ~2 ms: camera turning from the stick then reaches the game
+    // in small, even steps every frame instead of a lump every 16 ms (that was the jitter).
+    typedef UINT (WINAPI *TBP)(UINT);
+    if (HMODULE wm = LoadLibraryA("winmm.dll")) if (TBP tbp = (TBP)GetProcAddress(wm, "timeBeginPeriod")) tbp(1);
+    for (;;) {
+        MsgWaitForMultipleObjects(0, NULL, FALSE, 2, QS_ALLINPUT);
+        MSG m;
+        while (PeekMessageA(&m, NULL, 0, 0, PM_REMOVE)) { TranslateMessage(&m); DispatchMessageA(&m); }
+        DWORD now = NowMs();
+        if ((!g_hwnd || !IsWindow(g_hwnd) || now - lastFind > 1000) && now - lastFind > 200) {
+            HWND best = 0; EnumWindows(FindProc, (LPARAM)&best);
+            if (best && best != g_hwnd) { Log("game window %p", best); g_hwnd = best; }
+            lastFind = now;
+        }
+        if (openPauseRequested) { openPauseRequested = false; if (!Menu_IsOpen()) Menu_OpenPause(); }
+        if (openGameRequested) { openGameRequested = false; if (!Menu_IsOpen()) Menu_OpenGame(); }
+        if (openGfxRequested) { openGfxRequested = false; if (!Menu_IsOpen()) Menu_OpenGraphics(); }
+        // (5.62: no stand-in game menu any more - only the enhancer's; the last picture is held until it is drawn)
+        ClickTrace();
+        StretchHook();
+        Snap_Tick();
+        Crash_Tick();
+        Hud_Tick();
+        while (keyQHead != keyQTail) { int vk = keyQueue[keyQHead]; keyQHead = (keyQHead + 1) % 64; if (Menu_IsOpen()) Menu_Key(vk); }
+        Pad_Poll();
+        DisplayTick();
+        GePresent_Tick();
+        Diag_Tick();
+        Menu_Tick();
+        Gfx_Pump();
+        CheckPause();
+        OvUpdate();
+    }
+    return 0;
+}
+
+// RTX Remix: every window / full screen switch makes DxWrapper build its Direct3D 9 device again, and Remix stays on the
+// first one (a frozen picture in the middle of the screen). So the game starts straight in the chosen mode - MM6 reads
+// that from the registry ("startinwindow", the same view of the registry as MM6 itself) - and is not switched while it runs.
+// (4.4: in both modes - the window / full screen choice is applied by starting in it, the game restarts to change it)
+static void RemixStartMode() {
+    if (g_cfg.compFull < 0) return;
+    HKEY k;
+    if (RegCreateKeyExA(HKEY_LOCAL_MACHINE, "SOFTWARE\\New World Computing\\Might and Magic\xae VI\\1.0", 0, NULL, 0,
+                        KEY_SET_VALUE, NULL, &k, NULL) != ERROR_SUCCESS) { Log("RTX Remix: start mode not set (registry)"); return; }
+    DWORD v = g_cfg.compFull == 0 ? 1 : 0;
+    RegSetValueExA(k, "startinwindow", 0, REG_DWORD, (const BYTE*)&v, sizeof v);
+    RegCloseKey(k);
+    Log("game starts in %s", v ? "a window" : "full screen");
+}
+// Settings that launch.exe sets up before MM6 opens changed: start the game again through launch.exe (it waits for this
+// process to end) and end this one. Unsaved progress is lost - the menu says so before.
+void Companion_RestartGame() {
+    if (g_cfg.compFull < 0) { g_cfg.compFull = Companion_IsFullscreen() ? 1 : 0; Cfg_Save(); }
+    std::string dir = ExeDir(), exe = dir + "launch.exe";
+    bool viaLauncher = GetFileAttributesA(exe.c_str()) != INVALID_FILE_ATTRIBUTES;
+    if (!viaLauncher) exe = dir + "MM6.exe";
+    char cmd[1200];
+    if (viaLauncher) snprintf(cmd, sizeof cmd, "\"%s\" --restart %lu", exe.c_str(), GetCurrentProcessId());
+    else snprintf(cmd, sizeof cmd, "\"%s\"", exe.c_str());
+    STARTUPINFOA si = {sizeof si}; PROCESS_INFORMATION pi = {};
+    if (!CreateProcessA(exe.c_str(), cmd, NULL, NULL, FALSE, 0, NULL, dir.c_str(), &si, &pi)) {
+        Log("restart: could not start %s (error %lu)", exe.c_str(), GetLastError());
+        return;
+    }
+    CloseHandle(pi.hThread); CloseHandle(pi.hProcess);
+    Log("restart: %s started, this game ends", exe.c_str());
+    ClipCursor(NULL);
+    if (g_hwnd) ShowWindow(g_hwnd, SW_HIDE);
+    TerminateProcess(GetCurrentProcess(), 0);
+}
+void Companion_Start() {
+    Diag_Start();
+    RemixStartMode();
+    HANDLE t = CreateThread(NULL, 0, CompanionThread, NULL, 0, NULL);
+    if (t) CloseHandle(t);
+}
+
+void Companion_Invalidate() { ovNeedsCompose = true; }
+
+// ------------------------------------------------------------------ Graphics Enhancer bridge
+// Shared with Scripts/General/MM6DX9Bridge.lua, which calls MM6DX9_Shared() through MMExtension's
+// mem.dll and applies commands with the enhancer's public API (_G.MM6GraphicsEnhancer). Plain
+// 32-bit integers only; the script writes the enhancer's real values back into state[].
+struct GfxShared {
+    int32_t magic, version, heartbeat, cmdSeq, cmdId, cmdValue, ackSeq, stateValid;   // offsets 0..28
+    int32_t state[32];                                                              // 32..156
+    int32_t status, bridgeVersion;                                                  // 160, 164
+    char msg[256];                                                                  // 168
+    int32_t screen, rrLeft, rrTop, rrRight, rrBottom;                               // 424..440 (script)
+    int32_t targetCount, targetSeq;                                                 // 444, 448
+    int32_t targets[128][4];                                                        // 452: x, y, w, h (640x480)
+    int32_t keyBuf, keyW, keyH, keyPitch;                                           // 2500: MM6DX9_WorldKey's frame
+    int32_t shotBuf, shotW, shotH, shotPitch;                                       // 2516: MM6DX9_WorldShot's frame
+    int32_t hdW, hdH, hdPitch, hdCol, hdRef;                                        // 2532: MM6DX9_HDWorld's buffers
+    int32_t movSmk, movBuf;                                                         // 2552: MM6DX9_MovieFrame's frame
+    int32_t natAct, natSeq;                                                         // 2560: 4.48 MM6 game-menu action for the script
+    int32_t charTab, charPlayer, charLen, charSeq, charWant;                        // 2568: 4.49 character screen data (charBuf)
+    int32_t hudLen, hudSeq, hudWant;                                                // 2588: 4.50 HUD data (hudBuf)
+    int32_t xOp, xP, xA, xB, xC, xSeq, xResSeq, xResCode;                           // 2600: 4.50 commands to the script
+    int32_t xSizes[16];                                                           // 2632
+    int32_t mmMouseX, mmMouseY, mmFrameW, mmFrameH;                                 // 2696: 4.58 MM6's mouse (640x480), the enhancer's frame size
+    int32_t targetShift[128];                                                       // 2712: 4.64 x shift of a target onto the enhancer's HD HUD
+    int32_t targetsVisual;                                                          // 3224: 4.67 targets are where things are drawn (Kodex), not MM6's mouse places
+    int32_t padUI;                                                                  // 3228: 4.69 1 = the controller interface (prompts), 0 = keyboard & mouse
+    int32_t charTabNow;                                                             // 3232: 4.74 Game.CurrentCharScreen (103 = Inventory)
+    int32_t targetMode;                                                             // 3236: 4.75 a spell / item looks for its target
+    int32_t geFrameAge;                                                             // 3240: 4.78 ms since an enhancer picture was shown
+    int32_t wxCloud, wxRain, wxStorm;                                               // 3244: 4.93 the enhancer's weather, 0..1000 each
+    int32_t wxMode, wxRoof, wxFlash, wxSeq;                                         // 3256: mode (5 snow, 6 snowstorm, 7 sand), under a roof, lightning, written count
+    int32_t wxOwn;                                                                  // 3272: ddraw.dll draws the weather (the enhancer's snow is not drawn)
+    int32_t lootX, lootY, lootW, lootH;                                             // 3276: 5.51 the Kodex chest window's Loot All as drawn (640x480; w 0 = none)
+    int32_t escReq;                                                                 // 3292: 5.52 the script asks for an Escape key (counter)
+    int32_t geMenuWill;                                                             // 3296: 5.59 the enhancer will draw its game menu (1)
+    int32_t geMenuUp;                                                               // 3300: 5.60 the enhancer's game menu is on screen now (1)
+    int32_t openReq;                                                                // 3304: 5.69 open MM6 DX9's menu: count * 16 + which
+    int32_t setLen, setSeq, stepSeq, stepId, stepDir;                               // 3308: 5.71 settings list (setBuf) / a step from the game menu
+    int32_t gmScroll, gmMaxScroll;                                                  // 3328: 5.91 the game menu's list: rows scrolled, the most
+};
+static volatile GfxShared g_sh = {0x4D364458 /* 'XD6M' */, 1, 0, 0, 0, 0, 0, 0, {}, 0, 0, {}, -1, 0, 0, 0, 0, 0, 0, {}, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+static_assert(offsetof(GfxShared, targets) == 452, "layout must match MM6DX9Bridge.lua");
+static_assert(offsetof(GfxShared, keyBuf) == 2500, "layout must match MM6DX9Bridge.lua");
+static_assert(offsetof(GfxShared, hdW) == 2532, "layout must match MM6DX9Bridge.lua");
+static_assert(offsetof(GfxShared, movSmk) == 2552, "layout must match MM6DX9Bridge.lua");
+static_assert(offsetof(GfxShared, natAct) == 2560, "layout must match MM6DX9Bridge.lua");
+static_assert(offsetof(GfxShared, charTab) == 2568, "layout must match MM6DX9Bridge.lua");
+static char charBuf[262144];
+extern "C" void* WINAPI MM6DX9_CharBuf() { return charBuf; }
+bool Gfx_CharData(std::string& out, int& seq, int& tab, int& player) {
+    int s1 = g_sh.charSeq, n = g_sh.charLen;
+    if (!g_sh.stateValid || s1 == 0 || n <= 0 || n >= (int)sizeof charBuf) return false;
+    std::string t((const char*)charBuf, (size_t)n);
+    if (g_sh.charSeq != s1) return false;                 // (written again meanwhile: next time)
+    out.swap(t); seq = s1; tab = g_sh.charTab; player = g_sh.charPlayer;
+    return true;
+}
+void Gfx_CharWant(int on) { g_sh.charWant = on; }
+static_assert(offsetof(GfxShared, hudLen) == 2588 && offsetof(GfxShared, xOp) == 2600 && offsetof(GfxShared, xSizes) == 2632, "layout must match MM6DX9Bridge.lua");
+static char hudBuf[16384];
+static char setBuf[32768];
+extern "C" void* WINAPI MM6DX9_SetBuf() { return setBuf; }
+extern "C" void* WINAPI MM6DX9_HudBuf() { return hudBuf; }
+bool Gfx_HudData(std::string& out, int& seq) {
+    int s1 = g_sh.hudSeq, n = g_sh.hudLen;
+    if (!g_sh.stateValid || s1 == 0 || n <= 0 || n >= (int)sizeof hudBuf) return false;
+    std::string t((const char*)hudBuf, (size_t)n);
+    if (g_sh.hudSeq != s1) return false;
+    out.swap(t); seq = s1;
+    return true;
+}
+void Gfx_HudWant(int on) { g_sh.hudWant = on; }
+int Gfx_Command(int op, int player, int a, int b, int c, const int* sizes16) {
+    if (sizes16) for (int i = 0; i < 16; i++) g_sh.xSizes[i] = sizes16[i];
+    g_sh.xOp = op; g_sh.xP = player; g_sh.xA = a; g_sh.xB = b; g_sh.xC = c;
+    int s = g_sh.xSeq % 1000000 + 1; g_sh.xSeq = s;
+    return s;
+}
+bool Gfx_CommandResult(int seq, int& code) { if (g_sh.xResSeq != seq) return false; code = g_sh.xResCode; return true; }
+static_assert(offsetof(GfxShared, mmMouseX) == 2696 && offsetof(GfxShared, targetShift) == 2712 && offsetof(GfxShared, targetsVisual) == 3224 && offsetof(GfxShared, padUI) == 3228 && offsetof(GfxShared, charTabNow) == 3232 && offsetof(GfxShared, targetMode) == 3236 && offsetof(GfxShared, geFrameAge) == 3240 && offsetof(GfxShared, wxCloud) == 3244 && offsetof(GfxShared, wxSeq) == 3268, "layout must match MM6DX9Bridge.lua");
+// 4.93: the weather as the bridge script last wrote it
+bool Gfx_Weather(float& cloud, float& rain, float& storm, int& mode, bool& roof, bool& flash) {
+    if (!g_sh.stateValid || g_sh.wxSeq == 0) return false;
+    cloud = g_sh.wxCloud / 1000.0f; rain = g_sh.wxRain / 1000.0f; storm = g_sh.wxStorm / 1000.0f;
+    mode = g_sh.wxMode; roof = g_sh.wxRoof != 0; flash = g_sh.wxFlash != 0;
+    return true;
+}
+// 4.58: where a click lands - the window position, GrayFace's 4:3 box, what MM6 made of it (its 640x480 mouse) and
+// what the enhancer's frame is: in the render log, so a mismatch between picture and click areas can be seen
+// 4.60: "Stretch to screen" with the Graphics Enhancer's Full HD screens. GrayFace stretches its 640x480 picture - and
+// takes the mouse - over the whole window; the enhancer draws its screens (character screen, houses, chests, menus) in
+// the 4:3 middle of the window. On those screens every mouse message is moved before GrayFace sees it: a point in the
+// 4:3 middle becomes the point of the whole window that GrayFace's stretched picture has there, so the click reaches
+// what is drawn under the cursor. The game view (the enhancer moves its own HUD clicks there) is left as it is.
+static WNDPROC stretchPrev = nullptr; static HWND stretchWnd = 0;
+static LRESULT CALLBACK StretchProc(HWND h, UINT m, WPARAM w, LPARAM l) {
+    if (Hud_Mouse(h, m, l)) return 0;                     // 4.87: MM6 DX9's HUD takes its clicks itself
+    if (g_cfg.stretch && m >= WM_MOUSEMOVE && m <= WM_MBUTTONDBLCLK && m != WM_MOUSEWHEEL) {
+        int scr = Gfx_Screen();
+        RECT c;
+        if (scr > 0 && GePresent_FrameAge() < 400 && GetClientRect(h, &c) && c.right > 0 && c.bottom > 0) {
+            int W = c.right, H = c.bottom, bw = std::min(W, H * 4 / 3), bh = bw * 3 / 4, bl = (W - bw) / 2, bt = (H - bh) / 2;
+            int x = (short)LOWORD(l), y = (short)HIWORD(l);
+            int nx = (int)((x - bl) * (long long)W / std::max(1, bw)), ny = (int)((y - bt) * (long long)H / std::max(1, bh));
+            nx = std::max(0, std::min(W - 1, nx)); ny = std::max(0, std::min(H - 1, ny));
+            l = MAKELPARAM(nx, ny);
+        }
+    }
+    return CallWindowProcA(stretchPrev, h, m, w, l);
+}
+static void StretchHook() {
+    if (!g_hwnd || g_hwnd == stretchWnd || !IsWindow(g_hwnd)) return;
+    WNDPROC prev = (WNDPROC)GetWindowLongPtrA(g_hwnd, GWLP_WNDPROC);
+    if (!prev || prev == StretchProc) return;
+    stretchPrev = prev; stretchWnd = g_hwnd;
+    SetWindowLongPtrA(g_hwnd, GWLP_WNDPROC, (LONG_PTR)StretchProc);
+    Log("stretch: mouse of the enhancer's 4:3 screens matched (window procedure wrapped)");
+}
+static bool RenderRect(RECT& r);
+static void ClickTrace() {
+    static bool down = false; static DWORD pendAt = 0; static POINT pc; static RECT cr; static int n = 0;
+    bool now = (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0;
+    if (now && !down && g_hwnd && Win_AppActive() && !Menu_IsOpen()) {
+        POINT p; GetCursorPos(&p); ScreenToClient(g_hwnd, &p); GetClientRect(g_hwnd, &cr);
+        if (p.x >= 0 && p.y >= 0 && p.x < cr.right && p.y < cr.bottom) { pc = p; pendAt = NowMs(); }
+    }
+    down = now;
+    if (pendAt && NowMs() - pendAt > 200) {
+        pendAt = 0; n++;
+        if (n <= 30 || n % 20 == 0) {
+            RECT rb = {}; RenderRect(rb);
+            int rw = rb.right - rb.left, rh = rb.bottom - rb.top;
+            int ex = rw > 0 ? (int)((pc.x - rb.left) * 640LL / rw) : -1, ey = rh > 0 ? (int)((pc.y - rb.top) * 480LL / rh) : -1;
+            Diag("click %d: window %ld,%ld of %ldx%ld | GrayFace's 4:3 box %d,%d-%d,%d -> %d,%d expected | MM6's mouse %d,%d | screen %d | enhancer frame %dx%d | aspect %d stretch %d",
+                 n, pc.x, pc.y, cr.right, cr.bottom, (int)rb.left, (int)rb.top, (int)rb.right, (int)rb.bottom, ex, ey, g_sh.mmMouseX, g_sh.mmMouseY, g_sh.screen, g_diag.lastW, g_diag.lastH, g_cfg.aspect, g_cfg.stretch);
+        }
+    }
+}
+static_assert(offsetof(GfxShared, gmScroll) == 3328 && offsetof(GfxShared, stepDir) == 3324 && offsetof(GfxShared, setLen) == 3308 && offsetof(GfxShared, openReq) == 3304 && offsetof(GfxShared, geMenuUp) == 3300 && offsetof(GfxShared, geMenuWill) == 3296 && offsetof(GfxShared, escReq) == 3292 && offsetof(GfxShared, lootX) == 3276, "layout must match MM6DX9Bridge.lua");
+// 5.55: MM6's own game menu (Escape: its 640x480 picture with the old interface around it) showed in the Direct3D 9 /
+// RTX Remix modes whenever the Graphics Enhancer did not draw its game menu over it. When MM6's menu is up and no
+// enhancer picture has come for a moment, MM6 DX9's own game menu is opened over it instead (it covers the screen);
+// its choices press MM6's buttons, and leaving it resumes the game (MM6's "Resume").
+extern bool g_menuOverNative, g_menuNativeDone;
+static void NativeMenuTick() {
+    static DWORD since = 0; static bool suppress = false, wasOpen = false;
+    bool open = Menu_IsOpen();
+    bool geUp = g_sh.stateValid && g_sh.geMenuUp == 1;
+    // (5.60: the enhancer's own menu came after all: ddraw.dll's steps aside, MM6's menu stays - the enhancer's is on it)
+    if (open && g_menuOverNative && geUp) { g_menuNativeDone = true; Menu_Close(); open = false; }
+    if (wasOpen && !open && g_menuOverNative) {
+        g_menuOverNative = false;
+        if (!g_menuNativeDone && Gfx_Screen() == 1) Gfx_NativeAction(123);
+        g_menuNativeDone = false;
+        suppress = true;                                   // (until MM6's menu is gone)
+    }
+    wasOpen = open;
+    int sc = Gfx_Screen();
+    bool title = *(volatile int32_t*)0x5F811C != -1;
+    if (!g_companion || g_cfg.dx9Output == 0 || sc != 1 || title) { since = 0; if (sc != 1) suppress = false; return; }
+    // 5.60: as soon as MM6's menu is up and the enhancer's is not on screen (0.15 s - its first frame comes within
+    // that when it draws at all): 5.59 waited for the enhancer's picture to stop coming, the menu seemed not to open
+    if (open || suppress || geUp || !Win_AppActive()) { since = 0; return; }   // (5.61: not while the game is in the background)
+    DWORD now = NowMs();
+    if (!since) { since = now; return; }
+    if (now - since < 150) return;
+    since = 0;
+    g_menuOverNative = true; g_menuNativeDone = false;
+    Menu_OpenGame();
+    Log("game menu: the enhancer's menu is not on screen (will %d) - MM6 DX9's game menu opened over MM6's", (int)g_sh.geMenuWill);
+}
+int Gfx_TargetMode() { return g_sh.stateValid ? g_sh.targetMode : 0; }
+int Gfx_CharTab() { return g_sh.stateValid ? g_sh.charTabNow : 0; }
+int Gfx_Screen() { return g_sh.stateValid ? g_sh.screen : -1; }
+void Gfx_NativeAction(int a) { g_sh.natAct = a; g_sh.natSeq = g_sh.natSeq + 1; }
+
+
+// Why the Graphics tab isn't connected, in plain words (empty when it is).
+std::string Gfx_Diagnosis() {
+    if (g_sh.stateValid) return "";
+    char p[MAX_PATH]; GetModuleFileNameA(NULL, p, MAX_PATH);
+    char* sl = strrchr(p, '\\'); if (sl) sl[1] = 0;
+    std::string dir = p;
+    if (GetFileAttributesA((dir + "Scripts\\General\\MM6DX9Bridge.lua").c_str()) == INVALID_FILE_ATTRIBUTES)
+        return "The bridge script is missing: run launch.exe (allow the admin prompt) to install Scripts\\General\\MM6DX9Bridge.lua.";
+    if (!GetModuleHandleA("lua51.dll"))
+        return "MMExtension isn't running, so the Graphics Enhancer isn't either. Check MMExtension is installed (ExeMods\\MMExtension.dll).";
+    if (g_sh.status == 3) { char m[300]; snprintf(m, sizeof m, "The Graphics Enhancer failed to load: %.250s", (const char*)g_sh.msg); return m; }
+    if (g_sh.status == 1) return "MMExtension is running, but the MM6 Graphics Enhancer hasn't loaded.";
+    if (g_sh.heartbeat == 0)
+        return "MMExtension's scripts aren't running yet. Load or start a game; if a Lua error appeared at start, apply the MMExtension fix.";
+    return "Connecting to the Graphics Enhancer...";
+}
+extern "C" void* WINAPI MM6DX9_Shared() { return (void*)&g_sh; }
+// no arguments (any calling convention works): the frame is in the shared block (keyBuf ...)
+// 1 = the enhancer's HD world drawn on the card; 2 = not, but the GPU world is what is shown (its CPU effects are not
+// needed); 0 = the enhancer as before
+extern "C" int WINAPI MM6DX9_HDWorld() {
+    if (GpuWorld_HDWorld(g_sh.hdW, g_sh.hdH, g_sh.hdPitch, (uint32_t)g_sh.hdCol, (uint32_t)g_sh.hdRef)) return 1;
+    return GpuWorld_Enabled() ? 2 : 0;
+}
+// 4.46: one decoded frame of MM6's full-screen movie (RTX mode): 1 = shown, 0 = MM6 should draw it
+extern "C" int WINAPI MM6DX9_MovieFrame() { return GePresent_MovieFrame((uint32_t)g_sh.movSmk, (uint32_t)g_sh.movBuf); }
+extern "C" int WINAPI MM6DX9_WorldUnkey() { GpuWorld_Unkey(); return 1; }
+extern "C" int WINAPI MM6DX9_WorldShot() { GpuWorld_PasteShot(g_sh.shotBuf, g_sh.shotW, g_sh.shotH, g_sh.shotPitch); return 1; }
+extern "C" int WINAPI MM6DX9_WorldKey() { GpuWorld_KeyFromShared(g_sh.keyBuf, g_sh.keyW, g_sh.keyH, g_sh.keyPitch); return GpuWorld_Enabled() ? 1 : 0; }
+
+static bool pend[32]; static int pendVal[32];
+static int inflightId = -1, inflightVal = 0;
+
+bool Gfx_Ready() { return g_sh.stateValid != 0; }
+void Gfx_Set(int id, int v) { if (id >= 0 && id < 32) { pend[id] = true; pendVal[id] = v; } }
+int Gfx_Get(int id) {
+    if (id < 0 || id >= 32) return -1;
+    if (pend[id]) return pendVal[id];
+    if (inflightId == id) return inflightVal;
+    return g_sh.stateValid ? g_sh.state[id] : -1;
+}
+bool Gfx_Busy() {
+    if (inflightId >= 0) return true;
+    for (int i = 0; i < 32; i++) if (pend[i]) return true;
+    return false;
+}
+void Gfx_Pump() {
+    if (g_sh.ackSeq != g_sh.cmdSeq) return;          // the script hasn't taken the last one yet
+    if (inflightId >= 0) { inflightId = -1; Companion_Invalidate(); Menu_Refresh(); }
+    // the preset goes first: it changes many values at once
+    int id = -1;
+    if (pend[0]) id = 0; else for (int i = 1; i < 32; i++) if (pend[i]) { id = i; break; }
+    if (id < 0) return;
+    g_sh.cmdId = id; g_sh.cmdValue = pendVal[id];
+    MemoryBarrier();
+    g_sh.cmdSeq = g_sh.cmdSeq + 1;
+    inflightId = id; inflightVal = pendVal[id]; pend[id] = false;
+}
+
+
+
+// ------------------------------------------------------------------ cursor snapping
+// Targets come from the bridge script (see MM6DX9Bridge.lua). Game coordinates map to the game
+// window through GrayFace's render rect - the same mapping the game uses to read the mouse.
+static DWORD lastTargetSeq = 0, targetsFreshAt = 0;
+static bool TargetsFresh() {
+    DWORD now = NowMs();
+    if ((DWORD)g_sh.targetSeq != lastTargetSeq) { lastTargetSeq = g_sh.targetSeq; targetsFreshAt = now; }
+    return targetsFreshAt && now - targetsFreshAt < 600;     // (4.54: also with no targets - the D-pad then steps)
+}
+int Snap_Screen() { return TargetsFresh() ? g_sh.screen : -1; }     // -1: no snapping data
+
+static bool RenderRect(RECT& r) {
+    // 4.59: GrayFace's RenderRect is MM6's 3D view inside the 640x480 picture (8,8 - 468,352 in the 4.58 log), not where
+    // that picture lies in the window: the D-pad put the cursor into the top left corner. The picture is the 4:3 part
+    // in the middle of the window - 4.60: with "Stretch to screen" in the game view the whole window (GrayFace's
+    // stretched picture; on the enhancer's screens the clicks are moved into the 4:3 part, see StretchProc)
+    RECT c; if (!g_hwnd || !GetClientRect(g_hwnd, &c)) return false;
+    if (g_cfg.stretch && (Gfx_Screen() == 0 || GePresent_FrameAge() >= 400)) { r = c; return c.right > 0 && c.bottom > 0; }   // (4.61: GrayFace's own screens fill it too)
+    int w = c.right, h = c.bottom, fw = std::min(w, h * 4 / 3), fh = fw * 3 / 4;
+    r = RECT{(w - fw) / 2, (h - fh) / 2, (w - fw) / 2 + fw, (h - fh) / 2 + fh};
+    return fw > 0;
+}
+static bool CursorGame(float& gx, float& gy) {
+    RECT rr; POINT p;
+    if (!g_hwnd || !RenderRect(rr) || !GetCursorPos(&p) || !ScreenToClient(g_hwnd, &p)) return false;
+    gx = (p.x - rr.left) * 640.0f / (rr.right - rr.left);
+    gy = (p.y - rr.top) * 480.0f / (rr.bottom - rr.top);
+    return true;
+}
+static bool Box43(RECT& r) {
+    RECT c; if (!g_hwnd || !GetClientRect(g_hwnd, &c)) return false;
+    int w = c.right, h = c.bottom, fw = std::min(w, h * 4 / 3), fh = fw * 3 / 4;
+    r = RECT{(w - fw) / 2, (h - fh) / 2, (w - fw) / 2 + fw, (h - fh) / 2 + fh};
+    return fw > 0;
+}
+static void MoveCursorGame(float gx, float gy, bool box = false) {
+    RECT rr; if (!(box ? Box43(rr) : RenderRect(rr))) return;
+    POINT p = {rr.left + (LONG)(gx * (rr.right - rr.left) / 640.0f), rr.top + (LONG)(gy * (rr.bottom - rr.top) / 480.0f)};
+    ClientToScreen(g_hwnd, &p);
+    SetCursorPos(p.x, p.y);
+}
+// 4.64: where the cursor really lands. The Graphics Enhancer moves the mouse on its own HUD (the party, minimap and
+// buttons in the side bars and corners of the Full HD view) and on its 16:9 screens (character screen, spellbook...)
+// to MM6's 640x480 places - not a straight scaling of the window, so a cursor put by straight scaling missed what
+// it was meant for. Now the cursor is put there, then corrected by what MM6 itself reports as its mouse (written
+// by the bridge script a few times a second) until MM6 sees it on the target. And the cursor's place for choosing
+// the next target is MM6's own mouse whenever that is live.
+static struct { bool on; float gx, gy; int tries; DWORD at; int seq; POINT win; int lastX, lastY; } fix;
+static DWORD cursorMovedAt = 0, mmChangedAt = 0; static POINT cursorLast; static int mmLastX = -9999, mmLastY = -9999;
+static bool MmLive(float& gx, float& gy) {
+    int x = g_sh.mmMouseX, y = g_sh.mmMouseY;
+    if (!TargetsFresh() || g_sh.screen <= 0 || g_sh.targetsVisual || x < 0 || y < 0 || x >= 640 || y >= 480) return false;   // (game view: targets of the HD HUD are shown shifted - the window's place is right there)
+    if (!mmChangedAt || (int)(mmChangedAt - cursorMovedAt) < 0) return false;   // not changed since the cursor last moved
+    gx = (float)x; gy = (float)y; return true;
+}
+// gx, gy: where the target is shown (640x480 units of the 4:3 box when shift != 0: the enhancer's HD HUD); MM6 sees it
+// shift units further left
+static void SnapTo(float gx, float gy, int shift = 0) {
+    MoveCursorGame(gx, gy, shift != 0);
+    POINT p; GetCursorPos(&p);
+    // 4.67: no correction where the targets are the places as drawn (the enhancer's Kodex screens: MM6 sees its mouse
+    // at its own old layout there - "correcting" to that threw the cursor all over the character screen)
+    fix = {!g_sh.targetsVisual, gx - shift, gy, 0, NowMs(), g_sh.targetSeq, p, g_sh.mmMouseX, g_sh.mmMouseY};
+    cursorLast = p; cursorMovedAt = NowMs();
+}
+static void Gm_ScrollTick();
+static void Snap_Tick() {
+    {   // 5.52: the Kodex house's "Back" on MM6's travel / enter screens = Escape (the script counts up)
+        static int32_t escSeen = 0; static bool escInit = false;
+        int32_t r = g_sh.escReq;
+        if (!escInit) { escSeen = r; escInit = true; }
+        else if (r != escSeen) { escSeen = r; Pad_TapKey(BC_RAWKEY | VK_ESCAPE); Log("Kodex house: Back -> Escape"); }
+    }
+    {   // 5.69: MM6 DX9's menus from the enhancer's game menu (its Experimental page)
+        static int32_t seen = 0; static bool init = false;
+        int32_t r = g_sh.openReq;
+        if (!init) { seen = r; init = true; }
+        else if (r != seen) {
+            seen = r;
+            int which = r & 15;
+            if (Menu_IsOpen()) Menu_Close();
+            if (which == 2) Menu_Open(); else if (which == 3) Menu_OpenGraphics(); else Menu_OpenPause();
+            Log("game menu: MM6 DX9's menu %d opened from the enhancer's game menu", which);
+        }
+    }
+    {   // 5.71: MM6 DX9's settings in the enhancer's game menu - the list for the bridge script, its steps applied here
+        static int32_t stepSeen = 0; static bool stepInit = false; static DWORD lastList = 0;
+        bool force = false;
+        int32_t sq = g_sh.stepSeq;
+        if (!stepInit) { stepSeen = sq; stepInit = true; }
+        else if (sq != stepSeen) { stepSeen = sq; Menu_SettingsStep(g_sh.stepId, g_sh.stepDir); force = true; }
+        DWORD now = NowMs();
+        if (force || (g_sh.stateValid && g_sh.screen == 1 && now - lastList > 400)) {   // (only while the game menu is up)
+            lastList = now;
+            std::string t = Menu_SettingsList();
+            if (t.size() < sizeof setBuf) {
+                g_sh.setLen = 0;
+                memcpy(setBuf, t.data(), t.size());
+                g_sh.setLen = (int32_t)t.size();
+                g_sh.setSeq = g_sh.setSeq % 1000000 + 1;
+            }
+        }
+    }
+    Gm_ScrollTick();
+    g_sh.padUI = Pad_InUse() ? 1 : 0;
+    g_sh.geFrameAge = GePresent_FrameAge();
+    g_sh.wxOwn = g_cfg.realWeather && GpuWorld_Enabled() ? 1 : 0;
+    DWORD now = NowMs();
+    POINT p; if (!GetCursorPos(&p)) return;
+    if (p.x != cursorLast.x || p.y != cursorLast.y) { cursorLast = p; cursorMovedAt = now; if (fix.on && (p.x != fix.win.x || p.y != fix.win.y)) fix.on = false; }
+    if (g_sh.mmMouseX != mmLastX || g_sh.mmMouseY != mmLastY) { mmLastX = g_sh.mmMouseX; mmLastY = g_sh.mmMouseY; mmChangedAt = now; }
+    if (!fix.on) return;
+    if (g_sh.targetsVisual) { fix.on = false; return; }
+    // a fresh report of MM6's mouse, made after the cursor was put
+    if ((int)(g_sh.targetSeq - fix.seq) < 2 || now - fix.at < 40) { if (now - fix.at > 800) fix.on = false; return; }
+    int mx = g_sh.mmMouseX, my = g_sh.mmMouseY;
+    float ex = fix.gx - mx, ey = fix.gy - my;
+    if ((fabsf(ex) <= 3 && fabsf(ey) <= 3) || fix.tries >= 5 || mx < 0 || my < 0 || mx >= 640 || my >= 480) { fix.on = false; return; }
+    if (fix.tries > 0 && mx == fix.lastX && my == fix.lastY) { fix.on = false; return; }   // MM6's mouse does not follow here
+    RECT rr; if (!RenderRect(rr)) { fix.on = false; return; }
+    float kx = (rr.right - rr.left) / 640.0f, ky = (rr.bottom - rr.top) / 480.0f;
+    RECT c; GetClientRect(g_hwnd, &c);
+    POINT q = p; ScreenToClient(g_hwnd, &q);
+    q.x = std::max(0L, std::min((LONG)c.right - 1, q.x + (LONG)lroundf(ex * kx)));
+    q.y = std::max(0L, std::min((LONG)c.bottom - 1, q.y + (LONG)lroundf(ey * ky)));
+    ClientToScreen(g_hwnd, &q);
+    SetCursorPos(q.x, q.y);
+    fix.tries++; fix.at = now; fix.seq = g_sh.targetSeq; fix.win = q; fix.lastX = mx; fix.lastY = my;
+    cursorLast = q; cursorMovedAt = now;
+    if (fix.tries == 1) { static int n = 0; if (n++ < 6) Log("snap: MM6 saw %d,%d for target %.0f,%.0f - cursor corrected (screen %d)", mx, my, fix.gx, fix.gy, (int)g_sh.screen); }
+}
+// 5.51: controller X in the chest window - the cursor onto the drawn Loot All button (the click follows from pad.cpp)
+bool Gfx_PointAtLoot() {
+    if (!g_sh.stateValid || g_sh.screen != 10 || g_sh.lootW <= 0 || g_sh.lootH <= 0) return false;
+    MoveCursorGame(g_sh.lootX + g_sh.lootW * 0.5f, g_sh.lootY + g_sh.lootH * 0.5f);
+    fix.on = false;
+    return true;
+}
+// 5.78: the game menu - the cursor onto the left (dir < 0) or right arrow of the row it is on (the enhancer's value
+// column, 498 / 614 of its 640 layout) and a click there: the setting steps back / on
+void Gm_ArrowClick(int dir) {
+    float gx, gy; if (!CursorGame(gx, gy)) return;
+    if (gx < 204 || gx > 632 || gy < 52 || gy > 362) return;   // (only on the settings panel - not the page list)
+    MoveCursorGame(dir < 0 ? 497.0f : 614.0f, gy);
+    fix.on = false;
+    Out_MouseButton(0, true); Out_MouseButton(0, false);
+}
+// 5.91: the D-pad in the enhancer's game menu: up / down go along the panel the cursor is in (the page list on the
+// left, the settings on the right), left / right go over to the other panel (to the row at about the same height); at the
+// last (first) row of the settings the list scrolls on, and the cursor goes to the row that came next
+static struct { int dir = 0; int s0 = 0; DWORD at = 0; float y = 0; } gmScrollFix;
+static const float GM_SPLIT = 201.0f, GM_ROW = 21.0f;
+bool Gm_Dpad(int dir) {
+    if (!TargetsFresh() || g_sh.targetsVisual != 2) return false;
+    SnapRect t[128]; int n = 0;
+    { int m = std::min(128, (int)g_sh.targetCount); for (int i = 0; i < m; i++) t[n++] = SnapRect{g_sh.targets[i][0], g_sh.targets[i][1], g_sh.targets[i][2], g_sh.targets[i][3]}; }
+    if (!n) return true;
+    float gx, gy; if (!CursorGame(gx, gy)) return true;
+    auto cxOf = [&](int i) { return t[i].x + t[i].w * 0.5f; };
+    auto cyOf = [&](int i) { return t[i].y + t[i].h * 0.5f; };
+    auto panel = [&](int i) { return cxOf(i) < GM_SPLIT ? 0 : 1; };
+    int cur = -1; float best = 1e9f;
+    for (int i = 0; i < n; i++) {
+        if (gx >= t[i].x && gx < t[i].x + t[i].w && gy >= t[i].y && gy < t[i].y + t[i].h) { cur = i; break; }
+        float dx = cxOf(i) - gx, dy = cyOf(i) - gy, d = dx * dx + dy * dy; if (d < best) { best = d; cur = i; }
+    }
+    bool inside = cur >= 0 && gx >= t[cur].x && gx < t[cur].x + t[cur].w && gy >= t[cur].y && gy < t[cur].y + t[cur].h;
+    if (!inside && cur >= 0) { SnapTo(cxOf(cur), cyOf(cur)); return true; }          // (first: onto the nearest one)
+    int cp = panel(cur); float cx = cxOf(cur), cy = cyOf(cur);
+    int pick = -1; best = 1e9f;
+    if (dir == 0 || dir == 1) {
+        for (int i = 0; i < n; i++) {
+            if (i == cur || panel(i) != cp) continue;
+            float dy = cyOf(i) - cy;
+            if (dir == 1 ? dy <= 2 : dy >= -2) continue;
+            float score = fabsf(dy) + 0.3f * fabsf(cxOf(i) - cx);
+            if (score < best) { best = score; pick = i; }
+        }
+        if (pick < 0) {
+            if (cp == 1 && g_sh.gmMaxScroll > 0) {                        // the end of what shows: the list scrolls on
+                Out_Wheel(dir == 1 ? -WHEEL_DELTA : WHEEL_DELTA);
+                gmScrollFix.dir = dir == 1 ? 1 : -1; gmScrollFix.s0 = g_sh.gmScroll; gmScrollFix.at = NowMs(); gmScrollFix.y = cy;
+            }
+            return true;
+        }
+    } else {
+        int want = dir == 2 ? 0 : 1;
+        for (int i = 0; i < n; i++) {
+            if (i == cur) continue;
+            if (want != cp) { if (panel(i) != want) continue; }
+            else {                                                         // (the same panel: along its row)
+                if (panel(i) != cp || fabsf(cyOf(i) - cy) > 8) continue;
+                float dx = cxOf(i) - cx; if (dir == 2 ? dx >= -2 : dx <= 2) continue;
+            }
+            float score = fabsf(cyOf(i) - cy) + 0.2f * fabsf(cxOf(i) - cx);
+            if (score < best) { best = score; pick = i; }
+        }
+        if (pick < 0) return true;
+    }
+    SnapTo(cxOf(pick), cyOf(pick));
+    return true;
+}
+// after the scroll: the row that came next (the list moved by however many rows it could)
+static void Gm_ScrollTick() {
+    if (!gmScrollFix.dir) return;
+    DWORD now = NowMs();
+    if (now - gmScrollFix.at < 120) return;
+    int moved = abs(g_sh.gmScroll - gmScrollFix.s0);
+    if (!moved && now - gmScrollFix.at < 400) return;
+    int dir = gmScrollFix.dir; gmScrollFix.dir = 0;
+    if (!moved) return;
+    float y = gmScrollFix.y + (dir > 0 ? (1 - moved) : (moved - 1)) * GM_ROW;
+    float gx, gy; if (!CursorGame(gx, gy)) return;
+    // onto the settings row nearest that height
+    int m = std::min(128, (int)g_sh.targetCount), pick = -1; float best = 1e9f;
+    for (int i = 0; i < m; i++) {
+        float cx = g_sh.targets[i][0] + g_sh.targets[i][2] * 0.5f, cy = g_sh.targets[i][1] + g_sh.targets[i][3] * 0.5f;
+        if (cx < GM_SPLIT) continue;
+        float sc = fabsf(cy - y) + 0.3f * fabsf(cx - gx); if (sc < best) { best = sc; pick = i; }
+    }
+    if (pick >= 0) SnapTo(g_sh.targets[pick][0] + g_sh.targets[pick][2] * 0.5f, g_sh.targets[pick][1] + g_sh.targets[pick][3] * 0.5f);
+}
+static int TargetShift(int k) { int v = k >= 0 && k < 128 ? g_sh.targetShift[k] : 0; return v > -400 && v < 400 ? v : 0; }
+static int LoadTargets(SnapRect* t) {
+    int n = std::min(128, (int)g_sh.targetCount);
+    for (int i = 0; i < n; i++) t[i] = SnapRect{g_sh.targets[i][0], g_sh.targets[i][1], g_sh.targets[i][2], g_sh.targets[i][3]};
+    return n;
+}
+// dir: 0 up, 1 down, 2 left, 3 right. Returns false if there was nothing to snap to.
+// 5.77: strict (the game menu): only from button to button - no free steps of the cursor
+volatile bool g_snapStrict = false;
+bool Snap_Dir(int dir) {
+    if (!TargetsFresh()) return false;
+    CURSORINFO ci = {sizeof ci};                      // GrayFace's mouse look hides the cursor: moving it would turn the view
+    if (GetCursorInfo(&ci) && !(ci.flags & CURSOR_SHOWING)) return false;
+    SnapRect t[128]; int n = LoadTargets(t);
+    // 4.68: no snapping on the enhancer's Kodex screens (character pages, spellbook, info pages, chests): the D-pad
+    // moves the cursor in steps there and the cursor is never pulled onto anything
+    if (g_sh.targetsVisual == 1) n = 0;   // (2: the game menu's rows as drawn - snapped to, no correction)
+    float gx, gy; if (!MmLive(gx, gy) && !CursorGame(gx, gy)) return false;
+    int k = n ? SnapPick(t, n, gx, gy, dir) : -1;
+    if (k < 0) {   // off every target (e.g. cursor parked in the middle): go to the nearest one first
+        k = n ? SnapNearest(t, n, gx, gy, 1000.0f) : -1;
+        if (k == -2) k = -1;                          // (on one, nothing further that way)
+    }
+    if (k < 0 && g_snapStrict) return true;            // (5.77: nothing further that way - the cursor stays on its button)
+    if (k < 0) {
+        // 4.54: nothing known in that direction (a screen of the Graphics Enhancer whose buttons are not known):
+        // the cursor moves a step that way, so the D-pad still reaches everything
+        static const float sx[4] = {0, 0, -1, 1}, sy[4] = {-1, 1, 0, 0};
+        // (4.64: a step of the window, from where the cursor is - the enhancer's layout is not a straight scaling)
+        RECT rr, c; POINT p;
+        if (!RenderRect(rr) || !GetClientRect(g_hwnd, &c) || !GetCursorPos(&p) || !ScreenToClient(g_hwnd, &p)) return false;
+        float st = 16 * (rr.bottom - rr.top) / 480.0f;
+        p.x = std::max(1L, std::min((LONG)c.right - 2, p.x + (LONG)lroundf(sx[dir] * st)));
+        p.y = std::max(1L, std::min((LONG)c.bottom - 2, p.y + (LONG)lroundf(sy[dir] * st)));
+        ClientToScreen(g_hwnd, &p); SetCursorPos(p.x, p.y);
+        fix.on = false;
+        return true;
+    }
+    SnapTo(t[k].x + t[k].w * 0.5f, t[k].y + t[k].h * 0.5f, TargetShift(k));
+    return true;
+}
+// After the right stick lets go: settle onto a target that is close enough.
+void Snap_Magnet(float radius) {
+    if (!TargetsFresh() || g_sh.targetsVisual == 1) return;   // (4.68: not on the Kodex screens)
+    SnapRect t[128]; int n = LoadTargets(t);
+    float gx, gy; if (!MmLive(gx, gy) && !CursorGame(gx, gy)) return;
+    int k = SnapNearest(t, n, gx, gy, radius);
+    if (k >= 0) SnapTo(t[k].x + t[k].w * 0.5f, t[k].y + t[k].h * 0.5f, TargetShift(k));
+}

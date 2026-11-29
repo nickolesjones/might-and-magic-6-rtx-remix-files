@@ -1,0 +1,381 @@
+// MM6 DX9 4.92: procedural trees, grass tufts and their textures (pure code: no Direct3D; tested offline)
+// Trees are made to stand in for MM6's tree pictures: the kind (conifer, broadleaf, bare) from the picture's name, the
+// size, crown shape and colours from the picture itself, so a red maple stays red and a blue spruce blue.
+#pragma once
+#include "wlod.h"
+#include <cmath>
+#include <algorithm>
+
+namespace pt {
+using wl::Vtx; using wl::Image;
+
+static inline uint32_t Hs(uint32_t x) { x ^= x >> 16; x *= 0x7feb352d; x ^= x >> 15; x *= 0x846ca68b; x ^= x >> 16; return x; }
+struct Rng { uint32_t s; explicit Rng(uint32_t v) : s(v * 2654435761u + 12345) {} float f() { s = s * 1664525u + 1013904223u; return (Hs(s) & 0xFFFFFF) / 16777216.0f; } float r(float a, float b) { return a + (b - a) * f(); } };
+static inline uint32_t Rgb(float r, float g, float b, int a = 255) {
+    auto c = [](float v) { return (uint32_t)std::max(0, std::min(255, (int)v)); };
+    return (uint32_t)a << 24 | c(r) << 16 | c(g) << 8 | c(b);
+}
+
+enum Kind { NONE = 0, CONIFER = 1, BROADLEAF = 2, BARE = 3, CHERRY = 4 };
+// the kind of tree by MM6's picture name (4.93: only the height is taken from MM6 - every tree becomes a pine, a
+// cherry in blossom or a full green tree; the bare ones too)
+static inline Kind KindOf(const std::string& n) {
+    // (4.96: regular full green trees everywhere - no pines; the red, pink and orange trees stay cherries in blossom)
+    if (n == "tree03" || n == "tree04" || n == "tree34") return CHERRY;
+    if (n == "fir" || n == "oak" || n == "oaknlo" || n.compare(0, 4, "tree") == 0) return BROADLEAF;
+    return NONE;
+}
+// what is measured on the picture (fractions of its height; colours as 0xRRGGBB)
+struct Shape { float aspect = 0.8f;      // width / height
+               float crownBot = 0.35f;    // where the crown starts (from the ground)
+               float crownW = 0.8f;       // the crown's widest (width / height)
+               float trunkW = 0.04f;      // the trunk's width at the ground (width / height)
+               uint32_t leaf = 0x3C6428, leaf2 = 0x5A8A3A, bark = 0x5A4636; };
+static inline Shape Measure(const Image& im) {
+    Shape s; if (im.w <= 0 || im.h <= 0) return s;
+    s.aspect = im.w / (float)im.h;
+    std::vector<int> wid(im.h, 0);
+    double lr = 0, lg = 0, lb = 0, ln = 0, br = 0, bg = 0, bb = 0, bn = 0; double hr = 0, hg = 0, hb = 0, hn = 0;
+    for (int y = 0; y < im.h; y++) {
+        int a = -1, b = -1;
+        for (int x = 0; x < im.w; x++) if ((im.px[(size_t)y * im.w + x] >> 24) >= 0x80) { if (a < 0) a = x; b = x; }
+        wid[y] = a < 0 ? 0 : b - a + 1;
+        for (int x = 0; x < im.w; x++) {
+            uint32_t c = im.px[(size_t)y * im.w + x]; if ((c >> 24) < 0x80) continue;
+            float r = (c >> 16) & 255, g = (c >> 8) & 255, bl = c & 255;
+            if (y < im.h * 0.55f) { lr += r; lg += g; lb += bl; ln++; float l = r + g + bl; if (l > 250) { hr += r; hg += g; hb += bl; hn++; } }
+            else if (y > im.h * 0.9f) { br += r; bg += g; bb += bl; bn++; }
+        }
+    }
+    int maxW = 0; for (int w : wid) maxW = std::max(maxW, w);
+    s.crownW = maxW / (float)im.h;
+    // the trunk: the narrowest of the bottom 8% rows that have anything
+    int tw = maxW; for (int y = (int)(im.h * 0.92f); y < im.h; y++) if (wid[y] > 0) tw = std::min(tw, wid[y]);
+    s.trunkW = std::max(0.012f, std::min(0.07f, tw / (float)im.h));
+    // the crown starts where the picture gets well wider than the trunk (from the bottom up)
+    s.crownBot = 0.3f;
+    for (int y = im.h - 1; y >= 0; y--) if (wid[y] > std::max(tw * 3, maxW / 3)) { s.crownBot = (im.h - 1 - y) / (float)im.h; break; }
+    s.crownBot = std::max(0.05f, std::min(0.7f, s.crownBot));
+    if (ln > 0) s.leaf = Rgb((float)(lr / ln), (float)(lg / ln), (float)(lb / ln)) & 0xFFFFFF;
+    if (hn > 0) s.leaf2 = Rgb((float)(hr / hn), (float)(hg / hn), (float)(hb / hn)) & 0xFFFFFF; else s.leaf2 = s.leaf;
+    if (bn > 0) s.bark = Rgb((float)(br / bn), (float)(bg / bn), (float)(bb / bn)) & 0xFFFFFF;
+    return s;
+}
+
+// 4.93: the look of each kind - its own proportions and colours (not the picture's): a full green tree, a dark pine,
+// a pink cherry in blossom
+static inline Shape NiceShape(Kind k, uint32_t seed) {
+    Rng rg(seed ^ 0xA5A5);
+    Shape s;
+    if (k == CONIFER) { s.crownW = rg.r(0.36f, 0.44f); s.crownBot = rg.r(0.26f, 0.38f); s.trunkW = 0.036f; s.leaf = 0x2E4A2A; s.leaf2 = 0x6E8A4C; s.bark = 0x7A5442; }
+    else if (k == CHERRY) { s.crownW = rg.r(0.95f, 1.15f); s.crownBot = rg.r(0.36f, 0.44f); s.trunkW = 0.075f; s.leaf = 0xE68CB4; s.leaf2 = 0xFFD8E8; s.bark = 0x4A3632; }
+    else { s.crownW = rg.r(0.82f, 1.0f); s.crownBot = rg.r(0.16f, 0.24f); s.trunkW = 0.05f; s.leaf = 0x355E22; s.leaf2 = 0x9CC05A; s.bark = 0x5E4E40; }
+    s.aspect = s.crownW;
+    return s;
+}
+// ---- textures
+// bark: furrowed, running up the trunk (repeats across and along)
+static inline Image BarkTex(uint32_t col) {
+    Image im; im.w = 128; im.h = 256; im.px.resize(128 * 256);
+    float R = (col >> 16) & 255, G = (col >> 8) & 255, B = col & 255;
+    float l = (R + G + B) / 3; if (l < 40) { R += 30; G += 26; B += 22; }
+    for (int y = 0; y < 256; y++) for (int x = 0; x < 128; x++) {
+        float u = x / 128.0f * 6.2831853f, v = y / 256.0f * 6.2831853f, f = 0;
+        for (int k = 1; k <= 5; k++) f += sinf(u * (3 * k + 1) + sinf(v * k * 2 + k) * 1.3f + k * 1.7f) / k;
+        float n = 0.5f + 0.5f * sinf(u * 13 + v * 3) * sinf(v * 7 + u * 2);
+        float ridge = std::max(0.0f, f) * 0.5f, k2 = 0.55f + ridge * 0.6f + n * 0.12f;
+        // (4.94: dark scaly patches, as on a spruce's bark)
+        float pa = sinf(u * 5 + sinf(v * 9) * 1.5f) * sinf(v * 11 + sinf(u * 4) * 1.2f) + 0.35f * sinf(u * 17 + v * 23);
+        if (pa > 0.55f) k2 *= 0.55f;
+        im.px[(size_t)y * 128 + x] = Rgb(R * k2, G * k2, B * k2);
+    }
+    return im;
+}
+// a conifer's branch seen from above: a twig (u along: 0 at the trunk, 1 at the tip) with needles all along both sides
+static inline Image NeedleTex(uint32_t col, uint32_t col2) {
+    Image im; im.w = 128; im.h = 64; im.px.assign(128 * 64, 0);
+    float R = (col >> 16) & 255, G = (col >> 8) & 255, B = col & 255, R2 = (col2 >> 16) & 255, G2 = (col2 >> 8) & 255, B2 = col2 & 255;
+    Rng rg(77);
+    auto line = [&](float x0, float y0, float x1, float y1, uint32_t c) {
+        int n = (int)(std::max(fabsf(x1 - x0), fabsf(y1 - y0)) * 2) + 1;
+        for (int i = 0; i <= n; i++) { int x = (int)(x0 + (x1 - x0) * i / n), y = (int)(y0 + (y1 - y0) * i / n); if (x >= 0 && y >= 0 && x < 128 && y < 64) im.px[(size_t)y * 128 + x] = c; }
+    };
+    for (int i = 0; i < 1600; i++) {
+        float t = rg.f(), x = 4 + t * 120, side = rg.f() < 0.5f ? -1.0f : 1.0f;
+        float span = 30 * (1 - t * 0.55f) * rg.r(0.35f, 1.0f);                      // needles shorter towards the tip
+        float cy = 32 + rg.r(-2, 2), ang = rg.r(0.35f, 1.0f);
+        float k = rg.r(0.55f, 1.15f), m = rg.f();
+        uint32_t c = Rgb((R + (R2 - R) * m) * k, (G + (G2 - G) * m) * k, (B + (B2 - B) * m) * k);
+        line(x, cy, x + span * cosf(ang) * 0.6f, cy + side * span * sinf(ang), c);
+    }
+    line(0, 32, 127, 32, Rgb(70, 52, 38)); line(0, 33, 110, 33, Rgb(60, 44, 32));
+    return im;
+}
+// 4.94: a spruce's hanging needle curtain: twigs hanging from the top edge, thick with short needles, thinning below
+static inline Image HangTex(uint32_t col, uint32_t col2) {
+    Image im; im.w = 64; im.h = 128; im.px.assign(64 * 128, 0);
+    float R = (col >> 16) & 255, G = (col >> 8) & 255, B = col & 255, R2 = (col2 >> 16) & 255, G2 = (col2 >> 8) & 255, B2 = col2 & 255;
+    Rng rg(55);
+    auto put = [&](int x, int y, uint32_t c) { if (x >= 0 && y >= 0 && x < 64 && y < 128) im.px[(size_t)y * 64 + x] = c; };
+    for (int tw = 0; tw < 9; tw++) {
+        float x0 = rg.r(4, 60), len = rg.r(60, 124), sway = rg.r(-6, 6);
+        for (int s = 0; s < (int)len; s++) {
+            float t = s / len, x = x0 + sway * t * t; int y = s;
+            put((int)x, y, Rgb(70, 50, 36));
+            int nn = 3;
+            for (int k = 0; k < nn; k++) {
+                float side = rg.f() < 0.5f ? -1.0f : 1.0f, nl = rg.r(3, 9) * (1 - t * 0.5f), ang = rg.r(0.5f, 1.2f);
+                float m = rg.f(), kk = rg.r(0.6f, 1.15f) * (1.05f - 0.3f * t);
+                uint32_t c = Rgb((R + (R2 - R) * m) * kk, (G + (G2 - G) * m) * kk, (B + (B2 - B) * m) * kk);
+                for (int q = 0; q < (int)nl; q++) put((int)(x + side * q * sinf(ang)), y + (int)(q * cosf(ang)), c);
+            }
+        }
+    }
+    return im;
+}
+// a cluster of leaves (round, a bit ragged), shaded darker inside
+static inline Image LeafTex(uint32_t col, uint32_t col2) {
+    Image im; im.w = 128; im.h = 128; im.px.assign(128 * 128, 0);
+    float R = (col >> 16) & 255, G = (col >> 8) & 255, B = col & 255, R2 = (col2 >> 16) & 255, G2 = (col2 >> 8) & 255, B2 = col2 & 255;
+    Rng rg(91);
+    for (int i = 0; i < 520; i++) {
+        float a = rg.f() * 6.2831853f, r = powf(rg.f(), 0.6f) * 50, cx = 64 + cosf(a) * r, cy = 64 + sinf(a) * r;
+        float la = rg.f() * 6.2831853f, len = rg.r(3.5f, 7.5f), wd = len * rg.r(0.4f, 0.6f);
+        float out = r / 50, k = rg.r(0.6f, 1.05f) * (0.65f + 0.45f * out) * (cy < 64 ? 1.08f : 0.92f), m = rg.f() * (0.3f + 0.7f * out);
+        float lr = (R + (R2 - R) * m) * k, lg = (G + (G2 - G) * m) * k, lb = (B + (B2 - B) * m) * k;
+        float ca = cosf(la), sa = sinf(la);
+        for (int y = (int)(cy - len) - 1; y <= (int)(cy + len) + 1; y++) for (int x = (int)(cx - len) - 1; x <= (int)(cx + len) + 1; x++) {
+            if (x < 0 || y < 0 || x >= 128 || y >= 128) continue;
+            float dx = x + 0.5f - cx, dy = y + 0.5f - cy, p = dx * ca + dy * sa, q = -dx * sa + dy * ca;
+            float e = (p * p) / (len * len) + (q * q) / (wd * wd);
+            if (e > 1) continue;
+            float sh = 1.08f - 0.25f * e + (fabsf(q) < 0.6f ? 0.12f : 0);            // a lighter midrib
+            im.px[(size_t)y * 128 + x] = Rgb(lr * sh, lg * sh, lb * sh);
+        }
+    }
+    return im;
+}
+// cherry blossom: clusters of five-petalled pink flowers, a few young leaves among them
+static inline Image BlossomTex(uint32_t col, uint32_t col2) {
+    Image im; im.w = 128; im.h = 128; im.px.assign(128 * 128, 0);
+    float R = (col >> 16) & 255, G = (col >> 8) & 255, B = col & 255, R2 = (col2 >> 16) & 255, G2 = (col2 >> 8) & 255, B2 = col2 & 255;
+    Rng rg(131);
+    auto disc = [&](float cx, float cy, float r, float cr, float cg, float cb) {
+        for (int y = (int)(cy - r) - 1; y <= (int)(cy + r) + 1; y++) for (int x = (int)(cx - r) - 1; x <= (int)(cx + r) + 1; x++) {
+            if (x < 0 || y < 0 || x >= 128 || y >= 128) continue;
+            float dx = x + 0.5f - cx, dy = y + 0.5f - cy, e = (dx * dx + dy * dy) / (r * r); if (e > 1) continue;
+            float sh = 1.06f - 0.18f * e; im.px[(size_t)y * 128 + x] = Rgb(cr * sh, cg * sh, cb * sh);
+        } };
+    for (int i = 0; i < 50; i++) {                                      // a few leaves underneath
+        float a = rg.f() * 6.2831853f, r = sqrtf(rg.f()) * 44; disc(64 + cosf(a) * r, 64 + sinf(a) * r, rg.r(2.5f, 4.0f), 70, 110, 50);
+    }
+    for (int i = 0; i < 150; i++) {                                     // flowers: five petals round a darker heart
+        float a = rg.f() * 6.2831853f, r = sqrtf(rg.f()) * 46, cx = 64 + cosf(a) * r, cy = 64 + sinf(a) * r, pr = rg.r(2.2f, 3.4f), rot = rg.f() * 6.28f;
+        float m = rg.f(), k = rg.r(0.85f, 1.05f) * (cy < 64 ? 1.05f : 0.9f);
+        float cr = (R + (R2 - R) * m) * k, cg = (G + (G2 - G) * m) * k, cb = (B + (B2 - B) * m) * k;
+        for (int p = 0; p < 5; p++) { float pa = rot + p * 1.2566f; disc(cx + cosf(pa) * pr, cy + sinf(pa) * pr, pr * 0.75f, cr, cg, cb); }
+        disc(cx, cy, pr * 0.45f, 200, 90, 120);
+    }
+    return im;
+}
+// a grass tuft: many thin blades fanning out from the root (bottom middle), dark at the root, light at the tips
+static inline Image TuftTex(int variant) {
+    Image im; im.w = 128; im.h = 128; im.px.assign(128 * 128, 0);
+    static const float base[4][3] = {{36, 48, 20}, {44, 58, 22}, {52, 56, 26}, {34, 52, 26}};
+    static const float tipc[4][3] = {{132, 146, 70}, {118, 150, 62}, {176, 164, 98}, {104, 136, 70}};
+    Rng rg(300 + variant);
+    int nb = 70;
+    for (int i = 0; i < nb; i++) {
+        float x0 = 64 + rg.r(-14, 14), lean = rg.r(-0.75f, 0.75f), h = rg.r(60, 124), bend = rg.r(-0.35f, 0.35f) + lean * 0.4f, w0 = rg.r(1.2f, 2.4f);
+        bool dry = rg.f() < (variant == 2 ? 0.45f : 0.12f);
+        float k = rg.r(0.8f, 1.12f);
+        for (int s = 0; s < 120; s++) {
+            float t = s / 119.0f, x = x0 + (lean * t + bend * t * t) * h * 0.55f, y = 127 - t * h, w = w0 * (1 - t * 0.85f);
+            float cr = base[variant][0] + (tipc[variant][0] - base[variant][0]) * t, cg = base[variant][1] + (tipc[variant][1] - base[variant][1]) * t, cb = base[variant][2] + (tipc[variant][2] - base[variant][2]) * t;
+            if (dry) { cr = cr * 0.6f + (160 + 40 * t) * 0.4f; cg = cg * 0.6f + (140 + 30 * t) * 0.4f; cb = cb * 0.6f + 80 * 0.4f; }
+            for (int dx = (int)floorf(x - w); dx <= (int)ceilf(x + w); dx++) {
+                int yy = (int)y; if (dx < 0 || dx >= 128 || yy < 0 || yy >= 128) continue;
+                float e = fabsf(dx + 0.5f - x) / (w + 0.01f); if (e > 1) continue;
+                float sh = k * (1.05f - 0.25f * e);
+                im.px[(size_t)yy * 128 + dx] = Rgb(cr * sh, cg * sh, cb * sh);
+            }
+        }
+    }
+    return im;
+}
+
+// ---- meshes (local units: the tree 1 high, standing on 0,0,0; x y across, z up)
+struct Mesh { std::vector<Vtx> bark, foliage, hang; };   // (4.94 hang: a spruce's hanging needle curtains, their own texture)
+static inline void Quad(std::vector<Vtx>& o, const float* a, const float* b, const float* c, const float* d, const float* n, float u0, float v0, float u1, float v1) {
+    Vtx A(a[0], a[1], a[2], u0, v0), B(b[0], b[1], b[2], u1, v0), C(c[0], c[1], c[2], u1, v1), D(d[0], d[1], d[2], u0, v1);
+    for (Vtx* q : {&A, &B, &C, &D}) { q->nx = n[0]; q->ny = n[1]; q->nz = n[2]; }
+    o.push_back(A); o.push_back(B); o.push_back(C); o.push_back(A); o.push_back(C); o.push_back(D);
+}
+// a tapering tube from p0 (radius r0) to p1 (radius r1); bark repeats around and along
+static inline void Tube(std::vector<Vtx>& o, const float* p0, const float* p1, float r0, float r1, int sides, float vScale) {
+    float ax = p1[0] - p0[0], ay = p1[1] - p0[1], az = p1[2] - p0[2], L = sqrtf(ax * ax + ay * ay + az * az);
+    if (L < 1e-5f) return;
+    ax /= L; ay /= L; az /= L;
+    float ux = 0, uy = 0, uz = 1; if (fabsf(az) > 0.9f) { ux = 1; uz = 0; }
+    float bx = ay * uz - az * uy, by = az * ux - ax * uz, bz = ax * uy - ay * ux, bl = sqrtf(bx * bx + by * by + bz * bz); bx /= bl; by /= bl; bz /= bl;
+    float cx = ay * bz - az * by, cy = az * bx - ax * bz, cz = ax * by - ay * bx;
+    for (int s = 0; s < sides; s++) {
+        float a0 = 6.2831853f * s / sides, a1 = 6.2831853f * (s + 1) / sides;
+        float n0[3] = {cosf(a0) * bx + sinf(a0) * cx, cosf(a0) * by + sinf(a0) * cy, cosf(a0) * bz + sinf(a0) * cz};
+        float n1[3] = {cosf(a1) * bx + sinf(a1) * cx, cosf(a1) * by + sinf(a1) * cy, cosf(a1) * bz + sinf(a1) * cz};
+        Vtx A(p0[0] + n0[0] * r0, p0[1] + n0[1] * r0, p0[2] + n0[2] * r0, (float)s / sides, 0);
+        Vtx B(p0[0] + n1[0] * r0, p0[1] + n1[1] * r0, p0[2] + n1[2] * r0, (float)(s + 1) / sides, 0);
+        Vtx C(p1[0] + n1[0] * r1, p1[1] + n1[1] * r1, p1[2] + n1[2] * r1, (float)(s + 1) / sides, L * vScale);
+        Vtx D(p1[0] + n0[0] * r1, p1[1] + n0[1] * r1, p1[2] + n0[2] * r1, (float)s / sides, L * vScale);
+        A.nx = D.nx = n0[0]; A.ny = D.ny = n0[1]; A.nz = D.nz = n0[2]; B.nx = C.nx = n1[0]; B.ny = C.ny = n1[1]; B.nz = C.nz = n1[2];
+        o.push_back(A); o.push_back(B); o.push_back(C); o.push_back(A); o.push_back(C); o.push_back(D);
+    }
+}
+// 4.94: a tall northern spruce (as in Skyrim's forests): a long straight trunk bare below (a few dead stubs), the
+// crown in the upper half - narrow, layers of branches reaching out and drooping at their tips, curtains of needle
+// sprays hanging from them
+static inline void Conifer(const Shape& sh, uint32_t seed, Mesh& m) {
+    Rng rg(seed);
+    float R = std::max(0.10f, sh.crownW * 0.5f), r0 = std::max(0.012f, sh.trunkW * 0.5f), bot = std::min(0.6f, sh.crownBot);
+    float lean[2] = {rg.r(-0.012f, 0.012f), rg.r(-0.012f, 0.012f)};
+    // the trunk in four pieces (a slight curve), tapering to the tip
+    float prev[3] = {0, 0, -0.02f}; float pr = r0;
+    for (int k = 1; k <= 4; k++) {
+        float t = k / 4.0f, p[3] = {lean[0] * t * t * 4, lean[1] * t * t * 4, t * 1.0f}, rr = r0 * (1 - t * 0.9f);
+        Tube(m.bark, prev, p, pr, rr, 10, 2.5f);
+        prev[0] = p[0]; prev[1] = p[1]; prev[2] = p[2]; pr = rr;
+    }
+    auto trunkAt = [&](float z, float* o) { o[0] = lean[0] * z * z * 4; o[1] = lean[1] * z * z * 4; o[2] = z; };
+    // dead stubs on the bare trunk
+    for (int i = 0; i < 7; i++) {
+        float z = rg.r(0.12f, bot), a = rg.f() * 6.2831853f, c[3]; trunkAt(z, c);
+        float l = rg.r(0.02f, 0.06f), e[3] = {c[0] + cosf(a) * l, c[1] + sinf(a) * l, c[2] - l * 0.3f};
+        Tube(m.bark, c, e, r0 * 0.18f, r0 * 0.03f, 4, 2.0f);
+    }
+    int whorls = 30;
+    for (int w = 0; w < whorls; w++) {
+        float t = w / (float)(whorls - 1), z = bot + (0.99f - bot) * t;
+        float L = R * (0.18f + 0.82f * powf(1 - t, 0.8f)) * rg.r(0.8f, 1.15f);
+        if (t < 0.12f) L *= 0.75f + 2.0f * t;                                // the lowest layer a little shorter
+        int nb = 5 + (int)(rg.f() * 3); float off = rg.f() * 6.2831853f;
+        for (int b = 0; b < nb; b++) {
+            float a = off + 6.2831853f * b / nb + rg.r(-0.25f, 0.25f), dx = cosf(a), dy = sinf(a), px = -dy, py = dx;
+            float root[3]; trunkAt(z, root);
+            // the branch: out and slightly up, then drooping (three points)
+            float up = rg.r(0.02f, 0.12f), droop = rg.r(0.25f, 0.45f) * L;
+            float mid[3] = {root[0] + dx * L * 0.55f, root[1] + dy * L * 0.55f, root[2] + L * up};
+            float tip[3] = {root[0] + dx * L, root[1] + dy * L, root[2] + L * up - droop};
+            Tube(m.bark, root, mid, r0 * 0.12f * (1 - t * 0.6f), r0 * 0.05f, 4, 2.0f);
+            float n[3] = {dx * 0.55f, dy * 0.55f, 0.83f};
+            // flat sprays along the branch (seen from above and below), drooping with it
+            auto spray = [&](const float* p0, const float* p1, float wd) {
+                float A[3] = {p0[0] - px * wd * 0.4f, p0[1] - py * wd * 0.4f, p0[2]}, B[3] = {p1[0] - px * wd, p1[1] - py * wd, p1[2] - wd * 0.15f};
+                float C[3] = {p1[0] + px * wd, p1[1] + py * wd, p1[2] - wd * 0.15f}, D[3] = {p0[0] + px * wd * 0.4f, p0[1] + py * wd * 0.4f, p0[2]};
+                Vtx a(A[0], A[1], A[2], 0, 0.3f), b(B[0], B[1], B[2], 1, 0), c(C[0], C[1], C[2], 1, 1), d(D[0], D[1], D[2], 0, 0.7f);
+                for (Vtx* q : {&a, &b, &c, &d}) { q->nx = n[0]; q->ny = n[1]; q->nz = n[2]; }
+                m.foliage.push_back(a); m.foliage.push_back(b); m.foliage.push_back(c); m.foliage.push_back(a); m.foliage.push_back(c); m.foliage.push_back(d);
+            };
+            spray(root, mid, L * 0.28f);
+            spray(mid, tip, L * 0.34f);
+            // curtains hanging from the branch (vertical cards, the needle sprays' twigs hanging down)
+            for (int c = 0; c < 2; c++) {
+                float f = c == 0 ? 0.45f : 0.85f, hx = root[0] + (tip[0] - root[0]) * f, hy = root[1] + (tip[1] - root[1]) * f;
+                float hz = (c == 0 ? mid[2] : root[2] + (tip[2] - root[2]) * f + droop * 0.1f);
+                float hl = L * rg.r(0.22f, 0.36f), hw = L * 0.22f;
+                Vtx a(hx - px * hw, hy - py * hw, hz, 0, 0), b(hx + px * hw, hy + py * hw, hz, 1, 0);
+                Vtx cc(hx + px * hw + dx * hl * 0.25f, hy + py * hw + dy * hl * 0.25f, hz - hl, 1, 1), d(hx - px * hw + dx * hl * 0.25f, hy - py * hw + dy * hl * 0.25f, hz - hl, 0, 1);
+                for (Vtx* q : {&a, &b, &cc, &d}) { q->nx = dx * 0.8f; q->ny = dy * 0.8f; q->nz = 0.6f; }
+                m.hang.push_back(a); m.hang.push_back(b); m.hang.push_back(cc); m.hang.push_back(a); m.hang.push_back(cc); m.hang.push_back(d);
+            }
+        }
+    }
+    // the very top: a short spike of needles
+    float top[3]; trunkAt(1.0f, top);
+    for (int k = 0; k < 2; k++) {
+        float a = k * 1.5707963f, ux = cosf(a), uy = sinf(a), w = R * 0.12f;
+        Vtx A(top[0] - ux * w, top[1] - uy * w, top[2] + 0.03f, 0, 0), B(top[0] + ux * w, top[1] + uy * w, top[2] + 0.03f, 1, 0), C(top[0] + ux * w, top[1] + uy * w, top[2] - 0.08f, 1, 1), D(top[0] - ux * w, top[1] - uy * w, top[2] - 0.08f, 0, 1);
+        for (Vtx* q : {&A, &B, &C, &D}) { q->nx = 0; q->ny = 0; q->nz = 1; }
+        m.hang.push_back(A); m.hang.push_back(B); m.hang.push_back(C); m.hang.push_back(A); m.hang.push_back(C); m.hang.push_back(D);
+    }
+}
+static inline void Broadleaf(const Shape& sh, uint32_t seed, Mesh& m) {
+    Rng rg(seed);
+    float R = std::max(0.15f, sh.crownW * 0.5f), r0 = std::max(0.024f, sh.trunkW * 0.6f);
+    float bot = std::max(0.12f, std::min(0.6f, sh.crownBot)), cz = (bot + 1) * 0.5f, Rz = (1 - bot) * 0.5f;
+    float fork = bot + (cz - bot) * 0.25f;
+    float lean[2] = {rg.r(-0.03f, 0.03f), rg.r(-0.03f, 0.03f)};
+    float p0[3] = {0, 0, -0.02f}, p1[3] = {lean[0], lean[1], fork};
+    Tube(m.bark, p0, p1, r0 * 1.15f, r0 * 0.8f, 9, 3.0f);
+    // main limbs: up and out into the crown, each with a few side branches
+    int nl = 4 + (int)(rg.f() * 3);
+    std::vector<float> ends;
+    for (int l = 0; l < nl; l++) {
+        float a = 6.2831853f * l / nl + rg.r(-0.4f, 0.4f), rr = R * rg.r(0.35f, 0.6f);
+        float e[3] = {cosf(a) * rr, sinf(a) * rr, cz + Rz * rg.r(-0.45f, 0.3f)};
+        Tube(m.bark, p1, e, r0 * 0.6f, r0 * 0.25f, 6, 3.0f);
+        for (int s = 0; s < 3; s++) {
+            float t = rg.r(0.4f, 0.9f), sp[3] = {p1[0] + (e[0] - p1[0]) * t, p1[1] + (e[1] - p1[1]) * t, p1[2] + (e[2] - p1[2]) * t};
+            float a2 = a + rg.r(-1.2f, 1.2f), r2 = R * rg.r(0.55f, 0.85f);
+            float se[3] = {cosf(a2) * r2, sinf(a2) * r2, cz + Rz * rg.r(-0.4f, 0.6f)};
+            Tube(m.bark, sp, se, r0 * 0.25f, r0 * 0.08f, 5, 3.0f);
+        }
+        ends.insert(ends.end(), {e[0], e[1], e[2]});
+    }
+    // the crown (4.96: fluffy): a few hundred small leaf clusters filling lumps around the limbs' ends and the crown's
+    // body, each two cards turned every which way (no crosses lined up: 4.93's three square cards a cluster read as
+    // cubes), shaded as one soft round mass (normals from the crown's middle)
+    std::vector<float> lobes = ends;
+    for (int l = 0; l < 6; l++) { float a = rg.f() * 6.2831853f, rr = R * rg.r(0.1f, 0.55f); lobes.insert(lobes.end(), {cosf(a) * rr, sinf(a) * rr, cz + Rz * rg.r(-0.4f, 0.7f)}); }
+    int nLobes = (int)(lobes.size() / 3);
+    int total = 300;
+    for (int c = 0; c < total; c++) {
+        int L = (int)(rg.f() * nLobes) * 3;
+        float lx = lobes[L], ly = lobes[L + 1], lz = lobes[L + 2], lr = std::max(R, Rz) * rg.r(0.38f, 0.55f);
+        float u = rg.r(-0.75f, 1), a = rg.f() * 6.2831853f, s2 = sqrtf(1 - u * u), rad = powf(rg.f(), 0.33f);
+        float x = lx + s2 * cosf(a) * lr * rad, y = ly + s2 * sinf(a) * lr * rad, z = lz + u * lr * rad * 0.8f;
+        float ex = x / R, ey = y / R, ez = (z - cz) / Rz, e = sqrtf(ex * ex + ey * ey + ez * ez);
+        if (e > 1.0f) { x /= e; y /= e; z = cz + (z - cz) / e; }
+        float sz = std::max(R, Rz) * rg.r(0.12f, 0.2f);
+        float ox = x, oy = y, oz = (z - cz) * 1.2f, nl2 = sqrtf(ox * ox + oy * oy + oz * oz) + 1e-4f, n[3] = {ox / nl2, oy / nl2, oz / nl2 * 0.7f + 0.3f};
+        for (int k = 0; k < 2; k++) {
+            // a random plane through the cluster's middle
+            float p1 = rg.f() * 6.2831853f, p2 = rg.r(-1.2f, 1.2f);
+            float ax = cosf(p1), ay = sinf(p1), az2 = 0;
+            float bx = -sinf(p1) * sinf(p2), by = cosf(p1) * sinf(p2), bz = cosf(p2);
+            float A[3] = {x - ax * sz - bx * sz, y - ay * sz - by * sz, z - az2 * sz - bz * sz}, B[3] = {x + ax * sz - bx * sz, y + ay * sz - by * sz, z + az2 * sz - bz * sz};
+            float C[3] = {x + ax * sz + bx * sz, y + ay * sz + by * sz, z + az2 * sz + bz * sz}, D[3] = {x - ax * sz + bx * sz, y - ay * sz + by * sz, z - az2 * sz + bz * sz};
+            Quad(m.foliage, A, B, C, D, n, 0, 1, 1, 0);
+        }
+    }
+    // twigs reaching into the lumps (seen through the gaps)
+    for (int l = 0; l < nLobes; l++) {
+        float e[3] = {lobes[l * 3], lobes[l * 3 + 1], lobes[l * 3 + 2]};
+        float s0[3] = {e[0] * 0.3f, e[1] * 0.3f, fork + (e[2] - fork) * 0.3f};
+        Tube(m.bark, s0, e, r0 * 0.22f, r0 * 0.06f, 5, 3.0f);
+    }
+}
+static inline void Bare(const Shape& sh, uint32_t seed, Mesh& m) {
+    Rng rg(seed);
+    float R = std::max(0.12f, sh.crownW * 0.5f), r0 = std::max(0.02f, sh.trunkW * 0.5f);
+    float p0[3] = {0, 0, -0.02f}, top[3] = {rg.r(-0.04f, 0.04f), rg.r(-0.04f, 0.04f), 1.0f};
+    Tube(m.bark, p0, top, r0, r0 * 0.12f, 8, 3.0f);
+    for (int b = 0; b < 16; b++) {
+        float t = rg.r(0.25f, 0.92f), a = rg.f() * 6.2831853f;
+        float sp[3] = {top[0] * t, top[1] * t, t};
+        float len = R * (1.1f - t * 0.7f) * rg.r(0.6f, 1.0f);
+        float e[3] = {sp[0] + cosf(a) * len, sp[1] + sinf(a) * len, sp[2] + len * rg.r(0.1f, 0.9f)};
+        float rb = r0 * (1 - t) * 0.6f + 0.004f;
+        Tube(m.bark, sp, e, rb, rb * 0.25f, 5, 3.0f);
+        for (int s = 0; s < 3; s++) {
+            float t2 = rg.r(0.3f, 0.9f), q[3] = {sp[0] + (e[0] - sp[0]) * t2, sp[1] + (e[1] - sp[1]) * t2, sp[2] + (e[2] - sp[2]) * t2};
+            float a2 = a + rg.r(-1.0f, 1.0f), l2 = len * rg.r(0.25f, 0.5f);
+            float e2[3] = {q[0] + cosf(a2) * l2, q[1] + sinf(a2) * l2, q[2] + l2 * rg.r(0.2f, 0.9f)};
+            Tube(m.bark, q, e2, rb * 0.35f, 0.002f, 4, 3.0f);
+        }
+    }
+}
+static inline void Build(Kind k, const Shape& sh, uint32_t seed, Mesh& m) {
+    m.bark.clear(); m.foliage.clear(); m.hang.clear();
+    if (k == CONIFER) Conifer(sh, seed, m); else if (k == BROADLEAF || k == CHERRY) Broadleaf(sh, seed, m); else if (k == BARE) Bare(sh, seed, m);
+}
+}  // namespace pt

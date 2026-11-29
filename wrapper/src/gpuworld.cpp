@@ -1,0 +1,5872 @@
+// The 3D world on the graphics card (Graphics output Direct3D 9 / RTX Remix, Options > "3D world on the graphics card").
+//
+// MM6 draws its world on the CPU; RTX Remix (and any Direct3D tool) only ever saw finished pictures. Here the world is
+// drawn again as real 3D geometry with Direct3D 9's fixed-function pipeline - world / view / projection matrices,
+// textured triangles, depth buffer - into the same device that shows the frame:
+//   * outdoors: the 128 x 128 terrain with its tile textures and every model (buildings, bridges, ships ...)
+//   * indoors: every facet of the dungeon (rebuilt each frame, so doors move)
+//   * monsters, NPCs, decorations (trees, torches ...) and objects (items, spells) as camera-facing sprites with the
+//     right animation frame and direction
+// All of it is read from the game's memory (the structures MMExtension documents; offsets for MM6) and the textures
+// are decoded from BITMAPS.LOD / SPRITES.LOD by name. The camera is MM6's own (party / camera position, direction,
+// look angle, view multiplier and projection centre).
+// The game still draws its world on the CPU (mouse picking needs its depth buffer), but in the Full HD frame the world
+// is keyed out (MM6DX9_WorldKey, called by the bridge script right before the enhancer shows the frame): what is left
+// of the frame - the interface - is drawn over the GPU world with alpha. Menus and other screens stay as they were.
+// The geometry, texture and camera code is in wlod.h and was checked against the real maps (test/worldtest.cpp).
+#define XXH_INLINE_ALL
+#include "../third_party/xxhash/xxhash.h"
+#include "common.h"
+#include "wlod.h"
+#include "proctree.h"
+#include "dxtc.h"
+#include <math.h>
+#include <algorithm>
+#include <set>
+#include <deque>
+#include <unordered_map>
+
+using wl::Get;
+
+// ---------------------------------------------------------------- MM6 memory (MMExtension's structs, MM6 offsets)
+namespace mm {
+static const uint32_t INDOOR_OR_OUTDOOR = 0x6107D4;                  // 1 indoor, 2 outdoor
+static const uint32_t OUTDOOR = 0x6297A8;                                 // outdoor map
+static const uint32_t INDOOR = 0x5F7AA8;                                  // indoor map
+static const uint32_t BITMAPS_LOD = 0x610AB8, SPRITES_LOD = 0x61AA10;
+static const uint32_t TILEBIN = 0x610740;                             // count, then pointer
+static const uint32_t SFT = 0x55DD88;
+static const uint32_t DECLIST = 0x5E2188, OBJLIST = 0x5F6DF0;         // count, then pointer
+static const uint32_t MONSTERS = 0x56F478, MONSTERS_N = 0x5B22F8;
+static const uint32_t SPRITES = 0x5B23C8, SPRITES_N = 0x5B23C4;
+static const uint32_t OBJECTS = 0x5C9AD8, OBJECTS_N = 0x5E2180;
+static const uint32_t PARTY_X = 0x908C98, PARTY_DIR = 0x908CA4, PARTY_LOOK = 0x908CA8;
+static const uint32_t CAMERA_X = 0x4D5150, VIEW_MUL = 0x6296F4, CENTER_X = 0x9DE3C0, CENTER_Y = 0x9DE3C4;
+}
+
+// memory that can be read (the game's pointers are checked before use)
+// (the last readable regions are kept: thousands of checks a frame indoors would otherwise cost milliseconds)
+static uintptr_t rgnLo[8], rgnHi[8]; static int rgnNext = 0; static DWORD rgnStamp = 0;
+static bool Readable(const void* p, size_t n) {
+    if (!p || (uintptr_t)p < 0x10000) return false;
+    uintptr_t a = (uintptr_t)p, e = a + n;
+    if (e < a) return false;
+    DWORD now = GetTickCount();
+    if (now - rgnStamp > 500) { memset(rgnHi, 0, sizeof rgnHi); rgnStamp = now; }   // memory can change: forget now and then
+    for (int i = 0; i < 8; i++) if (a >= rgnLo[i] && e <= rgnHi[i]) return true;
+    uintptr_t lo = 0, hi = 0;
+    while (a < e) {
+        MEMORY_BASIC_INFORMATION mi;
+        if (!VirtualQuery((const void*)a, &mi, sizeof mi) || mi.State != MEM_COMMIT || (mi.Protect & (PAGE_NOACCESS | PAGE_GUARD))) return false;
+        if (!lo) lo = (uintptr_t)mi.BaseAddress;
+        a = hi = (uintptr_t)mi.BaseAddress + mi.RegionSize;
+    }
+    rgnLo[rgnNext] = lo; rgnHi[rgnNext] = hi; rgnNext = (rgnNext + 1) & 7;
+    return true;
+}
+template <class T> static T Rd(uint32_t a) { T v{}; if (Readable((const void*)(uintptr_t)a, sizeof v)) memcpy(&v, (const void*)(uintptr_t)a, sizeof v); return v; }
+
+// ---------------------------------------------------------------- the game's LOD files (mapped once)
+// 4.34: the LOD files are no longer mapped whole into memory - only their directories are read, each picture when it
+// is needed. Mapped, the enhancer's 207 MB HD texture archive, its 64 MB HD sprites and MM6's own archives took ~300 MB
+// of the 32-bit game's address space; with RTX Remix's bridge and the enhancer that ran it out of memory ("Not enough
+// memory resources are available to process this command", MM6patch.dll, ErrorLog.txt 11:42 PM).
+static uint8_t lodOpenMark;
+struct MappedLod { HANDLE f = INVALID_HANDLE_VALUE; const uint8_t* p = nullptr; std::map<std::string, std::pair<uint64_t, uint32_t>> dir; bool tried = false; };
+static MappedLod lodBmp, lodBmpPatch, lodSpr, lodSprPatch;
+static wl::Lod palLod; static std::vector<std::vector<uint8_t>> palStore;   // BITMAPS.LOD's palettes (sprites need them)
+static std::map<std::string, std::string> texAlias;                   // the enhancer's HD names -> MM6's name
+static std::map<std::string, float> geFlow;                             // 5.08: running-water textures, units per second
+static std::map<std::string, std::pair<int, int>> geTexSize;         // the enhancer's 3D objects: texture -> size its coordinates use
+static bool ReadAt(HANDLE f, uint64_t off, void* dst, uint32_t n) {
+    LARGE_INTEGER li; li.QuadPart = (LONGLONG)off;
+    if (!SetFilePointerEx(f, li, NULL, FILE_BEGIN)) return false;
+    DWORD got = 0; return ReadFile(f, dst, n, &got, NULL) && got == n;
+}
+// a record of an archive, read into one of 8 buffers used in turn (a result stays valid for the next 7 reads)
+static bool LFind(MappedLod& L, const std::string& name, const uint8_t*& r, uint32_t& sz) {
+    if (!L.p) return false;
+    auto it = L.dir.find(wl::Lower(name));
+    if (it == L.dir.end()) return false;
+    static std::vector<uint8_t> bufs[8]; static int next = 0;
+    std::vector<uint8_t>& b = bufs[next]; next = (next + 1) & 7;
+    b.resize(it->second.second);
+    if (!ReadAt(L.f, it->second.first, b.data(), it->second.second)) return false;
+    r = b.data(); sz = it->second.second;
+    return true;
+}
+static void OpenLod(MappedLod& L, const char* name) {
+    if (L.tried) return;
+    L.tried = true;
+    std::string p = ExeDirPath() + "Data\\" + name;
+    L.f = CreateFileA(p.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, FILE_FLAG_RANDOM_ACCESS, NULL);
+    if (L.f == INVALID_HANDLE_VALUE) return;
+    LARGE_INTEGER fsz; GetFileSizeEx(L.f, &fsz);
+    uint8_t hd[0x120];
+    bool ok = ReadAt(L.f, 0, hd, sizeof hd) && !memcmp(hd, "LOD", 3);
+    if (ok) {
+        uint32_t base = wl::Get<uint32_t>(hd + 0x110), cnt = wl::Get<uint32_t>(hd + 0x11C);
+        std::vector<uint8_t> d((size_t)cnt * 32);
+        if (cnt > 200000 || base + (uint64_t)cnt * 32 > (uint64_t)fsz.QuadPart || !ReadAt(L.f, base, d.data(), (uint32_t)d.size())) ok = false;
+        else for (uint32_t i = 0; i < cnt; i++) {
+            const uint8_t* e = d.data() + (size_t)i * 32;
+            uint32_t off = wl::Get<uint32_t>(e + 16), n = wl::Get<uint32_t>(e + 20);
+            if (base + (uint64_t)off + n > (uint64_t)fsz.QuadPart) continue;
+            L.dir[wl::Lower(std::string((const char*)e, strnlen((const char*)e, 16)))] = {base + (uint64_t)off, n};
+        }
+    }
+    if (ok) { L.p = &lodOpenMark; Log("GPU world: %s, %u files", name, (unsigned)L.dir.size()); }
+    else { CloseHandle(L.f); L.f = INVALID_HANDLE_VALUE; Log("GPU world: %s could not be read", name); Diag("GPU world: Data\\%s could not be read (the world needs it for textures / sprites)", name); }
+}
+static void LoadPalettes() {
+    static bool done = false;
+    if (done || !lodBmp.p) return;
+    done = true;
+    for (auto& kv : lodBmp.dir) {
+        if (kv.first.compare(0, 3, "pal") != 0 || kv.second.second > 4096) continue;
+        palStore.emplace_back(kv.second.second);
+        if (!ReadAt(lodBmp.f, kv.second.first, palStore.back().data(), kv.second.second)) { palStore.pop_back(); continue; }
+    }
+    // (pointers after all reads: the vector of buffers no longer moves)
+    size_t k = 0;
+    for (auto& kv : lodBmp.dir) {
+        if (kv.first.compare(0, 3, "pal") != 0 || kv.second.second > 4096) continue;
+        if (k < palStore.size()) { palLod.files[kv.first] = {palStore[k].data(), (uint32_t)palStore[k].size()}; k++; }
+    }
+}
+// 4.24: the enhancer's HD pictures. Its HD textures are extra *.bitmaps.lod files in Data (zz_MM6GraphicsEnhancer-
+// Test.bitmaps.lod: 256 / 512 / 1024 texel versions of MM6's 128 texel ones), its HD sprites hd.sprites.lod (4x the size;
+// MM6GraphicsEnhancer-HDSprites.tsv lists the ones it uses). The pictures come from there; sizes in the world (texture
+// repeats, sprite sizes) stay those of MM6's own files, so nothing comes out smaller or bigger - only sharper.
+static std::vector<MappedLod*> hdBmp;                                 // the last name first (as the game: later wins)
+static MappedLod lodSprHD; static std::map<std::string, float> hdSprites;
+static bool hdOn = true;
+static void LoadDsft();
+static void OpenFiles() {
+    OpenLod(lodBmpPatch, "00 patch.bitmaps.lod"); OpenLod(lodBmp, "BITMAPS.LOD"); LoadPalettes();
+    OpenLod(lodSprPatch, "00 patch.sprites.lod"); OpenLod(lodSpr, "SPRITES.LOD");
+    LoadDsft();
+    static bool aliases = false;
+    if (aliases) return;
+    aliases = true;
+    {   // the enhancer's 3D object data: "  NAME = {W, H}," lines of their textures tables
+        WIN32_FIND_DATAA fd; HANDLE h = FindFirstFileA((ExeDirPath() + "Scripts\\Modules\\MM6GE_36_*3DData.lua").c_str(), &fd);
+        if (h != INVALID_HANDLE_VALUE) {
+            do {
+                FILE* f = fopen((ExeDirPath() + "Scripts\\Modules\\" + fd.cFileName).c_str(), "r");
+                if (!f) continue;
+                char l[512]; bool inTex = false;
+                while (fgets(l, sizeof l, f)) {
+                    // 5.08: "flow = {bmps = {A = true, B = true}, speed = 90}" / "flow = {bmp = "A", speed = 90}": the streams
+                    // whose texture runs down (the fountain's water) - the GPU world scrolls them itself
+                    if (const char* fp = strstr(l, "flow = {")) {
+                        float sp = 60; if (const char* s2 = strstr(fp, "speed = ")) sp = (float)atof(s2 + 8);
+                        const char* q = fp + 8;
+                        while (*q) {
+                            char nm2[64];
+                            if (sscanf(q, " bmp = \"%63[A-Za-z0-9_]\"", nm2) == 1) { geFlow[wl::Lower(nm2)] = sp; }
+                            if (sscanf(q, " %63[A-Za-z0-9_] = true", nm2) == 1) geFlow[wl::Lower(nm2)] = sp;
+                            const char* nx = strpbrk(q, ",{"); if (!nx) break; q = nx + 1;
+                        }
+                        continue;
+                    }
+                    if (strstr(l, "textures = {")) { inTex = true; continue; }
+                    if (!inTex) continue;
+                    char nm[64]; int w = 0, hh = 0;
+                    if (sscanf(l, " %63[A-Za-z0-9_] = {%d, %d}", nm, &w, &hh) == 3 && w > 0 && hh > 0 && w <= 4096 && hh <= 4096) geTexSize[wl::Lower(nm)] = {w, hh};
+                    else if (strchr(l, '}') && !strchr(l, '{')) inTex = false;
+                }
+                fclose(f);
+            } while (FindNextFileA(h, &fd));
+            FindClose(h);
+        }
+        if (!geTexSize.empty()) Diag("GPU world: %u texture sizes of the enhancer's 3D objects", (unsigned)geTexSize.size());
+    }
+    {
+        FILE* g = fopen((ExeDirPath() + "Data\\MM6GraphicsEnhancer.ini").c_str(), "r");
+        if (g) { char l[256]; while (fgets(l, sizeof l, g)) { int x; if (sscanf(l, " TexturesHD = %d", &x) == 1) hdOn = x != 0; } fclose(g); }
+        if (Gfx_Ready()) hdOn = Gfx_Get(4) != 0;
+    }
+    if (hdOn) {
+        std::vector<std::string> names;
+        WIN32_FIND_DATAA fd; HANDLE h = FindFirstFileA((ExeDirPath() + "Data\\*.bitmaps.lod").c_str(), &fd);
+        if (h != INVALID_HANDLE_VALUE) {
+            do {
+                std::string n = wl::Lower(fd.cFileName);
+                if (n != "bitmaps.lod" && n != "00 patch.bitmaps.lod") names.push_back(fd.cFileName);
+            } while (FindNextFileA(h, &fd));
+            FindClose(h);
+        }
+        std::sort(names.begin(), names.end(), [](const std::string& a, const std::string& b) { return wl::Lower(a) > wl::Lower(b); });
+        for (auto& n : names) { MappedLod* L = new MappedLod; OpenLod(*L, n.c_str()); if (L->p) hdBmp.push_back(L); else delete L; }
+        FILE* t = fopen((ExeDirPath() + "Data\\MM6GraphicsEnhancer-HDSprites.tsv").c_str(), "r");
+        if (t) {
+            char l[256];
+            while (fgets(l, sizeof l, t)) {
+                if (l[0] == '#') continue;
+                char a[64]; float k = 0.25f;
+                int n = sscanf(l, "%63[^\t\r\n]\t%f", a, &k);
+                if (n >= 1 && a[0]) hdSprites[wl::Lower(a)] = n == 2 && k > 0 ? k : 0.25f;
+            }
+            fclose(t);
+            if (!hdSprites.empty()) OpenLod(lodSprHD, "hd.sprites.lod");
+        }
+        Diag("GPU world: HD textures from %u extra bitmap archive(s), %u HD sprites%s", (unsigned)hdBmp.size(), (unsigned)hdSprites.size(), lodSprHD.p ? "" : " (hd.sprites.lod not found)");
+    } else Diag("GPU world: the enhancer's HD textures are off - MM6's own textures");
+    FILE* f = fopen((ExeDirPath() + "Data\\MM6GraphicsEnhancer-TextureToggle.tsv").c_str(), "r");
+    if (!f) return;
+    char line[256];
+    while (fgets(line, sizeof line, f)) {
+        if (line[0] == '#') continue;
+        char a[64], b[64];
+        if (sscanf(line, "%63[^\t]\t%63[^\t\r\n]", a, b) == 2) { texAlias[wl::Lower(b)] = wl::Lower(a); texAlias[wl::Lower(a) + "#hd"] = wl::Lower(b); }
+    }
+    fclose(f);
+}
+static bool FindBitmap(const std::string& n, const uint8_t*& r, uint32_t& sz) {
+    if (LFind(lodBmpPatch, n, r, sz) || LFind(lodBmp, n, r, sz)) return true;
+    auto it = texAlias.find(wl::Lower(n));                            // an alias name of the enhancer: the original
+    return it != texAlias.end() && (LFind(lodBmpPatch, it->second, r, sz) || LFind(lodBmp, it->second, r, sz));
+}
+// the HD picture of a bitmap (by its name, or the enhancer's alias of it)
+static bool FindBitmapHD(const std::string& n, const uint8_t*& r, uint32_t& sz) {
+    std::string a = wl::Lower(n);
+    auto it = texAlias.find(a + "#hd");
+    auto it2 = texAlias.find(a);
+    for (MappedLod* L : hdBmp) {
+        if (LFind(*L, a, r, sz)) return true;
+        if (it != texAlias.end() && LFind(*L, it->second, r, sz)) return true;
+        if (it2 != texAlias.end() && LFind(*L, it2->second, r, sz)) return true;
+    }
+    return false;
+}
+// 4.47: MM6's own sprite frame table (dsft.bin in icons.lod): the scale each frame had before the enhancer changed
+// anything. The world size of a sprite is MM6's: its picture's size in SPRITES.LOD times that scale. 4.24-4.46 took
+// the size of the picture the game holds in memory times the scale in memory - right where the enhancer loads an HD
+// picture and lowers the scale to match (trees), 4x too big where it loads an HD picture and leaves the scale (bats).
+static MappedLod lodIcons, lodIconsPatch;
+static std::vector<float> dsftScale; static std::vector<std::string> dsftSprite; static std::vector<int16_t> dsftPal;
+static void LoadDsft() {
+    static bool done = false;
+    if (done) return;
+    done = true;
+    OpenLod(lodIconsPatch, "00 patch.icons.lod"); OpenLod(lodIcons, "icons.lod");
+    const uint8_t* r; uint32_t sz;
+    if (!LFind(lodIconsPatch, "dsft.bin", r, sz) && !LFind(lodIcons, "dsft.bin", r, sz)) { Diag("GPU world: no dsft.bin in icons.lod - sprite sizes from the game's memory"); return; }
+    if (sz < 48) return;
+    uint32_t ds = wl::Get<uint32_t>(r + 20), un = wl::Get<uint32_t>(r + 40);
+    std::vector<uint8_t> d;
+    if (48ull + ds > sz) return;
+    if (un && un != ds) { d.resize(un); uLongf n = un; if (uncompress(d.data(), &n, r + 48, ds) != Z_OK || n != un) return; }
+    else d.assign(r + 48, r + 48 + ds);
+    if (d.size() < 8) return;
+    uint32_t nf = wl::Get<uint32_t>(d.data());
+    if (nf > 100000 || 8ull + (uint64_t)nf * 56 > d.size()) return;
+    dsftScale.resize(nf); dsftSprite.resize(nf); dsftPal.resize(nf);
+    for (uint32_t i = 0; i < nf; i++) {
+        const uint8_t* f = d.data() + 8 + (size_t)i * 56;
+        dsftScale[i] = wl::Get<int32_t>(f + 40) / 65536.0f; dsftPal[i] = wl::Get<int16_t>(f + 48);
+        dsftSprite[i] = wl::Lower(std::string((const char*)f + 12, strnlen((const char*)f + 12, 12)));
+    }
+    Diag("GPU world: MM6's sprite frame table read - %u frames (sprite sizes as in MM6)", nf);
+}
+// 4.49: icons for the menus (character screen: items, class emblems) - read on the menu's thread with handles of
+// its own (LFind's buffers belong to the game thread). MM6's own icons.lod and its patch: no enhancer artwork.
+static MappedLod uiIcons, uiIconsPatch;
+bool GpuWorld_IconPixels(const std::string& name, std::vector<uint32_t>& px, int& w, int& h) {
+    OpenLod(uiIconsPatch, "00 patch.icons.lod"); OpenLod(uiIcons, "icons.lod");
+    for (MappedLod* L : {&uiIconsPatch, &uiIcons}) {
+        if (!L->p) continue;
+        auto it = L->dir.find(wl::Lower(name));
+        if (it == L->dir.end() || it->second.second > (8u << 20)) continue;
+        std::vector<uint8_t> b(it->second.second);
+        if (!ReadAt(L->f, it->second.first, b.data(), (uint32_t)b.size())) continue;
+        wl::Image im;
+        if (!wl::DecodeBitmap(b.data(), (uint32_t)b.size(), im, true)) continue;
+        w = im.w; h = im.h; px.swap(im.px);
+        return true;
+    }
+    return false;
+}
+// a text file of icons.lod (items.txt: where MM6 draws worn items on the paper doll), unpacked
+bool GpuWorld_IconFile(const std::string& name, std::string& out) {
+    OpenLod(uiIconsPatch, "00 patch.icons.lod"); OpenLod(uiIcons, "icons.lod");
+    for (MappedLod* L : {&uiIconsPatch, &uiIcons}) {
+        if (!L->p) continue;
+        auto it = L->dir.find(wl::Lower(name));
+        if (it == L->dir.end() || it->second.second < 48 || it->second.second > (16u << 20)) continue;
+        std::vector<uint8_t> b(it->second.second);
+        if (!ReadAt(L->f, it->second.first, b.data(), (uint32_t)b.size())) continue;
+        uint32_t ds = wl::Get<uint32_t>(b.data() + 20), un = wl::Get<uint32_t>(b.data() + 40);
+        if (48ull + ds > b.size()) continue;
+        if (un && un != ds) {
+            out.resize(un); uLongf n = un;
+            if (uncompress((Bytef*)&out[0], &n, b.data() + 48, ds) != Z_OK) continue;
+            out.resize(n);
+        } else out.assign((const char*)b.data() + 48, ds);
+        return true;
+    }
+    return false;
+}
+static bool FindSprite(const std::string& n, const uint8_t*& r, uint32_t& sz) {
+    return LFind(lodSprPatch, n, r, sz) || LFind(lodSpr, n, r, sz);
+}
+
+// ---------------------------------------------------------------- textures on the device
+struct Tex { IDirect3DTexture9* t = nullptr; int w = 0, h = 0; int uw = 0, uh = 0; bool ok = false; bool cut = false;
+             std::vector<uint8_t> mask; int mw = 0, mh = 0; float mcu = 0, mcv = 0;          // 4.88 (sprites): where the picture is solid, by cells
+             IDirect3DVertexBuffer9* mesh = nullptr; UINT meshTris = 0; bool meshTried = false;
+             std::string name; pt::Shape shape; bool shapeOk = false;                        // 4.92 (sprites): its name, what its picture looks like
+             IDirect3DVertexBuffer9 *treeBark = nullptr, *treeLeaf = nullptr; UINT barkTris = 0, leafTris = 0;   // 4.92: a real tree in its place
+             struct Tex *barkTex = nullptr, *leafTex = nullptr; bool treeTried = false;
+             IDirect3DVertexBuffer9* treeHang = nullptr; UINT hangTris = 0; struct Tex* hangTex = nullptr;   // 4.94: a spruce's hanging curtains
+             struct Tex* foam = nullptr; std::vector<uint8_t> cutMask; uint32_t avgCol = 0; };   // 5.18 (shore tiles): solid land, 32 x 32; 5.42: its land's average colour                                                   // 4.92 (shore tiles): the surf along its shore   // 4.88: its solid shape   // cut: see-through parts (alpha test)   // uw / uh: size in MM6 (repeats, sprite size)
+// 4.29: everything held on a device is kept per device - the presenting one (our own / RTX Remix's) and the private
+// one that draws the enhancer's Full HD world (hdworld below)
+struct Ctx {
+    IDirect3DDevice9* m_texDev = nullptr;
+    std::map<std::string, Tex> m_texCache;                              // "b:name" bitmaps, "s:name" sprites
+    std::vector<Tex*> m_bmpById;                                        // BitmapId -> texture (filled as used)
+    std::vector<std::string> m_bmpName;                                 // the name it had then (ids change between maps)
+    int m_texRefs = 0;                                                  // device references our textures hold
+    IDirect3DVertexBuffer9* m_outVB = nullptr; std::vector<std::pair<int, std::pair<UINT, UINT>>> m_outRanges;   // tex, first vertex, count
+    wl::Geo m_outGeo; uint32_t m_outSig = 0;
+};
+static Ctx ctxMain, ctxHD;
+static uint32_t bedTint = 0;                                          // 5.42: the map's shore ground colour (the bed's tint)
+static Ctx* C = &ctxMain;
+#define texDev (C->m_texDev)
+#define texCache (C->m_texCache)
+#define bmpById (C->m_bmpById)
+#define bmpName (C->m_bmpName)
+#define texRefs (C->m_texRefs)
+#define outVB (C->m_outVB)
+#define outRanges (C->m_outRanges)
+#define outGeo (C->m_outGeo)
+#define outSig (C->m_outSig)
+static D3DCOLOR rsClear; static DWORD rsClearAt;
+static int skyPassMode = 0;   // 5.95: 0 normal; 1 the world without its sky (cleared to pure magenta); 2 the sky alone
+static bool drawLit = false;                                          // RTX Remix's lights (the presenting device only)
+
+// Everything is taken out of the lists first and only then released: each Release of a texture releases a device
+// reference, which comes back through the device's (hooked) Release - the lists must already be empty then (4.3: a
+// second pass over the same textures released them twice and crashed in DDRAW.dll / d3d9.dll when the device went).
+static void GrassReleaseVB(); static void SkyCubeRelease(); static void BedReleaseVB();
+// 5.11: the game is closing (its window going): RTX Remix's device is being torn down - our objects are only forgotten
+// (the process ends anyway); releasing ~600 of them into a device that is going crashed in d3d9.dll on quitting
+bool g_gwForget = false;
+#define GWREL(x) do { if (!g_gwForget) (x)->Release(); } while (0)
+static size_t texBytesMain = 0;                                       // 5.09: what the presenting device's textures hold in the game's memory
+static void ReleaseAll() {
+    if (C == &ctxMain) texBytesMain = 0;
+    GrassReleaseVB(); SkyCubeRelease(); BedReleaseVB();
+    std::map<std::string, Tex> old; old.swap(texCache);
+    IDirect3DVertexBuffer9* vb = outVB; outVB = nullptr;
+    bmpById.clear(); bmpName.clear(); texRefs = 0; outRanges.clear(); outSig = 0;
+    for (auto& kv : old) { if (kv.second.t) GWREL(kv.second.t); if (kv.second.mesh) GWREL(kv.second.mesh);
+                           if (kv.second.treeBark) GWREL(kv.second.treeBark); if (kv.second.treeLeaf) GWREL(kv.second.treeLeaf); if (kv.second.treeHang) GWREL(kv.second.treeHang); }
+    if (vb) GWREL(vb);
+}
+// ---- 4.25: the world picture for the enhancer's menus (game menu's "Saved game" picture, talk / house pages): they
+// take it from MM6's own 640x480 frame, where the world is no longer drawn when the graphics card draws it (streaks,
+// old pieces). A 640x400 copy of the GPU world is kept (twice a second) and pasted into their copy of that frame.
+static IDirect3DDevice9* shotDev = nullptr; static IDirect3DSurface9 *shotRT = nullptr, *shotSys = nullptr;
+static std::vector<uint16_t> shotPx; static DWORD shotAt = 0, shotEvery = 500; static bool shotOk = false; static int shotFails = 0;
+static CRITICAL_SECTION shotCs; static bool shotCsInit = false;
+static void ShotLock(bool on) { if (!shotCsInit) { InitializeCriticalSection(&shotCs); shotCsInit = true; } if (on) EnterCriticalSection(&shotCs); else LeaveCriticalSection(&shotCs); }
+void GpuWorld_ReleaseShot() {
+    IDirect3DSurface9 *a = shotRT, *b = shotSys; shotRT = shotSys = nullptr; shotDev = nullptr;
+    if (a) GWREL(a); if (b) GWREL(b);
+}
+static int ShotRefs(IDirect3DDevice9* d) { return d == shotDev ? (shotRT ? 1 : 0) + (shotSys ? 1 : 0) : 0; }
+void GpuWorld_Snapshot(IDirect3DDevice9* d, IDirect3DSurface9* src, int x0, int y0, int x1, int y1) {
+    if (!d || !src || x1 - x0 < 16 || y1 - y0 < 16 || shotFails > 5 || g_cfg.dx9Output == 2) return;   // (RTX: ShotPrivate)
+    DWORD now = GetTickCount();
+    if (shotOk && now - shotAt < shotEvery) return;
+    if (d != shotDev) { GpuWorld_ReleaseShot(); shotDev = d; }
+    if (!shotRT && FAILED(d->CreateRenderTarget(640, 400, D3DFMT_X8R8G8B8, D3DMULTISAMPLE_NONE, 0, FALSE, &shotRT, NULL))) { shotRT = nullptr; shotFails++; return; }
+    if (!shotSys && FAILED(d->CreateOffscreenPlainSurface(640, 400, D3DFMT_X8R8G8B8, D3DPOOL_SYSTEMMEM, &shotSys, NULL))) { shotSys = nullptr; shotFails++; return; }
+    RECT r = {x0, y0, x1, y1};
+    DWORD t0 = GetTickCount();
+    if (FAILED(d->StretchRect(src, &r, shotRT, NULL, D3DTEXF_LINEAR)) || FAILED(d->GetRenderTargetData(shotRT, shotSys))) { shotFails++; return; }
+    D3DLOCKED_RECT lr;
+    if (FAILED(shotSys->LockRect(&lr, NULL, D3DLOCK_READONLY))) { shotFails++; return; }
+    ShotLock(true);
+    shotPx.resize(640 * 400);
+    for (int y = 0; y < 400; y++) {
+        const uint32_t* row = (const uint32_t*)((const uint8_t*)lr.pBits + (size_t)y * lr.Pitch);
+        for (int x = 0; x < 640; x++) { uint32_t c = row[x]; shotPx[y * 640 + x] = (uint16_t)(((c >> 19) & 31) << 11 | ((c >> 10) & 63) << 5 | ((c >> 3) & 31)); }
+    }
+    shotOk = true; shotAt = now; shotFails = 0;
+    ShotLock(false);
+    shotSys->UnlockRect();
+    DWORD took = GetTickCount() - t0;
+    shotEvery = took > 8 ? 2000 : 500;                               // a slow read back (RTX Remix): less often
+}
+static DWORD hdLastOk = 0;                                            // last Full HD world drawn on the card
+static void ShotPrivate();                                            // RTX mode: the menu picture from the private device
+static bool MenuWorldRtx();
+bool Hud_Active();
+void GpuWorld_PasteShot(int32_t buf, int32_t w, int32_t h, int32_t pitch) {
+    if (!buf || w < 640 || h < 400 || !GpuWorld_Enabled()) return;
+    if (pitch <= 0) pitch = w * 2;
+    // 4.90: with MM6 DX9's own HUD the menus' picture of the game (the game menu, the pause screen ...) is the world
+    // alone, over the whole 640x480 - MM6's original HUD (the bottom bar under row 400 too) showed behind them, darkened
+    const int rows = Hud_Active() ? std::min(480, h) : 400;
+    // the enhancer's HD world drawn on the card: its own 640 copy of it is right already
+    // 4.61: RTX with the world behind menus - the 640 picture's world part becomes the key colour (see-through)
+    if (MenuWorldRtx()) {
+        if (!Readable((const void*)(uintptr_t)(uint32_t)buf, (size_t)pitch * rows)) return;
+        for (int y = 0; y < rows; y++) { uint16_t* r = (uint16_t*)((uint8_t*)(uintptr_t)(uint32_t)buf + (size_t)y * pitch); for (int x = 0; x < 640; x++) r[x] = 0xF81F; }
+        return;
+    }
+    if (hdLastOk && GetTickCount() - hdLastOk < 1000) return;
+    // RTX mode: what RTX Remix's back buffer holds is not its picture (4.32: a flat blue "Saved game" picture) - drawn
+    // on the private device instead (twice a second)
+    if (g_cfg.dx9Output == 2) ShotPrivate();
+    ShotLock(true);
+    if (shotOk && GetTickCount() - shotAt < 5000 && shotPx.size() == 640 * 400)
+        for (int y = 0; y < rows; y++) memcpy((uint8_t*)(uintptr_t)(uint32_t)buf + (size_t)y * pitch, &shotPx[(rows == 400 ? y : y * 400 / rows) * 640], 640 * 2);
+    ShotLock(false);
+}
+int BedVBRefs(IDirect3DDevice9* d);
+int GpuWorld_HeldRefs(IDirect3DDevice9* d) { return (d == ctxMain.m_texDev ? ctxMain.m_texRefs + (ctxMain.m_outVB ? 1 : 0) : 0) + ShotRefs(d) + (d ? BedVBRefs(d) : 0); }
+static void SkyCubeReleaseFor(IDirect3DDevice9* d);
+void GpuWorld_ReleaseFor(IDirect3DDevice9* d) {
+    SkyCubeReleaseFor(d);
+    if (d == shotDev) GpuWorld_ReleaseShot();
+    if (d == ctxMain.m_texDev) { Ctx* o = C; C = &ctxMain; texDev = nullptr; ReleaseAll(); C = o; }
+}
+
+// HD pictures are made at most 1024 texels (sprites 512) on a side: the game is a 32-bit program and the enhancer
+// keeps its own HD copies too - 4.24's full-size copies could run it out of memory
+static void Shrink(wl::Image& im, int cap) {
+    while (im.w > cap || im.h > cap) {
+        int w2 = std::max(1, im.w / 2), h2 = std::max(1, im.h / 2);
+        std::vector<uint32_t> o((size_t)w2 * h2);
+        for (int y = 0; y < h2; y++)
+            for (int x = 0; x < w2; x++) {
+                uint32_t a = 0, r = 0, g = 0, b = 0;
+                for (int k = 0; k < 4; k++) {
+                    int sx = std::min(im.w - 1, x * 2 + (k & 1)), sy = std::min(im.h - 1, y * 2 + (k >> 1));
+                    uint32_t c = im.px[(size_t)sy * im.w + sx], ca = c >> 24;
+                    a += ca; r += ((c >> 16) & 255) * ca; g += ((c >> 8) & 255) * ca; b += (c & 255) * ca;
+                }
+                o[(size_t)y * w2 + x] = a ? ((a / 4) << 24 | (r / a) << 16 | (g / a) << 8 | (b / a)) : 0;
+            }
+        im.px.swap(o); im.w = w2; im.h = h2;
+    }
+}
+// 4.37: MM6's shore tiles (wtrdr*, the enhancer's ge0054-ge0065) are drawn over the water with their cyan (0,252,252)
+// parts left out - the water shows there. Drawn as they are, the GPU world had bright cyan bands along every shore.
+// Cyan becomes see-through (alpha test); the water itself is laid under those tiles (BuildOutdoor).
+static inline bool IsKeyCyan(uint32_t c) { int r = (c >> 16) & 255, g = (c >> 8) & 255, b = c & 255; return r <= 0x40 && g >= 0xB0 && b >= 0xB0 && abs(g - b) <= 0x20; }
+// 4.92: the surf along a shore tile's shore: white foam over its water part, its alpha falling with the distance from
+// the land - drawn with a moving alpha test, the foam runs up to the shore and draws back (DrawShoreFoam)
+static wl::Image FoamImage(const wl::Image& src) {
+    wl::Image f; f.w = src.w; f.h = src.h; f.px.assign(src.px.size(), 0);
+    const int W = src.w, H = src.h; const int BIG = 1 << 20;
+    std::vector<int> d((size_t)W * H);
+    for (int i = 0; i < W * H; i++) d[i] = IsKeyCyan(src.px[i]) ? BIG : 0;
+    auto D = [&](int x, int y) { return (x < 0 || y < 0 || x >= W || y >= H) ? BIG : d[(size_t)y * W + x]; };
+    for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) { int& v = d[(size_t)y * W + x]; if (!v) continue; v = std::min({v, D(x - 1, y) + 3, D(x, y - 1) + 3, D(x - 1, y - 1) + 4, D(x + 1, y - 1) + 4}); }
+    for (int y = H - 1; y >= 0; y--) for (int x = W - 1; x >= 0; x--) { int& v = d[(size_t)y * W + x]; if (!v) continue; v = std::min({v, D(x + 1, y) + 3, D(x, y + 1) + 3, D(x + 1, y + 1) + 4, D(x - 1, y + 1) + 4}); }
+    float span = W * 0.07f * 3;                                                // (chamfer units: 3 a pixel; 4.97: a thin line along the shore)
+    for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) {
+        int v = d[(size_t)y * W + x]; if (!v || v >= BIG) continue;
+        float t = v / span; if (t >= 1) continue;
+        float n = (pt::Hs((uint32_t)(x / 3) * 73856093u ^ (uint32_t)(y / 3) * 19349663u ^ 7u) & 255) / 255.0f * 0.6f + (pt::Hs((uint32_t)x * 83492791u ^ (uint32_t)y * 2654435761u) & 255) / 255.0f * 0.4f;   // ragged, bubbly
+        float a = (1 - t) * (0.72f + 0.38f * n);
+        if (a < 0.16f) continue;
+        float k = 0.86f + 0.14f * n;
+        f.px[(size_t)y * W + x] = (uint32_t)std::min(255, (int)(a * 230)) << 24 | (uint32_t)(228 * k) << 16 | (uint32_t)(238 * k) << 8 | (uint32_t)(240 * k);
+    }
+    for (auto& c : f.px) if (!(c >> 24)) c = 0x00E4EEF0;                         // (white under the see-through too: no dark fringe)
+    return f;
+}
+// 5.14: a shore tile's cut-out edge smoothed: the picture enlarged (to 512) and its see-through mask blurred and made
+// sharp again - the shore line curves instead of following the old texels in steps; the land's colours carried out
+// under the edge (no blue fringe)
+static void SmoothCut(wl::Image& im) {
+    if (im.w <= 0 || im.h <= 0) return;
+    int s = 1; while (im.w * s < 512 && im.h * s < 512 && s < 8) s *= 2;
+    int W = im.w * s, H = im.h * s;
+    // the land's colours carried into the see-through texels (a few rounds of neighbours' average)
+    std::vector<uint32_t> src = im.px;
+    // (5.37: in two sweeps - the nearest land texel's colour carried into every see-through texel; 5.28's rounds of
+    //  neighbours' averages were slow on the HD pictures)
+    {
+        std::vector<int> dist(src.size(), 1 << 28);
+        for (size_t k = 0; k < src.size(); k++) if (src[k] >> 24) dist[k] = 0;
+        auto relax = [&](int x, int y, int nx2, int ny2, int w8) {
+            if (nx2 < 0 || ny2 < 0 || nx2 >= im.w || ny2 >= im.h) return;
+            size_t a = (size_t)y * im.w + x, b = (size_t)ny2 * im.w + nx2;
+            if (dist[b] + w8 < dist[a]) { dist[a] = dist[b] + w8; src[a] = (src[b] & 0x00FFFFFFu) | (src[a] & 0xFF000000u); }
+        };
+        for (int y = 0; y < im.h; y++) for (int x = 0; x < im.w; x++) { relax(x, y, x - 1, y, 3); relax(x, y, x, y - 1, 3); relax(x, y, x - 1, y - 1, 4); relax(x, y, x + 1, y - 1, 4); }
+        for (int y = im.h - 1; y >= 0; y--) for (int x = im.w - 1; x >= 0; x--) { relax(x, y, x + 1, y, 3); relax(x, y, x, y + 1, 3); relax(x, y, x + 1, y + 1, 4); relax(x, y, x - 1, y + 1, 4); }
+    }
+    std::vector<uint8_t> solid(im.px.size()); for (size_t i = 0; i < im.px.size(); i++) solid[i] = (im.px[i] >> 24) ? 255 : 0;
+    // enlarged (bilinear), the mask too
+    std::vector<uint32_t> out((size_t)W * H); std::vector<float> m((size_t)W * H);
+    for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) {
+        float fx = (x + 0.5f) / s - 0.5f, fy = (y + 0.5f) / s - 0.5f; int x0 = (int)floorf(fx), y0 = (int)floorf(fy); float ax = fx - x0, ay = fy - y0;
+        auto at = [&](int X, int Y) { X = std::max(0, std::min(im.w - 1, X)); Y = std::max(0, std::min(im.h - 1, Y)); return (size_t)Y * im.w + X; };
+        size_t i00 = at(x0, y0), i10 = at(x0 + 1, y0), i01 = at(x0, y0 + 1), i11 = at(x0 + 1, y0 + 1);
+        float w00 = (1 - ax) * (1 - ay), w10 = ax * (1 - ay), w01 = (1 - ax) * ay, w11 = ax * ay;
+        float ch[3];
+        for (int c = 0; c < 3; c++) { int sh = 16 - 8 * c; ch[c] = ((src[i00] >> sh) & 255) * w00 + ((src[i10] >> sh) & 255) * w10 + ((src[i01] >> sh) & 255) * w01 + ((src[i11] >> sh) & 255) * w11; }
+        out[(size_t)y * W + x] = (uint32_t)ch[0] << 16 | (uint32_t)ch[1] << 8 | (uint32_t)ch[2];
+        m[(size_t)y * W + x] = solid[i00] * w00 + solid[i10] * w10 + solid[i01] * w01 + solid[i11] * w11;
+    }
+    // blurred (two box passes each way, radius about a texel of the old picture) and made sharp at the middle
+    int r = std::max(2, W / 40);                                          // (5.26: by the picture's size - HD shore pictures (s 1) were hardly smoothed: ridged edges)
+    std::vector<float> t2((size_t)W * H);
+    for (int pass = 0; pass < 2; pass++) {
+        for (int y = 0; y < H; y++) { float acc = 0; for (int x = -r; x <= r; x++) acc += m[(size_t)y * W + std::max(0, std::min(W - 1, x))];
+            for (int x = 0; x < W; x++) { t2[(size_t)y * W + x] = acc / (2 * r + 1); acc += m[(size_t)y * W + std::min(W - 1, x + r + 1)] - m[(size_t)y * W + std::max(0, x - r)]; } }
+        for (int x = 0; x < W; x++) { float acc = 0; for (int y = -r; y <= r; y++) acc += t2[(size_t)std::max(0, std::min(H - 1, y)) * W + x];
+            for (int y = 0; y < H; y++) { m[(size_t)y * W + x] = acc / (2 * r + 1); acc += t2[(size_t)std::min(H - 1, y + r + 1) * W + x] - t2[(size_t)std::max(0, y - r) * W + x]; } }
+    }
+    for (size_t i = 0; i < out.size(); i++) { int a = (int)((m[i] - 112.0f) * 8.0f); a = std::max(0, std::min(255, a)); out[i] |= (uint32_t)a << 24; }
+    im.w = W; im.h = H; im.px.swap(out);
+}
+// 5.14: a texture compressed (DXT1 when no texel is see-through, else DXT5) with all its levels, kept on disk by its
+// pixels (MM6DX9Cache\<hash>.dxc): made once, read back on later loads. In the game's memory: the managed copy, 4 - 8x
+// smaller than 32-bit colour.
+extern "C" const char g_marker[];
+static std::string DxcDir() {
+    static std::string d;
+    if (d.empty()) {
+        d = ExeDirPath() + "MM6DX9Cache\\"; CreateDirectoryA(d.c_str(), NULL);
+        // 5.39: a new MM6 DX9 version starts with an empty cache - the version that filled it is kept in version.txt
+        std::string vf = d + "version.txt", had;
+        HANDLE f = CreateFileA(vf.c_str(), GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+        if (f != INVALID_HANDLE_VALUE) { char b[128] = {}; DWORD rd = 0; ReadFile(f, b, sizeof b - 1, &rd, NULL); CloseHandle(f); had.assign(b, rd); }
+        if (had != g_marker) {
+            int n = 0; WIN32_FIND_DATAA fd; HANDLE h = FindFirstFileA((d + "*").c_str(), &fd);
+            if (h != INVALID_HANDLE_VALUE) {
+                do { if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && DeleteFileA((d + fd.cFileName).c_str())) n++; } while (FindNextFileA(h, &fd));
+                FindClose(h);
+            }
+            f = CreateFileA(vf.c_str(), GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
+            if (f != INVALID_HANDLE_VALUE) { DWORD wr = 0; WriteFile(f, g_marker, (DWORD)strlen(g_marker), &wr, NULL); CloseHandle(f); }
+            Diag("GPU world: texture cache cleared for %s (%d files from %s)", g_marker, n, had.empty() ? "an older version" : had.c_str());
+        }
+    }
+    return d;
+}
+static bool UploadDXT(Tex& t, const wl::Image& im) {
+    uint64_t h = 1469598103934665603ull;
+    auto mix = [&](const void* p, size_t n) { const uint8_t* b = (const uint8_t*)p; for (size_t i = 0; i < n; i++) { h ^= b[i]; h *= 1099511628211ull; } };
+    const uint32_t ver = 2; mix(&ver, 4); mix(&im.w, 4); mix(&im.h, 4); mix(im.px.data(), im.px.size() * 4);
+    bool dxt5 = false; for (uint32_t c : im.px) if ((c >> 24) != 255) { dxt5 = true; break; }
+    int levels = 1; for (int w = im.w, hh = im.h; w > 1 || hh > 1; w = std::max(1, w / 2), hh = std::max(1, hh / 2)) levels++;
+    std::vector<uint8_t> data;
+    char fn[64]; snprintf(fn, sizeof fn, "%016llx.dxc", (unsigned long long)h);
+    std::string path = DxcDir() + fn;
+    bool fromDisk = false;
+    if (g_cfg.texDiskCache) {
+        HANDLE f = CreateFileA(path.c_str(), GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+        if (f != INVALID_HANDLE_VALUE) {
+            uint32_t hd[5] = {}; DWORD rd = 0; size_t want = 0;
+            if (ReadFile(f, hd, sizeof hd, &rd, NULL) && rd == sizeof hd && hd[0] == 0x43584444u && (int)hd[1] == im.w && (int)hd[2] == im.h && (int)hd[3] == levels && hd[4] == (dxt5 ? 5u : 1u)) {
+                for (int l = 0, w = im.w, hh = im.h; l < levels; l++, w = std::max(1, w / 2), hh = std::max(1, hh / 2)) want += dxtc::LevelBytes(w, hh, dxt5);
+                data.resize(want);
+                if (ReadFile(f, data.data(), (DWORD)want, &rd, NULL) && rd == want) fromDisk = true;
+            }
+            CloseHandle(f);
+        }
+    }
+    if (!fromDisk) {
+        data.clear();
+        std::vector<uint32_t> cur = im.px, nxt; int w = im.w, hh = im.h;
+        for (int l = 0; l < levels; l++) {
+            dxtc::Compress(cur.data(), w, hh, dxt5, data);
+            if (l + 1 < levels) { int w2, h2; dxtc::Half(cur, w, hh, nxt, w2, h2); cur.swap(nxt); w = w2; hh = h2; }
+        }
+        if (g_cfg.texDiskCache) {
+            HANDLE f = CreateFileA((path + ".tmp").c_str(), GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
+            if (f != INVALID_HANDLE_VALUE) {
+                uint32_t hd[5] = {0x43584444u, (uint32_t)im.w, (uint32_t)im.h, (uint32_t)levels, dxt5 ? 5u : 1u}; DWORD wr = 0;
+                bool ok = WriteFile(f, hd, sizeof hd, &wr, NULL) && WriteFile(f, data.data(), (DWORD)data.size(), &wr, NULL) && wr == data.size();
+                CloseHandle(f);
+                if (ok) MoveFileExA((path + ".tmp").c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING); else DeleteFileA((path + ".tmp").c_str());
+            }
+        }
+    }
+    IDirect3DTexture9* tx = nullptr;
+    if (FAILED(texDev->CreateTexture(im.w, im.h, levels, 0, dxt5 ? D3DFMT_DXT5 : D3DFMT_DXT1, D3DPOOL_MANAGED, &tx, NULL)) || !tx) return false;
+    size_t off = 0;
+    for (int l = 0, w = im.w, hh = im.h; l < levels; l++, w = std::max(1, w / 2), hh = std::max(1, hh / 2)) {
+        size_t lb = dxtc::LevelBytes(w, hh, dxt5); int rows = (hh + 3) / 4, rowB = (int)(lb / rows);
+        D3DLOCKED_RECT lr;
+        if (SUCCEEDED(tx->LockRect(l, &lr, NULL, 0))) { for (int r = 0; r < rows; r++) memcpy((uint8_t*)lr.pBits + (size_t)r * lr.Pitch, data.data() + off + (size_t)r * rowB, rowB); tx->UnlockRect(l); }
+        off += lb;
+    }
+    t.t = tx;
+    if (C == &ctxMain) texBytesMain += data.size();
+    static int nDisk = 0, nMade = 0; (fromDisk ? nDisk : nMade)++;
+    static DWORD lastD = 0; DWORD nw = GetTickCount();
+    if (nw - lastD > 10000) { lastD = nw; Diag("GPU world: compressed textures - %d from the disk cache, %d made (DXT1 / DXT5, 4 - 8x less memory)", nDisk, nMade); }
+    return true;
+}
+static Tex* Upload(const std::string& key, const wl::Image& srcIn) {
+    Tex& t = texCache[key];
+    if (srcIn.w <= 0 || srcIn.h <= 0) return &t;
+    wl::Image keyed; const wl::Image* psrc = &srcIn; bool cut = false;
+    if (key.compare(0, 2, "b:") == 0) {
+        size_t n = 0; for (uint32_t c : srcIn.px) if (IsKeyCyan(c)) n++;
+        if (n * 50 >= srcIn.px.size() && n * 10 < srcIn.px.size() * 9) {     // 2% .. 90% cyan: a shore tile
+            // (4.44: see-through texels blue like the water under them, not black - filtering at the shore's edge blended
+            //  the black in: a dark outline along every shore)
+            if (g_cfg.realWater) { wl::Image fo = FoamImage(srcIn); Tex* ft = Upload("fo:" + key, fo); t.foam = ft && ft->ok ? ft : nullptr; }
+            keyed = srcIn; for (auto& c : keyed.px) if (IsKeyCyan(c)) c = 0x00305C8C;
+            SmoothCut(keyed);                                                 // (5.14: a smooth shore line, not steps)
+            { double r = 0, g = 0, b = 0, n = 0; for (uint32_t c : srcIn.px) if (!IsKeyCyan(c)) { r += (c >> 16) & 255; g += (c >> 8) & 255; b += c & 255; n++; }   // (5.42)
+              if (n > 0) t.avgCol = (uint32_t)(r / n) << 16 | (uint32_t)(g / n) << 8 | (uint32_t)(b / n); }
+            t.cutMask.assign(32 * 32, 0);                                     // (5.18: where the land is - the bed meets it)
+            for (int my = 0; my < 32; my++) for (int mx = 0; mx < 32; mx++) {
+                int px = std::min(keyed.w - 1, (int)((mx + 0.5f) / 32 * keyed.w)), py = std::min(keyed.h - 1, (int)((my + 0.5f) / 32 * keyed.h));
+                t.cutMask[my * 32 + mx] = (uint8_t)(keyed.px[(size_t)py * keyed.w + px] >> 24);   // (5.28: its alpha - the edge found between texels)
+            }
+            psrc = &keyed; cut = true;
+        }
+    }
+    const wl::Image& src = *psrc;
+    t.cut = cut;
+    wl::Image cap; const wl::Image* pim = &src;
+    bool priv = C == &ctxHD;
+    int lim = priv ? 512 : key.compare(0, 2, "s:") == 0 ? 512 : 1024;    // (the private device: menus / clicks, 512 is plenty)
+    if (key.compare(0, 4, "sky:") == 0) lim = 2048;                      // (6.00: the painted sky full size everywhere - RTX's sky comes from the private device)
+    if (src.w > lim || src.h > lim) { cap = src; Shrink(cap, lim); pim = &cap; }
+    const wl::Image& im = *pim;
+    if (key.compare(0, 2, "s:") == 0) {
+        // 4.88: where the sprite is solid, in cells of about 1 / 28 of its larger side (for its 3D shape, Sprite3D)
+        int cs = std::max(1, (std::max(im.w, im.h) + 27) / 28);
+        int mw = (im.w + cs - 1) / cs, mh = (im.h + cs - 1) / cs;
+        t.mask.assign((size_t)mw * mh, 0); t.mw = mw; t.mh = mh; t.mcu = cs / (float)im.w; t.mcv = cs / (float)im.h;
+        for (int cy = 0; cy < mh; cy++) for (int cx = 0; cx < mw; cx++) {
+            int n = 0, tot = 0;
+            for (int y = cy * cs; y < std::min(im.h, cy * cs + cs); y++) for (int x = cx * cs; x < std::min(im.w, cx * cs + cs); x++) { tot++; if ((im.px[(size_t)y * im.w + x] >> 24) >= 0x80) n++; }
+            t.mask[(size_t)cy * mw + cx] = tot && n * 8 >= tot;
+        }
+        t.name = key.substr(2); t.shape = pt::Measure(im); t.shapeOk = true;
+    }
+    if (priv) {
+        // the private device: on the card only (default pool, through a system-memory copy that is let go): no second
+        // copy of every texture in the 32-bit game's memory
+        IDirect3DTexture9* stg = nullptr;
+        if (FAILED(texDev->CreateTexture(im.w, im.h, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_SYSTEMMEM, &stg, NULL))) return &t;
+        D3DLOCKED_RECT lr;
+        if (SUCCEEDED(stg->LockRect(0, &lr, NULL, 0))) {
+            for (int y = 0; y < im.h; y++) memcpy((uint8_t*)lr.pBits + (size_t)y * lr.Pitch, &im.px[(size_t)y * im.w], (size_t)im.w * 4);
+            stg->UnlockRect(0);
+        }
+        if (FAILED(texDev->CreateTexture(im.w, im.h, 0, D3DUSAGE_AUTOGENMIPMAP, D3DFMT_A8R8G8B8, D3DPOOL_DEFAULT, &t.t, NULL))
+            && FAILED(texDev->CreateTexture(im.w, im.h, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_DEFAULT, &t.t, NULL))) { t.t = nullptr; stg->Release(); return &t; }
+        if (FAILED(texDev->UpdateTexture(stg, t.t))) { t.t->Release(); t.t = nullptr; stg->Release(); return &t; }
+        stg->Release();
+        t.w = im.w; t.h = im.h; t.uw = im.w; t.uh = im.h; t.ok = true; texRefs++;
+        return &t;
+    }
+    if (g_cfg.texCompress && (key.compare(0, 2, "b:") == 0 || key.compare(0, 2, "s:") == 0 || false) && im.w >= 32 && im.h >= 32 && UploadDXT(t, im)) {
+        t.w = im.w; t.h = im.h; t.uw = im.w; t.uh = im.h; t.ok = true; texRefs++;
+        return &t;
+    }
+    if (C == &ctxMain) texBytesMain += (size_t)im.w * im.h * 16 / 3;    // (5.09: the managed copy and its levels, roughly)
+    if (FAILED(texDev->CreateTexture(im.w, im.h, 0, D3DUSAGE_AUTOGENMIPMAP, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &t.t, NULL))
+        && FAILED(texDev->CreateTexture(im.w, im.h, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &t.t, NULL))) { t.t = nullptr; return &t; }
+    D3DLOCKED_RECT lr;
+    if (SUCCEEDED(t.t->LockRect(0, &lr, NULL, 0))) {
+        for (int y = 0; y < im.h; y++) memcpy((uint8_t*)lr.pBits + (size_t)y * lr.Pitch, &im.px[(size_t)y * im.w], (size_t)im.w * 4);
+        t.t->UnlockRect(0);
+    }
+    t.w = im.w; t.h = im.h; t.uw = im.w; t.uh = im.h; t.ok = true; texRefs++;
+    return &t;
+}
+// a bitmap of the game (BitmapsLod.Bitmaps[id]) as a texture; nullptr if it can't be had
+static Tex* BitmapTex(int id) {
+    if (id < 0 || id >= 4096) return nullptr;
+    if ((int)bmpById.size() <= id) { bmpById.resize(id + 1, nullptr); bmpName.resize(id + 1); }
+    int n = Rd<int32_t>(mm::BITMAPS_LOD + 0x8EDC);
+    if (id >= n) return nullptr;
+    char name[17] = {}; uint32_t e = mm::BITMAPS_LOD + 0x23C + id * 0x48;
+    if (!Readable((void*)(uintptr_t)e, 16)) return nullptr;
+    memcpy(name, (void*)(uintptr_t)e, 16);
+    // 4.43: MM6 loads the bitmaps of each map anew - the same id is another texture on the next map (house walls on
+    // the hills after travelling): the id's texture is kept only while the game still has the same name there
+    if (bmpById[id] && bmpName[id] == name) return bmpById[id]->ok ? bmpById[id] : nullptr;
+    bmpById[id] = nullptr;
+    std::string key = std::string("b:") + wl::Lower(name);
+    auto it = texCache.find(key);
+    Tex* t;
+    if (it != texCache.end()) t = &it->second;
+    else {
+        wl::Image im; const uint8_t* r; uint32_t sz;
+        const uint8_t* hr; uint32_t hs; wl::Image hi;
+        bool orig = name[0] && FindBitmap(name, r, sz);
+        if (name[0] && FindBitmapHD(name, hr, hs) && wl::DecodeBitmap(hr, hs, hi)) {
+            // HD: the picture from the enhancer's archive, the repeats by MM6's own size of it
+            int ow = orig ? Get<uint16_t>(r + 24) : Rd<int16_t>(e + 0x18), oh = orig ? Get<uint16_t>(r + 26) : Rd<int16_t>(e + 0x1A);
+            t = Upload(key, hi);
+            if (t->ok && ow > 0 && oh > 0 && ow <= 4096 && oh <= 4096) { t->uw = ow; t->uh = oh; }
+        } else if (orig && wl::DecodeBitmap(r, sz, im)) t = Upload(key, im);
+        else {
+            // not in MM6's files (a new texture): the game's own copy in memory (8-bit image, 16-bit 565 palette)
+            int w = Rd<int16_t>(e + 0x18), h = Rd<int16_t>(e + 0x1A);
+            uint32_t img = Rd<uint32_t>(e + 0x30), pal = Rd<uint32_t>(e + 0x40);
+            if (w > 0 && h > 0 && w <= 4096 && h <= 4096 && Readable((void*)(uintptr_t)img, (size_t)w * h) && Readable((void*)(uintptr_t)pal, 512)) {
+                im.w = w; im.h = h; im.px.resize((size_t)w * h);
+                const uint8_t* s = (const uint8_t*)(uintptr_t)img; const uint16_t* p = (const uint16_t*)(uintptr_t)pal;
+                for (size_t i = 0; i < im.px.size(); i++) { uint16_t c = p[s[i]]; im.px[i] = 0xFF000000u | ((c >> 11) * 255 / 31) << 16 | (((c >> 5) & 63) * 255 / 63) << 8 | (c & 31) * 255 / 31; }
+            }
+            t = Upload(key, im);
+        }
+    }
+    // 4.41: texture repeats. The enhancer's own 3D objects (crates, barrels, wells, ships ...) get coordinates made for
+    // the size in their data files (MM6GE_36_*3DData.lua: GEBrlSide = {256, 128}) - their only pictures are the HD ones
+    // (GEBrlSide 1024 x 512), which is also what the game has in memory: 4.40 used that and stretched them 4x.
+    // Order: the enhancer's data size, MM6's own file, then the game's memory.
+    if (t && t->ok) {
+        auto gs = geTexSize.find(wl::Lower(name));
+        if (gs != geTexSize.end()) { t->uw = gs->second.first; t->uh = gs->second.second; }
+        else if (const uint8_t* rr = nullptr; [&]{ uint32_t zz; return !FindBitmap(name, rr, zz); }()) {
+            int mw = Rd<int16_t>(e + 0x18), mh = Rd<int16_t>(e + 0x1A);
+            if (mw >= 4 && mh >= 4 && mw <= 4096 && mh <= 4096) { t->uw = mw; t->uh = mh; }
+        }
+    }
+    bmpById[id] = t; bmpName[id] = name;
+    return t->ok ? t : nullptr;
+}
+// a sprite of the game (SpritesLod.SpritesSW[index]) as a texture
+// pal: the palette of the SFT frame (4.47) - MM6 colours a sprite with its frame's palette, not the one in the
+// sprite's file: monster kinds share pictures in different colours, and the enhancer's HD monster sprites carry a
+// palette number of their own (decoded with it, the bats came out speckled white and purple)
+static Tex* SpriteTex(int index, int pal = 0) {
+    int n = Rd<int32_t>(mm::SPRITES_LOD + 0xEC9C);
+    if (index < 0 || index >= n) return nullptr;
+    char name[13] = {}; uint32_t e = mm::SPRITES_LOD + 0x23C + index * 0x28;
+    if (!Readable((void*)(uintptr_t)e, 12)) return nullptr;
+    memcpy(name, (void*)(uintptr_t)e, 12);
+    if (!name[0]) return nullptr;
+    std::string key = std::string("s:") + wl::Lower(name);
+    if (pal > 0 && pal < 1000) key += "#" + std::to_string(pal); else pal = 0;
+    auto it = texCache.find(key);
+    if (it != texCache.end()) return it->second.ok ? &it->second : nullptr;
+    wl::Image im; const uint8_t* r; uint32_t sz;
+    bool orig = FindSprite(name, r, sz);
+    Tex* t = nullptr;
+    auto hk = hdSprites.find(wl::Lower(name));
+    const uint8_t* hr; uint32_t hs; wl::Image hi;
+    if (hk != hdSprites.end() && lodSprHD.p && LFind(lodSprHD, name, hr, hs) && wl::DecodeSprite(hr, hs, palLod, hi, pal)) {
+        t = Upload(key, hi);                                          // HD sprite, MM6's size in the world
+        if (t->ok) {
+            if (orig && sz >= 32 && Get<int16_t>(r + 16) > 0) { t->uw = Get<int16_t>(r + 16); t->uh = Get<int16_t>(r + 18); }
+            else { t->uw = std::max(1, (int)(hi.w * hk->second + 0.5f)); t->uh = std::max(1, (int)(hi.h * hk->second + 0.5f)); }
+        }
+    } else t = (orig && wl::DecodeSprite(r, sz, palLod, im, pal)) ? Upload(key, im) : &texCache[key];
+    return t->ok ? t : nullptr;
+}
+
+static void SetMat(IDirect3DDevice9* d, D3DTRANSFORMSTATETYPE t, const wl::Mat& m);
+static void DrawTris(IDirect3DDevice9* d, const std::vector<wl::Vtx>& v);
+// a bitmap by its name (the sky): HD when there is one
+static Tex* NamedTex(const char* name) {
+    std::string key = std::string("b:") + wl::Lower(name);
+    auto it = texCache.find(key);
+    if (it != texCache.end()) return it->second.ok ? &it->second : nullptr;
+    const uint8_t* r; uint32_t sz; wl::Image im;
+    Tex* t;
+    if (FindBitmapHD(name, r, sz) && wl::DecodeBitmap(r, sz, im)) t = Upload(key, im);
+    else if (FindBitmap(name, r, sz) && wl::DecodeBitmap(r, sz, im)) t = Upload(key, im);
+    else t = &texCache[key];
+    return t->ok ? t : nullptr;
+}
+// 4.24: the sky (it was left black - MM6 / the enhancer draw it in their own picture, which the GPU world replaces).
+// A dome around the eye with the map's sky picture (its name is in the outdoor map's header, offset 96), slowly
+// drifting like MM6's. Drawn first, with the eye at the dome's centre (no position in its view): RTX Remix takes
+// the sky by its depth range (viewport depth 1, rtx.skyMinZThreshold) and shows it as it is.
+// ---------------------------------------------------------------- 4.91: a painted sky (Skyrim-like)
+// A deep blue overhead fading to a pale haze at the horizon, big soft layered clouds (bright tops, grey-blue
+// undersides) seen in perspective, colours by the time of day (dawn and dusk warm, night dark with stars). Made once
+// per time of day into a 1024x512 picture laid over the sky dome (azimuth across, height up).
+namespace sky {
+static inline float H2(int x, int y, int s) { uint32_t h = (uint32_t)x * 374761393u + (uint32_t)y * 668265263u + (uint32_t)s * 2246822519u; h = (h ^ (h >> 13)) * 1274126177u; return ((h ^ (h >> 16)) & 0xFFFFFF) / 16777216.0f; }
+static inline float VNoise(float x, float y, int s) {
+    int xi = (int)floorf(x), yi = (int)floorf(y); float fx = x - xi, fy = y - yi;
+    fx = fx * fx * (3 - 2 * fx); fy = fy * fy * (3 - 2 * fy);
+    float a = H2(xi, yi, s), b = H2(xi + 1, yi, s), c = H2(xi, yi + 1, s), d = H2(xi + 1, yi + 1, s);
+    return a + (b - a) * fx + (c - a) * fy + (a - b - c + d) * fx * fy;
+}
+static inline float Fbm(float x, float y, int oct, int s) { float v = 0, a = 0.5f, n = 0; for (int i = 0; i < oct; i++) { v += VNoise(x, y, s + i) * a; n += a; x = x * 2.03f + 17.1f; y = y * 2.01f - 9.3f; a *= 0.5f; } return v / n; }
+struct Pal { float zen[3], hor[3], top[3], bot[3], cover, stars; };
+static const Pal pals[4] = {
+    {{6, 9, 24}, {20, 28, 50}, {44, 50, 70}, {14, 16, 26}, 0.47f, 1.0f},          // night (6.04: darker - the clouds lit the world up at night)
+    {{58, 88, 150}, {246, 172, 118}, {255, 206, 160}, {118, 96, 120}, 0.42f, 0.0f}, // dawn
+    {{38, 92, 178}, {178, 204, 228}, {252, 252, 255}, {146, 158, 182}, 0.40f, 0.0f},// day
+    {{52, 58, 118}, {252, 138, 76}, {255, 170, 116}, {92, 70, 104}, 0.42f, 0.0f}};  // dusk
+// 6.07: rows of a picture made on all the processor's cores (Windows threads; one after another elsewhere)
+#ifdef _WIN32
+template <class F> struct RowJob { F* fn; volatile LONG* next; int H; };
+template <class F> static DWORD WINAPI RowWork(LPVOID p) { RowJob<F>* j = (RowJob<F>*)p; for (;;) { LONG y = InterlockedIncrement(j->next) - 1; if (y >= j->H) break; (*j->fn)((int)y); } return 0; }
+#endif
+template <class F> static void ParallelRows(int H, F& fn) {
+#ifdef _WIN32
+    SYSTEM_INFO si; GetSystemInfo(&si);
+    int n = std::max(1, std::min(16, (int)si.dwNumberOfProcessors - 1));
+    volatile LONG next = 0; RowJob<F> job{&fn, &next, H};
+    std::vector<HANDLE> th;
+    for (int i = 1; i < n; i++) { HANDLE h = CreateThread(NULL, 0, RowWork<F>, &job, 0, NULL); if (h) th.push_back(h); }
+    RowWork<F>(&job);
+    if (!th.empty()) WaitForMultipleObjects((DWORD)th.size(), th.data(), TRUE, INFINITE);
+    for (HANDLE h : th) CloseHandle(h);
+#else
+    for (int y = 0; y < H; y++) fn(y);
+#endif
+}
+static void Make(int p, wl::Image& im, float over = 0, bool clouds = true) {
+    // 4.93: the weather - overcast (more and greyer clouds, a grey sky) by over 0 .. 1
+    Pal P = pals[p];
+    if (over > 0) {
+        auto grey = [&](float* c, float k, float dim) { float l = (c[0] * 0.3f + c[1] * 0.59f + c[2] * 0.11f) * dim; for (int i = 0; i < 3; i++) c[i] = c[i] + (l - c[i]) * k; };
+        grey(P.zen, 0.85f * over, 1.0f - 0.25f * over); grey(P.hor, 0.8f * over, 1.0f - 0.2f * over);
+        grey(P.top, 0.7f * over, 1.0f - 0.35f * over); grey(P.bot, 0.6f * over, 1.0f - 0.45f * over);
+        P.cover -= 0.16f * over; P.stars *= 1.0f - over;
+    }
+    const int W = 2048, Hh = 1024; im.w = W; im.h = Hh; im.px.resize((size_t)W * Hh);   // (6.00: twice as sharp)
+    auto row = [&](int y) {
+        float el = 1.5707963f - (1.5707963f + 0.15f) * (y + 0.5f) / Hh, sel = sinf(el), cel = cosf(el);
+        float t = std::max(0.0f, sel); float g = powf(1 - t, 3.0f);              // 0 overhead .. 1 at the horizon
+        for (int x = 0; x < W; x++) {
+            float az = 6.2831853f * (x + 0.5f) / W, dx = cel * cosf(az), dy = cel * sinf(az);
+            float c[3]; for (int k = 0; k < 3; k++) c[k] = P.zen[k] + (P.hor[k] - P.zen[k]) * g;
+            if (sel < 0) {                                                       // (6.14: below the horizon - the far ocean, darker downwards)
+                // (6.17: the sea's own blue at the brightness of the hour - not the sky's hue, pink at dusk)
+                const float br = p == 2 ? 1.0f : p == 0 ? 0.16f : 0.62f;
+                const float oc[3] = {24 * br + P.hor[0] * 0.05f, 118 * br + P.hor[1] * 0.05f, 150 * br + P.hor[2] * 0.06f};   // (6.18: the far sea teal-blue, as the near one)
+                float t2 = std::min(1.0f, -el / 0.03f), t3 = std::min(1.0f, -el / 0.15f);
+                for (int k = 0; k < 3; k++) { float o = oc[k] * (1.0f - 0.25f * t3); c[k] = P.hor[k] + (o - P.hor[k]) * (0.2f + 0.8f * t2 * t2 * (3 - 2 * t2)); }   // (6.18: a soft haze where sea meets sky)
+            }
+            float cloudA = 0;
+            if (clouds && sel > 0.005f) {
+                // 6.00: a dramatic, Skyrim-like sky - big billowing heaps of cloud over most of it, bright silver-white
+                // where the light comes through thin edges and tops, heavy blue-grey bellies, deep blue gaps between.
+                // The cloud layer is a plane overhead seen in perspective; each point's light is worked out by how
+                // much cloud lies between it and the light (a few steps towards it).
+                float k = 1.0f / (sel + 0.06f), px = dx * k * 2.2f, py = dy * k * 2.2f;
+                float wx = (Fbm(px * 0.35f, py * 0.35f, 3, 11) - 0.5f) * 1.4f, wy = (Fbm(px * 0.35f + 5.2f, py * 0.35f + 1.3f, 3, 23) - 0.5f) * 1.4f;
+                float cover = P.cover + 0.08f;
+                auto field = [&](float qx, float qy) {
+                    float big = Fbm(qx * 0.45f, qy * 0.45f, 4, 51);                   // the heaps
+                    float bil = Fbm(qx * 1.5f, qy * 1.5f, 5, 37);
+                    bil = 1.0f - fabsf(bil * 2.0f - 1.0f);                            // (billows: rounded lumps)
+                    float bil2 = Fbm(qx * 4.0f, qy * 4.0f, 3, 43); bil2 = 1.0f - fabsf(bil2 * 2.0f - 1.0f);
+                    return big * 0.62f + bil * 0.31f + bil2 * 0.07f;
+                };
+                float qx = px + wx, qy = py + wy;
+                float n0 = field(qx, qy);
+                float d0 = std::max(0.0f, std::min(1.0f, (n0 - cover) / 0.11f));
+                if (d0 > 0) {
+                    // the cloud as a heaped surface: its slope towards the light lit, away from it shaded; thick heaps
+                    // darker underneath (their bellies), thin edges glowing
+                    const float e = 0.04f;
+                    float gx = (field(qx + e, qy) - n0) / e, gy = (field(qx, qy + e) - n0) / e;
+                    float nxv = -gx * 0.30f, nyv = -gy * 0.30f, nzv = 1.0f, nl = sqrtf(nxv * nxv + nyv * nyv + nzv * nzv);
+                    const float Lx = 0.62f, Ly = 0.36f, Lz = 0.70f;
+                    float ndl = (nxv * Lx + nyv * Ly + nzv * Lz) / nl;
+                    float thick = std::max(0.0f, n0 - cover) / 0.22f;
+                    float lit = 0.18f + 0.95f * std::max(0.0f, ndl) - 0.62f * std::min(1.0f, thick);
+                    float edge = std::max(0.0f, 1.0f - d0 * 1.8f) * 0.45f;              // (thin edges glow - the silver lining)
+                    lit = std::max(0.0f, std::min(1.0f, lit + edge));
+                    float fade = std::min(1.0f, sel * 9.0f + 0.15f);                    // (into the haze at the horizon)
+                    cloudA = std::min(1.0f, d0 * 1.6f) * fade;
+                    for (int q = 0; q < 3; q++) {
+                        float shadow = P.bot[q] * 0.85f, light = P.top[q];
+                        float cc = shadow + (light - shadow) * lit;
+                        cc = cc + (P.hor[q] - cc) * g * 0.45f;                             // (far clouds hazier)
+                        c[q] = c[q] + (cc - c[q]) * cloudA;
+                    }
+                }
+            }
+            if (P.stars > 0 && sel > 0.05f && cloudA < 0.5f) { float s = H2(x, y, 99); if (s > 0.9965f) { float b = (s - 0.9965f) / 0.0035f * 220 * P.stars * std::min(1.0f, sel * 4); for (int q = 0; q < 3; q++) c[q] = std::min(255.0f, c[q] + b); } }
+            im.px[(size_t)y * W + x] = 0xFF000000u | (uint32_t)std::min(255.0f, c[0]) << 16 | (uint32_t)std::min(255.0f, c[1]) << 8 | (uint32_t)std::min(255.0f, c[2]);
+        }
+    };
+    ParallelRows(Hh, row);      // (6.07: on every processor core - 18 s on one, the sky was missing all that time)
+}
+}  // namespace sky
+
+// ---------------------------------------------------------------- 4.91: realistic water
+// A deep blue-green with two scales of ripples (tileable), small bright crests; drifting as before (RTX Remix keeps the
+// texture's movement - mark it "Animated Water" once in ALT+X: the picture is always the same, so RTX Remix remembers
+// it). Without RTX the painted sky is mirrored in it (a cube map of the sky, by the reflection of the view).
+static float WNoise(float x, float y, int per, int s) {                 // value noise repeating every per cells
+    int xi = (int)floorf(x), yi = (int)floorf(y); float fx = x - xi, fy = y - yi;
+    fx = fx * fx * (3 - 2 * fx); fy = fy * fy * (3 - 2 * fy);
+    auto h = [&](int a, int b) { a = ((a % per) + per) % per; b = ((b % per) + per) % per; return sky::H2(a, b, s); };
+    float a = h(xi, yi), b = h(xi + 1, yi), c = h(xi, yi + 1), d = h(xi + 1, yi + 1);
+    return a + (b - a) * fx + (c - a) * fy + (a - b - c + d) * fx * fy;
+}
+// 6.16: real water in RTX Remix - like shader-pack water: RTX Remix's own translucent material (refraction, its
+// reflections by the angle - the sky and the shore mirrored at a glancing look, clear looking down - and the colour
+// deepening with the depth of water the light goes through). RTX Remix gives a texture another material through a
+// mod: rtx-remix\mods\MM6DX9Water\mod.usda, keyed by the texture's hash (XXH3 of its picture - the water's picture
+// is always the same, so its hash is too). Written when it changes; RTX Remix reads mods when it starts: the first
+// time, the game has to be started once more. [Display] RtxRealWater=0: not written (the mod removed).
+// 6.33: an uncompressed 32-bit DDS with its mip levels (RTX Remix's mods take DDS textures)
+static bool WriteDDS(const std::string& file, const std::vector<uint32_t>& px0, int N) {
+    std::vector<std::vector<uint32_t>> lv; lv.push_back(px0);
+    for (int n = N; n > 1; n /= 2) {
+        const auto& a = lv.back(); int h = n / 2; std::vector<uint32_t> b((size_t)h * h);
+        for (int y = 0; y < h; y++) for (int x = 0; x < h; x++) {
+            uint32_t q[4] = {a[(size_t)(2 * y) * n + 2 * x], a[(size_t)(2 * y) * n + 2 * x + 1], a[(size_t)(2 * y + 1) * n + 2 * x], a[(size_t)(2 * y + 1) * n + 2 * x + 1]}, o = 0;
+            for (int c = 0; c < 32; c += 8) { uint32_t sm = 0; for (uint32_t v : q) sm += (v >> c) & 255; o |= ((sm + 2) / 4) << c; }
+            b[(size_t)y * h + x] = o;
+        }
+        lv.push_back(b);
+    }
+    uint32_t hd[32] = {};
+    hd[0] = 0x20534444; hd[1] = 124; hd[2] = 0x1 | 0x2 | 0x4 | 0x8 | 0x1000 | 0x20000; hd[3] = N; hd[4] = N; hd[5] = N * 4; hd[7] = (uint32_t)lv.size();
+    hd[19] = 32; hd[20] = 0x41; hd[22] = 32; hd[23] = 0x00FF0000; hd[24] = 0x0000FF00; hd[25] = 0x000000FF; hd[26] = 0xFF000000;
+    hd[27] = 0x1000 | 0x400000 | 0x8;
+    FILE* f = fopen(file.c_str(), "wb"); if (!f) return false;
+    fwrite(hd, 4, 32, f); for (const auto& l : lv) fwrite(l.data(), 4, l.size(), f); fclose(f); return true;
+}
+// 6.33: the sea's surface for RTX Remix's translucent water: a normal map of many crossing wind ripples and swells
+// (the light bends and glints off them as off a real sea) and a turquoise tint varying a little across it
+static void OceanMaps(std::vector<uint32_t>& nrm, std::vector<uint32_t>& tint, int N) {
+    std::vector<float> h((size_t)N * N, 0.0f);
+    struct W { int kx, ky; float a, ph; }; std::vector<W> ws;
+    for (int i = 0; i < 40; i++) {
+        float ang = 0.5f + (sky::H2(i, 7, 9) - 0.5f) * 2.2f, f = 1.0f + i * 0.55f + sky::H2(i, 8, 9) * 2.0f;
+        int kx = (int)lroundf(cosf(ang) * f), ky = (int)lroundf(sinf(ang) * f); if (!kx && !ky) kx = 1;
+        ws.push_back({kx, ky, 1.0f / powf(1.0f + i * 0.3f, 1.3f), sky::H2(i, 9, 9) * 6.2831853f});
+    }
+    for (int y = 0; y < N; y++) for (int x = 0; x < N; x++) {
+        float u = x / (float)N * 6.2831853f, v = y / (float)N * 6.2831853f, s = 0;
+        for (const W& w : ws) { float p = sinf(w.kx * u + w.ky * v + w.ph) * 0.5f + 0.5f; s += (powf(p, 1.6f) - 0.4f) * w.a; }   // (sharper crests, wider troughs)
+        s += (WNoise(x / (float)N * 16, y / (float)N * 16, 16, 301) - 0.5f) * 0.25f + (WNoise(x / (float)N * 48, y / (float)N * 48, 48, 302) - 0.5f) * 0.1f;
+        h[(size_t)y * N + x] = s;
+    }
+    nrm.resize((size_t)N * N); tint.resize((size_t)N * N);
+    for (int y = 0; y < N; y++) for (int x = 0; x < N; x++) {
+        auto H = [&](int X, int Y) { return h[(size_t)((Y + N) % N) * N + (X + N) % N]; };
+        float gx = (H(x + 1, y) - H(x - 1, y)) * 6.0f, gy = (H(x, y + 1) - H(x, y - 1)) * 6.0f, l = sqrtf(gx * gx + gy * gy + 1);
+        float nx = -gx / l, ny = gy / l, nz = 1 / l;
+        nrm[(size_t)y * N + x] = 0xFF000000u | (uint32_t)(nx * 127.5f + 127.5f) << 16 | (uint32_t)(ny * 127.5f + 127.5f) << 8 | (uint32_t)(nz * 127.5f + 127.5f);
+        float c = WNoise(x / (float)N * 4, y / (float)N * 4, 4, 303), hh = H(x, y);
+        float r = 0.26f + 0.06f * c + 0.03f * hh, g = 0.80f + 0.06f * c, b = 0.80f + 0.05f * c;
+        auto B8 = [](float f) { return (uint32_t)std::max(0.0f, std::min(255.0f, f * 255.0f)); };
+        tint[(size_t)y * N + x] = 0xFF000000u | B8(r) << 16 | B8(g) << 8 | B8(b);
+    }
+}
+static void RemixWaterMod(uint64_t hash) {
+    static bool done = false; if (done) return; done = true;
+    const std::string dir = ExeDirPath() + "rtx-remix\\mods\\MM6DX9Water", file = dir + "\\mod.usda";
+    if (GetPrivateProfileIntA("Display", "RtxRealWater", 0, (ExeDirPath() + "MM6_DX9.ini").c_str()) == 0) { DeleteFileA(file.c_str()); RemoveDirectoryA(dir.c_str()); return; }
+    char h[24]; snprintf(h, sizeof h, "%016llX", (unsigned long long)hash);
+    std::string usd =
+        "#usda 1.0\n(\n    doc = \"MM6 DX9: the water as RTX Remix's translucent material\"\n    upAxis = \"Z\"\n)\n\n"
+        "def Xform \"RootNode\"\n{\n    def Scope \"Looks\"\n    {\n"
+        "        def Material \"mat_" + std::string(h) + "\"\n        {\n"
+        "            def Shader \"Shader\"\n            {\n"
+        "                uniform token info:implementationSource = \"sourceAsset\"\n"
+        "                uniform asset info:mdl:sourceAsset = @AperturePBR_Translucent.mdl@\n"
+        "                uniform token info:mdl:sourceAsset:subIdentifier = \"AperturePBR_Translucent\"\n"
+        "                float inputs:ior_constant = 1.33\n"
+        "                color3f inputs:transmittance_color = (0.30, 0.84, 0.80)\n"
+        "                float inputs:transmittance_measurement_distance = 260\n"
+        "                bool inputs:thin_walled = 0\n"
+        "            }\n        }\n    }\n}\n";
+    std::string old;
+    if (FILE* f = fopen(file.c_str(), "rb")) { char b[4096]; size_t n; while ((n = fread(b, 1, sizeof b, f)) > 0) old.append(b, n); fclose(f); }
+    // (6.33: the sea's normal map and tint, next to it)
+    bool texOk = true;
+    if (old == usd && texOk) { Diag("RTX water: RTX Remix's translucent water material in place (mod MM6DX9Water, texture %s)", h); return; }
+    CreateDirectoryA((ExeDirPath() + "rtx-remix").c_str(), NULL); CreateDirectoryA((ExeDirPath() + "rtx-remix\\mods").c_str(), NULL); CreateDirectoryA(dir.c_str(), NULL);
+    (void)OceanMaps; (void)WriteDDS;   // (6.34: the textures not used - RTX Remix did not take them: the water lost its tint)
+    if (FILE* f = fopen(file.c_str(), "wb")) { fwrite(usd.data(), 1, usd.size(), f); fclose(f);
+        Diag("RTX water: RTX Remix's translucent water material written (rtx-remix\\mods\\MM6DX9Water\\mod.usda, texture %s) - start the game once more to see it", h); }
+    else Diag("RTX water: could not write rtx-remix\\mods\\MM6DX9Water\\mod.usda (the game folder not writable?)");
+}
+// 6.13: the water as clear as in the Black Flag remake: nearly clear in the shallows (the bed in full colour under a
+// light aqua tint and the ripples' light), bluer and less see-through with depth, deep blue out at sea. k: 0 shallow,
+// 1 middling, 2 deep (by the water's depth over the bed)
+static Tex* WaterTexK(int k) {
+    char key[16]; snprintf(key, sizeof key, "w:clr7%d", k);
+    auto it = texCache.find(key);
+    if (it != texCache.end()) return it->second.ok ? &it->second : nullptr;
+    const int N = 512; wl::Image im; im.w = im.h = N; im.px.resize((size_t)N * N);
+    std::vector<float> hgt((size_t)N * N);
+    struct Wv { int kx, ky; float a, ph; };
+    std::vector<Wv> wv;
+    for (int i = 0; i < 28; i++) {
+        float ang = 0.6f + (sky::H2(i, 1, 5) - 0.5f) * 1.8f, f = 1.5f + i * 0.45f + sky::H2(i, 2, 5) * 1.5f;
+        wv.push_back({(int)lroundf(cosf(ang) * f), (int)lroundf(sinf(ang) * f), 1.0f / (1.0f + i * 0.35f), sky::H2(i, 3, 5) * 6.2831853f});
+    }
+    for (int y = 0; y < N; y++) for (int x = 0; x < N; x++) {
+        float u = x / (float)N * 6.2831853f, v = y / (float)N * 6.2831853f, h = 0, n = 0;
+        for (const Wv& w : wv) { float p = sinf(w.kx * u + w.ky * v + w.ph) * 0.5f + 0.5f; h += powf(p, 2.2f) * w.a; n += w.a; }
+        hgt[(size_t)y * N + x] = h / n;
+    }
+    // (6.15: a clear tropical aqua - green-blue, not violet over the pink sand; the open sea a deep blue)
+    const float base[7][4] = {{80, 215, 205, 40}, {52, 205, 200, 62}, {46, 192, 196, 230}, {46, 192, 196, 130}, {46, 192, 196, 172}, {46, 192, 196, 212}, {40, 196, 200, 58}};   // (6.31: 6 - the water's look over the translucent water, light)   // (6.29: 3 - 5 the sea near the eye, translucent, less so further out)   // r g b, see-through-ness (6.18: Caribbean turquoise)
+    for (int y = 0; y < N; y++) for (int x = 0; x < N; x++) {
+        auto H = [&](int X, int Y) { return hgt[(size_t)((Y + N) % N) * N + (X + N) % N]; };
+        float h = H(x, y), gx = H(x + 1, y) - H(x - 1, y), gy = H(x, y + 1) - H(x, y - 1);
+        float shade = std::max(0.0f, std::min(1.0f, 0.5f + (gx * 0.7f - gy * 0.7f) * 38.0f));
+        float crest = std::max(0.0f, h - 0.6f) * 3.0f; crest *= crest; if (k >= 2) crest *= 0.3f;   // (6.28: fewer bright crests - they glinted)
+        const float* B = base[std::max(0, std::min(6, k))];
+        float r = B[0] * (0.85f + 0.3f * shade) + 160 * crest, g = B[1] * (0.85f + 0.3f * shade) + 110 * crest, b = B[2] * (0.88f + 0.24f * shade) + 70 * crest;
+        float al = std::min(255.0f, B[3] + 26 * (1 - shade) + 110 * crest);
+        im.px[(size_t)y * N + x] = (uint32_t)al << 24 | (uint32_t)std::min(255.0f, r) << 16 | (uint32_t)std::min(255.0f, g) << 8 | (uint32_t)std::min(255.0f, b);
+    }
+    if (k == 1 && drawLit) RemixWaterMod(XXH3_64bits(im.px.data(), im.px.size() * 4));   // (6.16)
+    return Upload(key, im);
+}
+// 6.13: light playing on the sea bed - a soft web of bright lines (the waves focusing the sun), drifting
+static Tex* CausticTex() {
+    auto it = texCache.find("w:caus2"); if (it != texCache.end()) return it->second.ok ? &it->second : nullptr;
+    const int N = 256; wl::Image im; im.w = im.h = N; im.px.resize((size_t)N * N);
+    for (int y = 0; y < N; y++) for (int x = 0; x < N; x++) {
+        float u = x / (float)N, v = y / (float)N;
+        float wx = WNoise(u * 4, v * 4, 4, 81) * 0.35f, wy = WNoise(u * 4 + 3, v * 4 + 1, 4, 82) * 0.35f;
+        // distance to the nearest of a jittered grid of points: the web between them (cells' edges)
+        float px = (u + wx * 1.6f) * 6, py = (v + wy * 1.6f) * 6; int cx = (int)floorf(px), cy = (int)floorf(py);
+        float d1 = 9, d2 = 9;
+        for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
+            int gx = cx + i, gy = cy + j; int mx = ((gx % 6) + 6) % 6, my = ((gy % 6) + 6) % 6;
+            float fx = gx + sky::H2(mx, my, 83), fy = gy + sky::H2(mx, my, 84), dd = sqrtf((px - fx) * (px - fx) + (py - fy) * (py - fy));
+            if (dd < d1) { d2 = d1; d1 = dd; } else if (dd < d2) d2 = dd;
+        }
+        float e = d2 - d1, l = powf(std::max(0.0f, 1.0f - e * 7.0f), 4.0f);
+        l *= 0.55f + 0.45f * WNoise(u * 8, v * 8, 8, 85);                 // (6.15: thinner, broken - no tiled web)
+        float a = std::min(1.0f, l * 0.7f);
+        im.px[(size_t)y * N + x] = (uint32_t)(a * 255) << 24 | 0x00E8FFF8u;
+    }
+    return Upload("w:caus2", im);
+}
+// 6.18: the distant islands' ground - green bush and grass with grey rock showing, sand at the water
+static Tex* IslandTex() {
+    auto it = texCache.find("w:isl2"); if (it != texCache.end()) return it->second.ok ? &it->second : nullptr;
+    const int N = 256; wl::Image im; im.w = im.h = N; im.px.resize((size_t)N * N);
+    for (int y = 0; y < N; y++) for (int x = 0; x < N; x++) {
+        float u = x / (float)N, v = y / (float)N;
+        float g = WNoise(u * 8, v * 8, 8, 131) * 0.6f + WNoise(u * 32, v * 32, 32, 132) * 0.4f, rk = WNoise(u * 5, v * 5, 5, 133);
+        float r = 34 + 40 * g, gg = 92 + 58 * g, b = 30 + 20 * g;           // (6.19: lush tropical scrub and palms)
+        if (rk > 0.70f) { float k = std::min(1.0f, (rk - 0.70f) * 5); r += (150 - r) * k * 0.7f; gg += (140 - gg) * k * 0.7f; b += (104 - b) * k * 0.7f; }
+        im.px[(size_t)y * N + x] = 0xFF000000u | (uint32_t)r << 16 | (uint32_t)gg << 8 | (uint32_t)b;
+    }
+    return Upload("w:isl2", im);
+}
+// 6.19: the cays' white-gold sand
+static Tex* BeachTex() {
+    auto it = texCache.find("w:bch"); if (it != texCache.end()) return it->second.ok ? &it->second : nullptr;
+    const int N = 128; wl::Image im; im.w = im.h = N; im.px.resize((size_t)N * N);
+    for (int y = 0; y < N; y++) for (int x = 0; x < N; x++) {
+        float g = WNoise(x / 16.0f, y / 16.0f, 8, 141) * 0.6f + WNoise(x / 4.0f, y / 4.0f, 32, 142) * 0.4f;
+        float r = 222 + 26 * g, gg = 206 + 24 * g, b = 168 + 22 * g;
+        im.px[(size_t)y * N + x] = 0xFF000000u | (uint32_t)std::min(255.0f, r) << 16 | (uint32_t)std::min(255.0f, gg) << 8 | (uint32_t)std::min(255.0f, b);
+    }
+    return Upload("w:bch", im);
+}
+// 6.19: the reef's shallow water: bright clear turquoise next to the sand, fading into the sea (along u)
+static Tex* ReefTex() {
+    auto it = texCache.find("w:reef"); if (it != texCache.end()) return it->second.ok ? &it->second : nullptr;
+    wl::Image im; im.w = 256; im.h = 4; im.px.resize((size_t)im.w * im.h);
+    for (int x = 0; x < im.w; x++) {
+        float t = (x + 0.5f) / im.w, a = 1.0f - t; a = a * a * (3 - 2 * a) * 0.92f;
+        float r = 120 - 60 * t, g = 236 - 40 * t, b = 220 - 20 * t;
+        for (int y = 0; y < im.h; y++) im.px[(size_t)y * im.w + x] = (uint32_t)(a * 255) << 24 | (uint32_t)r << 16 | (uint32_t)g << 8 | (uint32_t)b;
+    }
+    return Upload("w:reef", im);
+}
+// 6.35: the sea's surface in RTX - one translucent water whose colour and clearness go by the depth under it and
+// the distance from the eye (v): clear aqua over the sandy shallows, turquoise, then deep ocean blue and no longer
+// see-through over deep water and far off - as a real tropical sea looks
+static Tex* SeaSurfTex() {
+    auto it = texCache.find("w:surf4"); if (it != texCache.end()) return it->second.ok ? &it->second : nullptr;
+    wl::Image im; im.w = 4; im.h = 256; im.px.resize((size_t)im.w * im.h);
+    const float key[5][5] = {{0.00f, 125, 228, 212}, {0.10f, 70, 210, 206}, {0.30f, 34, 170, 198}, {0.60f, 16, 108, 170}, {1.00f, 8, 52, 118}};   // (6.38: over 0 - 900 deep)
+    for (int y = 0; y < im.h; y++) {
+        float t = (y + 0.5f) / im.h; int k = 0; while (k < 3 && t > key[k + 1][0]) k++;
+        float f = (t - key[k][0]) / (key[k + 1][0] - key[k][0]); f = std::max(0.0f, std::min(1.0f, f));
+        float r = key[k][1] + (key[k + 1][1] - key[k][1]) * f, g = key[k][2] + (key[k + 1][2] - key[k][2]) * f, b = key[k][3] + (key[k + 1][3] - key[k][3]) * f;
+        float a = 0.50f + 0.38f * std::min(1.0f, t / 0.4f);   // (6.41: at least half covered - over the shallows seen from afar the bed showed through as bare ground)                     // (clear in the shallows, still a little see-through when deep - 6.37)
+        for (int x = 0; x < im.w; x++) im.px[(size_t)y * im.w + x] = (uint32_t)(a * 255) << 24 | (uint32_t)r << 16 | (uint32_t)g << 8 | (uint32_t)b;
+    }
+    return Upload("w:surf4", im);
+}
+// 6.17: the depth's colour - a sheet just under the water's surface, see-through over the shallows and a deep blue
+// where the water is deep; its texture is picked by the depth at each corner (v), so it blends smoothly across the
+// bay (RTX Remix leaves out the corners' own colours, which did that before)
+static Tex* DepthTintTex() {
+    auto it = texCache.find("w:dtint4"); if (it != texCache.end()) return it->second.ok ? &it->second : nullptr;
+    wl::Image im; im.w = 4; im.h = 256; im.px.resize((size_t)im.w * im.h);
+    for (int y = 0; y < im.h; y++) {
+        float t = (y + 0.5f) / im.h, a = t < 0.06f ? 0 : std::min(1.0f, (t - 0.06f) / 0.6f); a = a * a * (3 - 2 * a) * 0.84f;   // (6.21: mostly solid)
+        float r = 48 - 26 * t, g = 196 - 56 * t, b = 192 - 14 * t;          // (6.21: bright Bahamas turquoise, then teal-blue)
+        for (int x = 0; x < im.w; x++) im.px[(size_t)y * im.w + x] = (uint32_t)(a * 255) << 24 | (uint32_t)r << 16 | (uint32_t)g << 8 | (uint32_t)b;
+    }
+    return Upload("w:dtint4", im);
+}
+static Tex* WaterTex() {
+    auto it = texCache.find("w:real8");
+    if (it != texCache.end()) return it->second.ok ? &it->second : nullptr;
+    const int N = 512; wl::Image im; im.w = im.h = N; im.px.resize((size_t)N * N);
+    std::vector<float> hgt((size_t)N * N);
+    // waves: a sum of sine waves with whole-number wave vectors (so the picture repeats seamlessly), sharpened crests
+    struct Wv { int kx, ky; float a, ph; };
+    std::vector<Wv> wv;
+    for (int i = 0; i < 28; i++) {
+        float ang = 0.6f + (sky::H2(i, 1, 5) - 0.5f) * 1.8f, f = 1.5f + i * 0.45f + sky::H2(i, 2, 5) * 1.5f;   // mostly one way: wind
+        wv.push_back({(int)lroundf(cosf(ang) * f), (int)lroundf(sinf(ang) * f), 1.0f / (1.0f + i * 0.35f), sky::H2(i, 3, 5) * 6.2831853f});
+    }
+    for (int y = 0; y < N; y++) for (int x = 0; x < N; x++) {
+        float u = x / (float)N * 6.2831853f, v = y / (float)N * 6.2831853f, h = 0, n = 0;
+        for (const Wv& w : wv) { float p = sinf(w.kx * u + w.ky * v + w.ph) * 0.5f + 0.5f; h += powf(p, 2.2f) * w.a; n += w.a; }
+        hgt[(size_t)y * N + x] = h / n;
+    }
+    for (int y = 0; y < N; y++) for (int x = 0; x < N; x++) {
+        auto H = [&](int X, int Y) { return hgt[(size_t)((Y + N) % N) * N + (X + N) % N]; };
+        float h = H(x, y), gx = H(x + 1, y) - H(x - 1, y), gy = H(x, y + 1) - H(x, y - 1);
+        float shade = 0.5f + (gx * 0.7f - gy * 0.7f) * 38.0f;                         // lit from one side: ripples
+        shade = std::max(0.0f, std::min(1.0f, shade));
+        float crest = std::max(0.0f, h - 0.58f) * 3.0f; crest *= crest;
+        // (4.93: clear - a light teal, partly see-through: the bed shows through it, the crests and the slopes facing away
+        //  more solid)
+        // (5.38: Black Flag's Caribbean water - bright turquoise, very clear (the sand shows), sparkling crests)
+        // (6.12: bluer - Black Flag's open-water blue, still clear enough to see the bed in the shallows)
+        float r = 6 + 30 * shade + 150 * crest, g = 92 + 52 * shade + 120 * crest, b = 156 + 64 * shade + 90 * crest;
+        float al = std::min(255.0f, 98 + 52 * (1 - shade) + 140 * crest);
+        im.px[(size_t)y * N + x] = (uint32_t)al << 24 | (uint32_t)std::min(255.0f, r) << 16 | (uint32_t)std::min(255.0f, g) << 8 | (uint32_t)std::min(255.0f, b);
+    }
+    return Upload("w:real8", im);
+}
+// 5.06: the water's surface pattern - light ripples (near white, a touch of cyan), coloured by the depth per vertex
+static Tex* RippleTex() {
+    auto it = texCache.find("w:rip");
+    if (it != texCache.end()) return it->second.ok ? &it->second : nullptr;
+    const int N = 256; wl::Image im; im.w = im.h = N; im.px.resize((size_t)N * N);
+    std::vector<float> hgt2((size_t)N * N);
+    for (int y = 0; y < N; y++) for (int x = 0; x < N; x++) {
+        float u = x / (float)N * 6.2831853f, v = y / (float)N * 6.2831853f, h = 0, n = 0;
+        for (int i = 0; i < 18; i++) {
+            float ang = 0.5f + (sky::H2(i, 1, 9) - 0.5f) * 2.6f, f = 2.0f + i * 0.7f;
+            int kx = (int)lroundf(cosf(ang) * f), ky = (int)lroundf(sinf(ang) * f); float a = 1.0f / (1.0f + i * 0.3f);
+            float p = sinf(kx * u + ky * v + sky::H2(i, 3, 9) * 6.28f) * 0.5f + 0.5f; h += powf(p, 2.0f) * a; n += a;
+        }
+        hgt2[(size_t)y * N + x] = h / n;
+    }
+    for (int y = 0; y < N; y++) for (int x = 0; x < N; x++) {
+        auto H = [&](int X, int Y) { return hgt2[(size_t)((Y + N) % N) * N + (X + N) % N]; };
+        float gx = H(x + 1, y) - H(x - 1, y), gy = H(x, y + 1) - H(x, y - 1), h = H(x, y);
+        float sh = std::max(0.0f, std::min(1.0f, 0.55f + (gx - gy) * 12.0f));
+        float crest = std::max(0.0f, h - 0.6f) * 2.5f;
+        float k = 0.80f + 0.18f * sh + 0.25f * crest * crest;
+        im.px[(size_t)y * N + x] = 0xFF000000u | (uint32_t)std::min(255.0f, 235 * k) << 16 | (uint32_t)std::min(255.0f, 248 * k) << 8 | (uint32_t)std::min(255.0f, 252 * k);
+    }
+    return Upload("w:rip", im);
+}
+// the bed under clear water: sand with pebbles, a green tint, soft light ripples (caustics) over it
+static Tex* SeabedTex() {
+    // 5.41: a sea floor - fine, speckled sand in wind-blown ripples, lighter and darker drifts of it, dark patches of sea
+    // grass and algae, scattered shell grit and pebbles, and only a faint, soft play of light (5.38's caustic web looked
+    // like tiles / cracked mud). 512 texels over 600 units, repeating seamlessly.
+    // (5.42: half the way towards the map's own shore ground colour - the bed looks like the game's ground going under)
+    char key[24]; snprintf(key, sizeof key, "w:bed5:%06x", (unsigned)bedTint);
+    auto it = texCache.find(key);
+    if (it != texCache.end()) return it->second.ok ? &it->second : nullptr;
+    float tr = 216, tg = 202, tb = 166;
+    if (bedTint) { float r0 = (bedTint >> 16) & 255, g0 = (bedTint >> 8) & 255, b0 = bedTint & 255, l0 = std::max(1.0f, (r0 + g0 + b0) / 3), k0 = 195.0f / l0;   // (its hue, at the sand's brightness)
+        tr = tr * 0.45f + std::min(255.0f, r0 * k0) * 0.55f; tg = tg * 0.45f + std::min(255.0f, g0 * k0) * 0.55f; tb = tb * 0.45f + std::min(255.0f, b0 * k0) * 0.55f; }
+    const int N = 512; wl::Image im; im.w = im.h = N; im.px.resize((size_t)N * N);
+    for (int y = 0; y < N; y++) for (int x = 0; x < N; x++) {
+        float u = x / (float)N, v = y / (float)N;
+        float low = WNoise(u * 3, v * 3, 3, 31) * 0.6f + WNoise(u * 6, v * 6, 6, 32) * 0.4f;                 // (drifts, patches)
+        float mid = WNoise(u * 24, v * 24, 24, 33) * 0.6f + WNoise(u * 48, v * 48, 48, 34) * 0.4f;
+        float grain = WNoise(u * 256, v * 256, 256, 35);                                                         // (speckle)
+        float warp = WNoise(u * 3, v * 3, 3, 36) * 2.2f + WNoise(u * 9, v * 9, 9, 42) * 0.7f;
+        float rip = sinf((u * 14 + v * 5 + warp) * 6.2831853f); rip = rip * 0.5f + 0.5f; rip *= 0.4f + 0.6f * WNoise(u * 6, v * 6, 6, 43);   // (ripples, broken up)
+        float grass = std::max(0.0f, std::min(1.0f, (WNoise(u * 4, v * 4, 4, 37) * 0.55f + WNoise(u * 16, v * 16, 16, 38) * 0.28f + WNoise(u * 64, v * 64, 64, 45) * 0.17f - 0.64f) * 6.0f));
+        grass *= 0.65f + 0.35f * WNoise(u * 180, v * 60, 180, 46);                     // (blades)
+        float grit = WNoise(u * 128, v * 128, 128, 39) * 0.7f + WNoise(u * 256, v * 256, 256, 44) * 0.3f; grit = grit > 0.78f ? std::min(1.0f, (grit - 0.78f) * 7.0f) : 0;   // (shell grit, pebbles)
+        float light = (sinf((u * 4 + WNoise(u * 4, v * 4, 4, 40) * 0.6f) * 6.2831853f) * sinf((v * 4 + WNoise(u * 4, v * 4, 4, 41) * 0.6f) * 6.2831853f)) * 0.5f + 0.5f;
+        float k = 0.82f + 0.12f * (low - 0.5f) * 2 + 0.07f * mid + 0.06f * grain + 0.05f * rip + 0.04f * light;
+        float r = tr * k, g = tg * k, b = tb * k;
+        r += (68 - r) * grass * 0.75f; g += (92 - g) * grass * 0.75f; b += (60 - b) * grass * 0.75f;            // (sea grass)
+        float gk = grit * (mid > 0.5f ? 1.0f : -0.6f); r += 40 * gk; g += 36 * gk; b += 30 * gk;                  // (light shell bits, dark pebbles)
+        im.px[(size_t)y * N + x] = 0xFF000000u | (uint32_t)std::max(0.0f, std::min(255.0f, r)) << 16 | (uint32_t)std::max(0.0f, std::min(255.0f, g)) << 8 | (uint32_t)std::max(0.0f, std::min(255.0f, b));
+    }
+    return Upload(key, im);
+}
+static void SkyColorAt(float el, float out[3]);
+static Tex* SkyFixedTex(int which); static Tex* SkyCloudTinted(int which, int r, int g, int b);
+static IDirect3DCubeTexture9* cubes[2] = {}; static IDirect3DDevice9* cubeDev[2] = {}; static int cubePal[2] = {-1, -1};
+static wl::Image cubeSrc; static int cubeSrcPal = -1;
+static wl::Image skyLast; static int skyLastId = -1;                    // 4.93: the last painted sky made (for the mirror)
+static IDirect3DCubeTexture9* SkyCube(IDirect3DDevice9* d, int pal) {
+    int slot = d == cubeDev[0] ? 0 : d == cubeDev[1] ? 1 : !cubeDev[0] ? 0 : !cubeDev[1] ? 1 : 0;
+    if (cubes[slot] && cubeDev[slot] == d && cubePal[slot] == pal) return cubes[slot];
+    if (cubes[slot]) { cubes[slot]->Release(); cubes[slot] = nullptr; }
+    // (5.09: the sky's colours by height, as the painted dome has them - no big picture kept for it)
+    if (cubeSrcPal != pal) {
+        cubeSrc.w = 4; cubeSrc.h = 64; cubeSrc.px.assign(4 * 64, 0);
+        for (int y = 0; y < 64; y++) { float el = 1.5707963f - (1.5707963f + 0.15f) * (y + 0.5f) / 64; float c3[3]; SkyColorAt(std::max(0.0f, el), c3);
+            for (int x = 0; x < 4; x++) cubeSrc.px[(size_t)y * 4 + x] = 0xFF000000u | (uint32_t)std::min(255.0f, c3[0]) << 16 | (uint32_t)std::min(255.0f, c3[1]) << 8 | (uint32_t)std::min(255.0f, c3[2]); }
+        cubeSrcPal = pal;
+    }
+    wl::Image& im = cubeSrc;
+    IDirect3DCubeTexture9*& skyCube = cubes[slot];
+    const int N = 128;
+    if (FAILED(d->CreateCubeTexture(N, 1, 0, D3DFMT_X8R8G8B8, D3DPOOL_MANAGED, &skyCube, NULL))) { skyCube = nullptr; cubeDev[slot] = nullptr; return nullptr; }
+    for (int f = 0; f < 6; f++) {
+        D3DLOCKED_RECT lr; if (FAILED(skyCube->LockRect((D3DCUBEMAP_FACES)f, 0, &lr, NULL, 0))) continue;
+        for (int y = 0; y < N; y++) for (int x = 0; x < N; x++) {
+            float s = 2 * (x + 0.5f) / N - 1, t = 2 * (y + 0.5f) / N - 1, dx, dy, dz;
+            switch (f) { case 0: dx = 1; dy = -t; dz = -s; break; case 1: dx = -1; dy = -t; dz = s; break; case 2: dx = s; dy = 1; dz = t; break;
+                         case 3: dx = s; dy = -1; dz = -t; break; case 4: dx = s; dy = -t; dz = 1; break; default: dx = -s; dy = -t; dz = -1; }
+            // cube space (y up) -> the world (z up): world x = dx, world y = dz, world z = dy
+            float wx = dx, wy = dz, wz = dy, l = sqrtf(wx * wx + wy * wy + wz * wz); wx /= l; wy /= l; wz /= l;
+            float el = asinf(std::max(-1.0f, std::min(1.0f, wz))), az = atan2f(wy, wx); if (az < 0) az += 6.2831853f;
+            int u = std::min(im.w - 1, (int)(az / 6.2831853f * im.w)), v = (int)((1.5707963f - std::max(el, -0.15f)) / (1.5707963f + 0.15f) * im.h);
+            v = std::max(0, std::min(im.h - 1, v));
+            ((uint32_t*)((uint8_t*)lr.pBits + (size_t)y * lr.Pitch))[x] = im.px[(size_t)v * im.w + u];
+        }
+        skyCube->UnlockRect((D3DCUBEMAP_FACES)f, 0);
+    }
+    cubeDev[slot] = d; cubePal[slot] = pal;
+    return skyCube;
+}
+static void SkyCubeRelease() { for (int i = 0; i < 2; i++) if (cubeDev[i] == texDev) { if (cubes[i]) GWREL(cubes[i]); cubes[i] = nullptr; cubeDev[i] = nullptr; cubePal[i] = -1; } }
+static void SkyCubeReleaseFor(IDirect3DDevice9* d) { for (int i = 0; i < 2; i++) if (d && cubeDev[i] == d) { if (cubes[i]) GWREL(cubes[i]); cubes[i] = nullptr; cubeDev[i] = nullptr; cubePal[i] = -1; } }
+static int SkyPal() { int64_t gt = Rd<int64_t>(0x908D08); int hr = (int)((gt / 256 / 60) % 24); return hr < 5 || hr >= 21 ? 0 : hr < 8 ? 1 : hr < 18 ? 2 : 3; }
+// 4.93: the painted skies are made on a worker thread (a sky by time of day x weather: clear, cloudy, overcast) -
+// the last one made is shown meanwhile; the last picture is kept for the water's mirror (SkyCube)
+static CRITICAL_SECTION skyCs; static bool skyCsInit = false;
+static volatile LONG skyBusy = 0; static int skyDoneId = -1; static wl::Image skyDone;
+static DWORD WINAPI SkyWorker(LPVOID p) {
+    int id = (int)(intptr_t)p; wl::Image im; DWORD t0 = GetTickCount();
+    sky::Make(id % 4, im, ((id % 100) / 4) * 0.5f, id < 100);   // (5.08: 100+: the sky alone, the clouds drawn moving over it)
+    EnterCriticalSection(&skyCs); skyDone.px.swap(im.px); skyDone.w = im.w; skyDone.h = im.h; skyDoneId = id; LeaveCriticalSection(&skyCs);
+    Diag("GPU world: painted sky %d (weather %d) made in %lu ms", id % 4, id / 4, (unsigned long)(GetTickCount() - t0));
+    InterlockedExchange(&skyBusy, 0);
+    return 0;
+}
+static Tex* SkyTex(int id) {
+    if (!skyCsInit) { InitializeCriticalSection(&skyCs); skyCsInit = true; }
+    char key[16]; snprintf(key, sizeof key, "sky:%d", id);
+    auto it = texCache.find(key);
+    if (it != texCache.end() && it->second.ok) return &it->second;
+    bool have = false; wl::Image im;
+    EnterCriticalSection(&skyCs);
+    if (skyDoneId == id) { im.px.swap(skyDone.px); im.w = skyDone.w; im.h = skyDone.h; skyDoneId = -1; have = true; }
+    LeaveCriticalSection(&skyCs);
+    if (have) { Tex* t = Upload(key, im); skyLast = im; skyLastId = id; return t && t->ok ? t : nullptr; }
+    if (InterlockedCompareExchange(&skyBusy, 1, 0) == 0) {
+        HANDLE h = CreateThread(NULL, 0, SkyWorker, (LPVOID)(intptr_t)id, 0, NULL);
+        if (h) CloseHandle(h); else InterlockedExchange(&skyBusy, 0);
+    }
+    return nullptr;
+}
+// ---------------------------------------------------------------- 4.93: the weather
+// The enhancer's weather decides when it rains, storms or snows (and plays the rain and thunder); everything seen of
+// it is drawn here, in the 3D world (RTX Remix sees it): an overcast sky, a dimmer sun, fog, rain streaks falling and
+// slanting in the wind, snow, sand storms, lightning lighting the whole world. The enhancer's own picture of it is
+// left out of the frame (Keyed32).
+namespace wx {
+struct St { float cloud = 0, rain = 0, storm = 0; int mode = 0; bool roof = false, flash = false; } cur;
+static float flashK = 0;
+static void Update() {
+    float c = 0, r = 0, s = 0; int m = 0; bool roof = false, fl = false;
+    if (!(g_cfg.realWeather && Gfx_Weather(c, r, s, m, roof, fl))) { c = r = s = 0; m = 0; roof = false; fl = false; }
+    static LARGE_INTEGER qf, ql; LARGE_INTEGER qn; QueryPerformanceCounter(&qn); if (!qf.QuadPart) QueryPerformanceFrequency(&qf);
+    float dt = ql.QuadPart ? (float)((double)(qn.QuadPart - ql.QuadPart) / qf.QuadPart) : 1.0f; ql = qn;
+    if (dt > 1) dt = 1;
+    float k = 1.0f - expf(-dt / 2.5f);                                // (changes ease in over a few seconds)
+    cur.cloud += (c - cur.cloud) * k; cur.rain += (r - cur.rain) * k; cur.storm += (s - cur.storm) * k;
+    cur.mode = m; cur.roof = roof;
+    flashK = fl ? 1.0f : flashK * expf(-dt / 0.12f);
+}
+static bool Snow() { return cur.mode == 5 || cur.mode == 6; }
+static bool Sand() { return cur.mode == 7; }
+}  // namespace wx
+static int SkyWeatherId(int pal) { float c = wx::cur.cloud; int q = c < 0.3f ? 0 : c < 0.7f ? 1 : 2; return pal + 4 * q; }
+// ---------------------------------------------------------------- 5.08: the sky's moving layers
+// Over the sky dome: a sun (a bright disc in a soft glow, by the game's clock), the moon at night (a pale disc with its
+// darker seas), and a layer of clouds drifting with the wind - scattered fair-weather clouds when it is clear, more and
+// greyer when cloudy, a low dark ceiling in rain and storm, all moving across the sky. Drawn in the sky's own pass (RTX
+// Remix: part of its sky).
+static Tex* CloudTex(int p, int q) {
+    char key[24]; snprintf(key, sizeof key, "cl:%d:%d", p, q);
+    auto it = texCache.find(key);
+    if (it != texCache.end()) return it->second.ok ? &it->second : nullptr;
+    const sky::Pal& P = sky::pals[p];
+    const float covers[4] = {0.56f, 0.44f, 0.30f, 0.22f};                   // clear, cloudy, overcast, storm
+    float cover = covers[std::max(0, std::min(3, q))];
+    float dim = q >= 3 ? 0.45f : q == 2 ? 0.65f : q == 1 ? 0.85f : 1.0f, grey = q >= 2 ? 0.75f : q == 1 ? 0.35f : 0.0f;
+    const int N = 512; wl::Image im; im.w = im.h = N; im.px.resize((size_t)N * N);
+    auto fbm = [&](float x, float y, int s) { float v = 0, a = 0.5f, n = 0; int per = 8; for (int o = 0; o < 6; o++) { v += WNoise(x * per / 8.0f, y * per / 8.0f, per, s + o) * a; n += a; a *= 0.5f; per *= 2; } return v / n; };
+    for (int y = 0; y < N; y++) for (int x = 0; x < N; x++) {
+        float u = x / (float)N * 8, v = y / (float)N * 8;
+        float n = fbm(u, v, 41 + q), n2 = fbm(u + 0.15f, v + 0.1f, 41 + q);
+        float dns = std::max(0.0f, std::min(1.0f, (n - cover) / 0.18f));
+        float lit = std::max(0.0f, std::min(1.0f, 0.62f + (n2 - n) * 4.0f - std::max(0.0f, n - cover - 0.15f) * 1.5f));
+        float c[3];
+        for (int k = 0; k < 3; k++) {
+            float top = P.top[k], bot = P.bot[k], l = (top * 0.3f + bot * 0.7f);
+            top += (l - top) * grey; bot += (l * 0.8f - bot) * grey;
+            c[k] = (bot + (top - bot) * lit) * dim;
+        }
+        uint32_t a = (uint32_t)(dns * (q >= 2 ? 250 : 235));
+        im.px[(size_t)y * N + x] = a << 24 | (uint32_t)std::min(255.0f, c[0]) << 16 | (uint32_t)std::min(255.0f, c[1]) << 8 | (uint32_t)std::min(255.0f, c[2]);
+    }
+    return Upload(key, im);
+}
+static Tex* SunTex(bool moon) {
+    const char* key = moon ? "sky:moon" : "sky:sun";
+    auto it = texCache.find(key);
+    if (it != texCache.end()) return it->second.ok ? &it->second : nullptr;
+    const int N = 128; wl::Image im; im.w = im.h = N; im.px.resize((size_t)N * N);
+    for (int y = 0; y < N; y++) for (int x = 0; x < N; x++) {
+        float dx = (x + 0.5f - N / 2) / (N / 2), dy = (y + 0.5f - N / 2) / (N / 2), r = sqrtf(dx * dx + dy * dy);
+        uint32_t c;
+        if (!moon) {                                                         // the disc (a quarter across) in its glow
+            float disc = r < 0.22f ? 1.0f : r < 0.26f ? (0.26f - r) / 0.04f : 0, glow = powf(std::max(0.0f, 1 - r), 3.0f) * 0.55f;
+            float a = std::min(1.0f, disc + glow);
+            c = (uint32_t)(a * 255) << 24 | 0xFFF4D8;
+        } else {                                                             // a pale disc with darker seas, a faint halo
+            float disc = r < 0.42f ? 1.0f : r < 0.46f ? (0.46f - r) / 0.04f : 0, halo = powf(std::max(0.0f, 1 - r), 4.0f) * 0.25f;
+            float sea = sky::VNoise(dx * 4 + 7, dy * 4 + 3, 5) * 0.6f + sky::VNoise(dx * 9, dy * 9, 6) * 0.4f;
+            float k = disc > 0 ? 0.78f + 0.22f * (sea > 0.55f ? 0.55f : 1.0f) : 0.8f;
+            float a = std::min(1.0f, disc + halo);
+            c = (uint32_t)(a * 255) << 24 | (uint32_t)(232 * k) << 16 | (uint32_t)(236 * k) << 8 | (uint32_t)(246 * k);
+        }
+        im.px[(size_t)y * N + x] = c;
+    }
+    return Upload(key, im);
+}
+// 6.08: the sun and the moon for the dome in the world: added on (RTX Remix: light of their own), so their colour is
+// premultiplied by their see-through-ness - round, no square of their surroundings round them
+static Tex* SunTexAdd(bool moon) {
+    const char* key = moon ? "skya:moon" : "skya:sun";
+    auto it = texCache.find(key);
+    if (it != texCache.end()) return it->second.ok ? &it->second : nullptr;
+    Tex* src = SunTex(moon); (void)src;
+    const int N = 128; wl::Image im; im.w = im.h = N; im.px.resize((size_t)N * N);
+    for (int y = 0; y < N; y++) for (int x = 0; x < N; x++) {
+        float dx = (x + 0.5f - N / 2) / (N / 2), dy = (y + 0.5f - N / 2) / (N / 2), r = sqrtf(dx * dx + dy * dy);
+        float a, cr, cg, cb;
+        if (!moon) { float disc = r < 0.22f ? 1.0f : r < 0.26f ? (0.26f - r) / 0.04f : 0, glow = powf(std::max(0.0f, 1 - r), 3.0f) * 0.45f; a = std::min(1.0f, disc + glow); cr = 255; cg = 244; cb = 216; }
+        else { float disc = r < 0.42f ? 1.0f : r < 0.46f ? (0.46f - r) / 0.04f : 0, halo = powf(std::max(0.0f, 1 - r), 4.0f) * 0.18f;
+               float sea = sky::VNoise(dx * 4 + 7, dy * 4 + 3, 5) * 0.6f + sky::VNoise(dx * 9, dy * 9, 6) * 0.4f;
+               float k = disc > 0 ? 0.78f + 0.22f * (sea > 0.55f ? 0.55f : 1.0f) : 0.8f; a = std::min(1.0f, disc + halo); cr = 232 * k; cg = 236 * k; cb = 246 * k; }
+        if (r >= 0.98f) a = 0;                                               // (nothing at all at the square's edge)
+        im.px[(size_t)y * N + x] = 0xFF000000u | (uint32_t)(cr * a) << 16 | (uint32_t)(cg * a) << 8 | (uint32_t)(cb * a);
+    }
+    return Upload(key, im);
+}
+// 5.13: the sky is always the frame's first SKY_DRAWS draw calls (rtx.skyDrawcallIdThreshold, besides the depth range
+// rtx.skyMinZThreshold): what is not shown (stars by day, the moon below the horizon...) is drawn as a see-through patch
+static const int SKY_DRAWS = 5; static int skyDrawN = 0;
+static Tex* SkyNoneTex() {
+    auto it = texCache.find("skyf:none"); if (it != texCache.end()) return it->second.ok ? &it->second : nullptr;
+    wl::Image im; im.w = im.h = 4; im.px.assign(16, 0x00000000u); return Upload("skyf:none", im);
+}
+static void SkyPad(IDirect3DDevice9* d) {                                  // (identity matrices or the sky's: a patch straight down)
+    Tex* t = SkyNoneTex(); if (!t) return;
+    struct PV { float x, y, z; D3DCOLOR c; float u, v; };
+    PV q[3] = {{-10, -10, -50000, 0, 0, 0}, {10, -10, -50000, 0, 1, 0}, {0, 10, -50000, 0, 0, 1}};
+    DWORD ab; d->GetRenderState(D3DRS_ALPHABLENDENABLE, &ab);
+    d->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE); d->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA); d->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
+    d->SetFVF(D3DFVF_XYZ | D3DFVF_DIFFUSE | D3DFVF_TEX1); d->SetTexture(0, t->t);
+    while (skyDrawN < SKY_DRAWS) { d->DrawPrimitiveUP(D3DPT_TRIANGLELIST, 1, q, sizeof(PV)); skyDrawN++; }
+    d->SetRenderState(D3DRS_ALPHABLENDENABLE, ab);
+}
+static bool skyPaintedNow = false;                                   // 5.47: the painted sky (with its clouds) is on the dome
+static void DrawSkyLayers(IDirect3DDevice9* d) {
+    int64_t gt = Rd<int64_t>(0x908D08);
+    float hour = (float)((gt / 256) % (24 * 60)) / 60.0f;
+    int p = hour < 5 || hour >= 21 ? 0 : hour < 8 ? 1 : hour < 18 ? 2 : 3;
+    float c = wx::cur.cloud, st = wx::cur.storm;
+    int q = c < 0.3f ? 0 : c < 0.7f ? 1 : st > 0.5f ? 3 : 2;
+    const float R = 55000.0f;
+    struct CV { float x, y, z; D3DCOLOR c; float u, v; };
+    DWORD ab, sb, db; d->GetRenderState(D3DRS_ALPHABLENDENABLE, &ab); d->GetRenderState(D3DRS_SRCBLEND, &sb); d->GetRenderState(D3DRS_DESTBLEND, &db);
+    d->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE);
+    d->SetFVF(D3DFVF_XYZ | D3DFVF_DIFFUSE | D3DFVF_TEX1);
+    d->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_MODULATE); d->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_TEXTURE); d->SetTextureStageState(0, D3DTSS_COLORARG2, D3DTA_DIFFUSE);
+    d->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_MODULATE); d->SetTextureStageState(0, D3DTSS_ALPHAARG1, D3DTA_TEXTURE); d->SetTextureStageState(0, D3DTSS_ALPHAARG2, D3DTA_DIFFUSE);
+    d->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP); d->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
+    // the sun / the moon: a billboard far out in their direction (the sun's path as the lighting's)
+    auto body = [&](bool moon, float sx, float sy, float sz, float size, float fade) {
+        Tex* t = SunTex(moon); if (!t || fade <= 0.01f) return;
+        float l = sqrtf(sx * sx + sy * sy + sz * sz); sx /= l; sy /= l; sz /= l;
+        float ux = -sy, uy = sx, uz = 0, ul = sqrtf(ux * ux + uy * uy) + 1e-4f; ux /= ul; uy /= ul;   // across
+        float vx = uy * sz - uz * sy, vy = uz * sx - ux * sz, vz = ux * sy - uy * sx;                  // up
+        float cx = sx * R, cy = sy * R, cz = sz * R, h = size * R;
+        D3DCOLOR col = D3DCOLOR_ARGB((int)(255 * fade), 255, 255, 255);
+        CV q4[4] = {{cx - ux * h + vx * h, cy - uy * h + vy * h, cz - uz * h + vz * h, col, 0, 0}, {cx + ux * h + vx * h, cy + uy * h + vy * h, cz + uz * h + vz * h, col, 1, 0},
+                    {cx - ux * h - vx * h, cy - uy * h - vy * h, cz - uz * h - vz * h, col, 0, 1}, {cx + ux * h - vx * h, cy + uy * h - vy * h, cz + uz * h - vz * h, col, 1, 1}};
+        d->SetTexture(0, t->t);
+        d->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA); d->SetRenderState(D3DRS_DESTBLEND, moon ? D3DBLEND_INVSRCALPHA : D3DBLEND_ONE);
+        d->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, q4, sizeof(CV)); skyDrawN++;
+    };
+    float a = (hour - 6.0f) / 12.0f * 3.14159265f;
+    float sx = cosf(a), sy = -0.35f * sinf(a), sz = sinf(a);
+    float vis = std::max(0.0f, 1.0f - 1.2f * c);
+    if (sz > -0.05f) body(false, sx, sy, sz, 0.09f, vis * std::min(1.0f, (sz + 0.05f) * 8));
+    float mz = -sz;                                                    // the moon across the sky from the sun
+    if (mz > -0.05f) body(true, -sx, -sy, mz, 0.045f, vis * std::min(1.0f, (mz + 0.05f) * 8));
+    // the clouds: a dome of the cloud texture laid flat overhead (seen in perspective), drifting with the wind, fading
+    // into the haze at the horizon
+    // the stars at night (fading at dawn and dusk and behind clouds)
+    {
+        float night = hour < 4.5f || hour > 21.5f ? 1.0f : hour < 6 ? (6 - hour) / 1.5f : hour > 20 ? (hour - 20) / 1.5f : 0.0f;
+        night *= std::max(0.0f, 1.0f - 1.3f * c);
+        Tex* stt = night > 0.02f ? SkyFixedTex(1) : nullptr;
+        if (stt) {
+            static std::vector<CV> sd; sd.clear();
+            const int RN = 8, SG = 32; D3DCOLOR col = D3DCOLOR_ARGB((int)(255 * night), 255, 255, 255);
+            auto Ps = [&](int ring, int seg) { float el = 0.05f + (1.5707963f - 0.05f) * ring / RN, az = 6.2831853f * seg / SG; float cc = cosf(el); return CV{cc * cosf(az) * R, cc * sinf(az) * R, sinf(el) * R, col, (float)seg / SG * 2, (float)ring / RN}; };
+            for (int r = 0; r < RN; r++) for (int sg = 0; sg < SG; sg++) { CV a0 = Ps(r, sg), a1 = Ps(r, sg + 1), b0 = Ps(r + 1, sg), b1 = Ps(r + 1, sg + 1); sd.push_back(a0); sd.push_back(b0); sd.push_back(a1); if (r + 1 < RN) { sd.push_back(a1); sd.push_back(b0); sd.push_back(b1); } }
+            d->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_WRAP); d->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
+            d->SetTexture(0, stt->t); d->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA); d->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_ONE);
+            d->DrawPrimitiveUP(D3DPT_TRIANGLELIST, (UINT)(sd.size() / 3), sd.data(), sizeof(CV)); skyDrawN++;
+            d->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP); d->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
+        }
+    }
+    Tex* ct = skyPaintedNow ? nullptr : SkyFixedTex(q >= 2 ? 3 : 2);   // (5.47: the painted sky has its own clouds)
+    // (their colour by the time of day and the weather: the vertices)
+    const sky::Pal& PP = sky::pals[p];
+    float dimC = q >= 3 ? 0.42f : q == 2 ? 0.62f : q == 1 ? 0.85f : 1.0f;
+    int cr = (int)std::min(255.0f, PP.top[0] * dimC), cg = (int)std::min(255.0f, PP.top[1] * dimC), cb = (int)std::min(255.0f, PP.top[2] * dimC);
+    if (q >= 2) { int l = (cr * 3 + cg * 6 + cb) / 10; cr = (cr + 2 * l) / 3; cg = (cg + 2 * l) / 3; cb = (cb + 2 * l) / 3; }
+    // 5.12: the tint baked into the texture (RTX Remix leaves vertex colours out: the clouds came out plain white) -
+    // a tinted copy per tint, the tint in steps of 16
+    if (ct) { Tex* tt = SkyCloudTinted(q >= 2 ? 3 : 2, cr, cg, cb); if (tt) ct = tt; cr = cg = cb = 255; }
+    if (ct) {
+        float tsec = (float)((double)(GetTickCount() % 7200000) / 1000.0);
+        float wind = 0.0025f + 0.006f * st;
+        float du = fmodf(tsec * wind, 64.0f), dv = fmodf(tsec * wind * 0.35f, 64.0f);
+        static std::vector<CV> cd; cd.clear();
+        const int RINGS = 10, SEG = 32;
+        auto Pt = [&](int ring, int seg) {
+            float el = 0.02f + (1.5707963f - 0.02f) * ring / RINGS, az = 6.2831853f * seg / SEG;
+            float cc = cosf(el), dx = cc * cosf(az), dy = cc * sinf(az), dz = sinf(el);
+            float k = 0.55f / (dz + 0.12f);
+            int al = (int)(255 * std::min(1.0f, (el - 0.02f) * 6.0f));
+            return CV{dx * R, dy * R, dz * R, D3DCOLOR_ARGB(al, cr, cg, cb), dx * k * 0.6f + du, dy * k * 0.6f + dv};
+        };
+        for (int r = 0; r < RINGS; r++) for (int sg = 0; sg < SEG; sg++) {
+            CV a0 = Pt(r, sg), a1 = Pt(r, sg + 1), b0 = Pt(r + 1, sg), b1 = Pt(r + 1, sg + 1);
+            cd.push_back(a0); cd.push_back(b0); cd.push_back(a1); cd.push_back(a1); cd.push_back(b0); cd.push_back(b1);
+        }
+        d->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_WRAP); d->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_WRAP);
+        d->SetTexture(0, ct->t);
+        d->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA); d->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
+        d->DrawPrimitiveUP(D3DPT_TRIANGLELIST, (UINT)(cd.size() / 3), cd.data(), sizeof(CV)); skyDrawN++;
+    }
+    d->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_SELECTARG1); d->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_SELECTARG1); d->SetTextureStageState(0, D3DTSS_ALPHAARG1, D3DTA_TEXTURE);
+    d->SetRenderState(D3DRS_ALPHABLENDENABLE, ab); d->SetRenderState(D3DRS_SRCBLEND, sb); d->SetRenderState(D3DRS_DESTBLEND, db);
+    d->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_WRAP); d->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_WRAP);
+    d->SetFVF(D3DFVF_XYZ | D3DFVF_NORMAL | D3DFVF_TEX1);
+}
+// 5.09: the painted sky with a FIXED set of small textures - its colours (time of day, weather) carried by the dome's
+// vertices. The textures never change: RTX Remix needs its sky textures tagged once (ALT+X > Game Setup > Sky
+// Textures: the sky's base, the stars, the sun, the moon and the two cloud layers) and keeps that. (5.08 made a 1024 x 512
+// picture per time of day and weather - a new texture to tag each time, and memory the 32-bit game ran out of.)
+static void SkyColorAt(float el, float out[3]) {
+    int64_t gt = Rd<int64_t>(0x908D08); float hr = (float)((gt / 256) % (24 * 60)) / 60.0f;
+    int p = hr < 5 || hr >= 21 ? 0 : hr < 8 ? 1 : hr < 18 ? 2 : 3;
+    sky::Pal P = sky::pals[p];
+    float over = std::min(1.0f, wx::cur.cloud * 1.1f);
+    auto grey = [&](float* c, float k, float dim) { float l = (c[0] * 0.3f + c[1] * 0.59f + c[2] * 0.11f) * dim; for (int i = 0; i < 3; i++) c[i] = c[i] + (l - c[i]) * k; };
+    if (over > 0) { grey(P.zen, 0.85f * over, 1.0f - 0.3f * over - 0.2f * wx::cur.storm); grey(P.hor, 0.8f * over, 1.0f - 0.2f * over - 0.2f * wx::cur.storm); }
+    float t = std::max(0.0f, sinf(el)), g = powf(1 - t, 3.0f);
+    for (int i = 0; i < 3; i++) out[i] = P.zen[i] + (P.hor[i] - P.zen[i]) * g;
+}
+static wl::Image cloudPlain[2];
+static Tex* SkyFixedTex(int which) {                                      // 0 base, 1 stars, 2 fair clouds, 3 overcast clouds
+    static const char* keys[4] = {"skyf:base", "skyf:stars", "skyf:fair", "skyf:over"};
+    auto it = texCache.find(keys[which]);
+    if (it != texCache.end()) return it->second.ok ? &it->second : nullptr;
+    wl::Image im;
+    if (which == 0) { im.w = im.h = 16; im.px.assign(256, 0xFFFFFFFFu); }
+    else if (which == 1) {
+        im.w = 512; im.h = 256; im.px.assign((size_t)512 * 256, 0x00FFFFFFu);
+        for (int y = 0; y < 256; y++) for (int x = 0; x < 512; x++) { float s2 = sky::H2(x, y, 99); if (s2 > 0.996f) { float b = (s2 - 0.996f) / 0.004f; im.px[(size_t)y * 512 + x] = (uint32_t)(255 * b) << 24 | 0xFFFFFF; } }
+    } else {
+        float cover = which == 2 ? 0.52f : 0.26f;
+        const int N = 256; im.w = im.h = N; im.px.resize((size_t)N * N);
+        auto fbm = [&](float x, float y, int s2) { float v = 0, a = 0.5f, n = 0; int per = 4; for (int o = 0; o < 6; o++) { v += WNoise(x * per / 4.0f, y * per / 4.0f, per, s2 + o) * a; n += a; a *= 0.5f; per *= 2; } return v / n; };
+        for (int y = 0; y < N; y++) for (int x = 0; x < N; x++) {
+            float u = x / (float)N * 4, v = y / (float)N * 4;
+            float n = fbm(u, v, 41 + which), n2 = fbm(u + 0.12f, v + 0.08f, 41 + which);
+            float dns = std::max(0.0f, std::min(1.0f, (n - cover) / 0.18f));
+            float lit = std::max(0.0f, std::min(1.0f, 0.62f + (n2 - n) * 4.0f - std::max(0.0f, n - cover - 0.15f) * 1.5f));
+            float c = 150 + 105 * lit;
+            im.px[(size_t)y * N + x] = (uint32_t)(dns * 245) << 24 | (uint32_t)c << 16 | (uint32_t)c << 8 | (uint32_t)std::min(255.0f, c + 6);
+        }
+    }
+    if (which >= 2) cloudPlain[which - 2] = im;                        // (5.12: for the tinted copies)
+    return Upload(keys[which], im);
+}
+// 5.12: the sky's colours from the horizon down below (v 0) up to the zenith (v 1), as a small texture: one for each
+// time of day (4) x cloud cover (9 steps) x storm (5 steps) seen - RTX Remix ignores vertex colours (the dome was plain
+// white). RTX Remix knows the sky by its depth range (rtx.skyMinZThreshold), not by these textures: nothing to tag.
+static Tex* SkyGradTex() {
+    int64_t gt = Rd<int64_t>(0x908D08); float hr = (float)((gt / 256) % (24 * 60)) / 60.0f;
+    int p = hr < 5 || hr >= 21 ? 0 : hr < 8 ? 1 : hr < 18 ? 2 : 3;
+    int kc = (int)(std::min(1.0f, std::max(0.0f, wx::cur.cloud)) * 8 + 0.5f), ks = (int)(std::min(1.0f, std::max(0.0f, wx::cur.storm)) * 4 + 0.5f);
+    char key[32]; snprintf(key, sizeof key, "skyg:%d:%d:%d", p, kc, ks);
+    auto it = texCache.find(key);
+    if (it != texCache.end()) return it->second.ok ? &it->second : nullptr;
+    float sc = wx::cur.cloud, ss = wx::cur.storm; wx::cur.cloud = kc / 8.0f; wx::cur.storm = ks / 4.0f;   // (the step's own colours)
+    wl::Image im; im.w = 4; im.h = 128; im.px.resize((size_t)im.w * im.h);
+    for (int y = 0; y < im.h; y++) {
+        float v = (y + 0.5f) / im.h;
+        float el = -1.2f + (1.5707963f + 1.2f) * v, c3[3]; SkyColorAt(std::max(0.0f, el), c3);
+        uint32_t c = 0xFF000000u | (uint32_t)std::min(255.0f, c3[0]) << 16 | (uint32_t)std::min(255.0f, c3[1]) << 8 | (uint32_t)std::min(255.0f, c3[2]);
+        for (int x = 0; x < im.w; x++) im.px[(size_t)y * im.w + x] = c;
+    }
+    wx::cur.cloud = sc; wx::cur.storm = ss;
+    return Upload(key, im);
+}
+// the cloud layers with their tint baked in (kept: the plain cloud pictures, made once)
+static Tex* SkyCloudTinted(int which, int r, int g, int b) {
+    r = std::min(255, (r + 8) / 16 * 16); g = std::min(255, (g + 8) / 16 * 16); b = std::min(255, (b + 8) / 16 * 16);
+    char key[40]; snprintf(key, sizeof key, "skyc:%d:%d:%d:%d", which, r, g, b);
+    auto it = texCache.find(key);
+    if (it != texCache.end()) return it->second.ok ? &it->second : nullptr;
+    wl::Image& pl = cloudPlain[which - 2];
+    if (pl.px.empty()) return nullptr;
+    wl::Image im = pl;
+    for (auto& px : im.px) {
+        uint32_t a = px >> 24, pr = (px >> 16) & 255, pg = (px >> 8) & 255, pb = px & 255;
+        px = a << 24 | (pr * r / 255) << 16 | (pg * g / 255) << 8 | (pb * b / 255);
+    }
+    return Upload(key, im);
+}
+static bool RtxWorldSkyOn(); static Tex* SkyGradDim(); static bool Clouds3DOn();
+static void DrawPaintedSky(IDirect3DDevice9* d, const wl::Mat& V) {
+    skyDrawN = 0;
+    struct CV { float x, y, z; D3DCOLOR c; float u, v; };
+    const int RINGS = 18, SEG = 32; const float R = 60000.0f;
+    static std::vector<CV> dome; dome.clear();
+    D3DCOLOR ringCol[RINGS + 1];                                           // (5.10: the colour depends on the height alone)
+    for (int r = 0; r <= RINGS; r++) { float el = -1.2f + (1.5707963f + 1.2f) * r / RINGS, col[3]; SkyColorAt(std::max(0.0f, el), col);
+        ringCol[r] = D3DCOLOR_XRGB((int)std::min(255.0f, col[0]), (int)std::min(255.0f, col[1]), (int)std::min(255.0f, col[2])); }
+    // 5.47: the painted sky (1024 x 512, made on a worker thread by the time of day and the weather - its colours, the
+    // glow at the horizon, its clouds, the stars) laid on the dome; it drifts slowly round (the clouds moving). Until
+    // it is made, the plain colours (5.12). RTX Remix takes the dome as its sky (5.13: depth range and draw order).
+    Tex* paintedT = g_cfg.realSky && !RtxWorldSkyOn() ? SkyTex(SkyWeatherId(SkyPal()) + (Clouds3DOn() ? 100 : 0)) : nullptr;   // (5.98: RTX - the clouds are 3D)   // (5.94: RTX - the real sky is in the world)
+    const bool painted = paintedT != nullptr; skyPaintedNow = painted;
+    auto P = [&](int ring, int seg) {
+        const float e0 = -1.2f;
+        float el = e0 + (1.5707963f - e0) * ring / RINGS, az = 6.2831853f * seg / SEG;
+        float c = cosf(el), dx = c * cosf(az), dy = c * sinf(az), dz = sinf(el);
+        float pv = std::max(0.002f, std::min(0.998f, (1.5707963f - el) / (1.5707963f + 0.15f)));      // (the painted sky: zenith 0 .. just under the horizon 1)
+        (void)ringCol; return CV{dx * R, dy * R, dz * R, 0xFFFFFFFFu, (float)seg / SEG, painted ? pv : (float)ring / RINGS};
+    };
+    for (int r = 0; r < RINGS; r++) for (int sg = 0; sg < SEG; sg++) {
+        CV a0 = P(r, sg), a1 = P(r, sg + 1), b0 = P(r + 1, sg), b1 = P(r + 1, sg + 1);
+        dome.push_back(a0); dome.push_back(b0); dome.push_back(a1); if (r + 1 < RINGS) { dome.push_back(a1); dome.push_back(b0); dome.push_back(b1); }   // (6.51: no zero-size ones at the top)
+    }
+    wl::Mat V0 = V; V0.m[3][0] = V0.m[3][1] = V0.m[3][2] = 0;
+    SetMat(d, D3DTS_VIEW, V0);
+    D3DVIEWPORT9 vpOld; d->GetViewport(&vpOld);
+    D3DVIEWPORT9 vpSky = vpOld; vpSky.MinZ = 1.0f; vpSky.MaxZ = 1.0f; d->SetViewport(&vpSky);
+    DWORD z, zw, lit, fogWas; d->GetRenderState(D3DRS_ZENABLE, &z); d->GetRenderState(D3DRS_ZWRITEENABLE, &zw); d->GetRenderState(D3DRS_LIGHTING, &lit); d->GetRenderState(D3DRS_FOGENABLE, &fogWas);
+    d->SetRenderState(D3DRS_ZENABLE, D3DZB_FALSE); d->SetRenderState(D3DRS_ZWRITEENABLE, FALSE); d->SetRenderState(D3DRS_LIGHTING, FALSE); d->SetRenderState(D3DRS_FOGENABLE, FALSE);
+    Tex* base = painted ? paintedT : SkyGradTex();                           // (5.12: the colours in the texture itself; 5.47: painted)
+    if (RtxWorldSkyOn()) { Tex* dim = SkyGradDim(); if (dim) base = dim; }   // (5.94: RTX Remix's own sky dim behind it)
+    if (!base) base = SkyFixedTex(0);
+    if (painted) {
+        float tsec = (float)((double)(GetTickCount() % 7200000) / 1000.0);
+        D3DMATRIX m = {}; m._11 = m._22 = m._33 = m._44 = 1; m._31 = fmodf(tsec * (0.0028f + 0.006f * wx::cur.storm), 1.0f);
+        d->SetTransform(D3DTS_TEXTURE0, &m); d->SetTextureStageState(0, D3DTSS_TEXTURETRANSFORMFLAGS, D3DTTFF_COUNT2);
+    }
+    if (base) {
+        d->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_WRAP); d->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
+        d->SetFVF(D3DFVF_XYZ | D3DFVF_DIFFUSE | D3DFVF_TEX1);
+        d->SetTexture(0, base->t);
+        d->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_MODULATE); d->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_TEXTURE); d->SetTextureStageState(0, D3DTSS_COLORARG2, D3DTA_DIFFUSE);
+        d->DrawPrimitiveUP(D3DPT_TRIANGLELIST, (UINT)(dome.size() / 3), dome.data(), sizeof(CV)); skyDrawN++;
+        d->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_SELECTARG1);
+    }
+    d->SetTextureStageState(0, D3DTSS_TEXTURETRANSFORMFLAGS, D3DTTFF_DISABLE);
+    if (!RtxWorldSkyOn()) DrawSkyLayers(d);                             // (5.94: RTX - sun, moon, stars, clouds are in the world sky)
+    SkyPad(d);
+    d->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_WRAP); d->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_WRAP);   // (6.07: repeat again for the world)
+    d->SetRenderState(D3DRS_ZENABLE, z); d->SetRenderState(D3DRS_ZWRITEENABLE, zw); d->SetRenderState(D3DRS_LIGHTING, lit); d->SetRenderState(D3DRS_FOGENABLE, fogWas);
+    d->SetViewport(&vpOld);
+    SetMat(d, D3DTS_VIEW, V);
+    d->SetFVF(D3DFVF_XYZ | D3DFVF_NORMAL | D3DFVF_TEX1);
+}
+// 5.94: RTX Remix - the sky as part of the world. Every way of handing RTX Remix a sky of its own (draw order, depth
+// range, sky camera, 5.12 - 5.50) gave a flat colour at best. Now the sky is also drawn as real geometry round the eye,
+// in the world's own camera: a dome 40 000 units out with the painted sky (its colours by the time of day and weather,
+// its clouds, the stars at night), the sun and the moon on it in their places by the hour - all added on (additive
+// blending: RTX Remix shows it as light of its own, unlit, and it does not block the sun or cast shadows), behind
+// everything nearer. RTX Remix's own sky behind it is kept dark (a dim copy of the colours, for its sky light).
+// MM6_DX9.ini [Display] RtxWorldSky=0 turns it off.
+static Tex* SkyGradDim() {
+    Tex* g = SkyGradTex(); if (!g) return nullptr;
+    int64_t gt = Rd<int64_t>(0x908D08); float hr = (float)((gt / 256) % (24 * 60)) / 60.0f;
+    int p = hr < 5 || hr >= 21 ? 0 : hr < 8 ? 1 : hr < 18 ? 2 : 3;
+    int kc = (int)(std::min(1.0f, std::max(0.0f, wx::cur.cloud)) * 8 + 0.5f), ks = (int)(std::min(1.0f, std::max(0.0f, wx::cur.storm)) * 4 + 0.5f);
+    char key[32]; snprintf(key, sizeof key, "skygd:%d:%d:%d", p, kc, ks);
+    auto it = texCache.find(key);
+    if (it != texCache.end()) return it->second.ok ? &it->second : nullptr;
+    float sc = wx::cur.cloud, ss = wx::cur.storm; wx::cur.cloud = kc / 8.0f; wx::cur.storm = ks / 4.0f;
+    wl::Image im; im.w = 4; im.h = 128; im.px.resize((size_t)im.w * im.h);
+    for (int y = 0; y < im.h; y++) {
+        float v = (y + 0.5f) / im.h, el = -1.2f + (1.5707963f + 1.2f) * v, c3[3]; SkyColorAt(std::max(0.0f, el), c3);
+        uint32_t c = 0xFF000000u | (uint32_t)(std::min(255.0f, c3[0]) * 0.35f) << 16 | (uint32_t)(std::min(255.0f, c3[1]) * 0.35f) << 8 | (uint32_t)(std::min(255.0f, c3[2]) * 0.35f);
+        for (int x = 0; x < im.w; x++) im.px[(size_t)y * im.w + x] = c;
+    }
+    wx::cur.cloud = sc; wx::cur.storm = ss;
+    return Upload(key, im);
+}
+static bool RtxWorldSkyOn() { static int on = -1; if (on < 0) on = GetPrivateProfileIntA("Display", "RtxWorldSky", 1, (ExeDirPath() + "MM6_DX9.ini").c_str()) != 0; return drawLit && on; }
+// 6.06: the dome's picture - the painted sky darkened (RTX Remix shows additive surfaces as light of their own, and
+// at full strength the sky came out white), kept while the next one is made (the hour or the weather changing left
+// no sky at all for a moment). [Display] RtxSkyBrightness (percent, 22 by default).
+static Tex* SkyDomeTex(int id) {
+    static int pct = -1; if (pct < 0) pct = std::max(1, std::min(200, (int)GetPrivateProfileIntA("Display", "RtxSkyBrightness", 60, (ExeDirPath() + "MM6_DX9.ini").c_str())));
+    char key[24]; snprintf(key, sizeof key, "skyd:%d:%d", id, pct);
+    static Tex* last = nullptr; static IDirect3DDevice9* lastDev = nullptr;
+    if (lastDev != texDev) { last = nullptr; lastDev = texDev; }
+    auto it = texCache.find(key);
+    if (it != texCache.end() && it->second.ok) { last = &it->second; return last; }
+    SkyTex(id);                                                           // (makes it, or asks the worker for it)
+    if (skyLastId == id && !skyLast.px.empty()) {
+        // (6.08: brighter at night and at dawn / dusk - their colours are dark already; the day's at the set strength)
+        int pal = id % 100 % 4; float k = pct / 100.0f * (pal == 0 ? 2.6f : pal == 2 ? 1.0f : 1.6f);
+        wl::Image im = skyLast;
+        for (auto& c : im.px) {
+            int r = (int)(((c >> 16) & 255) * k), g = (int)(((c >> 8) & 255) * k), b = (int)((c & 255) * k);
+            c = 0xFF000000u | (uint32_t)std::min(255, r) << 16 | (uint32_t)std::min(255, g) << 8 | (uint32_t)std::min(255, b);
+        }
+        Tex* t = Upload(key, im);
+        if (t && t->ok) { last = t; return t; }
+    }
+    static DWORD lastD = 0; if (!last && GetTickCount() - lastD > 5000) { lastD = GetTickCount(); Diag("RTX sky dome: its picture is not ready yet (painted sky %d being made)", id); }
+    return last;
+}
+static void DrawSkyWorld(IDirect3DDevice9* d, float ex, float ey, float ez) {
+    struct CV { float x, y, z; D3DCOLOR c; float u, v; };
+    const int RINGS = 20, SEG = 48; const float R = 85000.0f;   // (6.05: past the whole map - never in front of land)
+    Tex* paintedT = SkyDomeTex(SkyWeatherId(SkyPal()));   // (6.09: the painted clouds as well, with the 3D ones in front)
+    Tex* base = paintedT;                                                 // (6.06: no plain stand-in - it came out white)
+    D3DMATRIX W = {}; W._11 = W._22 = W._33 = W._44 = 1; W._41 = ex; W._42 = ey; W._43 = ez;
+    d->SetTransform(D3DTS_WORLD, &W);
+    DWORD z, zw, lit, fogWas, ab, sb, db, cull;
+    d->GetRenderState(D3DRS_ZENABLE, &z); d->GetRenderState(D3DRS_ZWRITEENABLE, &zw); d->GetRenderState(D3DRS_LIGHTING, &lit); d->GetRenderState(D3DRS_FOGENABLE, &fogWas);
+    d->GetRenderState(D3DRS_ALPHABLENDENABLE, &ab); d->GetRenderState(D3DRS_SRCBLEND, &sb); d->GetRenderState(D3DRS_DESTBLEND, &db); d->GetRenderState(D3DRS_CULLMODE, &cull);
+    d->SetRenderState(D3DRS_ZENABLE, D3DZB_TRUE); d->SetRenderState(D3DRS_ZWRITEENABLE, FALSE); d->SetRenderState(D3DRS_LIGHTING, FALSE); d->SetRenderState(D3DRS_FOGENABLE, FALSE);
+    d->SetRenderState(D3DRS_ALPHATESTENABLE, FALSE); d->SetRenderState(D3DRS_CULLMODE, D3DCULL_NONE);
+    d->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE); d->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_ONE); d->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_ONE);
+    d->SetFVF(D3DFVF_XYZ | D3DFVF_DIFFUSE | D3DFVF_TEX1);
+    d->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_SELECTARG1); d->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_TEXTURE);
+    if (base) {
+        static std::vector<CV> dome; dome.clear();
+        const bool painted = paintedT != nullptr;
+        // (6.10: moving all the time, visibly - about once round in 6 minutes, faster in storms; a smooth clock, no jumps)
+        static LARGE_INTEGER sf, s0; LARGE_INTEGER sn; if (!sf.QuadPart) { QueryPerformanceFrequency(&sf); QueryPerformanceCounter(&s0); }
+        QueryPerformanceCounter(&sn); static double ph = 0, lastS = 0; double nowS = (double)(sn.QuadPart - s0.QuadPart) / sf.QuadPart;
+        ph = fmod(ph + (nowS - lastS) * (0.0016 + 0.004 * wx::cur.storm), 1.0); lastS = nowS;   // (6.11: calmer - once round in ~10 min)
+        float drift = painted ? (float)ph : 0;
+        auto P = [&](int ring, int seg) {
+            // (6.14: on below the horizon as the far ocean. 6.42: no - from the horizon up only: where the dome went on
+            //  behind the sea, RTX Remix left the see-through water out (a line across the view at the dome's lower
+            //  edge, the water showing only nearer than it); the sea round the map goes out to the horizon itself)
+            const float e0 = -0.004f;
+            float el = e0 + (1.5707963f - e0) * ring / RINGS, az = 6.2831853f * seg / SEG;
+            float c = cosf(el);
+            float pv = std::max(0.002f, std::min(0.998f, (1.5707963f - el) / (1.5707963f + 0.15f)));
+            float gv = (el + 1.2f) / (1.5707963f + 1.2f);
+            return CV{c * cosf(az) * R, c * sinf(az) * R, sinf(el) * R, 0xFFFFFFFFu, (float)seg / SEG + drift, painted ? pv : gv};
+        };
+        for (int r = 0; r < RINGS; r++) for (int sg = 0; sg < SEG; sg++) {
+            CV a0 = P(r, sg), a1 = P(r, sg + 1), b0 = P(r + 1, sg), b1 = P(r + 1, sg + 1);
+            dome.push_back(a0); dome.push_back(b0); dome.push_back(a1); if (r + 1 < RINGS) { dome.push_back(a1); dome.push_back(b0); dome.push_back(b1); }   // (6.51: no zero-size ones at the top)
+        }
+        d->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_WRAP); d->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
+        // 6.11: a new painted sky (the hour, the weather) fades in over the last one in 6 s instead of a sudden change
+        // (added on by a strength: SRCALPHA / ONE, the strength in the texture factor's alpha)
+        static Tex* shown = nullptr; static Tex* fading = nullptr; static DWORD fadeAt = 0; static IDirect3DDevice9* fadeDev = nullptr;
+        if (fadeDev != d) { shown = fading = nullptr; fadeDev = d; }
+        if (base != shown) { fading = shown; shown = base; fadeAt = GetTickCount(); }
+        float f = std::min(1.0f, (GetTickCount() - fadeAt) / 6000.0f);
+        if (f >= 1.0f) fading = nullptr;
+        d->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA); d->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_ONE);
+        d->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_SELECTARG1); d->SetTextureStageState(0, D3DTSS_ALPHAARG1, D3DTA_TFACTOR);
+        auto layer = [&](Tex* t, float k) {
+            if (!t || !t->t || k <= 0.004f) return;
+            d->SetRenderState(D3DRS_TEXTUREFACTOR, D3DCOLOR_ARGB((int)(k * 255.0f + 0.5f), 255, 255, 255));
+            d->SetTexture(0, t->t);
+            d->DrawPrimitiveUP(D3DPT_TRIANGLELIST, (UINT)(dome.size() / 3), dome.data(), sizeof(CV));
+        };
+        if (fading) layer(fading, 1.0f - f);
+        layer(shown, fading ? f : 1.0f);
+        d->SetTextureStageState(0, D3DTSS_ALPHAARG1, D3DTA_TEXTURE);
+        d->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_ONE); d->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_ONE);
+    }
+    // the sun and the moon by the hour (the same path as the lighting's), a little inside the dome
+    int64_t gt = Rd<int64_t>(0x908D08);
+    float hour = (float)((gt / 256) % (24 * 60)) / 60.0f, cl = wx::cur.cloud;
+    float a = (hour - 6.0f) / 12.0f * 3.14159265f, sx = cosf(a), sy = -0.35f * sinf(a), sz = sinf(a);
+    auto body = [&](bool moon, float bx, float by, float bz, float size) {
+        Tex* t = SunTexAdd(moon); if (!t) return;   // (6.08: premultiplied - round, no white square)
+        float l = sqrtf(bx * bx + by * by + bz * bz); bx /= l; by /= l; bz /= l;
+        float ux = -by, uy = bx, ul = sqrtf(ux * ux + uy * uy) + 1e-4f; ux /= ul; uy /= ul;
+        float vx = -bz * ux * 0 + (uy * bz), vy = -(ux * bz), vz = ux * by - uy * bx;
+        float rr = R * 0.97f, cx = bx * rr, cy = by * rr, cz = bz * rr, h = size * rr;
+        CV q4[4] = {{cx - ux * h + vx * h, cy - uy * h + vy * h, cz + vz * h, 0xFFFFFFFFu, 0, 0}, {cx + ux * h + vx * h, cy + uy * h + vy * h, cz + vz * h, 0xFFFFFFFFu, 1, 0},
+                    {cx - ux * h - vx * h, cy - uy * h - vy * h, cz - vz * h, 0xFFFFFFFFu, 0, 1}, {cx + ux * h - vx * h, cy + uy * h - vy * h, cz - vz * h, 0xFFFFFFFFu, 1, 1}};
+        d->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP); d->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
+        d->SetTexture(0, t->t);
+        d->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, q4, sizeof(CV));
+    };
+    if (cl < 0.85f) {
+        if (sz > -0.03f) body(false, sx, sy, sz, 0.07f);
+        if (-sz > -0.03f) body(true, -sx, -sy, -sz, 0.04f);
+    }
+    // the stars (the painted sky has them at night; without it the star layer)
+    bool night = hour < 5.0f || hour > 20.5f;
+    if (!paintedT && night && cl < 0.6f) {
+        Tex* stt = SkyFixedTex(1);
+        if (stt) {
+            static std::vector<CV> sd; sd.clear();
+            const int RN = 8, SG = 32;
+            auto Ps = [&](int ring, int seg) { float el = 0.05f + (1.5707963f - 0.05f) * ring / RN, az = 6.2831853f * seg / SG; float cc = cosf(el); return CV{cc * cosf(az) * R * 0.98f, cc * sinf(az) * R * 0.98f, sinf(el) * R * 0.98f, 0xFFFFFFFFu, (float)seg / SG * 2, (float)ring / RN}; };
+            for (int r = 0; r < RN; r++) for (int sg = 0; sg < SG; sg++) { CV a0 = Ps(r, sg), a1 = Ps(r, sg + 1), b0 = Ps(r + 1, sg), b1 = Ps(r + 1, sg + 1); sd.push_back(a0); sd.push_back(b0); sd.push_back(a1); if (r + 1 < RN) { sd.push_back(a1); sd.push_back(b0); sd.push_back(b1); } }
+            d->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_WRAP); d->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
+            d->SetTexture(0, stt->t);
+            d->DrawPrimitiveUP(D3DPT_TRIANGLELIST, (UINT)(sd.size() / 3), sd.data(), sizeof(CV));
+        }
+    }
+    d->SetRenderState(D3DRS_ZENABLE, z); d->SetRenderState(D3DRS_ZWRITEENABLE, zw); d->SetRenderState(D3DRS_LIGHTING, lit); d->SetRenderState(D3DRS_FOGENABLE, fogWas);
+    d->SetRenderState(D3DRS_ALPHABLENDENABLE, ab); d->SetRenderState(D3DRS_SRCBLEND, sb); d->SetRenderState(D3DRS_DESTBLEND, db); d->SetRenderState(D3DRS_CULLMODE, cull);
+    d->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_WRAP); d->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_WRAP);
+    d->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_MODULATE); d->SetTextureStageState(0, D3DTSS_COLORARG2, D3DTA_DIFFUSE);
+    D3DMATRIX I4 = {}; I4._11 = I4._22 = I4._33 = I4._44 = 1; d->SetTransform(D3DTS_WORLD, &I4);
+    d->SetFVF(D3DFVF_XYZ | D3DFVF_NORMAL | D3DFVF_TEX1);
+}
+static void DrawSky(IDirect3DDevice9* d, const wl::Mat& V) {
+    char name[33] = {};
+    uint32_t a = mm::OUTDOOR + 96;
+    if (Readable((void*)(uintptr_t)a, 32)) memcpy(name, (void*)(uintptr_t)a, 32);
+    name[32] = 0;
+    bool okName = name[0] != 0;
+    for (int i = 0; name[i]; i++) if ((unsigned char)name[i] < 32 || (unsigned char)name[i] > 126) okName = false;
+    Tex* t = nullptr; bool painted = false;
+    if (g_cfg.realSky) { DrawPaintedSky(d, V); return; }              // (5.09)
+    if (!t) t = okName ? NamedTex(name) : nullptr;
+    if (!t) t = NamedTex("plansky1");
+    static std::string lastSky;
+    std::string now = std::string(okName ? name : "?") + (t ? "" : " - no picture");
+    if (now != lastSky) { lastSky = now; Diag("GPU world: sky dome with %s (RTX Remix shows it as sky by its depth range, rtx.skyMinZThreshold; or mark its texture Sky in ALT+X)", now.c_str()); }
+    if (!t) return;
+    static std::vector<wl::Vtx> dome;
+    static float lastShift = -1; static bool lastPainted = false;
+    float shift = (float)((GetTickCount() / 50) % 100000) / 100000.0f * 8.0f;        // drift
+    if (painted) shift = (float)((GetTickCount() / 1000) % 3600) / 3600.0f;          // (the painted sky: one slow turn an hour)
+    if (dome.empty() || shift != lastShift || painted != lastPainted) {
+        lastShift = shift; lastPainted = painted; dome.clear();
+        const int RINGS = 18, SEG = 32; const float R = 60000.0f;
+        auto P = [&](int ring, int seg) {
+            const float e0 = -1.2f;                                                // (4.94: well below the horizon - no gap under the world's edge)
+            float el = e0 + (1.5707963f - e0) * ring / RINGS;
+            float az = 6.2831853f * seg / SEG;
+            float c = cosf(el), dx = c * cosf(az), dy = c * sinf(az), dz = sinf(el);
+            float k = 0.35f / (std::max(dz, -0.05f) + 0.3f);                       // a plane overhead, seen in perspective
+            wl::Vtx v(dx * R, dy * R, dz * R, dx * k + shift, dy * k + shift * 0.5f);
+            if (painted) { v.u = (float)seg / SEG + shift; v.v = std::min(0.999f, std::max(0.001f, 1.0f - (el + 0.15f) / (1.5707963f + 0.15f))); }
+            v.nx = -dx; v.ny = -dy; v.nz = -dz;
+            return v;
+        };
+        for (int r = 0; r < RINGS; r++)
+            for (int sg = 0; sg < SEG; sg++) {
+                wl::Vtx a0 = P(r, sg), a1 = P(r, sg + 1), b0 = P(r + 1, sg), b1 = P(r + 1, sg + 1);
+                dome.push_back(a0); dome.push_back(b0); dome.push_back(a1);
+                dome.push_back(a1); dome.push_back(b0); dome.push_back(b1);
+            }
+    }
+    wl::Mat V0 = V; V0.m[3][0] = V0.m[3][1] = V0.m[3][2] = 0;        // the eye at the centre
+    SetMat(d, D3DTS_VIEW, V0);
+    // 4.30: at the far end of the depth range (viewport min / max depth 1): RTX Remix takes such a draw as sky
+    // (rtx.skyMinZThreshold); 4.24's sky-by-camera-position took the HUD for sky as well
+    D3DVIEWPORT9 vpOld; d->GetViewport(&vpOld);
+    D3DVIEWPORT9 vpSky = vpOld; vpSky.MinZ = 1.0f; vpSky.MaxZ = 1.0f; d->SetViewport(&vpSky);
+    DWORD z, zw, lit;
+    d->GetRenderState(D3DRS_ZENABLE, &z); d->GetRenderState(D3DRS_ZWRITEENABLE, &zw); d->GetRenderState(D3DRS_LIGHTING, &lit);
+    d->SetRenderState(D3DRS_ZENABLE, D3DZB_FALSE); d->SetRenderState(D3DRS_ZWRITEENABLE, FALSE); d->SetRenderState(D3DRS_LIGHTING, FALSE);
+    DWORD fogWas = 0; d->GetRenderState(D3DRS_FOGENABLE, &fogWas); d->SetRenderState(D3DRS_FOGENABLE, FALSE);
+    d->SetTexture(0, t->t);
+    DrawTris(d, dome);
+    if (painted) DrawSkyLayers(d);
+    d->SetRenderState(D3DRS_ZENABLE, z); d->SetRenderState(D3DRS_ZWRITEENABLE, zw); d->SetRenderState(D3DRS_LIGHTING, lit);
+    d->SetRenderState(D3DRS_FOGENABLE, fogWas);
+    d->SetViewport(&vpOld);
+    SetMat(d, D3DTS_VIEW, V);
+}
+
+// ---------------------------------------------------------------- geometry from memory
+static wl::TexSize sizeOfId = [](int id, int& w, int& h) { Tex* t = BitmapTex(id); if (!t) return false; w = t->uw; h = t->uh; return true; };
+
+static int waterTexId = -1;                                          // the map's water texture (moving water)
+static std::vector<uint8_t> fillerSea;
+struct ReedC { float x, y, z, s, rot, ph; }; static std::vector<ReedC> reeds;   // 6.55: the reeds on the banks                                // 6.20: the flat dirt filler at a sea map's edges, made sea
+struct ShoreQ { int bmp; wl::Vtx q[4]; float phase; };
+static std::vector<wl::Vtx> waterTris, seaTris, bedTris, islandTris, beachTris, reefTris; static float seaLevel = 0, waterLevel = 0;
+static std::vector<float> waterDepth;                                  // 5.06: per water vertex, how deep the water is there
+static float waterLap = 0;
+static std::vector<uint8_t> waveCalm;                                // 5.01: per map corner, 0 at the shore (no waves) .. 255 (full waves)
+struct BedV { float x, y, z, nx, ny, nz; D3DCOLOR c; float u, v; };                  // 4.97: the bed, with depth shading
+static std::vector<wl::Vtx> foamVerts; static std::vector<BedV> skinVerts;   // 5.30: the shore's foam band; 5.35: the water's skin over the wet edge
+static std::vector<BedV> bedVerts; static uint32_t bedGen = 0;   // (5.21: bedGen - a new bed, for its vertex buffer)   // 4.94: the water drawn on its own, the sea past the edge
+// 5.37: the shore's foam and the water's skin over the wet edge kept on the card too (drawn from the game's memory
+// every frame they were millions of vertices on maps with long shores - the game crawled, "loading" for ever)
+struct KeptVB { IDirect3DVertexBuffer9* vb = nullptr; IDirect3DDevice9* dev = nullptr; uint32_t gen = 0; UINT n = 0; };
+static KeptVB foamVB, skinVB, lifeVB, waterVB, tintVB, rtxSeaVB, rtxCapsVB, rtxUnderVB; static float lastEx = 0, lastEy = 0;
+static std::vector<wl::Vtx> lifeVerts, life3dVerts; static KeptVB life3dVB;
+struct LifeItem { float x, y, z, a, b; int seed; uint8_t kind, upright; }; static std::vector<LifeItem> lifeItems;   // 5.48
+struct FishSchool { float x, y, z, r, sp, ph; int n; int kind = -1; }; static std::vector<FishSchool> fishSchools;   // 5.40: life on the bed, fish
+static void KeptRelease(KeptVB& k) { if (k.vb && (k.dev == texDev || !texDev)) GWREL(k.vb); if (k.dev == texDev || !texDev) { k.vb = nullptr; k.dev = nullptr; } }
+template <class V> static bool KeptReady(KeptVB& k, IDirect3DDevice9* d, const std::vector<V>& src, DWORD fvf) {
+    if (src.empty() || C != &ctxMain) return false;
+    if (k.vb && k.dev == d && k.gen == bedGen) return true;
+    KeptRelease(k);
+    if (FAILED(d->CreateVertexBuffer((UINT)(src.size() * sizeof(V)), D3DUSAGE_WRITEONLY, fvf, D3DPOOL_MANAGED, &k.vb, NULL))) { k.vb = nullptr; return false; }
+    void* pp = nullptr;
+    if (FAILED(k.vb->Lock(0, 0, &pp, 0))) { k.vb->Release(); k.vb = nullptr; return false; }
+    memcpy(pp, src.data(), src.size() * sizeof(V)); k.vb->Unlock(); k.dev = d; k.gen = bedGen; k.n = (UINT)src.size();
+    return true;
+}
+static void KeptDraw(IDirect3DDevice9* d, KeptVB& k, UINT stride) {
+    d->SetStreamSource(0, k.vb, 0, stride);
+    for (UINT i = 0; i < k.n; i += 3 * 20000) d->DrawPrimitive(D3DPT_TRIANGLELIST, i, std::min<UINT>(20000, (k.n - i) / 3));
+    d->SetStreamSource(0, NULL, 0, 0);
+}
+static std::vector<ShoreQ> shoreQ;                                     // 4.92: the shore tiles' water, for the surf
+// 5.14: the ground tessellated - each of MM6's triangles split n x n along a smooth surface (Catmull-Rom through MM6's
+// own corner heights: the corners stay where they are, the land rounds between them, at most 24 units off the flat
+// triangles the party walks on) with smooth lighting (normals of the smooth surface). Where the ground meets something
+// else (the water's bed, a skirt) its edge stays straight - no cracks.
+static std::vector<uint8_t> nearWater, bedFine;                                // 5.15: corners near the water (kept flat)
+static void Tessellate(wl::Geo& g, const uint8_t* hgt, int n) {
+    auto HH = [&](int x, int y) { x = std::max(0, std::min(127, x)); y = std::max(0, std::min(127, y)); return hgt[y * 128 + x] * 32.0f; };
+    auto onGrid = [&](const wl::Vtx& p, int& ix, int& iy) { float gx = p.x / 512.0f + 64, gy = 64 - p.y / 512.0f; ix = (int)lroundf(gx); iy = (int)lroundf(gy);
+        return fabsf(gx - ix) < 0.001f && fabsf(gy - iy) < 0.001f && ix >= 0 && iy >= 0 && ix <= 127 && iy <= 127 && fabsf(p.z - HH(ix, iy)) < 0.5f; };
+    // which cells are whole ground (both triangles)
+    std::vector<uint8_t> cnt(127 * 127, 0);
+    for (auto& kv : g.tris) { const auto& v = kv.second;
+        for (size_t i = 0; i + 2 < v.size(); i += 3) { int ix[3], iy[3]; bool ok = true; for (int k = 0; k < 3; k++) ok = ok && onGrid(v[i + k], ix[k], iy[k]); if (!ok) continue;
+            int cx = std::min({ix[0], ix[1], ix[2]}), cy = std::min({iy[0], iy[1], iy[2]}); if (cx < 127 && cy < 127 && cnt[cy * 127 + cx] < 2) cnt[cy * 127 + cx]++; } }
+    auto ground = [&](int cx, int cy) { return cx < 0 || cy < 0 || cx > 126 || cy > 126 || cnt[cy * 127 + cx] == 2; };
+    auto cr = [](float p0, float p1, float p2, float p3, float t) { return p1 + 0.5f * t * (p2 - p0 + t * (2 * p0 - 5 * p1 + 4 * p2 - p3 + t * (3 * (p1 - p2) + p3 - p0))); };
+    auto smoothZ = [&](float gx, float gy) {
+        int x = (int)floorf(gx), y = (int)floorf(gy); float tx = gx - x, ty = gy - y, r[4];
+        for (int j = 0; j < 4; j++) r[j] = cr(HH(x - 1, y - 1 + j), HH(x, y - 1 + j), HH(x + 1, y - 1 + j), HH(x + 2, y - 1 + j), tx);
+        return cr(r[0], r[1], r[2], r[3], ty);
+    };
+    // may this point (grid units) follow the smooth surface? only where all the cells touching it are ground
+    auto free = [&](float gx, float gy) {
+        int x = (int)floorf(gx + 1e-4f), y = (int)floorf(gy + 1e-4f); float fx = gx - x, fy = gy - y;
+        bool ex = fx < 1e-3f || fx > 1 - 1e-3f, ey = fy < 1e-3f || fy > 1 - 1e-3f;
+        if (ex && ey) return false;                                        // MM6's own corner: stays
+        // (5.15: never by the water - rounded down, the beach sank under the water's level and the water stood over it)
+        if (nearWater.size() == 128 * 128) for (int j = -1; j <= 2; j++) for (int i = -1; i <= 2; i++) { int X = std::max(0, std::min(127, x + i)), Y = std::max(0, std::min(127, y + j)); if (nearWater[Y * 128 + X]) return false; }
+        if (ex) { int xx = (int)lroundf(gx); return ground(xx - 1, y) && ground(xx, y); }
+        if (ey) { int yy = (int)lroundf(gy); return ground(x, yy - 1) && ground(x, yy); }
+        return ground(x, y);
+    };
+    size_t before = 0, after = 0;
+    for (auto& kv : g.tris) {
+        std::vector<wl::Vtx>& v = kv.second; std::vector<wl::Vtx> o; o.reserve(v.size() * 2); bool any = false;
+        for (size_t i = 0; i + 2 < v.size(); i += 3) {
+            int ix[3], iy[3]; bool ok = true; for (int k = 0; k < 3; k++) ok = ok && onGrid(v[i + k], ix[k], iy[k]);
+            if (!ok) { o.push_back(v[i]); o.push_back(v[i + 1]); o.push_back(v[i + 2]); continue; }
+            any = true; before++;
+            const wl::Vtx &A = v[i], &B = v[i + 1], &Cc = v[i + 2];
+            auto P = [&](int a, int b) {                                   // a / n towards B, b / n towards C
+                float u = a / (float)n, w = b / (float)n, t = 1 - u - w;
+                wl::Vtx q(A.x * t + B.x * u + Cc.x * w, A.y * t + B.y * u + Cc.y * w, A.z * t + B.z * u + Cc.z * w, A.u * t + B.u * u + Cc.u * w, A.v * t + B.v * u + Cc.v * w);
+                float gx = q.x / 512.0f + 64, gy = 64 - q.y / 512.0f;
+                if (free(gx, gy)) q.z += std::max(-24.0f, std::min(24.0f, smoothZ(gx, gy) - q.z));
+                // the smooth surface's normal (world: x east, y north = -grid y)
+                float e = 0.05f, dzx = (smoothZ(gx + e, gy) - smoothZ(gx - e, gy)) / (2 * e * 512), dzy = -(smoothZ(gx, gy + e) - smoothZ(gx, gy - e)) / (2 * e * 512);
+                float l = sqrtf(dzx * dzx + dzy * dzy + 1); q.nx = -dzx / l; q.ny = -dzy / l; q.nz = 1 / l;
+                return q;
+            };
+            // n x n small triangles (keeping A, B, C's winding)
+            for (int b = 0; b < n; b++) for (int a = 0; a + b < n; a++) {
+                o.push_back(P(a, b)); o.push_back(P(a + 1, b)); o.push_back(P(a, b + 1)); after++;
+                if (a + b + 1 < n) { o.push_back(P(a + 1, b)); o.push_back(P(a + 1, b + 1)); o.push_back(P(a, b + 1)); after++; }
+            }
+        }
+        if (any) v.swap(o);
+    }
+    Diag("GPU world: ground tessellated %dx%d - %u triangles -> %u (smooth surface through MM6's heights)", n, n, (unsigned)before, (unsigned)after);
+}
+static void BuildOutdoor(wl::Geo& g) {
+    g.Clear(); shoreQ.clear(); nearWater.clear();
+    uint32_t hm = Rd<uint32_t>(mm::OUTDOOR + 180), tm = Rd<uint32_t>(mm::OUTDOOR + 184);
+    int16_t offs[4]; for (int i = 0; i < 4; i++) offs[i] = Rd<int16_t>(mm::OUTDOOR + 162 + 4 * i);
+    int nTiles = Rd<int32_t>(mm::TILEBIN); uint32_t tiles = Rd<uint32_t>(mm::TILEBIN + 4);
+    if (Readable((void*)(uintptr_t)hm, 16384) && Readable((void*)(uintptr_t)tm, 16384) && nTiles > 0 && Readable((void*)(uintptr_t)tiles, (size_t)nTiles * 0x1A))
+        wl::AddTerrain(g, (const uint8_t*)(uintptr_t)hm, (const uint8_t*)(uintptr_t)tm, [&](int raw) {
+            int idx = wl::TileIndex(raw, offs);
+            if (idx < 0 || idx >= nTiles) return -1;
+            const uint8_t* t = (const uint8_t*)(uintptr_t)tiles + idx * 0x1A;
+            if (Get<uint16_t>(t + 24) & 0x40) return -1;                // NoDraw
+            int b = Get<int16_t>(t + 18);
+            return BitmapTex(b) ? b : -1;
+        });
+    // the water under the shore tiles (their cyan is see-through): the map's water tile (tile flag 2), a little lower
+    if (Readable((void*)(uintptr_t)hm, 16384) && Readable((void*)(uintptr_t)tm, 16384) && nTiles > 0 && Readable((void*)(uintptr_t)tiles, (size_t)nTiles * 0x1A)) {
+        int water = -1;
+        for (int i = 0; i < nTiles && water < 0; i++) {
+            const uint8_t* t = (const uint8_t*)(uintptr_t)tiles + i * 0x1A;
+            int bmp = Get<int16_t>(t + 18);
+            if ((Get<uint16_t>(t + 24) & 0x02) && !(Get<uint16_t>(t + 24) & 0x40) && bmp >= 0 && BitmapTex(bmp)) {
+                Tex* wt = BitmapTex(bmp); if (wt && !wt->cut) water = bmp;
+            }
+        }
+        if (water >= 0) {
+            // 4.44: the map's own water tiles lowered by the same 6 units as the water under the shores - at different
+            // heights the step between them let the sky show through: white lines across the water
+            auto wt = g.tris.find(water);
+            if (wt != g.tris.end()) for (auto& v : wt->second) v.z -= 6;
+            waterTexId = water;
+            const uint8_t* hgt = (const uint8_t*)(uintptr_t)hm; const uint8_t* tl = (const uint8_t*)(uintptr_t)tm;
+            auto H = [&](int x, int y) { return (float)hgt[y * 128 + x] * 32 - 6; };
+            for (int y = 0; y < 127; y++)
+                for (int x = 0; x < 127; x++) {
+                    int idx = wl::TileIndex(tl[y * 128 + x], offs);
+                    if (idx < 0 || idx >= nTiles) continue;
+                    int b = Get<int16_t>((const uint8_t*)(uintptr_t)tiles + idx * 0x1A + 18);
+                    Tex* tt = b >= 0 ? BitmapTex(b) : nullptr;
+                    if (!tt || !tt->cut) continue;
+                    float x0 = (float)(x - 64) * 512, x1 = x0 + 512, y0 = (float)(64 - y) * 512, y1 = y0 - 512;
+                    wl::Vtx q[4] = {wl::Vtx(x0, y0, H(x, y), 0, 0), wl::Vtx(x1, y0, H(x + 1, y), 1, 0), wl::Vtx(x1, y1, H(x + 1, y + 1), 1, 1), wl::Vtx(x0, y1, H(x, y + 1), 0, 1)};
+                    g.Poly(water, q, 4, nullptr, true);
+                    ShoreQ sq; sq.bmp = b; for (int k = 0; k < 4; k++) { sq.q[k] = q[k]; sq.q[k].z += 1.5f; sq.q[k].nx = 0; sq.q[k].ny = 0; sq.q[k].nz = 1; }
+                    sq.phase = (float)((x * 7 + y * 13) % 3);                         // (three waves along a shore, a little apart)
+                    shoreQ.push_back(sq);
+                }
+        }
+    }
+    // 4.94: the world goes on past the map's edge - the ground slopes on outward and down under the sea, and the sea
+    // reaches to the horizon (the bottom of the world showed there: the sky's clear colour under the edge)
+    waterTris.clear(); seaTris.clear(); bedTris.clear(); islandTris.clear(); beachTris.clear(); reefTris.clear(); reeds.clear(); bedVerts.clear(); foamVerts.clear(); skinVerts.clear(); lifeVerts.clear(); life3dVerts.clear(); lifeItems.clear(); fishSchools.clear();
+    if (Readable((void*)(uintptr_t)hm, 16384) && Readable((void*)(uintptr_t)tm, 16384) && nTiles > 0 && Readable((void*)(uintptr_t)tiles, (size_t)nTiles * 0x1A)) {
+        const uint8_t* hgt = (const uint8_t*)(uintptr_t)hm; const uint8_t* tl = (const uint8_t*)(uintptr_t)tm;
+        float seaZ = 1e9f;
+        if (waterTexId >= 0) { auto wt = g.tris.find(waterTexId); if (wt != g.tris.end()) for (auto& v : wt->second) seaZ = std::min(seaZ, v.z); }
+        if (seaZ > 1e8f) { seaZ = 1e9f; for (int i = 0; i < 128; i++) { seaZ = std::min({seaZ, hgt[i] * 32.0f, hgt[127 * 128 + i] * 32.0f, hgt[i * 128] * 32.0f, hgt[i * 128 + 127] * 32.0f}); } seaZ -= 60; }
+        seaLevel = seaZ;
+        auto cellTex = [&](int x, int y) { int idx = wl::TileIndex(tl[y * 128 + x], offs); if (idx < 0 || idx >= nTiles) return -1; int b = Get<int16_t>((const uint8_t*)(uintptr_t)tiles + idx * 0x1A + 18); return BitmapTex(b) ? b : -1; };
+        // 6.20: MM6's sea maps are bordered by flat bare dirt (the map's filler, low ground out to its edge): it showed
+        // as a wide brown band between the water and the sea beyond. On a map whose water reaches its edge, the flat
+        // dirt within 20 tiles of the edge and joined to it is made water (as a water tile at its own height: its
+        // ground taken away, a sea bed under it); slopes stay as banks, so the land runs down into it
+        fillerSea.assign(127 * 127, 0);
+        {
+            auto nameIs = [&](int x, int y, const char* n) { int idx = wl::TileIndex(tl[y * 128 + x], offs); if (idx < 0 || idx >= nTiles) return false; return _strnicmp((const char*)(uintptr_t)tiles + idx * 0x1A, n, 16) == 0; };
+            bool seaMap = false;
+            for (int i = 0; i < 127 && !seaMap; i++) seaMap = cellTex(0, i) == waterTexId || cellTex(126, i) == waterTexId || cellTex(i, 0) == waterTexId || cellTex(i, 126) == waterTexId;
+            if (seaMap && waterTexId >= 0 && g_cfg.realWater) {
+                auto filler = [&](int x, int y) {
+                    if (std::min({x, y, 126 - x, 126 - y}) >= 32 || !nameIs(x, y, "dirttyl")) return false;
+                    int a0 = hgt[y * 128 + x], a1 = hgt[y * 128 + x + 1], a2 = hgt[(y + 1) * 128 + x], a3 = hgt[(y + 1) * 128 + x + 1];
+                    return std::max({a0, a1, a2, a3}) - std::min({a0, a1, a2, a3}) <= 3 && std::max({a0, a1, a2, a3}) <= 6;
+                };
+                std::vector<int> st;
+                for (int y = 0; y < 127; y++) for (int x = 0; x < 127; x++) if ((x == 0 || y == 0 || x == 126 || y == 126) && filler(x, y)) { fillerSea[y * 127 + x] = 1; st.push_back(y * 127 + x); }
+                int n = (int)st.size();
+                while (!st.empty()) {
+                    int c = st.back(); st.pop_back(); int x = c % 127, y = c / 127;
+                    const int dx[4] = {1, -1, 0, 0}, dy[4] = {0, 0, 1, -1};
+                    for (int k = 0; k < 4; k++) { int nx = x + dx[k], ny = y + dy[k]; if (nx < 0 || ny < 0 || nx > 126 || ny > 126) continue; int q = ny * 127 + nx; if (fillerSea[q] || !filler(nx, ny)) continue; fillerSea[q] = 1; st.push_back(q); n++; }
+                }
+                Diag("GPU world: %d tiles of bare dirt at the map's edge made sea", n);
+            }
+        }
+        const float OUTD = 4000.0f, low = seaZ - 160.0f;
+        // the four edges: x = 0 / 127 (west / east), y = 0 / 127 (north / south)
+        for (int side = 0; side < 4; side++)
+            for (int i = 0; i < 127; i++) {
+                int ax, ay, bx, by, cx, cy; float ox, oy;
+                if (side == 0) { ax = 0; ay = i; bx = 0; by = i + 1; cx = 0; cy = i; ox = -1; oy = 0; }
+                else if (side == 1) { ax = 127; ay = i; bx = 127; by = i + 1; cx = 126; cy = i; ox = 1; oy = 0; }
+                else if (side == 2) { ax = i; ay = 0; bx = i + 1; by = 0; cx = i; cy = 0; ox = 0; oy = 1; }
+                else { ax = i; ay = 127; bx = i + 1; by = 127; cx = i; cy = 126; ox = 0; oy = -1; }
+                int tex = cellTex(cx, cy);
+                if (tex < 0 || tex == waterTexId || fillerSea[cy * 127 + cx]) continue;   // (water at the edge: the sea goes on)
+                float x0 = (float)(ax - 64) * 512, y0 = (float)(64 - ay) * 512, x1 = (float)(bx - 64) * 512, y1 = (float)(64 - by) * 512;
+                float z0 = hgt[ay * 128 + ax] * 32.0f, z1 = hgt[by * 128 + bx] * 32.0f;
+                wl::Vtx q[4] = {wl::Vtx(x0, y0, z0, 0, 0), wl::Vtx(x1, y1, z1, 1, 0), wl::Vtx(x1 + ox * OUTD, y1 + oy * OUTD, std::min(z1, low), 1, 8), wl::Vtx(x0 + ox * OUTD, y0 + oy * OUTD, std::min(z0, low), 0, 8)};
+                g.Poly(tex, q, 4, nullptr, true);
+            }
+        // the sea all round, out to the far horizon (four big pieces around the map's square)
+        const float E0 = -32768, E1 = 32256, F = 75000;    // (6.14: up to just inside the sky dome - the dome's painted far ocean goes on from there to the horizon)
+        auto seaQuad = [&](float xa, float ya, float xb, float yb) {
+            wl::Vtx q[4] = {wl::Vtx(xa, ya, seaZ, xa / 512, ya / 512), wl::Vtx(xb, ya, seaZ, xb / 512, ya / 512), wl::Vtx(xb, yb, seaZ, xb / 512, yb / 512), wl::Vtx(xa, yb, seaZ, xa / 512, yb / 512)};
+            for (auto& v : q) { v.nx = 0; v.ny = 0; v.nz = 1; }
+            seaTris.push_back(q[0]); seaTris.push_back(q[1]); seaTris.push_back(q[2]); seaTris.push_back(q[0]); seaTris.push_back(q[2]); seaTris.push_back(q[3]);
+        };
+        // 6.17: out to a circle round the map (not a square - its corners showed at the horizon as a bent edge)
+        (void)seaQuad;
+        {
+            const int NS = 96; const float RO = 84000.0f, cxm = (E0 + E1) * 0.5f, cym = (-32256.0f + 32768.0f) * 0.5f;
+            auto inner = [&](float a, float& x, float& y) {             // where a ray from the map's middle leaves its square
+                float dx = cosf(a), dy = sinf(a), tx = dx > 0 ? (E1 - cxm) / dx : dx < 0 ? (E0 - cxm) / dx : 1e9f, ty = dy > 0 ? (32768.0f - cym) / dy : dy < 0 ? (-32256.0f - cym) / dy : 1e9f;
+                float t = std::min(tx, ty); x = cxm + dx * t; y = cym + dy * t;
+            };
+            for (int i = 0; i < NS; i++) {
+                float a0 = 6.2831853f * i / NS, a1 = 6.2831853f * (i + 1) / NS, ix0, iy0, ix1, iy1;
+                inner(a0, ix0, iy0); inner(a1, ix1, iy1);
+                float ox0 = cxm + cosf(a0) * RO, oy0 = cym + sinf(a0) * RO, ox1 = cxm + cosf(a1) * RO, oy1 = cym + sinf(a1) * RO;
+                wl::Vtx q[4] = {wl::Vtx(ix0, iy0, seaZ, ix0 / 512, iy0 / 512), wl::Vtx(ox0, oy0, seaZ, ox0 / 512, oy0 / 512), wl::Vtx(ox1, oy1, seaZ, ox1 / 512, oy1 / 512), wl::Vtx(ix1, iy1, seaZ, ix1 / 512, iy1 / 512)};
+                for (auto& v : q) { v.nx = 0; v.ny = 0; v.nz = 1; }
+                seaTris.push_back(q[0]); seaTris.push_back(q[1]); seaTris.push_back(q[2]); seaTris.push_back(q[0]); seaTris.push_back(q[2]); seaTris.push_back(q[3]);
+            }
+        }
+        // 6.18 / 6.19: distant islands on the sea round the map, like the Bahamas: low, wide cays - a white sand beach
+        // all round, green scrub and palms over a gentle rise, a few taller hills - each set in a ring of bright
+        // shallow turquoise water (the reef) fading into the deeper sea. Real 3D ground, lit by RTX Remix.
+        {
+            uint32_t ms = (uint32_t)Rd<uint32_t>(mm::OUTDOOR + 216) * 2654435761u ^ 0x15A7Du;
+            auto hr = [&](uint32_t k) { uint32_t x = ms + k * 0x9E3779B9u; x ^= x >> 16; x *= 0x7feb352d; x ^= x >> 15; x *= 0x846ca68b; x ^= x >> 16; return (x & 0xFFFF) / 65535.0f; };
+            const float cxm = (E0 + E1) * 0.5f, cym = 256.0f;
+            int nI = 10 + (int)(hr(1) * 6);
+            for (int k = 0; k < nI; k++) {
+                float a = 6.2831853f * (k + 0.15f + 0.7f * hr(10 + k)) / nI, dist = 50000.0f + 22000.0f * hr(30 + k);
+                bool tall = hr(90 + k) < 0.3f;
+                float sx = 3500.0f + 8000.0f * hr(50 + k), sy = sx * (0.35f + 0.5f * hr(55 + k)), rot = 6.2831853f * hr(60 + k);   // (long and narrow, as cays are)
+                float ix = cxm + cosf(a) * dist, iy = cym + sinf(a) * dist, top = tall ? 900.0f + 1500.0f * hr(70 + k) : 220.0f + 420.0f * hr(70 + k);
+                if (dist + std::max(sx, sy) * 1.5f > 82000.0f) dist = 82000.0f - std::max(sx, sy) * 1.5f, ix = cxm + cosf(a) * dist, iy = cym + sinf(a) * dist;
+                const int RS = 10, SG = 48;
+                auto edgeOf = [&](float ang) { return 0.78f + 0.44f * sky::Fbm(cosf(ang) * 2.5f + k * 7.1f, sinf(ang) * 2.5f + k * 3.3f, 4, 90 + k); };
+                auto Hf = [&](float rr, float ang) {                       // rr 1 = the island's waterline
+                    float t = rr / edgeOf(ang); if (t >= 1.0f) return -40.0f - 200.0f * (t - 1.0f);
+                    if (t > 0.86f) return 30.0f * (1.0f - t) / 0.14f;          // (the beach: nearly flat, just above the water)
+                    float u = (0.86f - t) / 0.86f; u = u * u * (3 - 2 * u);
+                    return 30.0f + u * top * (0.75f + 0.5f * sky::Fbm(cosf(ang) * 4 + rr * 3, sinf(ang) * 4 + k, 4, 120 + k));
+                };
+                auto P = [&](float rr, float ang, float& x, float& y) { float lx = cosf(ang) * rr * sx, ly = sinf(ang) * rr * sy; x = ix + lx * cosf(rot) - ly * sinf(rot); y = iy + lx * sinf(rot) + ly * cosf(rot); };
+                auto V = [&](int r, int sg) {
+                    float rr = 1.15f * r / RS, ang = 6.2831853f * sg / SG, x, y; P(rr, ang, x, y);
+                    return wl::Vtx(x, y, seaZ + Hf(rr, ang), x / 1600.0f, y / 1600.0f);
+                };
+                for (int r = 0; r < RS; r++) for (int sg = 0; sg < SG; sg++) {
+                    wl::Vtx q[4] = {V(r, sg), V(r + 1, sg), V(r + 1, sg + 1), V(r, sg + 1)};
+                    float ux = q[1].x - q[0].x, uy = q[1].y - q[0].y, uz = q[1].z - q[0].z, vx = q[3].x - q[0].x, vy = q[3].y - q[0].y, vz = q[3].z - q[0].z;
+                    float nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx, nl = sqrtf(nx * nx + ny * ny + nz * nz) + 1e-6f;
+                    if (nz < 0) { nx = -nx; ny = -ny; nz = -nz; }
+                    for (auto& v : q) { v.nx = nx / nl; v.ny = ny / nl; v.nz = nz / nl; }
+                    float zm = (q[0].z + q[1].z + q[2].z + q[3].z) * 0.25f - seaZ;
+                    auto& dst = zm < 70.0f ? beachTris : islandTris;           // (low ground sand, the rest green)
+                    dst.push_back(q[0]); dst.push_back(q[1]); dst.push_back(q[2]);
+                    if (r > 0) { dst.push_back(q[0]); dst.push_back(q[2]); dst.push_back(q[3]); }   // (6.51: none of zero size at the island's middle - RTX Remix's smooth normals crashed on them)
+                }
+                // the reef: a ring of shallow water round it, bright turquoise at the beach fading out (u: 0 inner, 1 outer)
+                for (int sg = 0; sg < SG; sg++) {
+                    float a0 = 6.2831853f * sg / SG, a1 = 6.2831853f * (sg + 1) / SG, x0, y0, x1, y1, x2, y2, x3, y3;
+                    P(edgeOf(a0) * 0.97f, a0, x0, y0); P(edgeOf(a1) * 0.97f, a1, x1, y1); P(edgeOf(a1) * 1.9f, a1, x2, y2); P(edgeOf(a0) * 1.9f, a0, x3, y3);
+                    wl::Vtx q[4] = {wl::Vtx(x0, y0, seaZ + 4, 0.02f, 0.5f), wl::Vtx(x1, y1, seaZ + 4, 0.02f, 0.5f), wl::Vtx(x2, y2, seaZ + 4, 0.98f, 0.5f), wl::Vtx(x3, y3, seaZ + 4, 0.98f, 0.5f)};
+                    reefTris.push_back(q[0]); reefTris.push_back(q[1]); reefTris.push_back(q[2]); reefTris.push_back(q[0]); reefTris.push_back(q[2]); reefTris.push_back(q[3]);
+                }
+            }
+        }
+        // the map's own water: drawn on its own (with waves near the eye), over a bed below it
+        // 4.97: one flat water level for the whole map (4.92 - 4.96 laid the water under the shore tiles along the
+        // land's slope: sheets of water on the beaches, the land floating over gaps), and under it a bed that runs on
+        // from the land - down from the shore into the deep (the land touches the water; no sky below anywhere)
+        if (g_cfg.realWater && waterTexId >= 0) {
+            auto wt = g.tris.find(waterTexId);
+            if (wt != g.tris.end()) g.tris.erase(wt);
+            // the water level: the water tiles' usual height
+            std::vector<int> hs;
+            std::vector<uint8_t> wet(127 * 127, 0);                          // 1 water tile, 2 shore tile
+            std::set<int> wetBmps, waterBmps;
+            std::vector<BedV> slopeBed; std::vector<int> slopeCell;                                      // (5.14: water pictures on sloping ground -> the bed)
+            for (int y = 0; y < 127; y++) for (int x = 0; x < 127; x++) {
+                int idx = wl::TileIndex(tl[y * 128 + x], offs); if (idx < 0 || idx >= nTiles) continue;
+                const uint8_t* t = (const uint8_t*)(uintptr_t)tiles + idx * 0x1A;
+                int b = Get<int16_t>(t + 18); Tex* tt = b >= 0 ? BitmapTex(b) : nullptr;
+                // (5.04: 5.03 took flags 0x100 / 0x200 for water too - they are not: hills became water. Water is flag 2,
+                //  or a picture named as water ("wtr...") that is not cut out - nearly all water, not marked so)
+                // (5.05: and not by picture names either - hills still came out as water; only MM6's own water mark)
+                // (5.05: and flat - a water tile's four corners at one height; a sloping tile is never water, whatever it
+                //  is marked: the water lay over the hillsides)
+                int h0 = hgt[y * 128 + x], h1 = hgt[y * 128 + x + 1], h2 = hgt[(y + 1) * 128 + x], h3 = hgt[(y + 1) * 128 + x + 1];
+                bool flat = std::max({h0, h1, h2, h3}) - std::min({h0, h1, h2, h3}) <= 3;
+                if (b == waterTexId || ((Get<uint16_t>(t + 24) & 0x02) && !(tt && tt->cut))) waterBmps.insert(b);
+                if (!fillerSea.empty() && fillerSea[y * 127 + x]) { wet[y * 127 + x] = 1; continue; }   // (6.20; not counted in the usual level)
+                if (flat && (b == waterTexId || ((Get<uint16_t>(t + 24) & 0x02) && !(tt && tt->cut)))) { wet[y * 127 + x] = 1; hs.push_back(hgt[y * 128 + x]); wetBmps.insert(b); }
+                else if (tt && tt->cut) wet[y * 127 + x] = 2;
+            }
+            // (4.98: every water tile's picture goes - the map's water uses more than one, and the others stayed in the
+            //  terrain at nearly the same height as the new water: the two flickered in turns, the old water "coming back")
+            // (5.14: not the whole picture - its sloping cells are ground under the bed's texture, not holes: the
+            //  water's pictures on a slope were taken away with the rest and left dark gaps between the beach and the bed)
+            for (int b : waterBmps) {
+                auto it = g.tris.find(b); if (it == g.tris.end()) continue;
+                const std::vector<wl::Vtx>& v = it->second;
+                for (size_t i = 0; i + 2 < v.size(); i += 3) {
+                    float sxv = 0, syv = 0; for (int k = 0; k < 3; k++) { sxv += v[i + k].x / 512.0f + 64; syv += 64 - v[i + k].y / 512.0f; }
+                    int cxi = (int)floorf(sxv / 3), cyi = (int)floorf(syv / 3);
+                    if (cxi >= 0 && cyi >= 0 && cxi < 127 && cyi < 127 && wet[cyi * 127 + cxi] != 0) continue;   // (water / bed drawn there)
+                    for (int k = 0; k < 3; k++) { const wl::Vtx& p = v[i + k]; slopeBed.push_back({p.x, p.y, p.z, p.nx, p.ny, p.nz, 0xFFFFFFFFu, p.x / 600.0f, p.y / 600.0f}); }
+                    slopeCell.push_back(cyi * 127 + cxi);
+                }
+                g.tris.erase(it);
+            }
+            // (5.03: and any ground triangle of a water cell, whatever its picture - one lay 6 units over the new water,
+            //  "a texture sitting on top of the water")
+            for (auto& kv : g.tris) {
+                std::vector<wl::Vtx>& v = kv.second; std::vector<wl::Vtx> keep; keep.reserve(v.size()); bool any = false;
+                for (size_t i = 0; i + 2 < v.size(); i += 3) {
+                    bool terr = true; float sxv = 0, syv = 0;
+                    for (int k = 0; k < 3; k++) {
+                        const wl::Vtx& p = v[i + k]; float gx = p.x / 512.0f + 64, gy = 64 - p.y / 512.0f;
+                        int ix = (int)lroundf(gx), iy = (int)lroundf(gy);
+                        if (fabsf(gx - ix) > 0.001f || fabsf(gy - iy) > 0.001f || ix < 0 || iy < 0 || ix > 127 || iy > 127 || fabsf(p.z - hgt[iy * 128 + ix] * 32.0f) > 0.5f) { terr = false; break; }
+                        sxv += gx; syv += gy;
+                    }
+                    int cxi = (int)floorf(sxv / 3), cyi = (int)floorf(syv / 3);
+                    if (terr && cxi >= 0 && cyi >= 0 && cxi < 127 && cyi < 127 && wet[cyi * 127 + cxi] == 1) { any = true; continue; }
+                    keep.push_back(v[i]); keep.push_back(v[i + 1]); keep.push_back(v[i + 2]);
+                }
+                if (any) v.swap(keep);
+            }
+            float wz = seaLevel;
+            if (!hs.empty()) { std::nth_element(hs.begin(), hs.begin() + hs.size() / 2, hs.end()); wz = hs[hs.size() / 2] * 32.0f - 6; }   // (5.27: 6 under the ground - 1.5 let the water over low ground)
+            seaLevel = wz;
+            for (auto& v : seaTris) v.z = wz;
+            // 5.01: the water level per corner, from the map's own water tiles (a river runs downhill: 4.97 - 5.00's one
+            // level for the whole map flooded the banks above it and left water under the ground below it). Each corner
+            // of a water tile has its tile's height; the corners around (up to three tiles out) take the nearest one's.
+            const float NONE = -1e9f;
+            std::vector<float> lev(128 * 128, NONE); std::vector<int> ld(128 * 128, 1 << 20), q;
+            for (int y = 0; y < 127; y++) for (int x = 0; x < 127; x++) if (wet[y * 127 + x] == 1) {
+                const int cx[4] = {x, x + 1, x + 1, x}, cy[4] = {y, y, y + 1, y + 1};
+                for (int k = 0; k < 4; k++) { int c = cy[k] * 128 + cx[k]; float h = hgt[c] * 32.0f - 6; if (ld[c] != 0) { ld[c] = 0; lev[c] = h; q.push_back(c); } else lev[c] = std::min(lev[c], h); }
+            }
+            for (size_t i = 0; i < q.size(); i++) {
+                int c = q[i], x = c % 128, y = c / 128; if (ld[c] >= 3) continue;
+                const int dx[8] = {1, -1, 0, 0, 1, 1, -1, -1}, dy[8] = {0, 0, 1, -1, 1, -1, 1, -1};
+                for (int k = 0; k < 8; k++) { int nx = x + dx[k], ny = y + dy[k]; if (nx < 0 || ny < 0 || nx > 127 || ny > 127) continue; int n = ny * 128 + nx; if (ld[n] > ld[c] + 1) { ld[n] = ld[c] + 1; lev[n] = lev[c]; q.push_back(n); } }
+            }
+            // where the water stands: water tiles; shore tiles and cells next to the water whose ground dips under the
+            // level at one of their corners (the ground above the level hides the water there - it stays in its banks)
+            for (int y = 0; y < 127; y++) for (int x = 0; x < 127; x++) {
+                uint8_t& w = wet[y * 127 + x]; if (w == 1) continue;
+                const int cx[4] = {x, x + 1, x + 1, x}, cy[4] = {y, y, y + 1, y + 1};
+                bool has = true, under = false;
+                for (int k = 0; k < 4; k++) { int c = cy[k] * 128 + cx[k]; if (lev[c] == NONE) has = false; else if (hgt[c] * 32.0f < lev[c] - 2) under = true; }
+                // (5.15: a shore tile far from the water tiles: the bed under it, no water - 5.14 gave it water at the
+                //  map's usual level, which stood over the beach there)
+                if (!has || !under) { if (w == 2 && has) {} else if (w == 2) { w = 4; continue; } else { w = 0; continue; } }
+                if (w != 2) w = 3;
+            }
+            // 6.55: reeds on the banks, as the Graphics Enhancer has them (its 50_Reeds, its own pictures): land of grass,
+            // dirt, swamp or jungle next to the map's own water (not the dirt made sea); stands of one to six clumps here
+            // and there, now and then a field, by a noise pattern - rich stretches and bare ones, fewer at the sea
+            reeds.clear();
+            {
+                auto H = [](uint32_t a) { a ^= a >> 16; a *= 0x7feb352d; a ^= a >> 15; a *= 0x846ca68b; a ^= a >> 16; return (a & 0xFFFFFF) / 16777215.0f; };
+                auto nm = [&](int x, int y, std::string& n) {
+                    int idx = wl::TileIndex(tl[y * 128 + x], offs); if (idx < 0 || idx >= nTiles) return false;
+                    char b[17] = {}; memcpy(b, (const char*)(uintptr_t)tiles + idx * 0x1A, 16); n = wl::Lower(b); return true;
+                };
+                auto land = [&](const std::string& n) { for (const char* p2 : {"gras", "grdr", "dirt", "swm", "trop"}) if (n.compare(0, strlen(p2), p2) == 0) return true; return false; };
+                auto realWet = [&](int x, int y) { if (x < 0 || y < 0 || x > 126 || y > 126) return 0; int w2 = wet[y * 127 + x]; if (!w2 || w2 == 4) return 0; if (!fillerSea.empty() && fillerSea[y * 127 + x]) return 0; return w2; };
+                auto gz = [&](float gx, float gy) {
+                    int x = std::max(0, std::min(126, (int)floorf(gx))), y = std::max(0, std::min(126, (int)floorf(gy))); float fx = gx - x, fy = gy - y;
+                    return ((hgt[y * 128 + x] * (1 - fx) + hgt[y * 128 + x + 1] * fx) * (1 - fy) + (hgt[(y + 1) * 128 + x] * (1 - fx) + hgt[(y + 1) * 128 + x + 1] * fx) * fy) * 32.0f;
+                };
+                auto noise = [&](float x, float y) {                       // value noise, 6 tiles a cell
+                    float gx = x / 6.0f, gy = y / 6.0f; int x0 = (int)floorf(gx), y0 = (int)floorf(gy); float fx = gx - x0, fy = gy - y0;
+                    fx = fx * fx * (3 - 2 * fx); fy = fy * fy * (3 - 2 * fy);
+                    auto v = [&](int a, int b) { return H((uint32_t)(a * 73856093) ^ (uint32_t)(b * 19349663) ^ 0x5EEDu); };
+                    return (v(x0, y0) * (1 - fx) + v(x0 + 1, y0) * fx) * (1 - fy) + (v(x0, y0 + 1) * (1 - fx) + v(x0 + 1, y0 + 1) * fx) * fy;
+                };
+                for (int y = 1; y < 126; y++) for (int x = 1; x < 126; x++) {
+                    if (wet[y * 127 + x] == 1 || wet[y * 127 + x] == 3) continue;
+                    std::string n; if (!nm(x, y, n) || !land(n)) continue;
+                    int a0 = hgt[y * 128 + x], a1 = hgt[y * 128 + x + 1], a2 = hgt[(y + 1) * 128 + x], a3 = hgt[(y + 1) * 128 + x + 1];
+                    if (std::max({a0, a1, a2, a3}) - std::min({a0, a1, a2, a3}) > 4) continue;   // (not on steep banks)
+                    float wx = 0, wy = 0; int nw = 0, sea = 0;                 // the way to the water
+                    for (int dy = -1; dy <= 1; dy++) for (int dx = -1; dx <= 1; dx++) { int w2 = realWet(x + dx, y + dy); if (w2) { wx += dx; wy += dy; nw++; if (std::min({x + dx, y + dy, 126 - x - dx, 126 - y - dy}) < 24) sea++; } }
+                    if (!nw) continue;
+                    float nz = noise((float)x, (float)y), dens = nz * nz * (sea * 2 > nw ? 0.5f : 1.0f);
+                    uint32_t cs = (uint32_t)(y * 127 + x) * 2654435761u;
+                    bool field = nz > 0.82f;
+                    if (!field && H(cs) > dens * 0.9f) continue;
+                    int clumps = field ? 5 + (int)(H(cs + 1) * 6) : 1 + (int)(H(cs + 2) * 6);
+                    float wl2 = sqrtf(wx * wx + wy * wy) + 1e-3f; wx /= wl2; wy /= wl2;
+                    float cx = x + 0.5f + wx * 0.32f, cy = y + 0.5f + wy * 0.32f;   // (the cell's side towards the water)
+                    for (int k = 0; k < clumps; k++) {
+                        float ox = (H(cs + 10 + k) - 0.5f) * (field ? 0.9f : 0.45f), oy = (H(cs + 30 + k) - 0.5f) * (field ? 0.9f : 0.45f);
+                        float gx = cx + ox, gy = cy + oy;
+                        ReedC r2; r2.x = (gx - 64) * 512.0f; r2.y = (64 - gy) * 512.0f; r2.z = gz(gx, gy) - 4.0f;
+                        r2.s = 0.55f + 0.5f * H(cs + 50 + k); r2.rot = H(cs + 70 + k) * 3.14159f; r2.ph = H(cs + 90 + k) * 6.2831853f;
+                        reeds.push_back(r2);
+                    }
+                }
+                Diag("GPU world: %u reed clumps on the banks", (unsigned)reeds.size());
+            }
+            // the waves calm towards the land: distance (in corners) from ground above the water
+            std::vector<int> dist(128 * 128, 1 << 20); q.clear();
+            // (5.02: a water tile's own corners are water, not ground - MM6 keeps the water tiles' ground 6 above the
+            //  water drawn: 5.01 took them for banks, raised the bed to the ground there and laid it over the water)
+            std::vector<uint8_t> isWater(128 * 128, 0);
+            for (int y = 0; y < 127; y++) for (int x = 0; x < 127; x++) if (wet[y * 127 + x] == 1) { isWater[y * 128 + x] = isWater[y * 128 + x + 1] = isWater[(y + 1) * 128 + x] = isWater[(y + 1) * 128 + x + 1] = 1; }
+            for (int c = 0; c < 128 * 128; c++) if (!isWater[c] && (lev[c] == NONE || hgt[c] * 32.0f >= lev[c] + 2)) { dist[c] = 0; q.push_back(c); }
+            for (size_t i = 0; i < q.size(); i++) {
+                int c = q[i], x = c % 128, y = c / 128;
+                const int dx[4] = {1, -1, 0, 0}, dy[4] = {0, 0, 1, -1};
+                for (int k = 0; k < 4; k++) { int nx = x + dx[k], ny = y + dy[k]; if (nx < 0 || ny < 0 || nx > 127 || ny > 127) continue; int n = ny * 128 + nx; if (dist[n] > dist[c] + 1) { dist[n] = dist[c] + 1; q.push_back(n); } }
+            }
+            nearWater.assign(128 * 128, 0); for (int c = 0; c < 128 * 128; c++) nearWater[c] = lev[c] != NONE;
+            waveCalm.assign(128 * 128, 0);
+            for (int c = 0; c < 128 * 128; c++) waveCalm[c] = (uint8_t)(dist[c] <= 1 ? 0 : dist[c] == 2 ? 110 : 255);   // (5.26: still one corner out from the land - the waves came up through the beach)   // 0 at the shore .. 255 two corners out
+            auto L = [&](int x, int y) { float l = lev[y * 128 + x]; return l == NONE ? wz : l; };
+            // (6.20: the sea round the map starts at the height of the water at the map's edge - the dirt made sea
+            //  stands higher than the map's usual water - and goes down to it far out, too gently to see)
+            for (auto& v : seaTris) {
+                float gx = v.x / 512.0f + 64, gy = 64 - v.y / 512.0f;
+                bool onEdge = (fabsf(gx) < 0.01f || fabsf(gx - 127) < 0.01f || fabsf(gy) < 0.01f || fabsf(gy - 127) < 0.01f) && gx > -0.01f && gx < 127.01f && gy > -0.01f && gy < 127.01f;
+                if (!onEdge) continue;
+                gx = std::max(0.0f, std::min(127.0f, gx)); gy = std::max(0.0f, std::min(127.0f, gy));
+                int x0 = std::min(126, (int)floorf(gx)), y0 = std::min(126, (int)floorf(gy)); float fx = gx - x0, fy = gy - y0;
+                float l = (L(x0, y0) * (1 - fx) + L(x0 + 1, y0) * fx) * (1 - fy) + (L(x0, y0 + 1) * (1 - fx) + L(x0 + 1, y0 + 1) * fx) * fy;
+                v.z = std::max(wz, l);
+            }
+            // the bed: the ground's own height where it is above the water; below, gently deeper away from land
+            std::vector<uint8_t> fillerCorner(128 * 128, 0);
+            if (fillerSea.size() == 127 * 127) for (int y = 0; y < 127; y++) for (int x = 0; x < 127; x++) if (fillerSea[y * 127 + x]) fillerCorner[y * 128 + x] = fillerCorner[y * 128 + x + 1] = fillerCorner[(y + 1) * 128 + x] = fillerCorner[(y + 1) * 128 + x + 1] = 1;
+            auto bedZ = [&](int x, int y) { float h = hgt[y * 128 + x] * 32.0f; int d = dist[y * 128 + x]; if (d == 0) return h - 4.0f;
+                // (5.16: a shelf - the bed curves up to meet the shore: a few units under the water by the land, deeper
+                //  step by step out to 180. 5.03 - 5.15 put it 120 - 200 down at every water corner: a sudden drop at the
+                //  shore, the water there dark, as if in the beach's shadow)
+                // (5.17: as deep as before out in the water (160 - 200), only the first corners off the shore rising to it)
+                float f = d == 1 ? 30.0f : d == 2 ? 120.0f : d == 3 ? 160.0f : 200.0f;
+                if (g_cfg.dx9Output == 2 && d > 4) f = std::min(900.0f, 200.0f + 70.0f * (d - 4));   // (6.38: RTX - deeper and deeper away from land)
+                if (fillerCorner[y * 128 + x] && g_cfg.dx9Output != 2) f = std::min(f, 60.0f);   // (6.22: the dirt made sea a shallow bank; 6.40: in RTX as deep as the rest, so it reads as sea)
+                // (6.25: RTX - never more than 90 under the water: RTX Remix's translucent water takes up the light on its
+                //  way down through deep water and back, and deep water came out dark, the bed showing dimly through)
+                return std::min(h - 2.0f, L(x, y) - f); };
+            bedVerts.clear(); waterTris.clear(); shoreQ.clear(); waterDepth.clear(); foamVerts.clear(); skinVerts.clear(); lifeVerts.clear(); life3dVerts.clear(); lifeItems.clear(); fishSchools.clear();
+            // 5.18: the bed meets the land exactly at the shore line - wherever the shore tiles' picture is solid (and
+            // on all ground) a lattice of 8 points a tile is "land"; the bed rises to just under the ground at the
+            // land's edge and slopes down away from it (0.4 a unit) until it reaches its usual depth. Tiles where that
+            // matters are drawn 8 x 8 finer; the rest as before. (A gap between the beach's edge and the bed below
+            // it showed as a dark band - the beach's shadow on the bed.)
+            const int S = 8, NL = 127 * S + 1;                                 // (5.23: 8 a tile again - 5.21 / 5.22's 16 made a bed of
+            //  millions of vertices on big waters: the game stalled on loading; the edge is still found exactly)
+            std::vector<uint8_t> solid((size_t)NL * NL, 0);
+            std::vector<float> bz(128 * 128); for (int yy = 0; yy < 128; yy++) for (int xx = 0; xx < 128; xx++) bz[yy * 128 + xx] = bedZ(xx, yy);
+            for (int cy0 = 0; cy0 < 127; cy0++) for (int cx0 = 0; cx0 < 127; cx0++) {
+                int w = wet[cy0 * 127 + cx0];
+                if (w == 1 || w == 3) continue;
+                Tex* tt = nullptr;
+                if (w == 2 || w == 4) { int idx = wl::TileIndex(tl[cy0 * 128 + cx0], offs); if (idx >= 0 && idx < nTiles) { int b = Get<int16_t>((const uint8_t*)(uintptr_t)tiles + idx * 0x1A + 18); tt = b >= 0 ? BitmapTex(b) : nullptr; } }
+                for (int j = 0; j <= S; j++) for (int i = 0; i <= S; i++) {
+                    bool sol = true;
+                    if (w == 2 || w == 4) { sol = false; if (tt && tt->cutMask.size() == 32 * 32) { int mx = std::min(31, i * 32 / S), my = std::min(31, j * 32 / S); sol = tt->cutMask[my * 32 + mx] >= 128; } }
+                    if (sol) solid[(size_t)(cy0 * S + j) * NL + cx0 * S + i] = 1;
+                }
+            }
+            std::vector<int> dd((size_t)NL * NL);
+            for (size_t i = 0; i < dd.size(); i++) dd[i] = solid[i] ? 0 : 1 << 20;
+            auto DD = [&](int i, int j) { return (i < 0 || j < 0 || i >= NL || j >= NL) ? (1 << 20) : dd[(size_t)j * NL + i]; };
+            for (int j = 0; j < NL; j++) for (int i = 0; i < NL; i++) { int& v = dd[(size_t)j * NL + i]; if (!v) continue; v = std::min({v, DD(i - 1, j) + 3, DD(i, j - 1) + 3, DD(i - 1, j - 1) + 4, DD(i + 1, j - 1) + 4}); }
+            for (int j = NL - 1; j >= 0; j--) for (int i = NL - 1; i >= 0; i--) { int& v = dd[(size_t)j * NL + i]; if (!v) continue; v = std::min({v, DD(i + 1, j) + 3, DD(i, j + 1) + 3, DD(i + 1, j + 1) + 4, DD(i - 1, j + 1) + 4}); }
+            // 5.21: MM6's shore tiles as they are (5.20's sloping land looked wrong); only the bed rises, to the very
+            // edge of the beach picture: the distance from each lattice point to the nearest solid texel of the shore
+            // pictures (32 a tile) or plain ground, measured exactly near the shore; the bed is 1 unit under the
+            // ground at the edge and goes down 0.5 a unit from 4 units out
+            auto cellOf = [&](int cx0, int cy0, Tex*& tt) -> int {           // 0 water, 1 ground, 2 shore picture
+                tt = nullptr; if (cx0 < 0 || cy0 < 0 || cx0 > 126 || cy0 > 126) return 0;
+                int w = wet[cy0 * 127 + cx0]; if (w == 1 || w == 3) return 0; if (w == 0) return 1;
+                int idx = wl::TileIndex(tl[cy0 * 128 + cx0], offs); if (idx < 0 || idx >= nTiles) return 0;
+                int b = Get<int16_t>((const uint8_t*)(uintptr_t)tiles + idx * 0x1A + 18); tt = b >= 0 ? BitmapTex(b) : nullptr;
+                return tt && tt->cutMask.size() == 32 * 32 ? 2 : 0;
+            };
+            // (5.22: kinds and pictures looked up once; only the mask texels within 64 units searched - 5.21 searched
+            //  whole neighbouring tiles for every point near the shore: minutes of loading, the game seemed frozen)
+            std::vector<uint8_t> ck(127 * 127); std::vector<Tex*> ct(127 * 127, nullptr);
+            for (int cy0 = 0; cy0 < 127; cy0++) for (int cx0 = 0; cx0 < 127; cx0++) { Tex* tt; ck[cy0 * 127 + cx0] = (uint8_t)cellOf(cx0, cy0, tt); ct[cy0 * 127 + cx0] = tt; }
+            { double r = 0, g = 0, b = 0, n = 0; for (int c = 0; c < 127 * 127; c++) if (ck[c] == 2 && ct[c] && ct[c]->avgCol) { uint32_t a = ct[c]->avgCol; r += (a >> 16) & 255; g += (a >> 8) & 255; b += a & 255; n++; }
+              bedTint = n > 0 ? ((uint32_t)(r / n) << 16 | (uint32_t)(g / n) << 8 | (uint32_t)(b / n)) : 0; }
+            auto maskSolid = [&](int gmx, int gmy) {                          // a texel of the whole map's mask (32 a tile)
+                if (gmx < 0 || gmy < 0 || gmx >= 127 * 32 || gmy >= 127 * 32) return false;
+                int c = (gmy >> 5) * 127 + (gmx >> 5); int k = ck[c];
+                return k == 1 || (k == 2 && ct[c]->cutMask[(gmy & 31) * 32 + (gmx & 31)] >= 128);
+            };
+            auto exactDist = [&](int I, int J) {                              // in world units, up to 64
+                float px = I * 32.0f / S, py = J * 32.0f / S, best = 64.0f;  // (in mask texels, 16 units each)
+                int x0 = (int)floorf(px) - 4, y0 = (int)floorf(py) - 4;
+                for (int my = y0; my <= y0 + 8; my++) for (int mx = x0; mx <= x0 + 8; mx++) {
+                    if (!maskSolid(mx, my)) continue;
+                    float dx = (mx + 0.5f - px) * 16.0f, dy = (my + 0.5f - py) * 16.0f;
+                    best = std::min(best, std::max(0.0f, sqrtf(dx * dx + dy * dy) - 8.0f));
+                }
+                return best;
+            };
+            std::vector<float> exd((size_t)NL * NL, -1.0f);
+            auto distAt = [&](int I, int J) {
+                int c = dd[(size_t)J * NL + I]; if (c == 0) return 0.0f;
+                float step = 512.0f / S; if (c / 3.0f * step > 64.0f) return c / 3.0f * step;
+                float& e = exd[(size_t)J * NL + I]; if (e < 0) e = exactDist(I, J); return e;
+            };
+            auto latZ = [&](int i, int j, float& lin) {                       // the bed at a lattice point
+                int cx0 = std::min(126, i / S), cy0 = std::min(126, j / S); float fx = (i - cx0 * S) / (float)S, fy = (j - cy0 * S) / (float)S;
+                auto bil = [&](float a, float b, float c, float d2) { return (a * (1 - fx) + b * fx) * (1 - fy) + (d2 * (1 - fx) + c * fx) * fy; };
+                lin = bil(bz[cy0 * 128 + cx0], bz[cy0 * 128 + cx0 + 1], bz[(cy0 + 1) * 128 + cx0 + 1], bz[(cy0 + 1) * 128 + cx0]);
+                float gz = bil(hgt[cy0 * 128 + cx0] * 32.0f, hgt[cy0 * 128 + cx0 + 1] * 32.0f, hgt[(cy0 + 1) * 128 + cx0 + 1] * 32.0f, hgt[(cy0 + 1) * 128 + cx0] * 32.0f);
+                float z = std::max(lin, gz - 1.0f - 0.5f * std::max(0.0f, distAt(i, j) - 4.0f));
+                // (5.24: never above the water where there is water - the bed stood out of it, the water ran under the
+                //  beach's edge. The water is 2 under the ground now (was 6): the bed meets the edge 4 under it)
+                int w = wet[cy0 * 127 + cx0];
+                if (w == 1 || w == 2 || w == 3) { float lw = bil(L(cx0, cy0), L(cx0 + 1, cy0), L(cx0 + 1, cy0 + 1), L(cx0, cy0 + 1)); z = std::min(z, lw - 2.0f); }
+                return z;
+            };
+            bedFine.assign(127 * 127, 0);
+            for (int cy0 = 0; cy0 < 127; cy0++) for (int cx0 = 0; cx0 < 127; cx0++) {
+                if (!wet[cy0 * 127 + cx0]) continue;
+                bool f = false;
+                for (int j = 0; j <= S && !f; j++) for (int i = 0; i <= S && !f; i++) { float lin; float z = latZ(cx0 * S + i, cy0 * S + j, lin); if (z > lin + 0.5f) f = true; }
+                bedFine[cy0 * 127 + cx0] = f;
+            }
+            auto FineBedCell = [&](int cx0, int cy0) {
+                BedV p[S + 1][S + 1];
+                for (int j = 0; j <= S; j++) for (int i = 0; i <= S; i++) {
+                    int I = cx0 * S + i, J = cy0 * S + j; float lin;
+                    float z = latZ(I, J, lin), lx, rx, uy, dy;
+                    lx = latZ(std::max(0, I - 1), J, lin); rx = latZ(std::min(NL - 1, I + 1), J, lin); uy = latZ(I, std::max(0, J - 1), lin); dy = latZ(I, std::min(NL - 1, J + 1), lin);
+                    float step = 512.0f / S, gx = (rx - lx) / (2 * step), gy = -(dy - uy) / (2 * step), nl = sqrtf(gx * gx + gy * gy + 1);
+                    float wx2 = (cx0 - 64) * 512.0f + i * step, wy2 = (64 - cy0) * 512.0f - j * step;
+                    float ll = L(std::min(127, (int)lroundf(I / (float)S)), std::min(127, (int)lroundf(J / (float)S)));
+                    float depth = std::max(0.0f, ll - z), k2 = std::max(0.7f, 1.0f - depth / 900.0f);
+                    p[j][i] = {wx2, wy2, z, -gx / nl, -gy / nl, 1 / nl, D3DCOLOR_XRGB((int)(255 * k2), (int)(255 * std::min(1.0f, k2 * 1.04f)), (int)(255 * std::min(1.0f, k2 * 1.08f))), wx2 / 600.0f, wy2 / 600.0f};
+                }
+                for (int j = 0; j < S; j++) for (int i = 0; i < S; i++) {
+                    bedVerts.push_back(p[j][i]); bedVerts.push_back(p[j][i + 1]); bedVerts.push_back(p[j + 1][i + 1]);
+                    bedVerts.push_back(p[j][i]); bedVerts.push_back(p[j + 1][i + 1]); bedVerts.push_back(p[j + 1][i]);
+                }
+            };
+            for (int y = 0; y < 127; y++) for (int x = 0; x < 127; x++) {
+                int w = wet[y * 127 + x]; if (!w) continue;
+                float x0 = (float)(x - 64) * 512, x1 = x0 + 512, y0 = (float)(64 - y) * 512, y1 = y0 - 512;
+                if (w != 4) {
+                // (6.34: the texture's place by the world, not 0 - 1 a tile: scaled, it broke at every tile's edge - seams)
+                wl::Vtx wq[4] = {wl::Vtx(x0, y0, L(x, y), (float)x, (float)y), wl::Vtx(x1, y0, L(x + 1, y), (float)x + 1, (float)y), wl::Vtx(x1, y1, L(x + 1, y + 1), (float)x + 1, (float)y + 1), wl::Vtx(x0, y1, L(x, y + 1), (float)x, (float)y + 1)};
+                for (auto& v : wq) { v.nx = 0; v.ny = 0; v.nz = 1; }
+                waterTris.push_back(wq[0]); waterTris.push_back(wq[1]); waterTris.push_back(wq[2]); waterTris.push_back(wq[0]); waterTris.push_back(wq[2]); waterTris.push_back(wq[3]);
+                {
+                    const int ex2[4] = {x, x + 1, x + 1, x}, ey2[4] = {y, y, y + 1, y + 1}; float dd[4];
+                    for (int k = 0; k < 4; k++) { dd[k] = std::max(0.0f, L(ex2[k], ey2[k]) - std::min(hgt[ey2[k] * 128 + ex2[k]] * 32.0f, bedZ(ex2[k], ey2[k]))); }
+                    waterDepth.push_back(dd[0]); waterDepth.push_back(dd[1]); waterDepth.push_back(dd[2]); waterDepth.push_back(dd[0]); waterDepth.push_back(dd[2]); waterDepth.push_back(dd[3]);
+                }
+                if (w == 2) {
+                    int b = Get<int16_t>((const uint8_t*)(uintptr_t)tiles + wl::TileIndex(tl[y * 128 + x], offs) * 0x1A + 18);
+                    ShoreQ sq; sq.bmp = b; for (int k = 0; k < 4; k++) { sq.q[k] = wq[k]; sq.q[k].z += 0.8f; sq.q[k].u -= (float)x; sq.q[k].v -= (float)y; }   // (the shore picture: 0 - 1 a tile) sq.phase = (float)((x * 7 + y * 13) % 3); shoreQ.push_back(sq);
+                }
+                }
+                if (!bedFine.empty() && bedFine[y * 127 + x]) { FineBedCell(x, y); continue; }
+                const int cx[4] = {x, x + 1, x + 1, x}, cy[4] = {y, y, y + 1, y + 1};
+                BedV bv[4];
+                for (int k = 0; k < 4; k++) {
+                    int X = cx[k], Y = cy[k];
+                    float z = bedZ(X, Y);
+                    float gx = (bedZ(std::min(127, X + 1), Y) - bedZ(std::max(0, X - 1), Y)) / 1024.0f, gy = -(bedZ(X, std::min(127, Y + 1)) - bedZ(X, std::max(0, Y - 1))) / 1024.0f;
+                    float nl = sqrtf(gx * gx + gy * gy + 1);
+                    float depth = std::max(0.0f, L(X, Y) - z), k2 = std::max(0.7f, 1.0f - depth / 900.0f);   // (5.07: light - seen through the water)
+                    float wx2 = (float)(X - 64) * 512, wy2 = (float)(64 - Y) * 512;
+                    bv[k] = {wx2, wy2, z, -gx / nl, -gy / nl, 1 / nl, D3DCOLOR_XRGB((int)(255 * k2), (int)(255 * std::min(1.0f, k2 * 1.04f)), (int)(255 * std::min(1.0f, k2 * 1.08f))), wx2 / 600.0f, wy2 / 600.0f};
+                }
+                bedVerts.push_back(bv[0]); bedVerts.push_back(bv[1]); bedVerts.push_back(bv[2]); bedVerts.push_back(bv[0]); bedVerts.push_back(bv[2]); bedVerts.push_back(bv[3]);
+            }
+            // 5.28: the beach's edge goes down into the water as one smooth ribbon of the beach itself: the edge of
+            // every shore picture traced between its texels (where its alpha crosses half, so it follows the smoothed
+            // edge, not the texel steps), the pieces joined into one line with one direction at every joint; from 16
+            // units inside the edge (just over the beach, hiding its cut edge) it curves down to 1 under the water 8
+            // units outside. The beach's own picture, no alpha cut-out on it: the same ground going down - not
+            // 5.27's separate pieces standing off the edge.
+            {
+                auto maskA = [&](int gmx, int gmy) -> float {
+                    if (gmx < 0 || gmy < 0 || gmx >= 127 * 32 || gmy >= 127 * 32) return 0.0f;
+                    int c = (gmy >> 5) * 127 + (gmx >> 5); int k = ck[c];
+                    return k == 1 ? 255.0f : k == 2 ? (float)ct[c]->cutMask[(gmy & 31) * 32 + (gmx & 31)] : 0.0f;
+                };
+                auto gzAt = [&](float gx, float gy) {
+                    int x = std::max(0, std::min(126, (int)floorf(gx))), y = std::max(0, std::min(126, (int)floorf(gy))); float fx = gx - x, fy = gy - y;
+                    return ((hgt[y * 128 + x] * (1 - fx) + hgt[y * 128 + x + 1] * fx) * (1 - fy) + (hgt[(y + 1) * 128 + x] * (1 - fx) + hgt[(y + 1) * 128 + x + 1] * fx) * fy) * 32.0f;
+                };
+                auto bedAt = [&](float gx, float gy) {                         // the bed's height (grid units), from its lattice
+                    float li = std::max(0.0f, std::min((float)(NL - 1), gx * S)), lj = std::max(0.0f, std::min((float)(NL - 1), gy * S));
+                    int i0 = std::min(NL - 2, (int)floorf(li)), j0 = std::min(NL - 2, (int)floorf(lj)); float fx = li - i0, fy = lj - j0, lin;
+                    float a = latZ(i0, j0, lin), b = latZ(i0 + 1, j0, lin), c = latZ(i0 + 1, j0 + 1, lin), d3 = latZ(i0, j0 + 1, lin);
+                    return (a * (1 - fx) + b * fx) * (1 - fy) + (d3 * (1 - fx) + c * fx) * fy;
+                };
+                struct Seg { float ax, ay, bx, by; int cx, cy, bmp; float nx, ny; };
+                std::vector<Seg> segs; std::map<int64_t, std::pair<float, float>> nrm;
+                auto keyOf = [](float x, float y) { return ((int64_t)lroundf(x * 256.0f) << 32) ^ (int64_t)(uint32_t)lroundf(y * 256.0f); };
+                for (int cy0 = 0; cy0 < 127; cy0++) for (int cx0 = 0; cx0 < 127; cx0++) {
+                    if (ck[cy0 * 127 + cx0] != 2) continue;
+                    int idx = wl::TileIndex(tl[cy0 * 128 + cx0], offs); if (idx < 0 || idx >= nTiles) continue;
+                    int bmp = Get<int16_t>((const uint8_t*)(uintptr_t)tiles + idx * 0x1A + 18); if (bmp < 0) continue;
+                    // (5.51: single texels again - 5.50's 2 x 2 squares made the edge angular; the pieces are joined into lines,
+                    //  smoothed and thinned out below instead, which keeps the count as low as 5.50's)
+                    for (int my = cy0 * 32; my < cy0 * 32 + 32; my++) for (int mx = cx0 * 32; mx < cx0 * 32 + 32; mx++) {
+                        float va = maskA(mx, my), vb = maskA(mx + 1, my), vc = maskA(mx + 1, my + 1), vd = maskA(mx, my + 1);
+                        int cs = (va >= 128 ? 1 : 0) | (vb >= 128 ? 2 : 0) | (vc >= 128 ? 4 : 0) | (vd >= 128 ? 8 : 0); if (cs == 0 || cs == 15) continue;
+                        float x0 = mx + 0.5f, y0 = my + 0.5f;
+                        auto cross = [](float p, float q) { float d = q - p; return fabsf(d) < 1e-3f ? 0.5f : std::max(0.0f, std::min(1.0f, (128.0f - p) / d)); };
+                        float T[2] = {x0 + cross(va, vb), y0}, R[2] = {x0 + 1, y0 + cross(vb, vc)}, B[2] = {x0 + cross(vd, vc), y0 + 1}, Lf[2] = {x0, y0 + cross(va, vd)};
+                        auto sg = [&](const float* p1, const float* p2) {
+                            float nx = -(p2[1] - p1[1]), ny = p2[0] - p1[0], nl = sqrtf(nx * nx + ny * ny); if (nl < 1e-4f) return;
+                            nx /= nl; ny /= nl;
+                            float mxm = (p1[0] + p2[0]) * 0.5f, mym = (p1[1] + p2[1]) * 0.5f;
+                            if (maskA((int)floorf(mxm + nx * 0.7f), (int)floorf(mym + ny * 0.7f)) >= 128) { nx = -nx; ny = -ny; }
+                            segs.push_back(Seg{p1[0], p1[1], p2[0], p2[1], cx0, cy0, bmp, nx, ny});
+                        };
+                        switch (cs) {
+                            case 1: case 14: sg(Lf, T); break;   case 2: case 13: sg(T, R); break;
+                            case 4: case 11: sg(R, B); break;    case 8: case 7: sg(B, Lf); break;
+                            case 3: case 12: sg(Lf, R); break;   case 6: case 9: sg(T, B); break;
+                            case 5: sg(Lf, T); sg(R, B); break;  case 10: sg(T, R); sg(B, Lf); break;
+                        }
+                    }
+                }
+
+                // 5.51: the traced pieces joined into lines (shared ends), smoothed twice ([1 2 1] along the line - the round
+                // edge of 5.28 - 5.49, without its texel wobble) and thinned to a point every 2.5 texels (40 units): as few
+                // pieces as 5.50's coarse squares, but following the curve. One direction (towards the water) per line, by
+                // the vote of its pieces; at every kept point the normal of the smoothed line there.
+                size_t rawCount = segs.size();
+                {
+                    std::vector<Seg> raw; raw.swap(segs);
+                    std::unordered_map<int64_t, std::vector<int>> at; at.reserve(raw.size() * 2 + 16);
+                    for (int i = 0; i < (int)raw.size(); i++) { at[keyOf(raw[i].ax, raw[i].ay)].push_back(i); at[keyOf(raw[i].bx, raw[i].by)].push_back(i); }
+                    std::vector<char> used(raw.size(), 0);
+                    std::deque<std::pair<float, float>> dq; std::deque<int> ds;
+                    std::vector<float> PX, PY, QX, QY; std::vector<int> SI;
+                    const float STEP = 2.5f;
+                    for (int s0 = 0; s0 < (int)raw.size(); s0++) {
+                        if (used[s0]) continue;
+                        used[s0] = 1; dq.clear(); ds.clear();
+                        dq.push_back({raw[s0].ax, raw[s0].ay}); dq.push_back({raw[s0].bx, raw[s0].by}); ds.push_back(s0);
+                        for (int dirn = 0; dirn < 2; dirn++) for (;;) {
+                            std::pair<float, float> e = dirn == 0 ? dq.back() : dq.front();
+                            int64_t ke = keyOf(e.first, e.second);
+                            auto it = at.find(ke); int nxt = -1;
+                            if (it != at.end()) for (int j : it->second) if (!used[j]) { nxt = j; break; }
+                            if (nxt < 0) break;
+                            used[nxt] = 1; const Seg& g = raw[nxt];
+                            std::pair<float, float> o = keyOf(g.ax, g.ay) == ke ? std::make_pair(g.bx, g.by) : std::make_pair(g.ax, g.ay);
+                            if (dirn == 0) { dq.push_back(o); ds.push_back(nxt); } else { dq.push_front(o); ds.push_front(nxt); }
+                        }
+                        int n = (int)dq.size();
+                        bool closed = n > 3 && keyOf(dq.front().first, dq.front().second) == keyOf(dq.back().first, dq.back().second);
+                        if (closed) n--;                               // (the last point is the first again)
+                        PX.resize(n); PY.resize(n); QX.resize(n); QY.resize(n); SI.assign(ds.begin(), ds.end());
+                        for (int i = 0; i < n; i++) { PX[i] = dq[i].first; PY[i] = dq[i].second; }
+                        // which side is the water: the pieces' own normals against the line's left side
+                        float vote = 0;
+                        for (int i = 0; i < (int)SI.size(); i++) {
+                            int a = i % n, b = (i + 1) % n; if (!closed && i + 1 >= n) break;
+                            float tx = PX[b] - PX[a], ty = PY[b] - PY[a];
+                            vote += -ty * raw[SI[i]].nx + tx * raw[SI[i]].ny;
+                        }
+                        float side = vote >= 0 ? 1.0f : -1.0f;
+                        for (int pass = 0; pass < 2 && n >= 3; pass++) {
+                            for (int i = 0; i < n; i++) {
+                                if (!closed && (i == 0 || i == n - 1)) { QX[i] = PX[i]; QY[i] = PY[i]; continue; }
+                                int a = (i + n - 1) % n, b = (i + 1) % n;
+                                QX[i] = (PX[a] + 2 * PX[i] + PX[b]) * 0.25f; QY[i] = (PY[a] + 2 * PY[i] + PY[b]) * 0.25f;
+                            }
+                            PX.swap(QX); PY.swap(QY);
+                        }
+                        auto nrmAt = [&](int i, float& nx, float& ny) {
+                            int a = closed ? (i + n - 1) % n : std::max(0, i - 1), b = closed ? (i + 1) % n : std::min(n - 1, i + 1);
+                            float tx = PX[b] - PX[a], ty = PY[b] - PY[a], tl = sqrtf(tx * tx + ty * ty);
+                            if (tl < 1e-5f) { nx = raw[SI[std::min(i, (int)SI.size() - 1)]].nx; ny = raw[SI[std::min(i, (int)SI.size() - 1)]].ny; return; }
+                            nx = -ty / tl * side; ny = tx / tl * side;
+                        };
+                        // the kept points (closed: around and back to the first)
+                        std::vector<int> keep; keep.push_back(0);
+                        float acc = 0; int last = closed ? n : n - 1;
+                        for (int i = 1; i <= last; i++) {
+                            int c = i % n, p0 = (i - 1) % n;
+                            acc += sqrtf((PX[c] - PX[p0]) * (PX[c] - PX[p0]) + (PY[c] - PY[p0]) * (PY[c] - PY[p0]));
+                            if (acc >= STEP || i == last) { keep.push_back(c); acc = 0; }
+                        }
+                        if (closed && keep.size() > 2 && keep[keep.size() - 2] != 0) {
+                            // (a last stretch shorter than half a step: its point dropped, the line closes on the first)
+                            int k2 = keep[keep.size() - 2];
+                            float dx = PX[0] - PX[k2], dy = PY[0] - PY[k2];
+                            if (keep.size() > 3 && sqrtf(dx * dx + dy * dy) < STEP * 0.5f) keep.erase(keep.end() - 2);
+                        }
+                        for (size_t k = 0; k < keep.size(); k++) {
+                            float nx, ny; nrmAt(keep[k], nx, ny);
+                            auto& nn = nrm[keyOf(PX[keep[k]], PY[keep[k]])]; nn.first += nx; nn.second += ny;
+                        }
+                        for (size_t k = 0; k + 1 < keep.size(); k++) {
+                            int a = keep[k], b = keep[k + 1]; if (a == b) continue;
+                            float mxm = (PX[a] + PX[b]) * 0.5f / 32.0f, mym = (PY[a] + PY[b]) * 0.5f / 32.0f;
+                            int scx = std::max(0, std::min(126, (int)floorf(mxm))), scy = std::max(0, std::min(126, (int)floorf(mym)));
+                            segs.push_back(Seg{PX[a], PY[a], PX[b], PY[b], scx, scy, raw[SI[std::min(a, (int)SI.size() - 1)]].bmp, 0, 0});
+                        }
+                    }
+                }
+                for (const Seg& sgm : segs) {
+                    const float ends[2][2] = {{sgm.ax, sgm.ay}, {sgm.bx, sgm.by}};
+                    // (5.29: four rows - 32 units inside just under the beach (no seam line, no step), at the edge 1.5 down,
+                    //  8 out 5 down, 20 out 12 down: a smooth curve well into the water)
+                    // (5.30: level with the beach - the very same height - from 32 units inside to 10 outside its traced edge
+                    //  (wherever its drawn edge falls in that, it lies on this: no step, no gap, no shadow), then down: 6 at
+                    //  20 out (the water), 14 at 34 out)
+                    // (5.31: and on down into the bed - 3 under it 50 units out: the bend and the bed touch, no gap under the
+                    //  bend's foot to cast a shadow)
+                    // (5.32: in the bed's own texture (world-wide, one for all shores - 5.28 - 5.31 used each tile's beach
+                    //  picture: stretched, bluish, stepped where tiles met), just under the beach where it is hidden (32 units
+                    //  in: 0.3 under - no seam line), 1 under at 6 units out, under the water 13 out, into the bed further)
+                    const float off[5] = {-2.0f, 0.4f, 0.8f, 2.1f, 3.1f};
+                    BedV row[5][2]; wl::Vtx foamRow[3][2], skinRow[4][2]; bool foamOk = false;
+                    auto q0u = [](float px, float py) { return (px + py) / 9.0f; };   // (along the shore, roughly)
+                    for (int e = 0; e < 2; e++) {
+                        auto& n = nrm[keyOf(ends[e][0], ends[e][1])]; float nl = sqrtf(n.first * n.first + n.second * n.second); float nx = nl > 1e-4f ? n.first / nl : 0, ny = nl > 1e-4f ? n.second / nl : 0;
+                        float g0 = gzAt(ends[e][0] / 32.0f, ends[e][1] / 32.0f);
+                        for (int k = 0; k < 5; k++) {
+                            float px = ends[e][0] + nx * off[k], py = ends[e][1] + ny * off[k], gx = px / 32.0f, gy = py / 32.0f;
+                            float z = k == 0 ? gzAt(gx, gy) - 0.3f : k == 1 ? g0 - 1.0f : k == 2 ? g0 - 7.0f : 0;   // (5.34: as 5.32 - 5.33 dropped it at once: the gap and its shadow came back)
+                            if (k >= 3) { float bd = bedAt(gx, gy); z = k == 3 ? std::min(g0 - 14.0f, bd - 1.0f) : std::min(g0 - 16.0f, bd - 3.0f); }
+                            float sl = k == 0 ? 0.0f : 0.4f;
+                            float wxp = (gx - 64) * 512.0f, wyp = (64 - gy) * 512.0f;
+                            row[k][e] = {wxp, wyp, z, nx * sl, -ny * sl, sqrtf(1 - sl * sl), 0xFFFFFFFFu, wxp / 600.0f, wyp / 600.0f};
+                        }
+                        // 5.30: the shore's foam - a band on the water along the edge, from where the beach goes under
+                        int wc = wet[std::min(126, sgm.cy) * 127 + std::min(126, sgm.cx)];
+                        if (wc == 1 || wc == 2 || wc == 3) {
+                            // (5.34: three rows - the foam lies ON the bed where the bed is still above the water (the light strip
+                            //  between beach and water is covered with foam), on the water further out)
+                            const float fo3[3] = {-0.4f, 0.8f, 3.0f}, fv[3] = {0.0f, 0.3f, 1.0f};
+                            // the bed's height along the bend (as its rows above), to lay the water and the foam over it
+                            auto ribZ = [&](float o, float gx, float gy) {
+                                const float ro[3] = {-2.0f, 0.4f, 0.8f}; float rz0 = gzAt(gx, gy) - 0.3f, rz1 = g0 - 1.0f, rz2 = g0 - 7.0f;
+                                if (o <= ro[0]) return rz0; if (o <= ro[1]) return rz0 + (rz1 - rz0) * (o - ro[0]) / (ro[1] - ro[0]);
+                                if (o <= ro[2]) return rz1 + (rz2 - rz1) * (o - ro[1]) / (ro[2] - ro[1]); return -1e9f;
+                            };
+                            auto lwAt = [&](float gx, float gy) {
+                                int lx = std::max(0, std::min(126, (int)floorf(gx))), ly = std::max(0, std::min(126, (int)floorf(gy))); float fx = gx - lx, fy = gy - ly;
+                                return (L(lx, ly) * (1 - fx) + L(lx + 1, ly) * fx) * (1 - fy) + (L(lx, ly + 1) * (1 - fx) + L(lx + 1, ly + 1) * fx) * fy;
+                            };
+                            // 5.35: a skin of water over the bed where the bed is still above the water (the thin light line between
+                            // the water and the beach): from under the beach's edge out to where the bed goes under
+                            const float so[4] = {-1.0f, 0.2f, 0.6f, 1.2f};   // (5.36: wider - from 16 units under the beach to 19 out)
+                            for (int k = 0; k < 4; k++) {
+                                float px = ends[e][0] + nx * so[k], py = ends[e][1] + ny * so[k], gx = px / 32.0f, gy = py / 32.0f;
+                                float z = std::max(lwAt(gx, gy) + 0.2f, ribZ(so[k], gx, gy) + 0.5f);
+                                wl::Vtx q((gx - 64) * 512.0f, (64 - gy) * 512.0f, z, (gx - 64) * 1.0f, (64 - gy) * 1.0f); q.nx = 0; q.ny = 0; q.nz = 1; skinRow[k][e] = q;
+                            }
+                            for (int k = 0; k < 3; k++) {
+                                float px = ends[e][0] + nx * fo3[k], py = ends[e][1] + ny * fo3[k], gx = px / 32.0f, gy = py / 32.0f;
+                                float z = std::max(lwAt(gx, gy) + 0.6f, ribZ(fo3[k], gx, gy) + 0.6f);
+                                wl::Vtx q((gx - 64) * 512.0f, (64 - gy) * 512.0f, z, (q0u(px, py)), fv[k]);
+                                q.nx = 0; q.ny = 0; q.nz = 1; foamRow[k][e] = q;
+                            }
+                            foamOk = true;
+                        }
+                    }
+                    if (false && foamOk) for (int k = 0; k < 3; k++) { auto SV = [&](const wl::Vtx& v) { skinVerts.push_back({v.x, v.y, v.z, 0, 0, 1, 0xFFE1EBFFu, v.u, v.v}); }; SV(skinRow[k][0]); SV(skinRow[k][1]); SV(skinRow[k + 1][1]); SV(skinRow[k][0]); SV(skinRow[k + 1][1]); SV(skinRow[k + 1][0]); }
+                    if (foamOk) for (int k = 0; k < 2; k++) { foamVerts.push_back(foamRow[k][0]); foamVerts.push_back(foamRow[k][1]); foamVerts.push_back(foamRow[k + 1][1]); foamVerts.push_back(foamRow[k][0]); foamVerts.push_back(foamRow[k + 1][1]); foamVerts.push_back(foamRow[k + 1][0]); }
+                    for (int k = 0; k < 4; k++) { bedVerts.push_back(row[k][0]); bedVerts.push_back(row[k][1]); bedVerts.push_back(row[k + 1][1]); bedVerts.push_back(row[k][0]); bedVerts.push_back(row[k + 1][1]); bedVerts.push_back(row[k + 1][0]); }
+                }
+                Diag("GPU world: shore edges - %u pieces taking the beaches down into the water (traced %u)", (unsigned)segs.size(), (unsigned)rawCount);
+                // 5.40: life on the bed - starfish, shells, sea urchins, sand dollars, corals, stones lying on it and
+                // seaweed standing up from it, scattered by each tile's own dice (the same every time); and schools of
+                // little fish over the deeper parts
+                {
+                    auto H = [](int a, int b, int c) { uint32_t h = (uint32_t)a * 73856093u ^ (uint32_t)b * 19349663u ^ (uint32_t)c * 83492791u; h ^= h >> 13; h *= 0x5bd1e995u; h ^= h >> 15; return (h & 0xFFFFFF) / 16777216.0f; };
+                    auto cellUV = [](int idx, float& u0, float& v0) { u0 = (idx % 4) * 0.25f; v0 = (idx / 4) * 0.25f; };
+                    size_t nflat = 0, nweed = 0, nreef = 0, npatch = 0;
+                    // 5.48: the 3D life recorded (where, what, how big) - its shapes are made only near the eye (5.46 made them
+                    // all at once, ran into its triangle limit after the first reefs at the top of the map: most reefs and
+                    // seaweed never showed)
+                    auto Lying3D = [&](float wx, float wy, float bz, float sz, int seed, int kind) { lifeItems.push_back({wx, wy, bz, sz, 0, seed, (uint8_t)kind, 0}); };
+                    auto Upright3D = [&](float wx, float wy, float bz, float ht, float wd, int seed, int kind) { lifeItems.push_back({wx, wy, bz, ht, wd, seed, (uint8_t)kind, 1}); };
+                    for (int cy0 = 0; cy0 < 127; cy0++) for (int cx0 = 0; cx0 < 127; cx0++) {
+                        int w = wet[cy0 * 127 + cx0]; if (w != 1 && w != 3) continue;
+                        int cnt = H(cx0, cy0, 1) < 0.08f ? 1 : 0;                       // (5.45: few things alone - most life is in the reefs and meadows)
+                        for (int k = 0; k < cnt; k++) {
+                            float gx = cx0 + 0.08f + 0.84f * H(cx0, cy0, 10 + k), gy = cy0 + 0.08f + 0.84f * H(cx0, cy0, 20 + k);
+                            float bz = bedAt(gx, gy), lw = (L(cx0, cy0) + L(cx0 + 1, cy0) + L(cx0, cy0 + 1) + L(cx0 + 1, cy0 + 1)) * 0.25f;
+                            if (lw - bz < 25.0f) continue;                                   // (under the water only)
+                            float wx2 = (gx - 64) * 512.0f, wy2 = (64 - gy) * 512.0f, rot = H(cx0, cy0, 30 + k) * 6.2831853f;
+                            float pick = H(cx0, cy0, 40 + k);
+                            // atlas: 0 starfish, 1 scallop shell, 2 sea urchin, 3 sand dollar, 4 coral, 5 stone, 6 seaweed, 7 fish
+                            int kind = pick < 0.2f ? 0 : pick < 0.38f ? 1 : pick < 0.5f ? 2 : pick < 0.6f ? 3 : pick < 0.72f ? 4 : pick < 0.82f ? 5 : 6;
+                            float u0, v0; cellUV(kind, u0, v0);
+                            if (kind != 6) {
+                                float sz = (kind == 4 ? 55.0f : kind == 5 ? 40.0f : 22.0f) * (0.7f + 0.6f * H(cx0, cy0, 50 + k));
+                                if (kind == 4 || kind == 5) Lying3D(wx2, wy2, bz, sz, (int)(rot * 991.0f), kind); else {   // (5.46: corals and stones in 3D)
+                                float c = cosf(rot) * sz * 0.5f, sn = sinf(rot) * sz * 0.5f;
+                                float px[4] = {-c + sn, c + sn, c - sn, -c - sn}, py[4] = {-sn - c, sn - c, sn + c, -sn + c};
+                                float uu[4] = {u0, u0 + 0.25f, u0 + 0.25f, u0}, vv[4] = {v0, v0, v0 + 0.25f, v0 + 0.25f};
+                                wl::Vtx q[4];
+                                for (int t = 0; t < 4; t++) { q[t] = wl::Vtx(wx2 + px[t], wy2 + py[t], bz + 0.8f, uu[t], vv[t]); q[t].nx = 0; q[t].ny = 0; q[t].nz = 1; }
+                                lifeVerts.push_back(q[0]); lifeVerts.push_back(q[1]); lifeVerts.push_back(q[2]); lifeVerts.push_back(q[0]); lifeVerts.push_back(q[2]); lifeVerts.push_back(q[3]);
+                                }
+                                nflat++;
+                            } else {
+                                // seaweed: a few crossed upright quads, up to just under the water
+                                float ht = std::min(lw - bz - 8.0f, 45.0f + 70.0f * H(cx0, cy0, 60 + k)), wd = 26.0f;
+                                Upright3D(wx2, wy2, bz, ht, wd, (int)(rot * 997.0f), 6);
+                                nweed++;
+                            }
+                        }
+                        // 5.43: a seaweed meadow now and then - a large patch of tall seaweed (and fish in it)
+                        if (H(cx0, cy0, 150) < 0.012f) {
+                            float pgx = cx0 + 0.5f, pgy = cy0 + 0.5f; int m = 14 + (int)(H(cx0, cy0, 151) * 20);
+                            for (int k = 0; k < m; k++) {
+                                float gx = pgx + (H(cx0, cy0, 1000 + k) - 0.5f) * 0.8f, gy = pgy + (H(cx0, cy0, 1100 + k) - 0.5f) * 0.8f;   // (5.45: close together)
+                                if (gx < 0.5f || gy < 0.5f || gx > 126.5f || gy > 126.5f) continue;
+                                int ix = (int)gx, iy = (int)gy; int ww = wet[std::min(126, iy) * 127 + std::min(126, ix)]; if (ww != 1 && ww != 3) continue;
+                                float bz = bedAt(gx, gy), lw = (L(ix, iy) + L(ix + 1, iy) + L(ix, iy + 1) + L(ix + 1, iy + 1)) * 0.25f;
+                                if (lw - bz < 30.0f) continue;
+                                float wx2 = (gx - 64) * 512.0f, wy2 = (64 - gy) * 512.0f, rot = H(cx0, cy0, 1200 + k) * 6.2831853f, u0, v0; cellUV(6, u0, v0);
+                                float ht = std::min(lw - bz - 6.0f, 60.0f + 110.0f * H(cx0, cy0, 1300 + k)), wd = 30.0f + 16.0f * H(cx0, cy0, 1400 + k);
+                                Upright3D(wx2, wy2, bz, ht, wd, (int)(rot * 997.0f), 6);
+                                nweed++;
+                            }
+                            float bz = bedAt(pgx, pgy), lw = (L(cx0, cy0) + L(cx0 + 1, cy0 + 1)) * 0.5f;
+                            if (lw - bz > 50.0f) fishSchools.push_back({(pgx - 64) * 512.0f, (64 - pgy) * 512.0f, bz + (lw - bz) * 0.6f, 90.0f + 100.0f * H(cx0, cy0, 152), 0.3f * (H(cx0, cy0, 153) < 0.5f ? -1.0f : 1.0f), H(cx0, cy0, 154) * 6.2831853f, 5 + (int)(H(cx0, cy0, 155) * 8)});
+                            npatch++;
+                        }
+                        // a reef now and then: a cluster of corals (lying and standing), stones and seaweed
+                        if (H(cx0, cy0, 70) < 0.008f) {                                   // (5.50: ~1 water tile in 125 - 5.48 made a thousand reefs on a map)                                    // (5.43: more reefs, larger)
+                            float rgx = cx0 + 0.5f, rgy = cy0 + 0.5f;
+                            int m = 22 + (int)(H(cx0, cy0, 71) * 20);
+                            for (int k = 0; k < m; k++) {
+                                float gx = rgx + (H(cx0, cy0, 200 + k) - 0.5f) * 0.75f, gy = rgy + (H(cx0, cy0, 300 + k) - 0.5f) * 0.75f;   // (5.45: close together)
+                                if (gx < 0.5f || gy < 0.5f || gx > 126.5f || gy > 126.5f) continue;
+                                { int ww = wet[std::min(126, (int)gy) * 127 + std::min(126, (int)gx)]; if (ww != 1 && ww != 3) continue; }
+                                float bz = bedAt(gx, gy), lw = (L(cx0, cy0) + L(cx0 + 1, cy0) + L(cx0, cy0 + 1) + L(cx0 + 1, cy0 + 1)) * 0.25f;
+                                if (lw - bz < 30.0f) continue;
+                                float wx2 = (gx - 64) * 512.0f, wy2 = (64 - gy) * 512.0f, rot = H(cx0, cy0, 400 + k) * 6.2831853f, pk = H(cx0, cy0, 500 + k);
+                                int kind = pk < 0.4f ? 4 : pk < 0.52f ? 5 : pk < 0.6f ? 2 : pk < 0.66f ? 0 : pk < 0.72f ? 1 : 6;   // (coral, stone, urchin, starfish, shell, seaweed)
+                                float u0, v0; cellUV(kind, u0, v0);
+                                bool upright = kind == 6 || (kind == 4 && pk < 0.2f);
+                                if (!upright) {
+                                    float sz = (kind == 4 ? 110.0f : kind == 5 ? 70.0f : 30.0f) * (0.6f + 0.9f * H(cx0, cy0, 600 + k));
+                                if (kind == 4 || kind == 5) Lying3D(wx2, wy2, bz, sz, (int)(rot * 991.0f), kind); else {   // (5.46: corals and stones in 3D)
+                                    float c = cosf(rot) * sz * 0.5f, sn = sinf(rot) * sz * 0.5f;
+                                    float px[4] = {-c + sn, c + sn, c - sn, -c - sn}, py[4] = {-sn - c, sn - c, sn + c, -sn + c};
+                                    float uu[4] = {u0, u0 + 0.25f, u0 + 0.25f, u0}, vv[4] = {v0, v0, v0 + 0.25f, v0 + 0.25f};
+                                    wl::Vtx q[4]; for (int t = 0; t < 4; t++) { q[t] = wl::Vtx(wx2 + px[t], wy2 + py[t], bz + 0.8f + k * 0.05f, uu[t], vv[t]); q[t].nx = 0; q[t].ny = 0; q[t].nz = 1; }
+                                    lifeVerts.push_back(q[0]); lifeVerts.push_back(q[1]); lifeVerts.push_back(q[2]); lifeVerts.push_back(q[0]); lifeVerts.push_back(q[2]); lifeVerts.push_back(q[3]);
+                                    }
+                                nflat++;
+                                } else {
+                                    float ht = std::min(lw - bz - 8.0f, (kind == 4 ? 60.0f : 70.0f) + 90.0f * H(cx0, cy0, 700 + k)), wd = kind == 4 ? 80.0f : 34.0f;
+                                    Upright3D(wx2, wy2, bz, ht, wd, (int)(rot * 997.0f), kind);
+                                    nweed++;
+                                }
+                            }
+                            // (5.45: seaweed growing all round the reef)
+                            for (int k = 0; k < 14; k++) {
+                                float a0 = k / 14.0f * 6.2831853f + H(cx0, cy0, 1500 + k) * 0.4f, rr = 0.42f + 0.15f * H(cx0, cy0, 1600 + k);
+                                float gx = rgx + cosf(a0) * rr, gy = rgy + sinf(a0) * rr;
+                                if (gx < 0.5f || gy < 0.5f || gx > 126.5f || gy > 126.5f) continue;
+                                int ww = wet[std::min(126, (int)gy) * 127 + std::min(126, (int)gx)]; if (ww != 1 && ww != 3) continue;
+                                float bz = bedAt(gx, gy), lw = (L(cx0, cy0) + L(cx0 + 1, cy0) + L(cx0, cy0 + 1) + L(cx0 + 1, cy0 + 1)) * 0.25f;
+                                if (lw - bz < 30.0f) continue;
+                                float wx2 = (gx - 64) * 512.0f, wy2 = (64 - gy) * 512.0f, rot = H(cx0, cy0, 1700 + k) * 6.2831853f, u0, v0; cellUV(6, u0, v0);
+                                float ht = std::min(lw - bz - 6.0f, 60.0f + 90.0f * H(cx0, cy0, 1800 + k)), wd = 32.0f;
+                                Upright3D(wx2, wy2, bz, ht, wd, (int)(rot * 997.0f), 6);
+                                nweed++;
+                            }
+                            nreef++;
+                            // fish around a reef, always
+                            float bz = bedAt(rgx, rgy), lw = (L(cx0, cy0) + L(cx0 + 1, cy0 + 1)) * 0.5f;
+                            if (lw - bz > 40.0f) for (int fsn = 0; fsn < 2 + (int)(H(cx0, cy0, 76) * 2); fsn++)
+                                fishSchools.push_back({(rgx - 64) * 512.0f + (H(cx0, cy0, 77 + fsn) - 0.5f) * 120.0f, (64 - rgy) * 512.0f + (H(cx0, cy0, 80 + fsn) - 0.5f) * 120.0f, bz + (lw - bz) * (0.35f + 0.3f * H(cx0, cy0, 83 + fsn)),
+                                                       60.0f + 110.0f * H(cx0, cy0, 72 + fsn), (0.25f + 0.25f * H(cx0, cy0, 86 + fsn)) * (H(cx0, cy0, 73 + fsn) < 0.5f ? -1.0f : 1.0f), H(cx0, cy0, 74 + fsn) * 6.2831853f, 6 + (int)(H(cx0, cy0, 89 + fsn) * 9)});
+                        }
+                        // a school of fish now and then, where it is deep enough
+                        if (H(cx0, cy0, 90) < 0.003f) {
+                            float gx = cx0 + 0.5f, gy = cy0 + 0.5f, bz = bedAt(gx, gy), lw = (L(cx0, cy0) + L(cx0 + 1, cy0 + 1)) * 0.5f;
+                            if (lw - bz > 70.0f) fishSchools.push_back({(gx - 64) * 512.0f, (64 - gy) * 512.0f, bz + (lw - bz) * 0.45f, 70.0f + 80.0f * H(cx0, cy0, 91), (0.25f + 0.3f * H(cx0, cy0, 92)) * (H(cx0, cy0, 93) < 0.5f ? -1.0f : 1.0f), H(cx0, cy0, 94) * 6.2831853f, 4 + (int)(H(cx0, cy0, 95) * 6)});
+                        }
+                    }
+                    // (5.44: each school its own kind - big fish in small groups, small fish in big ones)
+                    for (size_t fi = 0; fi < fishSchools.size(); fi++) {
+                        FishSchool& f = fishSchools[fi]; int kd = 1 + (int)(H((int)f.x, (int)f.y, 7) * 8.0f); if (kd > 8) kd = 8; f.kind = kd;
+                        if (kd == 6 || kd == 7) f.n = std::max(1, f.n / 4); else if (kd == 5) f.n = std::max(2, f.n / 2); else if (kd == 8) f.n = f.n * 2 + 6;
+                        if (kd >= 5) f.r *= 1.6f;
+                    }
+                    Diag("GPU world: sea life - %u things on the bed, %u standing (seaweed, coral), %u reefs, %u seaweed meadows, %u schools of fish; %u 3D pieces", (unsigned)nflat, (unsigned)nweed, (unsigned)nreef, (unsigned)npatch, (unsigned)fishSchools.size(), (unsigned)lifeItems.size());
+                }
+            }
+            bedGen++;
+            { size_t nf = 0; for (uint8_t f : bedFine) nf += f; Diag("GPU world: water bed - %u triangles, %u tiles of it finer at the shores", (unsigned)(bedVerts.size() / 3), (unsigned)nf); }
+            for (size_t i = 0; i < slopeCell.size(); i++) { int c = slopeCell[i]; if (c >= 0 && c < 127 * 127 && wet[c] != 0) continue; bedVerts.insert(bedVerts.end(), slopeBed.begin() + i * 3, slopeBed.begin() + i * 3 + 3); }
+        }
+    }
+    if (g_cfg.tessellate > 0 && Readable((void*)(uintptr_t)hm, 16384)) Tessellate(g, (const uint8_t*)(uintptr_t)hm, 1 << g_cfg.tessellate);
+    int nm = Rd<int32_t>(mm::OUTDOOR + 176); uint32_t models = Rd<uint32_t>(mm::OUTDOOR + 216);
+    if (nm <= 0 || nm > 1000 || !Readable((void*)(uintptr_t)models, (size_t)nm * 0xBC)) return;
+    for (int k = 0; k < nm; k++) {
+        const uint8_t* b = (const uint8_t*)(uintptr_t)models + (size_t)k * 0xBC;
+        int nv = Get<int32_t>(b + 0x44), nf = Get<int32_t>(b + 0x4C);
+        uint32_t vp = Get<uint32_t>(b + 0x48), fp = Get<uint32_t>(b + 0x54);
+        if (nv <= 0 || nf <= 0 || nv > 10000 || nf > 10000) continue;
+        if (!Readable((void*)(uintptr_t)vp, (size_t)nv * 12) || !Readable((void*)(uintptr_t)fp, (size_t)nf * 0x134)) continue;
+        wl::AddModel(g, (const uint8_t*)(uintptr_t)fp, nf, (const uint8_t*)(uintptr_t)vp, nv, sizeOfId,
+                     [](int, const uint8_t* f) { return (int)Get<int16_t>(f + 0x110); });
+    }
+    static int lastStreak = -1;
+    if (wl::g_streakFixed != lastStreak) { lastStreak = wl::g_streakFixed; Diag("GPU world: %d building faces with streaked texture positions made again from their corners", wl::g_streakFixed); }
+}
+// MM6's texture axes of an indoor face (by its kind at +0x4C and its normal): walls along the wall and down, floors and
+// ceilings along x and -y; false for a kind it is not known for
+static bool FaceAxes(const uint8_t* f, float a[3], float b[3]) {
+    float nx = Get<int32_t>(f) / 65536.0f, ny = Get<int32_t>(f + 4) / 65536.0f, nz = Get<int32_t>(f + 8) / 65536.0f;
+    int kind = f[0x4C];
+    bool wall = kind == 1 || ((kind == 4 || kind == 6) && fabsf(nz) < 46441 / 65536.0f);
+    bool flat = kind == 3 || kind == 5 || kind == 4 || kind == 6;
+    if (wall) {
+        float l = sqrtf(nx * nx + ny * ny); if (l < 1e-3f) return false;
+        a[0] = -ny / l; a[1] = nx / l; a[2] = 0; b[0] = 0; b[1] = 0; b[2] = -1; return true;
+    }
+    if (flat) { a[0] = 1; a[1] = 0; a[2] = 0; b[0] = 0; b[1] = -1; b[2] = 0; return true; }
+    return false;
+}
+// the signs MM6 uses for those axes, learnt from faces whose stored positions fit (votes: [wall/flat][u/v][+/-])
+static int uvVotes[2][2][2];
+static bool DoorUV(const uint8_t* f, const int16_t* V, const uint16_t* ids, const int16_t* us, const int16_t* vs, int n, float* tu, float* tv) {
+    float a[3], b[3];
+    if (!FaceAxes(f, a, b)) return false;
+    int cls = (a[2] == 0 && b[2] == -1) ? 0 : 1;
+    float du[64], dv[64];
+    for (int k = 0; k < n; k++) {
+        const int16_t* p = V + ids[k] * 3;
+        du[k] = p[0] * a[0] + p[1] * a[1] + p[2] * a[2]; dv[k] = p[0] * b[0] + p[1] * b[1] + p[2] * b[2];
+    }
+    // which sign fits the stored positions (a constant offset over all corners)
+    auto fits = [&](const float* d, const int16_t* st, float sg) {
+        float o = st[0] - sg * d[0];
+        for (int k = 1; k < n; k++) if (fabsf(st[k] - sg * d[k] - o) > 3) return false;
+        return true;
+    };
+    bool up = fits(du, us, 1), um = fits(du, us, -1), vp = fits(dv, vs, 1), vm = fits(dv, vs, -1);
+    if ((up || um) && (vp || vm)) {                                  // the stored positions are right
+        if (up != um) uvVotes[cls][0][um]++;
+        if (vp != vm) uvVotes[cls][1][vm]++;
+        return false;
+    }
+    float su = (up || um) ? (up ? 1.0f : -1.0f) : (uvVotes[cls][0][1] > uvVotes[cls][0][0] ? -1.0f : 1.0f);
+    float sv = (vp || vm) ? (vp ? 1.0f : -1.0f) : (uvVotes[cls][1][1] > uvVotes[cls][1][0] ? -1.0f : 1.0f);
+    // the offset: the one most corners agree on (the corners that did not move with the door)
+    auto offset = [&](const float* d, const int16_t* st, float sg) {
+        int best = 0, bestN = -1;
+        for (int i = 0; i < n; i++) {
+            int c = 0; float o = st[i] - sg * d[i];
+            for (int k = 0; k < n; k++) if (fabsf(st[k] - sg * d[k] - o) <= 3) c++;
+            if (c > bestN) { bestN = c; best = i; }
+        }
+        return st[best] - sg * d[best];
+    };
+    float ou = offset(du, us, su), ov = offset(dv, vs, sv);
+    for (int k = 0; k < n; k++) { tu[k] = su * du[k] + ou; tv[k] = sv * dv[k] + ov; }
+    static int logged = 0;
+    if (logged < 8) { logged++; Log("GPU world: face %d texture refitted to its corners (moved by a door)", (int)(((uintptr_t)f - Rd<uint32_t>(mm::INDOOR + 636)) / 0x50)); }
+    return true;
+}
+static void BuildIndoor(wl::Geo& g) {
+    int nv = Rd<int32_t>(mm::INDOOR + 624), nf = Rd<int32_t>(mm::INDOOR + 632), nd = Rd<int32_t>(mm::INDOOR + 640);
+    uint32_t vp = Rd<uint32_t>(mm::INDOOR + 628), fp = Rd<uint32_t>(mm::INDOOR + 636), dp = Rd<uint32_t>(mm::INDOOR + 644);
+    if (nv <= 0 || nf <= 0 || nv > 100000 || nf > 100000) { g.Clear(); return; }
+    if (!Readable((void*)(uintptr_t)vp, (size_t)nv * 6) || !Readable((void*)(uintptr_t)fp, (size_t)nf * 0x50)) { g.Clear(); return; }
+    // 4.82: the dungeon was built again every frame (twice in RTX mode: RTX Remix's picture and the Full HD pass) - now
+    // only when something in it changed: a door moved (its corners), a face's picture (animated textures), its flags or
+    // texture offsets. A quick fingerprint of exactly those decides.
+    {
+        uint64_t h = 1469598103934665603ULL;
+        auto mix = [&](const void* p, size_t n) { const uint8_t* b = (const uint8_t*)p; for (size_t i = 0; i < n; i++) { h ^= b[i]; h *= 1099511628211ULL; } };
+        mix(&vp, 4); mix(&fp, 4); mix(&nv, 4); mix(&nf, 4);
+        mix((const void*)(uintptr_t)vp, (size_t)nv * 6);
+        for (int i = 0; i < nf; i++) { const uint8_t* f = (const uint8_t*)(uintptr_t)fp + (size_t)i * 0x50; mix(f + 0x1C, 4); mix(f + 0x38, 4); }
+        if (nd > 0 && nd < 100000 && Readable((void*)(uintptr_t)dp, (size_t)nd * 0x24)) for (int i = 0; i < nd; i++) mix((const uint8_t*)(uintptr_t)dp + (size_t)i * 0x24 + 0x14, 4);
+        static uint64_t lastSig = 0; static const wl::Geo* lastGeo = nullptr;
+        if (h == lastSig && lastGeo == &g && g.count) return;   // unchanged: the built one is kept
+        lastSig = h; lastGeo = &g;
+    }
+    g.Clear();
+    bool haveData = nd > 0 && Readable((void*)(uintptr_t)dp, (size_t)nd * 0x24);
+    const int16_t* V = (const int16_t*)(uintptr_t)vp;
+    for (int i = 0; i < nf; i++) {
+        const uint8_t* f = (const uint8_t*)(uintptr_t)fp + (size_t)i * 0x50;
+        uint32_t bits = Get<uint32_t>(f + 0x1C);
+        int n = f[0x4D];
+        if ((bits & (wl::FB_INVISIBLE | wl::FB_PORTAL)) || n < 3 || n > 64) continue;
+        int tex = Get<int16_t>(f + 0x3A);
+        Tex* t = BitmapTex(tex);
+        if (!t) continue;
+        const uint16_t* ids = (const uint16_t*)(uintptr_t)Get<uint32_t>(f + 0x20);
+        const int16_t* us = (const int16_t*)(uintptr_t)Get<uint32_t>(f + 0x30);
+        const int16_t* vs = (const int16_t*)(uintptr_t)Get<uint32_t>(f + 0x34);
+        if (!Readable(ids, n * 2) || !Readable(us, n * 2) || !Readable(vs, n * 2)) continue;
+        int bu = 0, bv = 0, di = Get<uint16_t>(f + 0x38);
+        if ((bits & 0x80000000u) && haveData && di < nd) { const uint8_t* d = (const uint8_t*)(uintptr_t)dp + di * 0x24; bu = Get<int16_t>(d + 0x14); bv = Get<int16_t>(d + 0x16); }
+        wl::Vtx p[64]; bool ok = true;
+        for (int k = 0; k < n; k++) if (ids[k] >= nv) { ok = false; break; }
+        if (!ok) continue;
+        // 4.62: a face moved by a door (Castle Goblinwatch's sliding ceilings and floors) keeps the texture positions of
+        // where its corners were - stretched streaks across the room. Where they no longer fit the corners, they are
+        // worked out again from the corners (MM6's texture axes for the face's kind, 1 texel per unit).
+        float tu[64], tv[64];
+        bool fixUV = DoorUV(f, V, ids, us, vs, n, tu, tv);
+        for (int k = 0; k < n; k++) {
+            int vi = ids[k];
+            float u = ((fixUV ? tu[k] : (float)us[k]) + bu) / t->uw, v = ((fixUV ? tv[k] : (float)vs[k]) + bv) / t->uh;
+            if (bits & wl::FB_FLIPU) u = -u;
+            if (bits & wl::FB_FLIPV) v = -v;
+            p[k] = wl::Vtx((float)V[vi * 3], (float)V[vi * 3 + 1], (float)V[vi * 3 + 2], u, v);
+        }
+        float nrm[3] = {Get<int32_t>(f) / 65536.0f, Get<int32_t>(f + 4) / 65536.0f, Get<int32_t>(f + 8) / 65536.0f};
+        if (ok) g.Poly(tex, p, n, (nrm[0] || nrm[1] || nrm[2]) ? nrm : nullptr);
+    }
+}
+
+// ---------------------------------------------------------------- sprites
+struct Bill { Tex* t; float x, y, z, w, h; bool mirror; int pid = 0; int si = -1; bool lying = false; float ang = 0; };   // 5.84: lying - an item at rest on the ground, laid flat at angle ang   // pid: MM6 object reference (index << 3 | kind)
+static std::vector<Bill> bills;
+// the SFT frame of a group at a time (1/32 s), and its picture for a view direction (octant 0 = facing the eye)
+static bool SftPick(int group, int t32, int octant, Bill& b) {
+    int nFrames = Rd<int32_t>(mm::SFT); uint32_t frames = Rd<uint32_t>(mm::SFT + 0xC);
+    if (group <= 0 || group >= nFrames || !Readable((void*)(uintptr_t)frames, (size_t)nFrames * 56)) return false;
+    auto item = [&](int i) { return (const uint8_t*)(uintptr_t)frames + (size_t)i * 56; };
+    int i = group, total = Get<int16_t>(item(group) + 54);
+    if (total > 0) {
+        int t = ((t32 % total) + total) % total;
+        for (int guard = 0; guard < 64 && i < nFrames; guard++) {
+            const uint8_t* it = item(i);
+            int ft = Get<int16_t>(it + 52);
+            if (t < ft || !(Get<uint16_t>(it + 44) & 1)) break;       // NotGroupEnd
+            t -= ft; i++;
+        }
+        if (i >= nFrames) i = group;
+    }
+    const uint8_t* it = item(i);
+    uint16_t bits = Get<uint16_t>(it + 44);
+    if (bits & 0x10) octant = 0;                                      // one picture for every direction
+    int si = Get<int16_t>(it + 24 + 2 * (octant & 7));
+    // the frame as it is in MM6's own frame table (same picture name): its palette and scale from there
+    bool fileFrame = false;
+    if (i >= 0 && i < (int)dsftScale.size()) { char sn[13] = {}; memcpy(sn, it + 12, 12); fileFrame = wl::Lower(sn) == dsftSprite[i]; }
+    int pal = fileFrame && dsftPal[i] > 0 ? dsftPal[i] : Get<int16_t>(it + 48);      // (the frame's palette, PaletteId @48)
+    b.t = SpriteTex(si, pal); b.si = si;
+    if (!b.t) return false;
+    float sc = Get<int32_t>(it + 40) / 65536.0f;
+    if (sc <= 0.01f || sc > 20) sc = 1;
+    // 4.47: size in the world as in MM6 - its picture's size (SPRITES.LOD; uw / uh) times the frame's scale in MM6's
+    // own frame table
+    if (fileFrame && dsftScale[i] > 0.01f && dsftScale[i] <= 20 && b.t->uw > 0 && b.t->uh > 0) {
+        { b.w = b.t->uw * dsftScale[i]; b.h = b.t->uh * dsftScale[i]; b.mirror = (bits & (0x100 << (octant & 7))) != 0; return true; }
+    }
+    // otherwise: the picture the game itself has loaded for this sprite (its SpritesLod entry: w @16, h @18) times the
+    // SFT scale - the enhancer loads its HD sprites into the game and lowers their SFT scale to match (4.24 used MM6's
+    // original size with that lowered scale: HD trees came out a quarter of their size)
+    int gw = 0, gh = 0;
+    { uint32_t e = mm::SPRITES_LOD + 0x23C + si * 0x28; if (Readable((void*)(uintptr_t)(e + 16), 4)) { gw = Rd<int16_t>(e + 16); gh = Rd<int16_t>(e + 18); } }
+    if (gw > 0 && gh > 0 && gw <= 4096 && gh <= 4096) { b.w = gw * sc; b.h = gh * sc; }
+    else { b.w = b.t->uw * sc; b.h = b.t->uh * sc; }
+    b.mirror = (bits & (0x100 << (octant & 7))) != 0;
+    return true;
+}
+// 5.83: as MM6 itself (its sprite view: the object's facing minus the angle to the eye) - the other way round (4.x) gave
+// the mirrored side view: walkers seen from the side moved backwards, a moonwalk
+static int Octant(float ex, float ey, float ox, float oy, int dir) {
+    int a = (int)lroundf(atan2f(ey - oy, ex - ox) * 1024.0f / 3.14159265f);
+    return (((dir - a + 128) % 2048 + 2048) % 2048) >> 8;
+}
+static void CollectSprites(float ex, float ey) {
+    bills.clear();
+    int t32 = (int)(GetTickCount() * 32ull / 1000);
+    // monsters and NPCs
+    int nm = Rd<int32_t>(mm::MONSTERS_N);
+    // 4.45/4.46: what became of the map's monsters (render log every 10 s): drawn / removed / invisible / no picture,
+    // and the ones nearest the party with what is drawn for them (4.45 counted "hostile" by the Hostile bit - MM6 sets
+    // it only for monsters turned against the party, ordinary enemies are hostile by their kind: it always said 0)
+    int mDrawn = 0, mRemoved = 0, mInvis = 0, mNoPic = 0, mNear = 0, firstBadGroup = -1;
+    struct NearM { float d; int i, ai, si, gs; float w, h, z; bool drawn; };
+    std::vector<NearM> nearM;
+    if (nm > 0 && nm <= 1000 && Readable((void*)(uintptr_t)mm::MONSTERS, (size_t)nm * 0x224))
+        for (int i = 0; i < nm; i++) {
+            const uint8_t* m = (const uint8_t*)(uintptr_t)mm::MONSTERS + (size_t)i * 0x224;
+            int ai = Get<int16_t>(m + 0xA0);
+            uint32_t mb = Get<uint32_t>(m + 0x24);
+            if (ai == 11 || ai == 19) { mRemoved++; continue; }                                 // removed / disabled
+            if (mb & 0x10000) { mInvis++; continue; }                                            // invisible
+            int gs = Get<int16_t>(m + 0xA2);
+            if (gs < 0 || gs > 7) gs = 0;
+            int group = Get<int16_t>(m + 0xAC + 2 * gs);
+            if (group <= 0) group = Get<int16_t>(m + 0xAC);
+            float x = Get<int16_t>(m + 0x7E), y = Get<int16_t>(m + 0x80), z = Get<int16_t>(m + 0x82);
+            float dist = sqrtf((x - ex) * (x - ex) + (y - ey) * (y - ey));
+            if (dist < 5000) mNear++;
+            Bill b; bool ok = false;
+            if (SftPick(group, Get<int32_t>(m + 0xA8) / 4, Octant(ex, ey, x, y, Get<int16_t>(m + 0x8A)), b)) ok = true;
+            else {
+                // (no picture for the current animation: the standing one, as MM6 falls back to)
+                int stand = Get<int16_t>(m + 0xAC);
+                if (stand > 0 && stand != group && SftPick(stand, Get<int32_t>(m + 0xA8) / 4, Octant(ex, ey, x, y, Get<int16_t>(m + 0x8A)), b)) ok = true;
+            }
+            if (ok) { b.x = x; b.y = y; b.z = z; b.pid = i << 3 | 3; bills.push_back(b); mDrawn++; }
+            else { mNoPic++; if (firstBadGroup < 0) firstBadGroup = group; }
+            if (dist < 5000) nearM.push_back({dist, i, ai, ok ? b.si : -1, gs, ok ? b.w : 0, ok ? b.h : 0, z, ok});
+        }
+    { static DWORD lastM = 0; DWORD now = GetTickCount();
+      if (now - lastM > 10000) {
+          lastM = now;
+          Diag("GPU world: monsters %d - drawn %d (within 5000 of the party %d), removed %d, invisible %d, no picture %d%s", nm, mDrawn, mNear, mRemoved, mInvis, mNoPic,
+               firstBadGroup >= 0 ? (" (first: animation " + std::to_string(firstBadGroup) + ")").c_str() : "");
+          std::sort(nearM.begin(), nearM.end(), [](const NearM& a, const NearM& b) { return a.d < b.d; });
+          std::string line;
+          for (size_t k = 0; k < nearM.size() && k < 6; k++) {
+              const NearM& n = nearM[k];
+              const uint8_t* m = (const uint8_t*)(uintptr_t)mm::MONSTERS + (size_t)n.i * 0x224;
+              char nmn[33] = {}; memcpy(nmn, m, 32);
+              char pic[13] = {};
+              if (n.si >= 0) { uint32_t e = mm::SPRITES_LOD + 0x23C + n.si * 0x28; if (Readable((void*)(uintptr_t)e, 12)) memcpy(pic, (void*)(uintptr_t)e, 12); }
+              char b[200]; snprintf(b, sizeof b, "%s%s at %.0f (z %.0f, state %d) %s %s %.0fx%.0f", k ? "; " : "", nmn[0] ? nmn : "?", n.d, n.z, n.ai,
+                                    n.drawn ? "drawn as" : "NOT drawn", n.drawn ? pic : "", n.w, n.h);
+              line += b;
+          }
+          if (!line.empty()) Diag("GPU world: nearest monsters - %s", line.c_str());
+      } }
+    // decorations (trees, torches, fountains ...)
+    int ns = Rd<int32_t>(mm::SPRITES_N), nd = Rd<int32_t>(mm::DECLIST); uint32_t dl = Rd<uint32_t>(mm::DECLIST + 4);
+    if (ns > 0 && ns <= 3000 && nd > 0 && Readable((void*)(uintptr_t)mm::SPRITES, (size_t)ns * 0x1C) && Readable((void*)(uintptr_t)dl, (size_t)nd * 80))
+        for (int i = 0; i < ns; i++) {
+            const uint8_t* s = (const uint8_t*)(uintptr_t)mm::SPRITES + (size_t)i * 0x1C;
+            int id = Get<int16_t>(s);
+            if (id <= 0 || id >= nd || (Get<uint16_t>(s + 2) & 0x20)) continue;               // none / invisible
+            const uint8_t* d = (const uint8_t*)(uintptr_t)dl + (size_t)id * 80;
+            if (Get<uint16_t>(d + 74) & 0x02) continue;                                       // NoDraw (markers)
+            float x = Get<int32_t>(s + 4), y = Get<int32_t>(s + 8), z = Get<int32_t>(s + 12);
+            Bill b;
+            if (SftPick(Get<int16_t>(d + 72), t32 + i * 7, g_cfg.sprites3D ? 0 : Octant(ex, ey, x, y, Get<int32_t>(s + 0x10)), b)) { b.x = x; b.y = y; b.z = z; b.pid = i << 3 | 5; bills.push_back(b); }
+        }
+    // objects (items on the ground, spells in flight)
+    int no = Rd<int32_t>(mm::OBJECTS_N), nl = Rd<int32_t>(mm::OBJLIST); uint32_t ol = Rd<uint32_t>(mm::OBJLIST + 4);
+    if (no > 0 && no <= 1000 && nl > 0 && Readable((void*)(uintptr_t)mm::OBJECTS, (size_t)no * 0x64) && Readable((void*)(uintptr_t)ol, (size_t)nl * 52))
+        for (int i = 0; i < no; i++) {
+            const uint8_t* o = (const uint8_t*)(uintptr_t)mm::OBJECTS + (size_t)i * 0x64;
+            int ti = Get<int16_t>(o + 2);
+            if (Get<int16_t>(o) == 0 || ti < 0 || ti >= nl || (Get<uint16_t>(o + 0x1A) & 0x200)) continue;   // empty / removed
+            const uint8_t* l = (const uint8_t*)(uintptr_t)ol + (size_t)ti * 52;
+            if (Get<uint16_t>(l + 38) & 1) continue;                                           // no sprite
+            float x = Get<int32_t>(o + 4), y = Get<int32_t>(o + 8), z = Get<int32_t>(o + 12);
+            Bill b;
+            if (SftPick(Get<int16_t>(l + 40), t32, Octant(ex, ey, x, y, Get<int16_t>(o + 0x16)), b)) {
+                b.x = x; b.y = y; b.z = z; b.pid = i << 3 | 2;
+                // 5.84: an item at rest (armour, boots, horseshoes, gold ...): lies on the ground, its own way round
+                if (Get<int32_t>(o + 0x24) > 0 && !(Get<uint16_t>(o + 0x1A) & 0x100) && !Get<int16_t>(o + 0x10) && !Get<int16_t>(o + 0x12) && !Get<int16_t>(o + 0x14)) {
+                    uint32_t h = (uint32_t)(int)x * 73856093u ^ (uint32_t)(int)y * 19349663u ^ (uint32_t)i * 83492791u;
+                    h ^= h >> 13; h *= 0x5bd1e995u; h ^= h >> 15;
+                    b.lying = true; b.ang = (h & 4095) / 4096.0f * 6.2831853f;
+                }
+                bills.push_back(b);
+            }
+        }
+}
+
+// ---------------------------------------------------------------- the frame key (bridge script -> here)
+static volatile bool keyedFrame = false;
+static volatile int keyW = 0, keyH = 0;
+static const uint16_t KEY = 0xF81F;
+static std::vector<uint16_t> keyBak; static uint16_t* keyBakBuf = nullptr; static int keyBakW = 0, keyBakH = 0, keyBakPitch = 0;                                   // magenta, RGB565
+// 5.73: as the game started - "3D world on graphics card" and the mode are used from the next start; switched in the
+// menu, the running game took them at once: the world went to the key colour with nothing drawn under it (magenta)
+// 5.74: switched live with the controller's Select (GpuWorld_Toggle) - only when the game started with it on (what it
+// needs is set up at the start); off shows the enhancer's own picture of the world
+static int gwStartDx9 = -1, gwStartGw = -1; static volatile int gwLive = 1;
+bool GpuWorld_Enabled() {
+    if (gwStartDx9 < 0) { gwStartDx9 = g_cfg.dx9Output; gwStartGw = g_cfg.gpuWorld ? 1 : 0; }
+    return g_companion && gwStartDx9 != 0 && gwStartGw != 0 && gwLive != 0;
+}
+// returns the new state: 1 on, 0 off, -1 cannot (the game started without it)
+int GpuWorld_Toggle() {
+    GpuWorld_Enabled();
+    if (!g_companion || gwStartDx9 == 0 || gwStartGw == 0) return -1;
+    gwLive = gwLive ? 0 : 1;
+    Log("GPU world: switched %s with the controller", gwLive ? "on" : "off");
+    return gwLive;
+}
+// 5.95: RTX Remix mode - the sky. RTX Remix never drew our sky dome (a flat blue in its place, whatever was tried). Now
+// the painted sky (clouds, sun, moon, stars, by the hour and the weather) is taken from the Full HD pass on our own
+// device, where it is drawn, and left in the frame wherever that pass found nothing in front of it (no ground, building,
+// tree or creature): laid over RTX Remix's picture like the interface is, so the sky is exactly the one seen without
+// RTX. [Display] RtxSkyOverlay=0 turns it off.
+static bool RtxSkyOverlayOn() { static int on = -1; if (on < 0) on = GetPrivateProfileIntA("Display", "RtxSkyOverlay", 0, (ExeDirPath() + "MM6_DX9.ini").c_str()) != 0; return on && g_cfg.dx9Output == 2 && g_cfg.realSky; }
+// the enhancer's HD world buffer (565, pitch in pixels) before it shows the frame: the world becomes the key colour,
+// the interface the enhancer lays over it stays
+void GpuWorld_KeyFrame(uint16_t* buf, int w, int h, int pitch) {
+    g_diag.keyCalls++;
+    if (!GpuWorld_Enabled()) { g_diag.keyRefused++; Diag_Fail(DR_KEY, "GPU world is off in this game (Options, or not Direct3D 9 / RTX output)"); return; }
+    if (w <= 0 || h <= 0 || w > 4096 || h > 2048 || pitch < w) { g_diag.keyRefused++; Diag_Fail(DR_KEY, "the HD world buffer size is not sane"); return; }
+    if (!Readable(buf, (size_t)pitch * 2 * h)) { g_diag.keyRefused++; Diag_Fail(DR_KEY, "the HD world buffer cannot be read"); return; }
+    int where = Rd<int32_t>(mm::INDOOR_OR_OUTDOOR);
+    if (where != 1 && where != 2) { g_diag.keyRefused++; Diag_Fail(DR_KEY, "not in a map (indoor/outdoor flag not set)"); return; }
+    OpenFiles();
+    if (!lodBmp.p || !lodSpr.p) { g_diag.keyRefused++; Diag_Fail(DR_KEY, "Data\\BITMAPS.LOD or Data\\SPRITES.LOD could not be opened"); return; }
+    // 4.36: the HD world as it was is kept and put back right after the enhancer showed the frame (GpuWorld_Unkey). Left
+    // in the key colour, the enhancer's menus and character pages - which show the last HD world, darkened, beside
+    // their 4:3 panels - had purple sides (the key colour, darkened).
+    // (4.81: RTX with the world behind the menus - nothing is put back, so no copy either: 4 MB less a frame)
+    const bool keep = !MenuWorldRtx();
+    if (keep) keyBak.resize((size_t)w * h);
+    for (int y = 0; y < h; y++) {
+        uint16_t* r = buf + (size_t)y * pitch;
+        if (keep) memcpy(&keyBak[(size_t)y * w], r, (size_t)w * 2);
+        for (int x = 0; x < w; x++) r[x] = KEY;
+    }
+    keyBakBuf = buf; keyBakW = w; keyBakH = h; keyBakPitch = pitch;
+    keyW = w; keyH = h; keyedFrame = true;
+}
+// 4.61: RTX Remix output with "world behind menus" on: the key colour is left in the HD world. The enhancer's menus and
+// paused screens show that world darkened beside / under their panels - darkened key colour, which BlitShared makes
+// see-through (GpuWorld_MenuKeyRow) with RTX Remix's path-traced world drawn under it.
+static bool MenuWorldRtx() { return g_cfg.dx9Output == 2 && g_cfg.rtxMenuWorld != 0 && GpuWorld_Enabled(); }
+void GpuWorld_Unkey() {
+    if (MenuWorldRtx()) { keyBakBuf = nullptr; return; }
+    if (!keyBakBuf || keyBak.size() < (size_t)keyBakW * keyBakH) return;
+    if (Readable(keyBakBuf, (size_t)keyBakPitch * 2 * keyBakH))
+        for (int y = 0; y < keyBakH; y++) memcpy(keyBakBuf + (size_t)y * keyBakPitch, &keyBak[(size_t)y * keyBakW], (size_t)keyBakW * 2);
+    keyBakBuf = nullptr;
+}
+// the frame's pixels for the texture: 565 -> 32-bit, the key colour see-through; true when this frame was keyed
+// (4.11: any size - the enhancer shows the frame at its own output size, not always the HD world's; requiring the
+//  world's size left the key colour on screen: a magenta world)
+void GpuWorld_KeyLevelNextFrame();
+bool GpuWorld_TakeKeyed(int w, int h) {
+    if (!keyedFrame) return false;
+    keyedFrame = false;
+    GpuWorld_KeyLevelNextFrame();                     // (4.82: the key's level from the last frame's pixels)
+    g_diag.keyedFrames++;
+    static int lw = -1, lh = -1;
+    if (w != lw || h != lh) { lw = w; lh = h; Log("GPU world: keyed frame %dx%d (HD world %dx%d)", w, h, (int)keyW, (int)keyH); }
+    return true;
+}
+// the enhancer shows the frame as a 32-bit picture (its 565 buffers converted): the key colour comes out as about
+// FF00FF; a little tolerance also clears the edge pixels its interface scaling blends with the key
+// 4.82: the enhancer's weather (rain, its storm darkening, mist) is drawn over the world - over the key colour. Rain
+// drops came out as purple streaks and the darkened key as a solid purple screen. Each pixel is now taken apart: how
+// much key colour is in it (at the key's level this frame - the darkening lowers it) and what lies over it. The key's
+// share becomes see-through, the rest keeps its own colour: rain over RTX Remix's world.
+static int keyLevel = 255, keyCandMax = 0, keyCandN = 0;
+static inline uint32_t Keyed32(uint32_t c) {
+    int r = (c >> 16) & 255, g = (c >> 8) & 255, b = c & 255;
+    if (r >= 0xF0 && g <= 0x10 && b >= 0xF0) return 0;                        // the key itself
+    int rb = r - b; if (rb < 0) rb = -rb;
+    if (rb > 48) return c | 0xFF000000u;
+    int K = keyLevel, m = (r + b) >> 1, dd = m - g;
+    if (g <= 10 && rb <= 12 && r >= 48) { if (m > keyCandMax) keyCandMax = m; keyCandN++; }
+    if (dd * 5 < K || m * 5 < K * 3) return c | 0xFF000000u;                   // not (much) key colour in it
+    if (g_cfg.realWeather) return 0;                                            // 4.93: the weather is drawn in the 3D world instead
+    float a = 1.0f - (float)dd / (float)K;
+    if (a <= 0.03f) return 0;
+    if (a > 1) a = 1;
+    float inv = 1.0f / a, kk = K * (1 - a);
+    int nr = (int)((r - kk) * inv), ng = (int)(g * inv), nb = (int)((b - kk) * inv);
+    nr = nr < 0 ? 0 : nr > 255 ? 255 : nr; ng = ng > 255 ? 255 : ng; nb = nb < 0 ? 0 : nb > 255 ? 255 : nb;
+    return (uint32_t)(a * 255.0f + 0.5f) << 24 | (uint32_t)nr << 16 | (uint32_t)ng << 8 | (uint32_t)nb;
+}
+void GpuWorld_KeyLevelNextFrame() {
+    if (keyCandN > 400) keyLevel = keyCandMax < 60 ? 60 : keyCandMax;
+    else if (keyCandN == 0) keyLevel = 255;
+    keyCandMax = 0; keyCandN = 0;
+}
+// 4.61: a menu / paused-screen frame: the key colour and the key colour as the enhancer darkens it for its menu backdrops
+// (about 5C0070 .. 8000A0, also blended a little with dark wood at the edges) become see-through; returns how many.
+// Pure purples of MM6's own art are rarely this green-free and this dark-to-mid at once.
+static inline bool MenuKey(uint32_t r, uint32_t g, uint32_t b) {
+    if (r >= 0xC8 && g <= 0x30 && b >= 0xC8) return true;                       // the key itself
+    // (6.49: and the key the enhancer's scaling blurred into a frame's edge - the game menu's "Saved game" picture had a
+    //  bright magenta line along its bottom, about BD17A9)
+    if (r >= 0x90 && b >= 0x90 && g <= 0x34 && (r > b ? r - b : b - r) <= 0x30) return true;
+    if (g > 16 || r < 40 || b < 40) return false;
+    uint32_t hi = r > b ? r : b, lo = r > b ? b : r;
+    return b + 6 >= r && (hi - lo) * 3 <= hi && g * 3 <= lo;   // (4.62: the enhancer's glass, about 380E38)
+}
+// 4.67: MM6 DX9's style - the panels over the glass are half see-through black (MM6GE_64 fill alpha 128): the glass
+// colour at about half its brightness, about 1C071C
+static inline bool MenuPanel(uint32_t r, uint32_t g, uint32_t b) {
+    if (r < 14 || b < 14 || r >= 40 || b >= 40 || g > 12) return false;
+    uint32_t hi = r > b ? r : b, lo = r > b ? b : r;
+    return hi - lo <= 6 && g * 3 <= lo + 6;
+}
+int GpuWorld_MenuKeyRow(const void* src, int bpp, uint32_t* d, int n) {
+    int k = 0;
+    // 4.65: MM6 DX9's style - the world behind the menus seen through dark glass (half see-through), not bare;
+    // 4.67: the panels on it as well (a little darker)
+    const bool style = g_cfg.hudStyle != 0;
+    const uint32_t clear = style ? 0x78000000u : 0, panel = 0x80000000u;
+    auto one = [&](uint32_t r, uint32_t g, uint32_t b) -> uint32_t {
+        if (MenuKey(r, g, b)) { k++; return clear; }
+        if (style && MenuPanel(r, g, b)) { k++; return panel; }
+        return 0xFF000000u | r << 16 | g << 8 | b;
+    };
+    if (bpp == 4) {
+        const uint32_t* s = (const uint32_t*)src;
+        for (int x = 0; x < n; x++) { uint32_t c = s[x]; d[x] = one((c >> 16) & 255, (c >> 8) & 255, c & 255); }
+        return k;
+    }
+    const uint16_t* s = (const uint16_t*)src;
+    for (int x = 0; x < n; x++) {
+        uint16_t c = s[x];
+        d[x] = one((c >> 11) * 255 / 31, ((c >> 5) & 63) * 255 / 63, (c & 31) * 255 / 31);
+    }
+    return k;
+}
+// 6.52: a frame that is neither a game view nor a menu over the world (a map being left or loaded, a fade, a dialog
+// MM6 shows for a moment): the enhancer's key colour in it, bright or darkened, goes black instead of showing purple
+void GpuWorld_KeyToBlackRow(const void* src, int bpp, uint32_t* d, int n) {
+    auto one = [&](uint32_t r, uint32_t g, uint32_t b) -> uint32_t { return MenuKey(r, g, b) ? 0xFF000000u : (0xFF000000u | r << 16 | g << 8 | b); };
+    if (bpp == 4) { const uint32_t* s = (const uint32_t*)src; for (int x = 0; x < n; x++) { uint32_t c = s[x]; d[x] = one((c >> 16) & 255, (c >> 8) & 255, c & 255); } return; }
+    const uint16_t* s = (const uint16_t*)src;
+    for (int x = 0; x < n; x++) { uint16_t c = s[x]; d[x] = one((c >> 11) * 255 / 31, ((c >> 5) & 63) * 255 / 63, (c & 31) * 255 / 31); }
+}
+void GpuWorld_ConvertRow(const void* src, int bpp, uint32_t* d, int n) {
+    if (bpp == 4) { const uint32_t* s = (const uint32_t*)src; for (int x = 0; x < n; x++) d[x] = Keyed32(s[x]); return; }
+    const uint16_t* s = (const uint16_t*)src;
+    for (int x = 0; x < n; x++) {
+        uint16_t c = s[x];
+        d[x] = c == KEY ? 0 : Keyed32(0xFF000000u | ((c >> 11) * 255 / 31) << 16 | (((c >> 5) & 63) * 255 / 63) << 8 | (c & 31) * 255 / 31);
+    }
+}
+
+// ---------------------------------------------------------------- drawing
+static void SetMat(IDirect3DDevice9* d, D3DTRANSFORMSTATETYPE t, const wl::Mat& m) { d->SetTransform(t, (const D3DMATRIX*)&m); }
+static void DrawTris(IDirect3DDevice9* d, const std::vector<wl::Vtx>& v) {
+    for (size_t i = 0; i + 2 < v.size(); i += 3 * 20000) {
+        UINT n = (UINT)std::min<size_t>(20000, (v.size() - i) / 3);
+        d->DrawPrimitiveUP(D3DPT_TRIANGLELIST, n, &v[i], sizeof(wl::Vtx));
+    }
+}
+
+// ---------------------------------------------------------------- 4.88: decorations as solid shapes
+// MM6's trees, bushes, rocks and statues are single pictures. Drawn as flat cards turning with the camera they swayed
+// while looking around (in RTX Remix their shadows and lighting with them), and had no sides. Each picture now gets a
+// solid shape of its own, made from the picture itself: its outline puffed up front and back by how far each point is
+// from the edge (a crown becomes round, a trunk a narrow log), in three such slices 60 degrees apart, so it has a body
+// from every side. The shapes stand still in the world, at a fixed angle per decoration. Every decoration of a kind is
+// the same shape drawn with its own world transform - RTX Remix sees one mesh per kind, so a real 3D model can be put
+// in its place in the RTX Remix toolkit and every tree of that kind gets it.
+// 5.82: every other sprite too - monsters, people, items, spells: each picture (every animation frame and view
+// direction) gets a body of its own the same way, one slice, turned to face the eye like the picture was. Made a few per
+// frame (the first frames of a new picture are flat), kept with the picture.
+static int meshBudget = 0;
+static bool Sprite3DMesh(IDirect3DDevice9* d, Tex* t, int slices = 3) {
+    if (t->mesh) return true;
+    if (t->meshTried || t->mask.empty() || t->mw < 2 || t->mh < 2) return false;
+    if (slices == 1) { if (meshBudget <= 0) return false; meshBudget--; }
+    t->meshTried = true;
+    std::vector<wl::Vtx> v;
+    // 5.93: thin, airy pictures (reeds, grasses, ferns, flowers, weeds - less than a third of their box solid) are no
+    // solid lump: the picture itself on four upright cards crossing in the middle, 45 degrees apart, both sides - a
+    // real 3D plant from every side (cut out by the picture, as the flat sprite was). Decorations only.
+    int solidN = 0; for (uint8_t m : t->mask) solidN += m ? 1 : 0;
+    if (slices == 3 && solidN * 3 < (int)t->mask.size()) {
+        for (int k = 0; k < 4; k++) {
+            float a = k * 0.7853982f, ca = cosf(a), sa = sinf(a);
+            for (int side = 0; side < 2; side++) {
+                float nx = -sa * (side ? -1.0f : 1.0f), ny = ca * (side ? -1.0f : 1.0f);
+                auto P = [&](float u, float z, float vv) { wl::Vtx o((u - 0.5f) * ca, (u - 0.5f) * sa, z, u, vv); o.nx = nx; o.ny = ny; o.nz = 0; return o; };
+                wl::Vtx p0 = P(0, 1, 0), p1 = P(1, 1, 0), p2 = P(1, 0, 1), p3 = P(0, 0, 1);
+                if (!side) { v.push_back(p0); v.push_back(p1); v.push_back(p2); v.push_back(p0); v.push_back(p2); v.push_back(p3); }
+                else { v.push_back(p0); v.push_back(p2); v.push_back(p1); v.push_back(p0); v.push_back(p3); v.push_back(p2); }
+            }
+        }
+    } else
+    wl::SolidSprite(t->mask, t->mw, t->mh, t->mcu, t->mcv, v, slices);
+    if (v.empty()) return false;
+    IDirect3DVertexBuffer9* vb = nullptr;
+    if (FAILED(d->CreateVertexBuffer((UINT)(v.size() * sizeof(wl::Vtx)), D3DUSAGE_WRITEONLY, D3DFVF_XYZ | D3DFVF_NORMAL | D3DFVF_TEX1, D3DPOOL_MANAGED, &vb, NULL))) return false;
+    void* p = nullptr;
+    if (FAILED(vb->Lock(0, 0, &p, 0))) { vb->Release(); return false; }
+    memcpy(p, v.data(), v.size() * sizeof(wl::Vtx)); vb->Unlock();
+    t->mesh = vb; t->meshTris = (UINT)(v.size() / 3);
+    return true;
+}
+static inline uint32_t Hash3D(uint32_t x) { x ^= x >> 16; x *= 0x7feb352d; x ^= x >> 15; x *= 0x846ca68b; x ^= x >> 16; return x; }
+static void DrawSprite3D(IDirect3DDevice9* d, const Bill& b) {
+    uint32_t h = Hash3D((uint32_t)(int)b.x * 73856093u ^ (uint32_t)(int)b.y * 19349663u);
+    float a = (h & 1023) / 1024.0f * 1.0471976f, ca = cosf(a), sa = sinf(a);   // (a 60-degree turn repeats the shape)
+    float sxw = b.mirror ? -b.w : b.w;
+    D3DMATRIX W = {};
+    W._11 = sxw * ca; W._12 = sxw * sa;
+    W._21 = -b.w * sa; W._22 = b.w * ca;
+    W._33 = b.h; W._41 = b.x; W._42 = b.y; W._43 = b.z; W._44 = 1;
+    d->SetTransform(D3DTS_WORLD, &W);
+    d->SetStreamSource(0, b.t->mesh, 0, sizeof(wl::Vtx));
+    for (UINT k = 0; k < b.t->meshTris; k += 20000) d->DrawPrimitive(D3DPT_TRIANGLELIST, k * 3, std::min<UINT>(20000, b.t->meshTris - k));
+}
+// 4.92: real trees in place of MM6's tree pictures (proctree.h): a conifer, a broadleaf tree or a bare one by the
+// picture's name, its size, crown and colours from the picture. One mesh per kind (RTX Remix: one replaceable mesh),
+// each tree turned its own way.
+static IDirect3DVertexBuffer9* MakeVB(IDirect3DDevice9* d, const std::vector<wl::Vtx>& v) {
+    if (v.empty()) return nullptr;
+    IDirect3DVertexBuffer9* vb = nullptr;
+    if (FAILED(d->CreateVertexBuffer((UINT)(v.size() * sizeof(wl::Vtx)), D3DUSAGE_WRITEONLY, D3DFVF_XYZ | D3DFVF_NORMAL | D3DFVF_TEX1, D3DPOOL_MANAGED, &vb, NULL))) return nullptr;
+    void* p = nullptr;
+    if (FAILED(vb->Lock(0, 0, &p, 0))) { vb->Release(); return nullptr; }
+    memcpy(p, v.data(), v.size() * sizeof(wl::Vtx)); vb->Unlock();
+    return vb;
+}
+static bool TreeMesh(IDirect3DDevice9* d, Tex* t) {
+    if (t->treeBark || t->treeLeaf) return true;
+    if (t->treeTried || !t->shapeOk) return false;
+    t->treeTried = true;
+    pt::Kind k = pt::KindOf(t->name);
+    if (k == pt::NONE) return false;
+    uint32_t seed = (uint32_t)std::hash<std::string>()(t->name);
+    pt::Shape sh = pt::NiceShape(k, seed);                                   // (4.93: MM6's picture gives the height only)
+    t->shape = sh;
+    pt::Mesh m; pt::Build(k, sh, seed, m);
+    char key[40];
+    snprintf(key, sizeof key, "tb:%06x", t->shape.bark); std::string kb = key;
+    snprintf(key, sizeof key, "%s:%06x%06x", k == pt::CONIFER ? "tn" : k == pt::CHERRY ? "tc" : "tl", t->shape.leaf, t->shape.leaf2); std::string kl = key;
+    Tex* bt = nullptr; { auto it = texCache.find(kb); bt = it != texCache.end() ? &it->second : Upload(kb, pt::BarkTex(t->shape.bark)); }
+    Tex* lt = nullptr;
+    if (!m.foliage.empty()) { auto it = texCache.find(kl); lt = it != texCache.end() ? &it->second : Upload(kl, k == pt::CONIFER ? pt::NeedleTex(t->shape.leaf, t->shape.leaf2) : k == pt::CHERRY ? pt::BlossomTex(t->shape.leaf, t->shape.leaf2) : pt::LeafTex(t->shape.leaf, t->shape.leaf2)); }
+    t->barkTex = bt && bt->ok ? bt : nullptr; t->leafTex = lt && lt->ok ? lt : nullptr;
+    if (t->barkTex) { t->treeBark = MakeVB(d, m.bark); t->barkTris = (UINT)(m.bark.size() / 3); }
+    if (t->leafTex) { t->treeLeaf = MakeVB(d, m.foliage); t->leafTris = (UINT)(m.foliage.size() / 3); }
+    if (!m.hang.empty()) {
+        snprintf(key, sizeof key, "th:%06x%06x", t->shape.leaf, t->shape.leaf2);
+        auto it = texCache.find(key); Tex* ht = it != texCache.end() ? &it->second : Upload(key, pt::HangTex(t->shape.leaf, t->shape.leaf2));
+        if (ht && ht->ok) { t->hangTex = ht; t->treeHang = MakeVB(d, m.hang); t->hangTris = (UINT)(m.hang.size() / 3); }
+    }
+    Diag("GPU world: real tree for %s (%s, %u + %u triangles)", t->name.c_str(), k == pt::CONIFER ? "pine" : k == pt::CHERRY ? "cherry blossom" : k == pt::BARE ? "bare" : "broadleaf", t->barkTris, t->leafTris);
+    return t->treeBark || t->treeLeaf;
+}
+static bool IsTree(const Bill& b) { return b.t && (b.t->treeBark || b.t->treeLeaf); }
+static void TreeWorld(IDirect3DDevice9* d, const Bill& b) {
+    uint32_t h = Hash3D((uint32_t)(int)b.x * 73856093u ^ (uint32_t)(int)b.y * 19349663u);
+    float a = (h & 1023) / 1024.0f * 6.2831853f, ca = cosf(a), sa = sinf(a), s = b.h * (0.92f + ((h >> 10) & 15) / 100.0f);
+    D3DMATRIX W = {};
+    W._11 = s * ca; W._12 = s * sa; W._21 = -s * sa; W._22 = s * ca; W._33 = s; W._41 = b.x; W._42 = b.y; W._43 = b.z; W._44 = 1;
+    d->SetTransform(D3DTS_WORLD, &W);
+}
+static void DrawTrees(IDirect3DDevice9* d, const std::vector<Bill>& bl) {
+    // bark (repeating), then leaves (cut out)
+    d->SetRenderState(D3DRS_ALPHATESTENABLE, FALSE);
+    d->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_WRAP); d->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_WRAP);
+    for (const Bill& b : bl) if (IsTree(b) && b.t->treeBark) {
+        TreeWorld(d, b); d->SetTexture(0, b.t->barkTex->t); d->SetStreamSource(0, b.t->treeBark, 0, sizeof(wl::Vtx));
+        for (UINT k = 0; k < b.t->barkTris; k += 20000) d->DrawPrimitive(D3DPT_TRIANGLELIST, k * 3, std::min<UINT>(20000, b.t->barkTris - k));
+    }
+    d->SetRenderState(D3DRS_ALPHATESTENABLE, TRUE); d->SetRenderState(D3DRS_ALPHAREF, 0x80); d->SetRenderState(D3DRS_ALPHAFUNC, D3DCMP_GREATEREQUAL);
+    d->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP); d->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
+    for (const Bill& b : bl) if (IsTree(b) && b.t->treeLeaf) {
+        TreeWorld(d, b); d->SetTexture(0, b.t->leafTex->t); d->SetStreamSource(0, b.t->treeLeaf, 0, sizeof(wl::Vtx));
+        for (UINT k = 0; k < b.t->leafTris; k += 20000) d->DrawPrimitive(D3DPT_TRIANGLELIST, k * 3, std::min<UINT>(20000, b.t->leafTris - k));
+    }
+    for (const Bill& b : bl) if (IsTree(b) && b.t->treeHang) {
+        TreeWorld(d, b); d->SetTexture(0, b.t->hangTex->t); d->SetStreamSource(0, b.t->treeHang, 0, sizeof(wl::Vtx));
+        for (UINT k = 0; k < b.t->hangTris; k += 20000) d->DrawPrimitive(D3DPT_TRIANGLELIST, k * 3, std::min<UINT>(20000, b.t->hangTris - k));
+    }
+}
+static bool Is3D(const Bill& b) { return g_cfg.sprites3D && (b.pid & 7) == 5 && b.t && (b.t->mesh || b.t->treeBark || b.t->treeLeaf); }
+static bool Is3DFacing(const Bill& b) { return g_cfg.sprites3D && g_cfg.sprites3DAll && (b.pid & 7) != 5 && b.t && b.t->mesh; }
+// the eye-facing body: its front (the picture) towards the eye's place, as wide and tall as the picture
+// 5.84: an item at rest: its body laid flat on the ground - the picture's top pointing along ang, its thickness upwards
+static void DrawSpriteLying(IDirect3DDevice9* d, const Bill& b) {
+    float ca = cosf(b.ang), sa = sinf(b.ang), sxw = b.mirror ? -b.w : b.w, th = b.w * 0.55f;
+    D3DMATRIX W = {};
+    W._11 = sxw * ca; W._12 = sxw * sa;             // the picture's width
+    W._23 = th;                                    // its thickness: up
+    W._31 = -b.h * sa; W._32 = b.h * ca;           // its height: along the ground
+    W._41 = b.x + 0.5f * b.h * sa; W._42 = b.y - 0.5f * b.h * ca; W._43 = b.z + 0.3f * th + 1.0f; W._44 = 1;
+    d->SetTransform(D3DTS_WORLD, &W);
+    d->SetStreamSource(0, b.t->mesh, 0, sizeof(wl::Vtx));
+    for (UINT k = 0; k < b.t->meshTris; k += 20000) d->DrawPrimitive(D3DPT_TRIANGLELIST, k * 3, std::min<UINT>(20000, b.t->meshTris - k));
+}
+static void DrawSpriteFacing(IDirect3DDevice9* d, const Bill& b, float ex, float ey) {
+    if (b.lying) { DrawSpriteLying(d, b); return; }
+    float fx = b.x - ex, fy = b.y - ey, l = sqrtf(fx * fx + fy * fy);
+    if (l < 1) { fx = 1; fy = 0; } else { fx /= l; fy /= l; }
+    float sxw = b.mirror ? -b.w : b.w;
+    D3DMATRIX W = {};
+    W._11 = sxw * fy; W._12 = -sxw * fx;            // the picture's width across the line of sight
+    W._21 = b.w * fx; W._22 = b.w * fy;             // its depth along it (the front, local -y, towards the eye)
+    W._33 = b.h; W._41 = b.x; W._42 = b.y; W._43 = b.z; W._44 = 1;
+    d->SetTransform(D3DTS_WORLD, &W);
+    d->SetStreamSource(0, b.t->mesh, 0, sizeof(wl::Vtx));
+    for (UINT k = 0; k < b.t->meshTris; k += 20000) d->DrawPrimitive(D3DPT_TRIANGLELIST, k * 3, std::min<UINT>(20000, b.t->meshTris - k));
+}
+// Draws the world into the current render target, in the rectangle (vx, vy, vw, vh) where the frame (fw x fh pixels)
+// is shown. Leaves its render states behind (the caller keeps a state block).
+// ---------------------------------------------------------------- 4.38: grass on the graphics card
+// The enhancer's grass (63_Grass) is drawn by its GrassNative.dll into the CPU picture the GPU world replaces - so it was
+// gone in Direct3D 9 / RTX. Here the same tufts are real geometry: its own pictures (Data\MM6GraphicsEnhancer-Grass.bin:
+// "GRS1", count, scale; then per picture w, h, anchor x, y, levels, and each level w, h and premultiplied BGRA - 12 tufts
+// x 17 wind poses), on the same tiles (grass full, jungle nearly, grass / dirt and jungle edges half), not under houses,
+// bridges or decorations, the same every frame (a hash of the tile), swaying with the wind. Range by the enhancer's
+// own Grass setting (kept in MM6_DX9.ini [GraphicsEnhancerSaved] while the GPU world is on).
+namespace grass {
+struct Pic { int w = 0, h = 0, lw = 0, lh = 0; float ax = 0, ay = 0; uint64_t off = 0; };
+static std::vector<Pic> pics; static float scale = 256; static bool tried = false; static HANDLE file = INVALID_HANDLE_VALUE;
+static int range = 0;                                             // world units, 0 = off
+static uint32_t mapSig = 0; static std::vector<float> boxes;      // model boxes (x0 y0 x1 y1), padded
+static void Load() {
+    if (tried) return;
+    tried = true;
+    int g = GetPrivateProfileIntA("GraphicsEnhancerSaved", "Grass", -1, (ExeDirPath() + "MM6_DX9.ini").c_str());
+    if (g < 0) {
+        FILE* f = fopen((ExeDirPath() + "Data\\MM6GraphicsEnhancer.ini").c_str(), "r");
+        if (f) { char l[256]; while (fgets(l, sizeof l, f)) { int x; if (sscanf(l, " Grass = %d", &x) == 1) g = x; } fclose(f); }
+    }
+    if (g < 0) g = 2;
+    static const int R[5] = {0, 1500, 2500, 4000, 5000};
+    range = R[std::max(0, std::min(4, g))];
+    if (!range) { Diag("GPU world: grass off (the enhancer's Grass setting)"); return; }
+    file = CreateFileA((ExeDirPath() + "Data\\MM6GraphicsEnhancer-Grass.bin").c_str(), GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_FLAG_RANDOM_ACCESS, NULL);
+    if (file == INVALID_HANDLE_VALUE) { if (!g_cfg.realGrass) range = 0; else Diag("GPU world: real grass, range %d", range); return; }
+    uint8_t hd[12];
+    if (!ReadAt(file, 0, hd, 12) || memcmp(hd, "GRS1", 4)) { if (!g_cfg.realGrass) range = 0; return; }
+    uint32_t n = wl::Get<uint32_t>(hd + 4); scale = wl::Get<float>(hd + 8);
+    if (n == 0 || n > 4096 || !(scale > 1 && scale < 10000)) { if (!g_cfg.realGrass) range = 0; return; }
+    uint64_t off = 12;
+    for (uint32_t i = 0; i < n; i++) {
+        uint8_t r[20]; if (!ReadAt(file, off, r, 20)) break;
+        Pic p; p.w = wl::Get<uint32_t>(r); p.h = wl::Get<uint32_t>(r + 4); p.ax = wl::Get<float>(r + 8); p.ay = wl::Get<float>(r + 12);
+        uint32_t lv = wl::Get<uint32_t>(r + 16); off += 20;
+        if (p.w == 0 || p.h == 0 || p.w > 4096 || p.h > 4096 || lv == 0 || lv > 16) break;
+        for (uint32_t k = 0; k < lv; k++) {
+            uint8_t l[8]; if (!ReadAt(file, off, l, 8)) { lv = 0; break; }
+            uint32_t w = wl::Get<uint32_t>(l), h = wl::Get<uint32_t>(l + 4);
+            if (k == std::min<uint32_t>(1, lv - 1)) { p.lw = w; p.lh = h; p.off = off + 8; }   // the half-size level (memory)
+            off += 8 + (uint64_t)w * h * 4;
+        }
+        pics.push_back(p);
+    }
+    if (pics.size() < 17) { pics.clear(); range = 0; return; }
+    Diag("GPU world: grass from the enhancer's %u pictures, range %d", (unsigned)pics.size(), range);
+}
+// 4.89 / 4.90: real grass - blades of their own (five greens, one of them dry), and a meadow's flowers and seed heads
+static Tex* BladeTex(int i) {
+    char key[16]; snprintf(key, sizeof key, "gb2:%d", i);
+    auto it = texCache.find(key);
+    if (it != texCache.end()) return it->second.ok ? &it->second : nullptr;
+    static const float base[5][3] = {{30, 58, 16}, {40, 70, 18}, {46, 74, 22}, {28, 54, 22}, {70, 74, 34}};
+    static const float tip[5][3] = {{112, 160, 50}, {136, 178, 58}, {150, 176, 70}, {98, 150, 62}, {190, 176, 110}};
+    wl::Image im; im.w = 16; im.h = 64; im.px.resize(16 * 64);
+    for (int y = 0; y < 64; y++) for (int x = 0; x < 16; x++) {
+        float t = 1.0f - y / 63.0f, e = fabsf(x - 7.5f) / 7.5f, vein = e < 0.2f ? 1.12f : 1.0f - 0.18f * e;
+        uint32_t c = 0xFF000000u;
+        for (int k = 0; k < 3; k++) { float v = (base[i][k] + (tip[i][k] - base[i][k]) * powf(t, 0.8f)) * vein; c |= (uint32_t)std::max(0, std::min(255, (int)v)) << (16 - 8 * k); }
+        im.px[(size_t)y * 16 + x] = c;
+    }
+    return Upload(key, im);
+}
+static Tex* TuftTex(int i) {
+    char key[16]; snprintf(key, sizeof key, "gt:%d", i);
+    auto it = texCache.find(key);
+    if (it != texCache.end()) return it->second.ok ? &it->second : nullptr;
+    return Upload(key, pt::TuftTex(i));
+}
+// 0 lupine spike (purple), 1 pink campion, 2 dandelion, 3 daisy, 4 grass seed plume
+static Tex* FlowerTex(int i) {
+    char key[16]; snprintf(key, sizeof key, "gf:%d", i);
+    auto it = texCache.find(key);
+    if (it != texCache.end()) return it->second.ok ? &it->second : nullptr;
+    wl::Image im; im.w = 64; im.h = i == 0 || i == 4 ? 128 : 64; im.px.assign((size_t)im.w * im.h, 0);
+    if (i == 5) {                                        // 4.91: a broad leaf (tip at the top), a lighter midrib
+        for (int y = 0; y < 64; y++) for (int x = 0; x < 64; x++) {
+            float t = y / 63.0f, half = 30 * sinf(3.14159f * powf(1 - t, 0.8f)) * (0.35f + 0.65f * t), e = fabsf(x - 31.5f);
+            if (e > half) continue;
+            float k = 0.8f + 0.35f * (1 - t) - 0.15f * (e / (half + 1)), rib = e < 1.5f ? 1.25f : ((int)(y + e * 0.8f) % 9 == 0 ? 1.08f : 1.0f);
+            im.px[(size_t)y * 64 + x] = 0xFF000000u | (uint32_t)std::min(255, (int)(46 * k * rib)) << 16 | (uint32_t)std::min(255, (int)(110 * k * rib)) << 8 | (uint32_t)std::min(255, (int)(32 * k * rib));
+        }
+        return Upload(key, im);
+    }
+    auto put = [&](int x, int y, int r, int g, int b) { if (x >= 0 && y >= 0 && x < im.w && y < im.h) im.px[(size_t)y * im.w + x] = 0xFF000000u | (uint32_t)std::max(0, std::min(255, r)) << 16 | (uint32_t)std::max(0, std::min(255, g)) << 8 | (uint32_t)std::max(0, std::min(255, b)); };
+    auto blob = [&](float cx, float cy, float rx, float ry, int r, int g, int b) {
+        for (int y = (int)(cy - ry) - 1; y <= (int)(cy + ry) + 1; y++) for (int x = (int)(cx - rx) - 1; x <= (int)(cx + rx) + 1; x++) {
+            float dx = (x + 0.5f - cx) / rx, dy = (y + 0.5f - cy) / ry, d = dx * dx + dy * dy;
+            if (d <= 1) { float sh = 1.15f - 0.35f * d - 0.15f * dy; put(x, y, (int)(r * sh), (int)(g * sh), (int)(b * sh)); }
+        } };
+    uint32_t rs = 1234567u + i * 977u;
+    auto rnd = [&]() { rs = rs * 1664525u + 1013904223u; return (rs >> 8) / 16777216.0f; };
+    if (i == 0) {                                        // lupine: a tapering spike of small pea flowers on a stem
+        for (int y = 40; y < 128; y++) for (int x = 31; x <= 32; x++) put(x, y, 50, 80, 30);
+        for (int k = 0; k < 70; k++) {
+            float t = k / 70.0f, cy = 112 - t * 104, w = 14 * (1 - t * 0.75f);
+            float cx = 32 + (rnd() * 2 - 1) * w;
+            bool bud = t > 0.75f;
+            blob(cx, cy, 4.5f - 2.5f * t, 3.2f - 1.4f * t, bud ? 120 : 90 + (int)(rnd() * 40), bud ? 70 : 60, bud ? 150 : 170 + (int)(rnd() * 50));
+            if (!bud && rnd() < 0.5f) blob(cx, cy - 1.5f, 2, 1.2f, 235, 225, 245);          // the white "keel"
+        }
+    } else if (i == 4) {                                 // seed plume: a loose, nodding head of pale grains
+        for (int y = 30; y < 128; y++) put(32 + (int)((y - 30) * 0.05f), y, 150, 150, 90);
+        for (int k = 0; k < 90; k++) {
+            float t = rnd(), cy = 8 + t * 70, w = 10 * sinf(t * 3.14159f) + 2;
+            blob(32 + (rnd() * 2 - 1) * w, cy, 1.6f, 3.2f, 205 + (int)(rnd() * 30), 190 + (int)(rnd() * 25), 130);
+        }
+    } else {
+        int np = i == 1 ? 5 : i == 2 ? 26 : 18;
+        float pr = i == 1 ? 13 : i == 2 ? 22 : 24, pw = i == 1 ? 9 : i == 2 ? 3.2f : 4.2f;
+        int r = i == 1 ? 225 : i == 2 ? 255 : 250, g = i == 1 ? 70 : i == 2 ? 205 : 250, b = i == 1 ? 165 : i == 2 ? 30 : 245;
+        for (int k = 0; k < np; k++) {
+            float a = k * 6.2831853f / np + (i == 2 ? rnd() * 0.2f : 0);
+            for (float t = 0; t < 1; t += 0.04f) {
+                float cx = 32 + cosf(a) * pr * t, cy = 32 + sinf(a) * pr * t, ww = pw * sinf(3.14159f * (0.15f + 0.85f * t));
+                blob(cx, cy, std::max(0.8f, ww * 0.6f), std::max(0.8f, ww * 0.6f), r, g, b);
+            }
+        }
+        if (i == 1) blob(32, 32, 4, 4, 250, 200, 220);
+        if (i == 3) blob(32, 32, 7, 7, 245, 190, 30);
+        if (i == 2) blob(32, 32, 9, 9, 250, 180, 20);
+    }
+    Tex* t = Upload(key, im);
+    return t;
+}
+static Tex* PicTex(int i) {
+    char key[16]; snprintf(key, sizeof key, "g:%d", i);
+    auto it = texCache.find(key);
+    if (it != texCache.end()) return it->second.ok ? &it->second : nullptr;
+    const Pic& p = pics[i];
+    wl::Image im; im.w = p.lw; im.h = p.lh; im.px.resize((size_t)p.lw * p.lh);
+    if (!ReadAt(file, p.off, im.px.data(), (uint32_t)(im.px.size() * 4))) { texCache[key]; return nullptr; }
+    for (auto& c : im.px) {                                        // premultiplied -> straight
+        uint32_t a = c >> 24; if (!a) { c = 0; continue; }
+        // (4.39: the file holds R, G, B, A in that byte order - read as BGRA the grass came out blue)
+        uint32_t b = std::min<uint32_t>(255, ((c >> 16) & 255) * 255 / a), g = std::min<uint32_t>(255, ((c >> 8) & 255) * 255 / a), r = std::min<uint32_t>(255, (c & 255) * 255 / a);
+        c = a << 24 | r << 16 | g << 8 | b;
+    }
+    Tex* t = Upload(key, im);
+    return t->ok ? t : nullptr;
+}
+static inline uint32_t Hash(uint32_t x) { x ^= x >> 16; x *= 0x7feb352d; x ^= x >> 15; x *= 0x846ca68b; x ^= x >> 16; return x; }
+static int Density(const char* name) {
+    std::string n = wl::Lower(std::string(name, strnlen(name, 16)));
+    if (!n.compare(0, 7, "grastyl")) return 255;
+    if (!n.compare(0, 7, "troptyl")) return 230;
+    if (!n.compare(0, 5, "grdrt")) return 110;
+    if (!n.compare(0, 4, "trop")) return 110;
+    return 0;
+}
+}  // namespace grass
+static std::vector<wl::Vtx> gBlades[5], gFlowers[6], gTufts[4];
+static IDirect3DVertexBuffer9* gVB[15] = {}; static UINT gVBn[15] = {}; static IDirect3DDevice9* gVBDev = nullptr;
+static void GrassReleaseVB() { for (auto& v : gVB) if (v) { GWREL(v); v = nullptr; } for (auto& n : gVBn) n = 0; gVBDev = nullptr; }
+static bool GrassVBReady(IDirect3DDevice9* d) { return gVBDev == d; }
+static void GrassUpload(IDirect3DDevice9* d) {
+    GrassReleaseVB();
+    gVBDev = d;
+    for (int i = 0; i < 15; i++) {
+        const std::vector<wl::Vtx>& v = i < 5 ? gBlades[i] : i < 11 ? gFlowers[i - 5] : gTufts[i - 11];
+        if (v.empty()) continue;
+        if (FAILED(d->CreateVertexBuffer((UINT)(v.size() * sizeof(wl::Vtx)), D3DUSAGE_WRITEONLY, D3DFVF_XYZ | D3DFVF_NORMAL | D3DFVF_TEX1, D3DPOOL_MANAGED, &gVB[i], NULL))) { gVB[i] = nullptr; continue; }
+        void* p = nullptr;
+        if (FAILED(gVB[i]->Lock(0, 0, &p, 0))) { gVB[i]->Release(); gVB[i] = nullptr; continue; }
+        memcpy(p, v.data(), v.size() * sizeof(wl::Vtx)); gVB[i]->Unlock();
+        gVBn[i] = (UINT)(v.size() / 3);
+    }
+}
+static void GrassDraw(IDirect3DDevice9* d, bool cached, size_t clumps) {
+    d->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP); d->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
+    size_t tris = 0;
+    for (int i = 0; i < 15; i++) {
+        Tex* t = i < 5 ? grass::BladeTex(i) : i < 11 ? grass::FlowerTex(i - 5) : grass::TuftTex(i - 11);
+        if (!t) continue;
+        d->SetTexture(0, t->t);
+        d->SetRenderState(D3DRS_ALPHATESTENABLE, i < 5 ? FALSE : TRUE);
+        if (i >= 5) { d->SetRenderState(D3DRS_ALPHAREF, 0x80); d->SetRenderState(D3DRS_ALPHAFUNC, D3DCMP_GREATEREQUAL); }
+        if (cached) {
+            if (!gVB[i] || !gVBn[i]) continue;
+            d->SetStreamSource(0, gVB[i], 0, sizeof(wl::Vtx));
+            for (UINT k = 0; k < gVBn[i]; k += 20000) d->DrawPrimitive(D3DPT_TRIANGLELIST, k * 3, std::min<UINT>(20000, gVBn[i] - k));
+            tris += gVBn[i];
+        } else {
+            const std::vector<wl::Vtx>& v = i < 5 ? gBlades[i] : i < 11 ? gFlowers[i - 5] : gTufts[i - 11];
+            if (v.empty()) continue;
+            DrawTris(d, v); tris += v.size() / 3;
+        }
+    }
+    if (cached) d->SetStreamSource(0, NULL, 0, 0);
+    d->SetRenderState(D3DRS_ALPHATESTENABLE, FALSE);
+    static DWORD lastR = 0; DWORD nowR = GetTickCount();
+    if (nowR - lastR > 10000) { lastR = nowR; Diag("GPU world: real grass (meadow) - %u clumps, %u triangles%s", (unsigned)clumps, (unsigned)tris, cached ? ", kept on the card" : ""); }
+}
+// 6.55: the Graphics Enhancer's reed clumps (Data\MM6GraphicsEnhancer-Reeds.bin: "RED1", poses, a reference height, then
+// each pose w, h, anchor x, y, its levels w, h, RGBA) - the eight poses of a clump bending in the wind, as textures
+static Tex* ReedTex(int pose, float& aw, float& ah, float& ax, float& ay) {
+    static std::vector<std::array<float, 4>> dims; static bool tried = false; static float refH = 250;
+    char key[16]; snprintf(key, sizeof key, "reed:%d", pose);
+    if (!tried) {
+        tried = true;
+        std::vector<char> f; if (FILE* fp = fopen((ExeDirPath() + "Data\\MM6GraphicsEnhancer-Reeds.bin").c_str(), "rb")) { fseek(fp, 0, SEEK_END); long n = ftell(fp); fseek(fp, 0, SEEK_SET); if (n > 0 && n < (64 << 20)) { f.resize(n); if (fread(f.data(), 1, n, fp) != (size_t)n) f.clear(); } fclose(fp); }
+        if (f.size() > 32 && !memcmp(f.data(), "RED1", 4)) {
+            int np = *(const int32_t*)(f.data() + 4); refH = *(const float*)(f.data() + 8); size_t o = 12;
+            for (int p = 0; p < np && p < 16 && o + 20 <= f.size(); p++) {
+                int w = *(const int32_t*)(f.data() + o), h = *(const int32_t*)(f.data() + o + 4); float axx = *(const float*)(f.data() + o + 8), ayy = *(const float*)(f.data() + o + 12); int nl = *(const int32_t*)(f.data() + o + 16); o += 20;
+                for (int l = 0; l < nl && o + 8 <= f.size(); l++) {
+                    int lw = *(const int32_t*)(f.data() + o), lh = *(const int32_t*)(f.data() + o + 4); o += 8;
+                    if (lw <= 0 || lh <= 0 || o + (size_t)lw * lh * 4 > f.size()) { o = f.size(); break; }
+                    if (l == 0) {
+                        wl::Image im; im.w = lw; im.h = lh; im.px.resize((size_t)lw * lh);
+                        const uint8_t* src = (const uint8_t*)f.data() + o;
+                        for (size_t i = 0; i < im.px.size(); i++) { uint8_t r = src[i * 4], g = src[i * 4 + 1], b = src[i * 4 + 2], a = src[i * 4 + 3]; im.px[i] = (uint32_t)(a >= 128 ? 255 : 0) << 24 | r << 16 | g << 8 | b; }
+                        char k2[16]; snprintf(k2, sizeof k2, "reed:%d", p); Upload(k2, im);
+                    }
+                    o += (size_t)lw * lh * 4;
+                }
+                dims.push_back({(float)w, (float)h, axx, ayy});
+            }
+            Diag("GPU world: the enhancer's reeds - %d poses", (int)dims.size());
+        } else Diag("GPU world: Data\\MM6GraphicsEnhancer-Reeds.bin not there - no reeds");
+    }
+    if (pose < 0 || pose >= (int)dims.size()) return nullptr;
+    auto it = texCache.find(key); if (it == texCache.end() || !it->second.ok) return nullptr;
+    float k = 1.0f / std::max(1.0f, refH);
+    aw = dims[pose][0] * k; ah = dims[pose][1] * k; ax = dims[pose][2] * k; ay = dims[pose][3] * k;
+    return &it->second;
+}
+static void DrawReeds(IDirect3DDevice9* d, float ex, float ey) {
+    if (reeds.empty()) return;
+    float aw, ah, ax, ay; if (!ReedTex(0, aw, ah, ax, ay)) return;
+    float tsec = (float)((double)(GetTickCount() % 3600000) / 1000.0);
+    static std::vector<wl::Vtx> pv[8];
+    for (auto& v : pv) v.clear();
+    const float RANGE = 9000.0f, SIZE = 260.0f;                         // (a full clump about the party's height and a half)
+    for (const ReedC& r : reeds) {
+        float dx = r.x - ex, dy = r.y - ey; if (dx * dx + dy * dy > RANGE * RANGE) continue;
+        // gusts sweeping over them along the wind: the pose by a slow wave across the map
+        float g = sinf(tsec * 1.1f - (r.x * 30 + r.y * 12) * 0.00009f + r.ph * 0.3f) * 0.5f + 0.5f;
+        g = g * 0.8f + 0.2f * (sinf(tsec * 2.7f + r.ph) * 0.5f + 0.5f);
+        int pose = std::max(0, std::min(7, (int)(g * 7.99f)));
+        float w2, h2, ax2, ay2; if (!ReedTex(pose, w2, h2, ax2, ay2)) continue;
+        float S = SIZE * r.s, L = ax2 * S, R = (w2 - ax2) * S, T = ay2 * S, B = (h2 - ay2) * S;   // (the anchor at the clump's foot)
+        for (int pl = 0; pl < 2; pl++) {                                // two crossed pictures
+            float a = r.rot + pl * 1.5707963f, cx = cosf(a), sy = sinf(a);
+            wl::Vtx q[4] = {wl::Vtx(r.x - cx * L, r.y - sy * L, r.z + T, 0, 0), wl::Vtx(r.x + cx * R, r.y + sy * R, r.z + T, 1, 0),
+                            wl::Vtx(r.x + cx * R, r.y + sy * R, r.z - B, 1, 1), wl::Vtx(r.x - cx * L, r.y - sy * L, r.z - B, 0, 1)};
+            for (auto& v : q) { v.nx = -sy; v.ny = cx; v.nz = 0.3f; }
+            auto& o = pv[pose]; o.push_back(q[0]); o.push_back(q[1]); o.push_back(q[2]); o.push_back(q[0]); o.push_back(q[2]); o.push_back(q[3]);
+        }
+    }
+    DWORD at, ab, cm; d->GetRenderState(D3DRS_ALPHATESTENABLE, &at); d->GetRenderState(D3DRS_ALPHABLENDENABLE, &ab); d->GetRenderState(D3DRS_CULLMODE, &cm);
+    d->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE); d->SetRenderState(D3DRS_ALPHATESTENABLE, TRUE); d->SetRenderState(D3DRS_ALPHAREF, 0x80); d->SetRenderState(D3DRS_ALPHAFUNC, D3DCMP_GREATEREQUAL);
+    d->SetRenderState(D3DRS_CULLMODE, D3DCULL_NONE);
+    DWORD lt; d->GetRenderState(D3DRS_LIGHTING, &lt); d->SetRenderState(D3DRS_LIGHTING, FALSE);
+    d->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_SELECTARG1); d->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_TEXTURE);
+    d->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_SELECTARG1); d->SetTextureStageState(0, D3DTSS_ALPHAARG1, D3DTA_TEXTURE);
+    d->SetTextureStageState(0, D3DTSS_TEXTURETRANSFORMFLAGS, D3DTTFF_DISABLE);
+    d->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP); d->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
+    d->SetFVF(D3DFVF_XYZ | D3DFVF_NORMAL | D3DFVF_TEX1);
+    D3DMATRIX I = {}; I._11 = I._22 = I._33 = I._44 = 1; d->SetTransform(D3DTS_WORLD, &I);
+    for (int p = 0; p < 8; p++) if (!pv[p].empty()) { float a1, a2, a3, a4; Tex* t = ReedTex(p, a1, a2, a3, a4); if (t) { d->SetTexture(0, t->t); DrawTris(d, pv[p]); } }
+    d->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_WRAP); d->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_WRAP);
+    d->SetRenderState(D3DRS_ALPHATESTENABLE, at); d->SetRenderState(D3DRS_ALPHABLENDENABLE, ab); d->SetRenderState(D3DRS_CULLMODE, cm); d->SetRenderState(D3DRS_LIGHTING, lt);
+}
+static void DrawGrass(IDirect3DDevice9* d, float ex, float ey, float yaw) {
+    using namespace grass;
+    if (g_cfg.dx9Output == 2 && C != &ctxMain && skyPassMode != 1) return;   // (4.90: RTX - the private picture is never seen; 6.03: but the sky check needs it)
+    Load();
+    // (6.03: the sky check - only the grass near enough to stand against the sky, without its cache)
+    struct RangeGuard { int& r; int was; ~RangeGuard() { r = was; } } rg{range, range};
+    if (skyPassMode == 1) range = std::min(range, 2200);
+    const bool real = g_cfg.realGrass != 0;
+    if (!range || (pics.empty() && !real)) return;
+    uint32_t hm = Rd<uint32_t>(mm::OUTDOOR + 180), tm = Rd<uint32_t>(mm::OUTDOOR + 184);
+    int16_t offs[4]; for (int i = 0; i < 4; i++) offs[i] = Rd<int16_t>(mm::OUTDOOR + 162 + 4 * i);
+    int nTiles = Rd<int32_t>(mm::TILEBIN); uint32_t tiles = Rd<uint32_t>(mm::TILEBIN + 4);
+    if (!Readable((void*)(uintptr_t)hm, 16384) || !Readable((void*)(uintptr_t)tm, 16384) || nTiles <= 0 || !Readable((void*)(uintptr_t)tiles, (size_t)nTiles * 0x1A)) return;
+    const uint8_t* hgt = (const uint8_t*)(uintptr_t)hm; const uint8_t* tl = (const uint8_t*)(uintptr_t)tm;
+    // model boxes (houses, bridges): no grass under them
+    uint32_t sig = Rd<uint32_t>(mm::OUTDOOR + 216) ^ (uint32_t)Rd<int32_t>(mm::OUTDOOR + 176);
+    if (sig != mapSig) {
+        mapSig = sig; boxes.clear();
+        int nm = Rd<int32_t>(mm::OUTDOOR + 176); uint32_t models = Rd<uint32_t>(mm::OUTDOOR + 216);
+        if (nm > 0 && nm <= 1000 && Readable((void*)(uintptr_t)models, (size_t)nm * 0xBC))
+            for (int k = 0; k < nm; k++) {
+                const uint8_t* b = (const uint8_t*)(uintptr_t)models + (size_t)k * 0xBC;
+                int nv = Get<int32_t>(b + 0x44); uint32_t vp = Get<uint32_t>(b + 0x48);
+                if (nv <= 0 || nv > 10000 || !Readable((void*)(uintptr_t)vp, (size_t)nv * 12)) continue;
+                float x0 = 1e9f, y0 = 1e9f, x1 = -1e9f, y1 = -1e9f;
+                for (int i = 0; i < nv; i++) { const uint8_t* v = (const uint8_t*)(uintptr_t)vp + i * 12; float x = (float)Get<int32_t>(v), y = (float)Get<int32_t>(v + 4); x0 = std::min(x0, x); x1 = std::max(x1, x); y0 = std::min(y0, y); y1 = std::max(y1, y); }
+                boxes.push_back(x0 - 48); boxes.push_back(y0 - 48); boxes.push_back(x1 + 48); boxes.push_back(y1 + 48);
+            }
+    }
+    // decorations (trees, rocks, statues): a circle around each
+    std::vector<float> decs;
+    for (const Bill& b : bills) if ((b.pid & 7) == 5 && fabsf(b.x - ex) < range + 600 && fabsf(b.y - ey) < range + 600) { decs.push_back(b.x); decs.push_back(b.y); decs.push_back(std::max(60.0f, b.w * 0.35f)); }
+    float k = 96.0f / scale;                                      // world units per pixel of the full-size picture (4.42: between 4.38's hip-high and 4.39's ankle-high)
+    float rx = sinf(yaw), ry = -cosf(yaw);
+    float tsec = GetTickCount() / 1000.0f;
+    int tufts = std::max(1, (int)pics.size() / 17);
+    // 4.90: RTX Remix (still grass): the meadow is made once and kept on the card while the eye stays within the
+    // same 128 units - not rebuilt and sent anew every frame (half a million vertices); RTX Remix keeps its geometry
+    const bool useCache = real && drawLit && g_cfg.rtxStillGrass && C == &ctxMain;
+    static int ckX = INT_MIN, ckY = 0; static uint32_t ckSig = 0; static size_t ckDecs = 0, ckCount = 0; static int ckRange = 0;
+    int ix = (int)floorf(ex / 128.0f), iy = (int)floorf(ey / 128.0f);
+    if (useCache && ix == ckX && iy == ckY && ckSig == mapSig && ckDecs == decs.size() && ckRange == range && GrassVBReady(d)) { GrassDraw(d, true, ckCount); return; }
+    for (auto& v : gBlades) v.clear();
+    for (auto& v : gFlowers) v.clear();
+    for (auto& v : gTufts) v.clear();
+    const bool rtxStill = (drawLit || skyPassMode == 1) && g_cfg.rtxStillGrass;   // RTX Remix's picture (drawLit): still, crossed tufts (6.02: the sky check too - the same grass)
+    std::vector<std::vector<wl::Vtx>> byPic(pics.size());
+    int cx = (int)floorf(ex / 512.0f) + 64, cy = 64 - (int)ceilf(ey / 512.0f);
+    int rc = range / 512 + 1; float r2 = (float)range * range;
+    size_t count = 0;
+    for (int y = std::max(0, cy - rc); y <= std::min(126, cy + rc); y++)
+        for (int x = std::max(0, cx - rc); x <= std::min(126, cx + rc); x++) {
+            int idx = wl::TileIndex(tl[y * 128 + x], offs);
+            if (idx < 0 || idx >= nTiles) continue;
+            const uint8_t* t = (const uint8_t*)(uintptr_t)tiles + idx * 0x1A;
+            if (Get<uint16_t>(t + 24) & (0x02 | 0x40 | 0x100 | 0x200)) continue;   // water, nothing drawn, water edges
+            int dens = Density((const char*)t);
+            if (!dens) continue;
+            uint32_t hcell = Hash((uint32_t)(x * 73856093) ^ (uint32_t)(y * 19349663) ^ 0x9e3779b9u);
+            int n = (dens * (real ? 80 : 44) + 127) / 255;                          // (4.42: denser - a meadow, not single tufts)
+            float wx0 = (float)(x - 64) * 512, wy0 = (float)(64 - y) * 512;
+            float a = hgt[y * 128 + x] * 32.0f, bq = hgt[y * 128 + x + 1] * 32.0f, c = hgt[(y + 1) * 128 + x + 1] * 32.0f, dq = hgt[(y + 1) * 128 + x] * 32.0f;
+            for (int i = 0; i < n; i++) {
+                uint32_t h = Hash(hcell + (uint32_t)i * 2654435761u);
+                float fx = (h & 1023) / 1024.0f, fy = ((h >> 10) & 1023) / 1024.0f;
+                float wx = wx0 + fx * 512, wy = wy0 - fy * 512;
+                float dx = wx - ex, dy = wy - ey;
+                if (dx * dx + dy * dy > r2) continue;
+                bool blocked = false;
+                for (size_t m = 0; m + 3 < boxes.size() && !blocked; m += 4) blocked = wx > boxes[m] && wx < boxes[m + 2] && wy > boxes[m + 1] && wy < boxes[m + 3];
+                for (size_t m = 0; m + 2 < decs.size() && !blocked; m += 3) { float ddx = wx - decs[m], ddy = wy - decs[m + 1]; blocked = ddx * ddx + ddy * ddy < decs[m + 2] * decs[m + 2]; }
+                if (blocked) continue;
+                float z = fx >= fy ? a + (bq - a) * fx + (c - bq) * fy : a + (c - dq) * fx + (dq - a) * fy;
+                if (real) {
+                    // 4.89 / 4.90: real grass - a knee-high meadow: clumps of thin, tapering, bending blades (geometry,
+                    // not pictures), now and then a seed plume, lupine spikes, campions, dandelions and daisies
+                    float d2 = dx * dx + dy * dy;
+                    int nb = d2 < r2 * 0.25f ? 8 : d2 < r2 * 0.55f ? 3 : 0;     // (4.92: most of the grass is in the tufts below)
+                    float sway = rtxStill ? 0.0f : sinf(tsec * 1.3f + wx * 0.004f + wy * 0.003f) * 0.6f + sinf(tsec * 2.9f + wx * 0.011f) * 0.25f;
+                    float clumpH = 40.0f + ((h >> 26) & 15) * 2.0f;      // knee high (MM6's eye is about 160 above the ground)
+                    int shade = (int)((h >> 6) % 5u); if (shade == 4 && ((h >> 3) & 3)) shade = (int)((h >> 9) & 3);   // (dry blades: fewer)
+                    auto blade = [&](std::vector<wl::Vtx>& out, float bx, float by, float hgt, float hw, float face, float lean, float bend) {
+                        float fx = cosf(face), fy = sinf(face);
+                        float lx = cosf(lean) * bend + rx * sway * hgt * 0.25f, ly = sinf(lean) * bend + ry * sway * hgt * 0.25f;
+                        static const float ts[4] = {0.0f, 0.4f, 0.75f, 1.0f}, ws[4] = {1.0f, 0.8f, 0.5f, 0.0f};
+                        wl::Vtx L[4], R[4];
+                        for (int q2 = 0; q2 < 4; q2++) {
+                            float t = ts[q2], bx2 = bx + lx * t * t, by2 = by + ly * t * t, zz = z + hgt * t * (1.0f - 0.3f * t * t * (bend / hgt));
+                            float w2 = hw * ws[q2];
+                            L[q2] = wl::Vtx(bx2 - fx * w2, by2 - fy * w2, zz, 0, 1 - t); R[q2] = wl::Vtx(bx2 + fx * w2, by2 + fy * w2, zz, 1, 1 - t);
+                            for (wl::Vtx* q3 : {&L[q2], &R[q2]}) { q3->nx = 0; q3->ny = 0; q3->nz = 1; }   // lit like the ground
+                        }
+                        for (int q2 = 0; q2 < 3; q2++) {
+                            out.push_back(L[q2]); out.push_back(R[q2]); out.push_back(R[q2 + 1]);
+                            if (q2 < 2) { out.push_back(L[q2]); out.push_back(R[q2 + 1]); out.push_back(L[q2 + 1]); }
+                        }
+                    };
+                    for (int bl = 0; bl < nb; bl++) {
+                        uint32_t g = Hash(h + 0x9e3779b9u * (uint32_t)(bl + 1));
+                        float ra = (g & 255) / 256.0f * 6.2831853f, rr = sqrtf(((g >> 8) & 255) / 256.0f) * 26.0f;
+                        float hgt = clumpH * (0.45f + ((g >> 16) & 63) / 100.0f);
+                        float bend = hgt * (0.10f + ((g >> 28) & 15) / 45.0f);
+                        int sh = bl % 4 == 3 ? (int)((g >> 24) % 5u) : shade;
+                        blade(gBlades[sh], wx + cosf(ra) * rr, wy + sinf(ra) * rr, hgt, std::max(1.4f, hgt * 0.045f), ((g >> 22) & 255) / 256.0f * 3.14159265f, ra, bend);
+                    }
+                    // 4.92: Skyrim-like tufts - each clump three crossed cards of a painted tuft (70 thin blades fanning out
+                    // from the root, dark below, light and partly dry at the tips): thick, soft, swaying grass
+                    {
+                        int nt = d2 < r2 * 0.55f ? 3 : 2;
+                        float th = clumpH * 1.3f * (0.8f + ((h >> 3) & 7) / 17.0f), tw = th * 0.62f, a0 = ((h >> 11) & 255) / 256.0f * 3.14159265f;
+                        auto& out = gTufts[(h >> 17) & 3];
+                        float sx2 = rx * sway * th * 0.18f, sy2 = ry * sway * th * 0.18f;
+                        for (int q = 0; q < nt; q++) {
+                            float a = a0 + q * 3.14159265f / nt, ux = cosf(a), uy = sinf(a);
+                            wl::Vtx A(wx - ux * tw + sx2, wy - uy * tw + sy2, z + th, 0, 0), B(wx + ux * tw + sx2, wy + uy * tw + sy2, z + th, 1, 0);
+                            wl::Vtx Cc(wx + ux * tw, wy + uy * tw, z - 3, 1, 1), Dd(wx - ux * tw, wy - uy * tw, z - 3, 0, 1);
+                            for (wl::Vtx* q3 : {&A, &B, &Cc, &Dd}) { q3->nx = 0; q3->ny = 0; q3->nz = 1; }
+                            out.push_back(A); out.push_back(B); out.push_back(Cc); out.push_back(A); out.push_back(Cc); out.push_back(Dd);
+                        }
+                    }
+                    // flowers and seed heads (near and middle distance)
+                    uint32_t f = Hash(h ^ 0x51ed270bu);
+                    int kind = -1; float fr = (f & 1023) / 1024.0f;
+                    if (fr < 0.10f) kind = 4; else if (fr < 0.15f) kind = 0; else if (fr < 0.22f) kind = 1; else if (fr < 0.28f) kind = 2; else if (fr < 0.36f) kind = 3;
+                    if (kind >= 0 && d2 < r2 * 0.60f) {
+                        int nf = kind == 0 ? 1 + (int)((f >> 10) & 1) : kind == 4 ? 2 + (int)((f >> 10) & 1) : 2 + (int)((f >> 10) & 3);
+                        for (int k2 = 0; k2 < nf; k2++) {
+                            uint32_t g = Hash(f + 0x7f4a7c15u * (uint32_t)(k2 + 1));
+                            float ra = (g & 255) / 256.0f * 6.2831853f, rr = 4 + ((g >> 8) & 255) / 256.0f * 16.0f;
+                            float fx0 = wx + cosf(ra) * rr, fy0 = wy + sinf(ra) * rr;
+                            float stemH = kind == 0 ? clumpH * 1.05f : kind == 4 ? clumpH * 1.25f : kind == 1 ? clumpH * 0.95f : clumpH * (0.35f + ((g >> 16) & 15) / 60.0f);
+                            float lean = ra, tilt = stemH * 0.06f;
+                            float tx = fx0 + cosf(lean) * tilt, ty = fy0 + sinf(lean) * tilt, tz = z + stemH;
+                            if (kind != 0 && kind != 4) blade(gBlades[1], fx0, fy0, stemH, 0.8f, ((g >> 20) & 255) / 256.0f * 3.14159265f, lean, tilt);   // the stem
+                            float hs = kind == 0 ? clumpH * 0.65f : kind == 4 ? clumpH * 0.55f : kind == 1 ? 7.0f : kind == 2 ? 6.0f : 6.5f;   // head size
+                            auto& out = gFlowers[kind];
+                            float base = kind == 0 || kind == 4 ? z + stemH - hs * 1.6f : tz - hs * 0.5f;
+                            float top = kind == 0 || kind == 4 ? z + stemH + hs * 0.4f : tz + hs * 0.5f;
+                            float hw = kind == 0 || kind == 4 ? hs * 0.25f : hs * 0.5f;
+                            for (int q = 0; q < 2; q++) {                                      // two crossed cards
+                                float a = ((g >> 12) & 255) / 256.0f * 3.14159265f + q * 1.5707963f, ux = cosf(a), uy = sinf(a);
+                                wl::Vtx A(tx - ux * hw, ty - uy * hw, top, 0, 0), B(tx + ux * hw, ty + uy * hw, top, 1, 0);
+                                wl::Vtx Cc(tx + ux * hw, ty + uy * hw, base, 1, 1), Dd(tx - ux * hw, ty - uy * hw, base, 0, 1);
+                                for (wl::Vtx* q3 : {&A, &B, &Cc, &Dd}) { q3->nx = 0; q3->ny = 0; q3->nz = 1; }
+                                out.push_back(A); out.push_back(B); out.push_back(Cc); out.push_back(A); out.push_back(Cc); out.push_back(Dd);
+                            }
+                            if (kind >= 1 && kind <= 3) {                                    // a face looking up too
+                                float zz = tz;
+                                wl::Vtx A(tx - hw, ty - hw, zz, 0, 0), B(tx + hw, ty - hw, zz, 1, 0), Cc(tx + hw, ty + hw, zz, 1, 1), Dd(tx - hw, ty + hw, zz, 0, 1);
+                                for (wl::Vtx* q3 : {&A, &B, &Cc, &Dd}) { q3->nx = 0; q3->ny = 0; q3->nz = 1; }
+                                out.push_back(A); out.push_back(B); out.push_back(Cc); out.push_back(A); out.push_back(Cc); out.push_back(Dd);
+                            }
+                        }
+                    }
+                    // 4.91: leafy plants among the grass (broad leaves fanning out from the root): a lusher, bushier floor
+                    uint32_t lf = Hash(h ^ 0x2545f491u);
+                    if ((lf & 1023) < 400 && d2 < r2 * 0.70f) {
+                        int nl = 5 + (int)((lf >> 10) % 4u);
+                        float lx0 = wx + (((lf >> 14) & 63) - 32) * 0.4f, ly0 = wy + (((lf >> 20) & 63) - 32) * 0.4f;
+                        float ls = 12.0f + ((lf >> 26) & 15) * 1.2f;                    // leaf length
+                        for (int k2 = 0; k2 < nl; k2++) {
+                            float a = k2 * 6.2831853f / nl + ((lf >> 4) & 15) * 0.1f, up = 0.35f + 0.5f * ((Hash(lf + k2) & 255) / 256.0f);
+                            float ux = cosf(a), uy = sinf(a), px = -uy, py = ux, len = ls * (0.75f + 0.5f * ((Hash(lf * 3 + k2) & 255) / 256.0f)), wd = len * 0.32f;
+                            float tx = lx0 + ux * len * cosf(up), ty = ly0 + uy * len * cosf(up), tz = z + len * sinf(up);
+                            float mx = lx0 + ux * len * 0.5f * cosf(up * 1.3f), my = ly0 + uy * len * 0.5f * cosf(up * 1.3f), mz = z + 1 + len * 0.5f * sinf(up * 1.3f);
+                            wl::Vtx A(lx0, ly0, z + 1, 0.5f, 1), B(mx + px * wd, my + py * wd, mz, 1, 0.5f), Cc(tx, ty, tz, 0.5f, 0), Dd(mx - px * wd, my - py * wd, mz, 0, 0.5f);
+                            for (wl::Vtx* q3 : {&A, &B, &Cc, &Dd}) { q3->nx = 0; q3->ny = 0; q3->nz = 1; }
+                            auto& out = gFlowers[5];
+                            out.push_back(A); out.push_back(B); out.push_back(Cc); out.push_back(A); out.push_back(Cc); out.push_back(Dd);
+                        }
+                    }
+                    count++;
+                    continue;
+                }
+                int tuft = (int)((h >> 20) % (uint32_t)tufts);
+                float sway = sinf(tsec * 1.3f + wx * 0.004f + wy * 0.003f) * 0.6f + sinf(tsec * 2.9f + wx * 0.011f) * 0.25f;
+                int pose = std::max(0, std::min(16, 8 + (int)lroundf(sway * 8)));
+                if (rtxStill) pose = 8;                   // (4.83: RTX - one picture: a new picture each frame was a new material)
+                int pi = tuft * 17 + pose;
+                if (pi >= (int)pics.size()) continue;
+                const Pic& p = pics[pi];
+                float sc = k * (0.8f + ((h >> 28) & 7) / 14.0f);
+                float wl = p.ax * sc, wr = (p.w - p.ax) * sc, ht = p.ay * sc, below = (p.h - p.ay) * sc;
+                auto& v = byPic[pi];
+                // 4.83: RTX Remix - the tufts turned with the camera, and so did their shadows on each other and on the
+                // ground: light flickering over every bush while looking around. There they stand still now, as two
+                // crossed pictures each at its own fixed angle (like real plants), the same from every side.
+                int quads = rtxStill ? 2 : 1;
+                for (int qd = 0; qd < quads; qd++) {
+                    float ux = rx, uy = ry;
+                    if (rtxStill) { float ang = ((h >> 8) & 255) / 256.0f * 3.14159265f + qd * 1.5707963f; ux = cosf(ang); uy = sinf(ang); }
+                    wl::Vtx A(wx - ux * wl, wy - uy * wl, z + ht, 0, 0), B(wx + ux * wr, wy + uy * wr, z + ht, 1, 0);
+                    wl::Vtx C(wx + ux * wr, wy + uy * wr, z - below, 1, 1), D(wx - ux * wl, wy - uy * wl, z - below, 0, 1);
+                    for (wl::Vtx* q : {&A, &B, &C, &D}) { q->nx = 0; q->ny = 0; q->nz = 1; }   // lit like the ground
+                    v.push_back(A); v.push_back(B); v.push_back(C); v.push_back(A); v.push_back(C); v.push_back(D);
+                }
+                count++;
+            }
+        }
+    if (!count) return;
+    if (real) {
+        if (useCache) {
+            GrassUpload(d); ckX = ix; ckY = iy; ckSig = mapSig; ckDecs = decs.size(); ckRange = range; ckCount = count;
+            for (auto& v : gBlades) std::vector<wl::Vtx>().swap(v); for (auto& v : gFlowers) std::vector<wl::Vtx>().swap(v); for (auto& v : gTufts) std::vector<wl::Vtx>().swap(v);   // (5.09: on the card now - not twice in memory)
+            GrassDraw(d, true, count); return;
+        }
+        GrassDraw(d, useCache, count);
+        return;
+    }
+    d->SetRenderState(D3DRS_ALPHATESTENABLE, TRUE); d->SetRenderState(D3DRS_ALPHAREF, 0x60); d->SetRenderState(D3DRS_ALPHAFUNC, D3DCMP_GREATEREQUAL);
+    d->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP); d->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
+    for (size_t i = 0; i < byPic.size(); i++) {
+        if (byPic[i].empty()) continue;
+        Tex* t = PicTex((int)i); if (!t) continue;
+        d->SetTexture(0, t->t);
+        DrawTris(d, byPic[i]);
+    }
+    d->SetRenderState(D3DRS_ALPHATESTENABLE, FALSE);
+    static DWORD lastD = 0; DWORD now = GetTickCount();
+    if (now - lastD > 10000) { lastD = now; Diag("GPU world: %u grass tufts drawn", (unsigned)count); }
+}
+// 4.93: rain, snow and sand falling around the eye - thin streaks / flakes / grains as alpha-blended cards in the
+// world, each drop anchored to the world (walking through the rain, not with it), slanting with the wind
+static Tex* PrecipTex(int kind) {
+    char key[16]; snprintf(key, sizeof key, "wx:%d", kind);
+    auto it = texCache.find(key);
+    if (it != texCache.end()) return it->second.ok ? &it->second : nullptr;
+    wl::Image im;
+    if (kind == 0) {                                        // a rain streak: bright core, soft sides, fading at both ends
+        im.w = 8; im.h = 64; im.px.resize(8 * 64);
+        for (int y = 0; y < 64; y++) for (int x = 0; x < 8; x++) {
+            float t = y / 63.0f, e = fabsf(x - 3.5f) / 3.5f, a = (1 - e * e) * sinf(3.14159f * t) * 0.85f;
+            im.px[(size_t)y * 8 + x] = (uint32_t)(a * 255) << 24 | 0xD8E2EC;
+        }
+    } else {                                                // a snowflake / a sand grain: a soft round dot
+        im.w = im.h = 32; im.px.resize(32 * 32);
+        uint32_t col = kind == 1 ? 0xF4F8FF : 0xC8A472;
+        for (int y = 0; y < 32; y++) for (int x = 0; x < 32; x++) {
+            float dx = (x - 15.5f) / 15.5f, dy = (y - 15.5f) / 15.5f, e = dx * dx + dy * dy, a = e < 1 ? powf(1 - e, 1.5f) : 0;
+            im.px[(size_t)y * 32 + x] = (uint32_t)(a * (kind == 1 ? 255 : 150)) << 24 | col;
+        }
+    }
+    return Upload(key, im);
+}
+static void DrawPrecip(IDirect3DDevice9* d, float ex, float ey, float ez) {
+    const bool snow = wx::Snow(), sand = wx::Sand();
+    float amt = sand ? std::max(wx::cur.rain, wx::cur.cloud) : wx::cur.rain;
+    if (amt < 0.03f || (wx::cur.roof && !sand)) return;
+    int kind = sand ? 2 : snow ? 1 : 0;
+    Tex* t = PrecipTex(kind); if (!t) return;
+    int n = (int)((snow ? 3200 : sand ? 2600 : 2600) * amt * (1.0f + 0.8f * wx::cur.storm));
+    float tsec = (float)((double)(GetTickCount() % 3600000) / 1000.0);
+    const float BOX = snow ? 2200.0f : 1800.0f, HT = 1500.0f;
+    float speed = snow ? 110.0f + 160.0f * wx::cur.storm : sand ? 60.0f : 1300.0f + 500.0f * wx::cur.storm;
+    float windX = (sand ? 900.0f : snow ? 120.0f : 140.0f) * (0.4f + wx::cur.storm), windY = windX * 0.35f;
+    float gust = 0.75f + 0.25f * sinf(tsec * 0.7f) * sinf(tsec * 0.23f + 1.0f);
+    windX *= gust; windY *= gust;
+    std::vector<wl::Vtx> v; v.reserve((size_t)n * 6);
+    for (int i = 0; i < n; i++) {
+        uint32_t h = Hash3D((uint32_t)i * 2654435761u + 0x1234567u);
+        float hx = (h & 2047) / 2048.0f * BOX, hy = ((h >> 11) & 2047) / 2048.0f * BOX, hz = ((h >> 22) & 1023) / 1024.0f;
+        float sp = speed * (0.85f + ((h >> 3) & 15) / 50.0f);
+        float fall = fmodf(tsec * sp / HT + hz, 1.0f);                       // 0 at the top .. 1 at the ground
+        float age = fall * HT / sp;                                          // how long it has fallen
+        float wob = snow ? sinf(tsec * 1.3f + i) * 30.0f : sand ? sinf(tsec * 2.1f + i) * 60.0f : 0;
+        float wx2 = hx + windX * age + wob, wy2 = hy + windY * age;
+        float px = ex - BOX / 2 + fmodf(fmodf(wx2 - ex, BOX) + BOX, BOX), py = ey - BOX / 2 + fmodf(fmodf(wy2 - ey, BOX) + BOX, BOX);
+        float pz = ez + HT * 0.55f - fall * HT;
+        float dx = px - ex, dy = py - ey, dz = pz - ez, dist = sqrtf(dx * dx + dy * dy + dz * dz);
+        if (dist < 40) continue;
+        if (kind == 0) {
+            // a streak along its fall (slanted by the wind), turned to face the eye
+            float vx = windX, vy = windY, vz = -sp, vl = sqrtf(vx * vx + vy * vy + vz * vz); vx /= vl; vy /= vl; vz /= vl;
+            float len = 38.0f + 30.0f * wx::cur.storm, w = 0.9f + dist * 0.0006f;
+            float sx = vy * dz - vz * dy, sy = vz * dx - vx * dz, sz = vx * dy - vy * dx, sl = sqrtf(sx * sx + sy * sy + sz * sz) + 1e-4f;
+            sx = sx / sl * w; sy = sy / sl * w; sz = sz / sl * w;
+            wl::Vtx A(px - sx, py - sy, pz - sz, 0, 0), B(px + sx, py + sy, pz + sz, 1, 0), C2(px + sx + vx * len, py + sy + vy * len, pz + sz + vz * len, 1, 1), D(px - sx + vx * len, py - sy + vy * len, pz - sz + vz * len, 0, 1);
+            for (wl::Vtx* q : {&A, &B, &C2, &D}) { q->nx = 0; q->ny = 0; q->nz = 1; }
+            v.push_back(A); v.push_back(B); v.push_back(C2); v.push_back(A); v.push_back(C2); v.push_back(D);
+        } else {
+            float s = snow ? 3.5f + ((h >> 7) & 7) * 0.5f : 5.0f + ((h >> 7) & 7);
+            float rx = -dy / (sqrtf(dx * dx + dy * dy) + 1e-3f), ry = dx / (sqrtf(dx * dx + dy * dy) + 1e-3f);
+            wl::Vtx A(px - rx * s, py - ry * s, pz + s, 0, 0), B(px + rx * s, py + ry * s, pz + s, 1, 0), C2(px + rx * s, py + ry * s, pz - s, 1, 1), D(px - rx * s, py - ry * s, pz - s, 0, 1);
+            for (wl::Vtx* q : {&A, &B, &C2, &D}) { q->nx = 0; q->ny = 0; q->nz = 1; }
+            v.push_back(A); v.push_back(B); v.push_back(C2); v.push_back(A); v.push_back(C2); v.push_back(D);
+        }
+    }
+    if (v.empty()) return;
+    DWORD zw, ab, at, lt; d->GetRenderState(D3DRS_ZWRITEENABLE, &zw); d->GetRenderState(D3DRS_ALPHABLENDENABLE, &ab); d->GetRenderState(D3DRS_ALPHATESTENABLE, &at); d->GetRenderState(D3DRS_LIGHTING, &lt);
+    d->SetRenderState(D3DRS_ZWRITEENABLE, FALSE); d->SetRenderState(D3DRS_ALPHATESTENABLE, FALSE); d->SetRenderState(D3DRS_LIGHTING, FALSE);
+    d->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE); d->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA); d->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
+    d->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP); d->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
+    d->SetTexture(0, t->t);
+    DrawTris(d, v);
+    d->SetRenderState(D3DRS_ZWRITEENABLE, zw); d->SetRenderState(D3DRS_ALPHABLENDENABLE, ab); d->SetRenderState(D3DRS_ALPHATESTENABLE, at); d->SetRenderState(D3DRS_LIGHTING, lt);
+}
+// 5.98: RTX mode - the clouds as real 3D shapes in the sky. The painted sky behind (its colours by the hour, the glow at
+// dawn and dusk, the stars, the sun and the moon) is far off and laid behind everything; the clouds are now solid
+// bodies 7 000 - 10 000 units up, puffs heaped together, flat underneath, drifting with the wind - RTX Remix path-traces
+// them like the rest of the world: lit by its sun from the side it stands, darker underneath, and their shadows
+// moving over the land. More of them and greyer as the weather turns; a low dark ceiling of them in storms.
+// [Display] RtxClouds3D=0: the painted clouds instead.
+static bool Clouds3DOn() {
+    static int on = -1; if (on < 0) on = GetPrivateProfileIntA("Display", "RtxClouds3D", 1, (ExeDirPath() + "MM6_DX9.ini").c_str()) != 0;
+    return on && g_cfg.realSky && g_cfg.dx9Output == 2;
+}
+static Tex* Cloud3DTex(int q) {
+    char key[24]; snprintf(key, sizeof key, "cl3d:%d", q);
+    auto it = texCache.find(key); if (it != texCache.end()) return it->second.ok ? &it->second : nullptr;
+    wl::Image im; im.w = im.h = 256; im.px.resize((size_t)im.w * im.h);
+    float base = q >= 3 ? 0.50f : q == 2 ? 0.74f : q == 1 ? 0.90f : 0.97f;   // (6.08: whiter)
+    for (int y = 0; y < im.h; y++) for (int x = 0; x < im.w; x++) {
+        float u = x / 256.0f, v = y / 256.0f;
+        float n = WNoise(u * 4, v * 4, 4, 61) * 0.55f + WNoise(u * 8, v * 8, 8, 62) * 0.3f + WNoise(u * 16, v * 16, 16, 63) * 0.15f;
+        float l = base * (0.90f + 0.16f * n);
+        int r = (int)std::min(255.0f, l * 252), g = (int)std::min(255.0f, l * 254), b = (int)std::min(255.0f, l * 258);
+        im.px[(size_t)y * im.w + x] = 0xFF000000u | (uint32_t)r << 16 | (uint32_t)g << 8 | (uint32_t)b;
+    }
+    return Upload(key, im);
+}
+// a few cloud shapes (local units: about 1 across, up to 0.35 high, base at 0)
+static std::vector<wl::Vtx> cloudShape[6];
+// (5.99: rounder - more, smaller puffs heaped on bigger ones, smooth spheres with a lumpy surface, like cumulus)
+static void BuildCloudShapes() {
+    if (!cloudShape[0].empty()) return;
+    const int ST = 7, SL = 12;
+    for (int sh = 0; sh < 6; sh++) {
+        std::vector<wl::Vtx>& v = cloudShape[sh];
+        uint32_t h = Hash3D(0xC10D0000u + sh * 7919u);
+        auto rnd = [&]() { h = Hash3D(h + 0x9E3779B9u); return (h & 0xFFFF) / 65535.0f; };
+        struct Puff { float x, y, z, r; };
+        std::vector<Puff> pf;
+        int big = 4 + (int)(rnd() * 3);
+        for (int p = 0; p < big; p++) {                          // the body: big puffs along the cloud
+            float cx = (p + 0.5f) / big - 0.5f + (rnd() - 0.5f) * 0.12f, cy = (rnd() - 0.5f) * 0.25f;
+            float r = (0.17f + 0.10f * rnd()) * (1.0f - fabsf(cx) * 0.9f);
+            pf.push_back({cx * 0.85f, cy, r * 0.55f, r});
+        }
+        int small = 8 + (int)(rnd() * 6);
+        for (int p = 0; p < small; p++) {                        // smaller puffs heaped on top and round the sides
+            const Puff& o = pf[(int)(rnd() * big) % big];
+            float th = rnd() * 6.2831853f, up = 0.25f + 0.6f * rnd();
+            float r = o.r * (0.45f + 0.3f * rnd());
+            pf.push_back({o.x + cosf(th) * o.r * 0.7f, o.y + sinf(th) * o.r * 0.5f, o.z + o.r * up, r});
+        }
+        uint32_t seed = h;
+        for (const Puff& q : pf) {
+            float ry = q.r * 0.85f;
+            auto P = [&](int st, int sl) {
+                float th = 3.14159265f * st / ST, ph = 6.2831853f * (sl % SL) / SL;
+                float nx = sinf(th) * cosf(ph), ny = sinf(th) * sinf(ph), nz = cosf(th);
+                uint32_t hh = Hash3D(seed ^ (uint32_t)(st * 131 + (sl % SL) * 7) ^ (uint32_t)(q.x * 9973));
+                float lump = 1.0f + ((hh & 255) / 255.0f - 0.5f) * 0.12f * (st > 0 && st < ST ? 1 : 0);
+                float x = q.x + q.r * nx * lump, y = q.y + ry * ny * lump, z = q.z + q.r * nz * lump;
+                float nnx = nx, nny = ny, nnz = nz;
+                if (z < 0) { z = 0; nnx *= 0.25f; nny *= 0.25f; nnz = -1; }   // (flat underneath)
+                float l = sqrtf(nnx * nnx + nny * nny + nnz * nnz);
+                wl::Vtx o(x, y, z, x * 2.0f, y * 2.0f + z);
+                o.nx = nnx / l; o.ny = nny / l; o.nz = nnz / l;
+                return o;
+            };
+            for (int st = 0; st < ST; st++) for (int sl = 0; sl < SL; sl++) {
+                wl::Vtx a = P(st, sl), b2 = P(st, sl + 1), c = P(st + 1, sl), dd = P(st + 1, sl + 1);
+                if (st > 0) { v.push_back(a); v.push_back(c); v.push_back(b2); }
+                if (st < ST - 1) { v.push_back(b2); v.push_back(c); v.push_back(dd); }
+            }
+        }
+    }
+}
+// 6.10: a 3D cloud as layered sheets, like the painted sky's clouds: each sheet a soft billowing patch (see-through at
+// its ragged edges), lit as a heaped surface (bright where it faces the light, grey in its hollows), the lower sheets
+// greyer (the cloud's belly), the upper ones white; RTX Remix lights them with its sun and sees through their edges.
+static Tex* CloudSheetTex(int q, int var, int layer) {
+    const int pal = SkyPal();                                              // (6.11: lit by the hour - glowing, not lit by RTX Remix)
+    char key[40]; snprintf(key, sizeof key, "cls2:%d:%d:%d:%d", q, var, layer, pal);
+    auto it = texCache.find(key); if (it != texCache.end()) return it->second.ok ? &it->second : nullptr;
+    const int N = 256; wl::Image im; im.w = im.h = N; im.px.resize((size_t)N * N);
+    float base = (q >= 3 ? 0.55f : q == 2 ? 0.74f : q == 1 ? 0.88f : 0.97f) * (0.80f + 0.10f * layer);
+    int sd = 300 + var * 17 + layer * 5;
+    auto field = [&](float u, float v) {
+        float big = sky::Fbm(u * 2.2f, v * 2.2f, 4, sd);
+        float bil = sky::Fbm(u * 6.0f, v * 6.0f, 5, sd + 7); bil = 1.0f - fabsf(bil * 2.0f - 1.0f);
+        return big * 0.6f + bil * 0.4f;
+    };
+    for (int y = 0; y < N; y++) for (int x = 0; x < N; x++) {
+        float u = (x + 0.5f) / N, v = (y + 0.5f) / N, dx = u - 0.5f, dy = v - 0.5f;
+        float r = sqrtf(dx * dx * 1.0f + dy * dy * 1.8f) * 2.0f;                       // (a longish patch)
+        float n0 = field(u, v), shape = n0 - r * (0.55f + 0.1f * layer) + 0.18f;
+        float a = std::max(0.0f, std::min(1.0f, (shape - 0.30f) / 0.12f));
+        float e = 1.0f / N, gx = (field(u + e, v) - n0) / e, gy = (field(u, v + e) - n0) / e;
+        float nx = -gx * 0.02f, ny = -gy * 0.02f, nl = sqrtf(nx * nx + ny * ny + 1);
+        float ndl = (nx * 0.55f + ny * 0.3f + 0.78f) / nl;
+        float lit = std::max(0.0f, std::min(1.0f, 0.45f + 0.6f * ndl - 0.35f * std::max(0.0f, shape - 0.45f)));
+        // (6.11: their light of their own, like the dome's: by day white, warm at dawn and dusk, faint at night)
+        const float day = pal == 2 ? 0.62f : pal == 0 ? 0.10f : 0.42f;
+        const float tr = pal == 1 || pal == 3 ? 1.0f : 0.97f, tg = pal == 1 || pal == 3 ? 0.80f : 0.98f, tb = pal == 1 || pal == 3 ? 0.66f : 1.0f;
+        float l = base * (0.62f + 0.38f * lit) * day;
+        int cr = (int)std::min(255.0f, l * 255 * tr), cg = (int)std::min(255.0f, l * 255 * tg), cb = (int)std::min(255.0f, l * 255 * tb);
+        im.px[(size_t)y * N + x] = (uint32_t)(a * 255) << 24 | (uint32_t)cr << 16 | (uint32_t)cg << 8 | (uint32_t)cb;
+    }
+    return Upload(key, im);
+}
+static void DrawClouds3D(IDirect3DDevice9* d, float ex, float ey, float ez) {
+    if (!Clouds3DOn()) return;
+    BuildCloudShapes();
+    float c = wx::cur.cloud, st = wx::cur.storm;
+    int q = st > 0.5f ? 3 : c > 0.7f ? 2 : c > 0.35f ? 1 : 0;
+    Tex* t = CloudSheetTex(q, 0, 0); if (!t) return;
+    static LARGE_INTEGER qf, q0; LARGE_INTEGER qn; if (!qf.QuadPart) { QueryPerformanceFrequency(&qf); QueryPerformanceCounter(&q0); }
+    QueryPerformanceCounter(&qn); double tsec = (double)(qn.QuadPart - q0.QuadPart) / qf.QuadPart;
+    const float CELL = 8000.0f, RANGE = 40000.0f;
+    double wsp = 110.0 + 260.0 * st;   // (6.10: drifting visibly)
+    static double drift = 0, lastT = 0; drift += (tsec - lastT) * wsp; lastT = tsec;
+    float dX = (float)fmod(drift * 0.92, CELL * 64.0), dY = (float)fmod(drift * 0.38, CELL * 64.0);
+    float cover = 0.18f + 0.62f * c + 0.2f * st;
+    float zLow = st > 0.3f ? 5200.0f : 7200.0f;
+    DWORD zen, zw, ab, at, cull, fog, cop, ca1;
+    d->GetRenderState(D3DRS_ZENABLE, &zen); d->GetRenderState(D3DRS_ZWRITEENABLE, &zw); d->GetRenderState(D3DRS_ALPHABLENDENABLE, &ab); d->GetRenderState(D3DRS_ALPHATESTENABLE, &at);
+    d->GetRenderState(D3DRS_CULLMODE, &cull); d->GetRenderState(D3DRS_FOGENABLE, &fog);
+    d->GetTextureStageState(0, D3DTSS_COLOROP, &cop); d->GetTextureStageState(0, D3DTSS_COLORARG1, &ca1);
+    d->SetRenderState(D3DRS_ZENABLE, D3DZB_TRUE); d->SetRenderState(D3DRS_ZWRITEENABLE, FALSE); d->SetRenderState(D3DRS_ALPHATESTENABLE, FALSE);
+    // (6.11: added on by their see-through-ness - RTX Remix takes this blending as light of their own: white clouds.
+    //  Plain see-through blending made them a lit glass-like sheet: black from below, the sea's teal in them)
+    DWORD sbW, dbW; d->GetRenderState(D3DRS_SRCBLEND, &sbW); d->GetRenderState(D3DRS_DESTBLEND, &dbW);
+    d->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE); d->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA); d->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_ONE);
+    d->SetRenderState(D3DRS_CULLMODE, D3DCULL_NONE); d->SetRenderState(D3DRS_FOGENABLE, FALSE);
+    d->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_SELECTARG1); d->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_TEXTURE);
+    d->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_SELECTARG1); d->SetTextureStageState(0, D3DTSS_ALPHAARG1, D3DTA_TEXTURE);
+    d->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP); d->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
+    d->SetFVF(D3DFVF_XYZ | D3DFVF_NORMAL | D3DFVF_TEX1);
+    d->SetTexture(0, t->t);
+    int n = 0;
+    int i0 = (int)floorf((ex - dX - RANGE) / CELL), i1 = (int)floorf((ex - dX + RANGE) / CELL);
+    int j0 = (int)floorf((ey - dY - RANGE) / CELL), j1 = (int)floorf((ey - dY + RANGE) / CELL);
+    for (int i = i0; i <= i1; i++) for (int j = j0; j <= j1; j++) {
+        uint32_t h = Hash3D((uint32_t)i * 73856093u ^ (uint32_t)j * 19349663u ^ 0xC10Du);
+        if ((h & 0xFFFF) / 65535.0f > cover) continue;
+        float jx = ((h >> 16) & 255) / 255.0f, jy = ((h >> 24) & 255) / 255.0f;
+        uint32_t h2 = Hash3D(h);
+        float cx = (i + 0.15f + 0.7f * jx) * CELL + dX, cy = (j + 0.15f + 0.7f * jy) * CELL + dY;
+        float dx = cx - ex, dy = cy - ey, dist = sqrtf(dx * dx + dy * dy);
+        if (dist > RANGE) continue;
+        float size = (6000.0f + 7000.0f * ((h2 & 255) / 255.0f)) * (0.85f + 0.4f * c);   // (6.10: sheets - wider)
+        float grow = std::min(1.0f, (RANGE - dist) / 6000.0f); size *= grow;        // (grow in at the far edge, no popping)
+        if (size < 50) continue;
+        float cz = zLow + 2600.0f * (((h2 >> 8) & 255) / 255.0f);
+        float a = (((h2 >> 16) & 1023) / 1023.0f) * 6.2831853f, ca = cosf(a) * size, sa = sinf(a) * size;
+        int var = (int)((h2 >> 26) % 4);
+        for (int L = 0; L < 3; L++) {                                          // (bottom: the grey belly .. top: white)
+            Tex* st = CloudSheetTex(q, var, L); if (!st) continue;
+            float sz = size * (1.0f - 0.16f * L), z = cz + size * 0.05f * L;
+            D3DMATRIX W = {};
+            W._11 = cosf(a) * sz; W._12 = sinf(a) * sz; W._21 = -sinf(a) * sz; W._22 = cosf(a) * sz; W._33 = 1; W._44 = 1; W._41 = cx; W._42 = cy; W._43 = z;
+            d->SetTransform(D3DTS_WORLD, &W);
+            wl::Vtx qd[6];
+            const float P[4][2] = {{-0.5f, -0.5f}, {0.5f, -0.5f}, {0.5f, 0.5f}, {-0.5f, 0.5f}}, T[4][2] = {{0, 0}, {1, 0}, {1, 1}, {0, 1}};
+            const int ix[6] = {0, 1, 2, 0, 2, 3};
+            for (int k = 0; k < 6; k++) { qd[k] = wl::Vtx(P[ix[k]][0], P[ix[k]][1], 0, T[ix[k]][0], T[ix[k]][1]); qd[k].nx = 0; qd[k].ny = 0; qd[k].nz = 1; }
+            d->SetTexture(0, st->t);
+            d->DrawPrimitiveUP(D3DPT_TRIANGLELIST, 2, qd, sizeof(wl::Vtx));
+        }
+        (void)ca; (void)sa;
+        n++;
+    }
+    D3DMATRIX I = {}; I._11 = I._22 = I._33 = I._44 = 1; d->SetTransform(D3DTS_WORLD, &I);
+    d->SetRenderState(D3DRS_ZENABLE, zen); d->SetRenderState(D3DRS_ZWRITEENABLE, zw); d->SetRenderState(D3DRS_ALPHABLENDENABLE, ab); d->SetRenderState(D3DRS_ALPHATESTENABLE, at);
+    d->SetRenderState(D3DRS_CULLMODE, cull); d->SetRenderState(D3DRS_FOGENABLE, fog);
+    d->SetTextureStageState(0, D3DTSS_COLOROP, cop); d->SetTextureStageState(0, D3DTSS_COLORARG1, ca1);
+    d->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_WRAP); d->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_WRAP);
+    d->SetRenderState(D3DRS_SRCBLEND, sbW); d->SetRenderState(D3DRS_DESTBLEND, dbW);
+    static DWORD lastD = 0; if (drawLit && GetTickCount() - lastD > 15000) { lastD = GetTickCount(); Diag("RTX sky: %d 3D clouds in the sky (cover %.2f, %s)", n, cover, q >= 3 ? "storm" : q == 2 ? "overcast" : q == 1 ? "cloudy" : "fair"); }
+}
+// 4.94: the water - waves near the eye (real geometry: rising and falling, their slopes catching the light and the
+// sky's mirror), the bed seen through it, the sea out to the horizon past the map's edge
+// 5.31: the white lines on the waves - thin, wavy, broken streaks (repeating), drawn over the moving water
+static Tex* WaveCapsTex() {
+    // 6.33: real sea foam - scattered whitecaps (patches where waves break) of lacy, bubbly foam with holes in it,
+    // trailing off downwind in thin broken streaks; most of the water clear of it
+    auto it = texCache.find("w:caps4"); if (it != texCache.end()) return it->second.ok ? &it->second : nullptr;
+    const int N = 512; wl::Image im; im.w = im.h = N; im.px.resize((size_t)N * N);
+    for (int y = 0; y < N; y++) for (int x = 0; x < N; x++) {
+        float u = x / (float)N, v = y / (float)N;
+        float wu = u + (WNoise(u * 3, v * 3, 3, 21) - 0.5f) * 0.12f, wv2 = v + (WNoise(u * 3 + 7, v * 3, 3, 22) - 0.5f) * 0.12f;
+        float patch = WNoise(wu * 5, wv2 * 3, 5, 23) * 0.65f + WNoise(wu * 10, wv2 * 6, 10, 24) * 0.35f;     // (where the caps are)
+        float cap = std::max(0.0f, std::min(1.0f, (patch - 0.68f) * 5.0f));   // (6.34: fewer)
+        float lace = WNoise(u * 40, v * 40, 40, 25) * 0.55f + WNoise(u * 96, v * 96, 96, 26) * 0.45f;       // (bubbles and holes)
+        float lc = std::max(0.0f, std::min(1.0f, (lace - 0.38f) * 3.2f));
+        float streakPh = (v * 22.0f + WNoise(u * 6, v * 2, 6, 27) * 2.5f) * 6.2831853f;                   // (streaks downwind)
+        float streak = powf(std::max(0.0f, sinf(streakPh)), 30.0f) * std::max(0.0f, std::min(1.0f, (WNoise(u * 8, v * 3, 8, 28) - 0.5f) * 3.0f)) * lc;
+        float a = std::min(1.0f, cap * (0.35f + 0.65f * lc) + streak * 0.45f);
+        int sh = (int)(232 + 23 * lc);
+        im.px[(size_t)y * N + x] = (uint32_t)(a * 235) << 24 | (uint32_t)(sh - 6) << 16 | (uint32_t)sh << 8 | (uint32_t)std::min(255, sh + 4);
+    }
+    return Upload("w:caps4", im);
+}
+// 5.30: the shore's foam: lacy white, strongest at the waterline (v 0), fading out over the band (v 1)
+static Tex* ShoreFoamTex() {
+    // 5.38: the surf - dense lacy foam over the wet edge, then two or three thin lines of foam (the waves before they
+    // break), all of it broken up by noise; repeating along the shore (u), across it 0 (the beach) .. 1 (out)
+    auto it = texCache.find("w:sfoam3"); if (it != texCache.end()) return it->second.ok ? &it->second : nullptr;
+    wl::Image im; im.w = 256; im.h = 128; im.px.resize((size_t)im.w * im.h);
+    for (int y = 0; y < im.h; y++) for (int x = 0; x < im.w; x++) {
+        float u = x / (float)im.w, v = (y + 0.5f) / im.h;
+        float n = WNoise(u * 16, v * 8, 16, 7) * 0.5f + WNoise(u * 48, v * 24, 48, 8) * 0.3f + WNoise(u * 128, v * 64, 128, 9) * 0.2f;
+        float wob = (WNoise(u * 6, 0.5f, 6, 15) - 0.5f) * 0.08f;                         // (the lines wander a little)
+        float edge = v < 0.28f ? 1.0f : expf(-powf((v - 0.28f) / 0.05f, 2.0f));        // (the wet edge, covered)
+        float l1 = expf(-powf((v - 0.42f - wob) / 0.022f, 2.0f)), l2 = expf(-powf((v - 0.6f + wob) / 0.018f, 2.0f)) * 0.75f, l3 = expf(-powf((v - 0.78f - wob * 0.5f) / 0.015f, 2.0f)) * 0.5f;
+        float lace = std::max(0.0f, std::min(1.0f, (n - 0.32f) * 2.6f));
+        float a = edge * (0.55f + 0.45f * lace) + (l1 + l2 + l3) * lace;
+        a *= std::min(1.0f, (1.0f - v) * 4.0f);
+        im.px[(size_t)y * im.w + x] = (uint32_t)(std::min(1.0f, a) * 240) << 24 | 0x00F6FAFBu;
+    }
+    return Upload("w:sfoam3", im);
+}
+static void DrawShoreFoam(IDirect3DDevice9* d) {
+    if (foamVerts.empty()) return;
+    Tex* t = ShoreFoamTex(); if (!t) return;
+    DWORD zw, ab, at, lt; d->GetRenderState(D3DRS_ZWRITEENABLE, &zw); d->GetRenderState(D3DRS_ALPHABLENDENABLE, &ab); d->GetRenderState(D3DRS_ALPHATESTENABLE, &at); d->GetRenderState(D3DRS_LIGHTING, &lt);
+    d->SetRenderState(D3DRS_ZWRITEENABLE, FALSE); d->SetRenderState(D3DRS_ALPHATESTENABLE, FALSE);
+    d->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE); d->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA); d->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
+    d->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_WRAP); d->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
+    d->SetTexture(0, t->t);
+    // the foam washes up and back (the band slides a little towards the beach and out) and drifts along the shore
+    float tsec = (float)((double)(GetTickCount() % 3600000) / 1000.0);
+    D3DMATRIX m = {}; m._11 = m._22 = m._33 = m._44 = 1; m._31 = fmodf(tsec * 0.015f, 1.0f); m._32 = 0.09f * sinf(tsec * 0.7f);   // (5.38: the surf washes in and out)
+    d->SetTransform(D3DTS_TEXTURE0, &m); d->SetTextureStageState(0, D3DTSS_TEXTURETRANSFORMFLAGS, D3DTTFF_COUNT2);
+    d->SetFVF(D3DFVF_XYZ | D3DFVF_NORMAL | D3DFVF_TEX1);
+    D3DMATRIX W = {}; W._11 = W._22 = W._33 = W._44 = 1; W._43 = waterLap; d->SetTransform(D3DTS_WORLD, &W);   // (riding on the water)
+    if (KeptReady(foamVB, d, foamVerts, D3DFVF_XYZ | D3DFVF_NORMAL | D3DFVF_TEX1)) KeptDraw(d, foamVB, sizeof(wl::Vtx));
+    else for (size_t i = 0; i < foamVerts.size(); i += 3 * 20000)
+        d->DrawPrimitiveUP(D3DPT_TRIANGLELIST, (UINT)std::min<size_t>(20000, (foamVerts.size() - i) / 3), &foamVerts[i], sizeof(wl::Vtx));
+    W._43 = 0; d->SetTransform(D3DTS_WORLD, &W);
+    d->SetTextureStageState(0, D3DTSS_TEXTURETRANSFORMFLAGS, D3DTTFF_DISABLE);
+    d->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_WRAP); d->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_WRAP);
+    d->SetRenderState(D3DRS_ZWRITEENABLE, zw); d->SetRenderState(D3DRS_ALPHABLENDENABLE, ab); d->SetRenderState(D3DRS_ALPHATESTENABLE, at); d->SetRenderState(D3DRS_LIGHTING, lt);
+}
+// 5.40: the sea life atlas (4 x 4 cells of 128): 0 starfish, 1 scallop shell, 2 sea urchin, 3 sand dollar, 4 coral, 5 stone,
+// 6 seaweed (upright), 7 fish (seen from above, head to the right) - painted, see-through around them
+// 6.27: a faint ghost of a sea life picture - its shapes in the water's turquoise, barely there - for the hint of
+// the sea life seen through the (solid, in RTX) sea
+static void MakeGhost(const char* key, const wl::Image& im) {
+    wl::Image g = im;
+    for (auto& p : g.px) {
+        uint32_t a = p >> 24; if (a < 128) { p = 0; continue; }
+        float r = (p >> 16) & 255, gg = (p >> 8) & 255, b = p & 255;
+        r = r * 0.5f + 30 * 0.5f; gg = gg * 0.5f + 150 * 0.5f; b = b * 0.5f + 165 * 0.5f;
+        p = 64u << 24 | (uint32_t)r << 16 | (uint32_t)gg << 8 | (uint32_t)b;
+    }
+    Upload(key, g);
+}
+static Tex* GhostTex(const char* key) { auto it = texCache.find(key); return it != texCache.end() && it->second.ok ? &it->second : nullptr; }
+static Tex* SeaLifeTex() {
+    auto it = texCache.find("w:life2"); if (it != texCache.end()) return it->second.ok ? &it->second : nullptr;
+    const int C2 = 128, N = C2 * 4; wl::Image im; im.w = im.h = N; im.px.assign((size_t)N * N, 0x00808080u);
+    auto put = [&](int cell, int x, int y, float r, float g, float b, float a) {
+        int X = (cell % 4) * C2 + x, Y = (cell / 4) * C2 + y; if (x < 1 || y < 1 || x >= C2 - 1 || y >= C2 - 1 || a <= 0) return;
+        uint32_t& p = im.px[(size_t)Y * N + X];
+        p = (uint32_t)(std::min(1.0f, a) * 255) << 24 | (uint32_t)std::min(255.0f, std::max(0.0f, r)) << 16 | (uint32_t)std::min(255.0f, std::max(0.0f, g)) << 8 | (uint32_t)std::min(255.0f, std::max(0.0f, b));
+    };
+    for (int y = 0; y < C2; y++) for (int x = 0; x < C2; x++) {
+        float u = (x + 0.5f) / C2 * 2 - 1, v = (y + 0.5f) / C2 * 2 - 1, r = sqrtf(u * u + v * v), a = atan2f(v, u), n = WNoise(u * 6 + 3, v * 6 + 3, 16, 17);
+        // starfish: five arms
+        { float arm = 0.22f + 0.62f * powf(fabsf(cosf(a * 2.5f)), 3.0f); if (r < arm) { float k = 0.8f + 0.3f * n - 0.4f * r; put(0, x, y, 230 * k, 110 * k, 60 * k, 1); } }
+        // scallop: a fan with ribs
+        { float fa = a + 1.5707963f; if (v < 0.55f && r < 0.8f && fabsf(fa) < 1.25f) { float rib = 0.75f + 0.25f * cosf(fa * 18); put(1, x, y, 238 * rib, 214 * rib, 190 * rib, 1); } else if (v >= 0.55f && v < 0.75f && fabsf(u) < 0.22f) put(1, x, y, 210, 185, 160, 1); }
+        // sea urchin: a dark ball with spines
+        { float sp = 0.42f + 0.32f * powf(fabsf(sinf(a * 14 + n * 3)), 8.0f); if (r < sp) { float k = r < 0.42f ? 0.55f + 0.2f * n : 0.35f; put(2, x, y, 60 * k + 20, 30 * k + 10, 80 * k + 20, 1); } }
+        // sand dollar: a pale disc with a petal pattern
+        { if (r < 0.7f) { float pet = (r > 0.15f && r < 0.45f && fabsf(sinf(a * 2.5f)) < 0.18f) ? 0.8f : 1.0f; put(3, x, y, 228 * pet, 220 * pet, 196 * pet, 1); } }
+        // coral: a branching clump
+        { float br = 0.3f + 0.55f * powf(fabsf(cosf(a * 3.5f + n * 2)), 2.0f) * (0.7f + 0.3f * n); if (r < br) { float k = 0.75f + 0.35f * n; put(4, x, y, 238 * k, 110 * k, 150 * k, 1); } }
+        // stone: a rounded grey pebble
+        { float rr = r * (1 + 0.2f * cosf(a * 3 + n)); if (rr < 0.75f) { float k = 0.6f + 0.4f * n - 0.25f * rr; put(5, x, y, 150 * k, 146 * k, 138 * k, 1); } }
+        // seaweed: green blades, waving (upright: the top of the cell is the top of the plant)
+        { for (int bl = 0; bl < 4; bl++) { float cx2 = -0.5f + bl * 0.33f + 0.25f * sinf((1 - v) * 3 + bl), w2 = 0.09f * (0.3f + 0.7f * (v + 1) * 0.5f); if (fabsf(u - cx2) < w2) { float k = 0.6f + 0.4f * n; put(6, x, y, 50 * k, 140 * k, 60 * k, 1); } } }
+        // fish: from above, head to the right, a forked tail
+        { float body = (u > -0.55f && u < 0.75f) ? 0.22f * sqrtf(std::max(0.0f, 1 - powf((u - 0.1f) / 0.65f, 2.0f))) : 0; bool tail = u <= -0.5f && u > -0.9f && fabsf(v) < (-0.5f - u) * 0.9f + 0.03f && fabsf(v) > (-0.5f - u) * 0.3f - 0.02f;
+          if (fabsf(v) < body || tail) { float k = 0.8f + 0.2f * n; put(7, x, y, 70 * k + (v < 0 ? 40 : 0), 110 * k + 20, 150 * k + 30, 1); } }
+    }
+    // 5.44: more fish (cells 8 - 15, seen from above, head to the right): clownfish, blue tang, yellow tang, angelfish,
+    // parrotfish, grouper, barracuda, sardine
+    for (int sp = 0; sp < 8; sp++) {
+        const float halfW[8] = {0.26f, 0.30f, 0.32f, 0.36f, 0.26f, 0.30f, 0.11f, 0.13f};
+        for (int y = 0; y < C2; y++) for (int x = 0; x < C2; x++) {
+            float u = (x + 0.5f) / C2 * 2 - 1, v = (y + 0.5f) / C2 * 2 - 1, n = WNoise(u * 8 + sp, v * 8, 16, 60 + sp);
+            float w = halfW[sp], body = (u > -0.55f && u < 0.8f) ? w * sqrtf(std::max(0.0f, 1 - powf((u - 0.12f) / 0.68f, 2.0f))) : 0;
+            bool tail = u <= -0.48f && u > -0.92f && fabsf(v) < (-0.48f - u) * (sp == 6 ? 0.5f : 1.0f) + 0.04f && fabsf(v) > (-0.48f - u) * 0.35f - 0.03f;
+            float fe = 1 - powf((u - 0.05f) / 0.32f, 2.0f); bool fin = (sp == 3 || sp == 2) && fe > 0 && fabsf(v) < w * 1.7f * sqrtf(fe);   // (tall, rounded fins)
+            if (!(fabsf(v) < body || tail || fin)) continue;
+            float r, g, b;
+            switch (sp) {
+                case 0: { bool white = fabsf(u - 0.45f) < 0.07f || fabsf(u + 0.05f) < 0.08f || fabsf(u + 0.42f) < 0.05f; r = white ? 245 : 250; g = white ? 245 : 120; b = white ? 245 : 30; if (fabsf(u - 0.45f) < 0.1f && !white) { r = 30; g = 20; b = 20; } } break;   // clownfish
+                case 1: r = tail ? 250 : 30; g = tail ? 210 : 80 + 40 * n; b = tail ? 40 : 220; if (!tail && v < -w * 0.4f && u < 0.4f) { r = 20; g = 20; b = 60; } break;        // blue tang
+                case 2: r = 250; g = 215 + 30 * n; b = 30; break;                                                                                         // yellow tang
+                case 3: { bool st = fmodf(fabsf(u * 5.0f), 1.0f) < 0.35f; r = st ? 30 : 240; g = st ? 30 : 220; b = st ? 40 : 120; } break;                     // angelfish
+                case 4: r = 40 + 60 * n; g = 190 + 40 * n; b = 170; if (fabsf(v) < 0.05f) { r = 240; g = 120; b = 160; } break;                                 // parrotfish
+                case 5: { float sp2 = WNoise(u * 14, v * 14, 14, 70); r = 120 - 50 * (sp2 > 0.6f); g = 95 - 40 * (sp2 > 0.6f); b = 70 - 30 * (sp2 > 0.6f); } break;    // grouper
+                case 6: r = 190 + 40 * n; g = 200 + 40 * n; b = 210 + 40 * n; if (v < -0.03f) { r -= 70; g -= 60; b -= 40; } break;                            // barracuda
+                default: r = 200 + 50 * n; g = 210 + 40 * n; b = 230; if (v < 0) { r -= 80; g -= 60; b -= 30; } break;                                       // sardine
+            }
+            if (u > 0.55f && u < 0.62f && fabsf(v) > w * 0.15f && fabsf(v) < w * 0.45f) { r = 20; g = 20; b = 20; }                                         // (eyes)
+            put(8 + sp, x, y, r, g, b, 1);
+        }
+    }
+    MakeGhost("w:life2g", im);
+    return Upload("w:life2", im);
+}
+// 5.48: the 3D sea life's shapes, made from its recorded items near the eye (and again as the eye moves on)
+static void LifeMeshes(float ex, float ey, float range) {
+    life3dVerts.clear();
+    auto H = [](int a, int b, int c) { uint32_t h = (uint32_t)a * 73856093u ^ (uint32_t)b * 19349663u ^ (uint32_t)c * 83492791u; h ^= h >> 13; h *= 0x5bd1e995u; h ^= h >> 15; return (h & 0xFFFFFF) / 16777216.0f; };
+    // 5.46: the life in 3D (into life3dVerts, the swatch atlas: 0-3 coral pink / orange / purple / yellow, 4-5 stone
+    // grey / brown, 6 seaweed green, 7 kelp olive); at most ~180000 triangles a map
+    auto sw = [](int cell, float a, float b, float& u, float& v) { u = (cell % 4) * 0.25f + 0.02f + 0.21f * std::max(0.0f, std::min(1.0f, a)); v = (cell / 4) * 0.25f + 0.02f + 0.21f * std::max(0.0f, std::min(1.0f, b)); };
+    auto tri3 = [&](const wl::Vtx& a, const wl::Vtx& b, const wl::Vtx& c) { life3dVerts.push_back(a); life3dVerts.push_back(b); life3dVerts.push_back(c); };
+    auto V3 = [&](float x, float y, float z, float nx2, float ny2, float nz2, int cell, float a, float b) { wl::Vtx q(x, y, z, 0, 0); sw(cell, a, b, q.u, q.v); float l = sqrtf(nx2 * nx2 + ny2 * ny2 + nz2 * nz2) + 1e-6f; q.nx = nx2 / l; q.ny = ny2 / l; q.nz = nz2 / l; return q; };
+    // a lumpy dome / ball (stones, brain corals)
+    auto Blob = [&](float cx, float cy, float cz, float rx, float ry, float rz, float rot, int seed, int cell) {
+        const int LA = 5, LO = 10; wl::Vtx g[LA + 1][LO + 1];
+        for (int i = 0; i <= LA; i++) for (int j = 0; j <= LO; j++) {
+            float el = -0.25f + (1.5707963f + 0.25f) * i / LA, az = 6.2831853f * j / LO + rot;
+            float n = 1.0f + 0.18f * (H(seed, j % LO, i) - 0.5f) * (i < LA ? 1 : 0);
+            float dx = cosf(el) * cosf(az), dy = cosf(el) * sinf(az), dz = sinf(el);
+            g[i][j] = V3(cx + dx * rx * n, cy + dy * ry * n, cz + dz * rz * n, dx / rx, dy / ry, dz / rz, cell, j / (float)LO, i / (float)LA);
+        }
+        for (int i = 0; i < LA; i++) for (int j = 0; j < LO; j++) { tri3(g[i][j], g[i][j + 1], g[i + 1][j + 1]); tri3(g[i][j], g[i + 1][j + 1], g[i + 1][j]); }
+    };
+    // a tapered, bending tube (coral branches)
+    auto Tube = [&](float x0, float y0, float z0, float dx, float dy, float dz, float len, float r0, float r1, float bend, int cell) {
+        const int SEG = 3, SIDES = 5; float dl = sqrtf(dx * dx + dy * dy + dz * dz) + 1e-6f; dx /= dl; dy /= dl; dz /= dl;
+        float ax = -dy, ay = dx, az2 = 0; float al = sqrtf(ax * ax + ay * ay); if (al < 1e-3f) { ax = 1; ay = 0; al = 1; } ax /= al; ay /= al;
+        float bx = dy * az2 - dz * ay, by = dz * ax - dx * az2, bz2 = dx * ay - dy * ax;
+        wl::Vtx g[SEG + 1][SIDES + 1];
+        for (int i = 0; i <= SEG; i++) {
+            float t = i / (float)SEG, r = r0 + (r1 - r0) * t, cx = x0 + dx * len * t + ax * bend * t * t, cy = y0 + dy * len * t + ay * bend * t * t, cz = z0 + dz * len * t;
+            for (int j = 0; j <= SIDES; j++) { float a = 6.2831853f * j / SIDES, ca = cosf(a), sa = sinf(a);
+                float nx2 = ax * ca + bx * sa, ny2 = ay * ca + by * sa, nz2 = az2 * ca + bz2 * sa;
+                g[i][j] = V3(cx + nx2 * r, cy + ny2 * r, cz + nz2 * r, nx2, ny2, nz2, cell, j / (float)SIDES, t); }
+        }
+        for (int i = 0; i < SEG; i++) for (int j = 0; j < SIDES; j++) { tri3(g[i][j], g[i][j + 1], g[i + 1][j + 1]); tri3(g[i][j], g[i + 1][j + 1], g[i + 1][j]); }
+        // a rounded tip
+        float tx = x0 + dx * len + ax * bend, ty = y0 + dy * len + ay * bend, tz = z0 + dz * len;
+        wl::Vtx tip = V3(tx + dx * r1, ty + dy * r1, tz + dz * r1, dx, dy, dz, cell, 0.5f, 1.0f);
+        for (int j = 0; j < SIDES; j++) tri3(g[SEG][j], g[SEG][j + 1], tip);
+    };
+    // lying on the bed: a stone (lumpy, flattened) or a coral (a brain coral dome, or a low branching clump)
+    auto Lying3D = [&](float wx, float wy, float bz, float sz, int seed, int kind) {
+        
+        float rot = H(seed, 1, 2) * 6.2831853f;
+        if (kind == 5) { Blob(wx, wy, bz - 3, sz * 0.5f, sz * 0.4f, sz * 0.28f, rot, seed, H(seed, 3, 4) < 0.6f ? 4 : 5); return; }
+        int cell = (int)(H(seed, 5, 6) * 4.0f) & 3;
+        if (H(seed, 7, 8) < 0.45f) { Blob(wx, wy, bz - 2, sz * 0.45f, sz * 0.45f, sz * 0.3f, rot, seed, cell); return; }
+        int nb = 5 + (int)(H(seed, 9, 10) * 4);
+        for (int b = 0; b < nb; b++) { float a = rot + b * 6.2831853f / nb + H(seed, b, 11) * 0.5f, tilt = 0.4f + 0.5f * H(seed, b, 12);
+            Tube(wx, wy, bz - 2, cosf(a) * tilt, sinf(a) * tilt, 1.0f, sz * (0.35f + 0.25f * H(seed, b, 13)), sz * 0.07f, sz * 0.035f, sz * 0.08f, cell); }
+    };
+    // standing up: seaweed (bending blades, 3 - 5) or a coral (a tall branching tree / fan)
+    auto Upright3D = [&](float wx, float wy, float bz, float ht, float wd, int seed, int kind) {
+        
+        if (kind == 6) {
+            int nb = 3 + (int)(H(seed, 1, 1) * 3), cell = H(seed, 2, 2) < 0.65f ? 6 : 7;
+            for (int b = 0; b < nb; b++) {
+                float a = H(seed, b, 3) * 6.2831853f, ox = cosf(a) * wd * 0.25f * H(seed, b, 4), oy = sinf(a) * wd * 0.25f * H(seed, b, 4);
+                float bh = ht * (0.6f + 0.4f * H(seed, b, 5)), bw = 5.0f + 5.0f * H(seed, b, 6), fa = H(seed, b, 7) * 6.2831853f;
+                float fx = cosf(fa), fy = sinf(fa), sx = -fy, sy = fx;              // (blade faces fx,fy; its width along sx,sy)
+                const int SEG = 6; wl::Vtx g[SEG + 1][2];
+                for (int i = 0; i <= SEG; i++) { float t = i / (float)SEG, sway = sinf(t * 3.0f + b) * 10.0f * t, w2 = bw * (1 - 0.7f * t);
+                    float cx = wx + ox + fx * sway, cy = wy + oy + fy * sway, cz = bz - 2 + bh * t;
+                    g[i][0] = V3(cx - sx * w2, cy - sy * w2, cz, fx, fy, 0.3f, cell, 0, t); g[i][1] = V3(cx + sx * w2, cy + sy * w2, cz, fx, fy, 0.3f, cell, 1, t); }
+                for (int i = 0; i < SEG; i++) { tri3(g[i][0], g[i][1], g[i + 1][1]); tri3(g[i][0], g[i + 1][1], g[i + 1][0]); }
+            }
+        } else {
+            int cell = (int)(H(seed, 5, 6) * 4.0f) & 3, nb = 4 + (int)(H(seed, 9, 10) * 4);
+            Tube(wx, wy, bz - 2, 0, 0, 1, ht * 0.35f, wd * 0.08f, wd * 0.06f, 0, cell);   // (the trunk)
+            for (int b = 0; b < nb; b++) { float a = b * 6.2831853f / nb + H(seed, b, 11), tilt = 0.5f + 0.5f * H(seed, b, 12);
+                Tube(wx, wy, bz - 2 + ht * 0.3f, cosf(a) * tilt, sinf(a) * tilt, 1.0f, ht * (0.45f + 0.3f * H(seed, b, 13)), wd * 0.05f, wd * 0.03f, wd * 0.12f, cell); }
+        }
+    };
+
+    for (const LifeItem& it : lifeItems) {
+        if ((it.x - ex) * (it.x - ex) + (it.y - ey) * (it.y - ey) > range * range) continue;
+        if (it.upright) Upright3D(it.x, it.y, it.z, it.a, it.b, it.seed, it.kind); else Lying3D(it.x, it.y, it.z, it.a, it.seed, it.kind);
+        if (life3dVerts.size() > 900000) break;                                 // (a safety limit)
+    }
+}
+// 5.46: the 3D sea life's colours (4 x 4 cells of 64): 0-3 coral pink / orange / purple / yellow, 4-5 stone grey / brown,
+// 6 seaweed green, 7 kelp olive; 8-15 the fish's skins (u: tail 0 .. head 1, v: back 0 .. belly 1) - clown, blue tang,
+// yellow tang, angel, parrot, grouper, barracuda, sardine
+static Tex* SeaLife3DTex() {
+    auto it = texCache.find("w:life3d"); if (it != texCache.end()) return it->second.ok ? &it->second : nullptr;
+    const int C2 = 64, N = C2 * 4; wl::Image im; im.w = im.h = N; im.px.resize((size_t)N * N);
+    const float base[8][3] = {{240, 120, 150}, {250, 140, 70}, {170, 90, 200}, {225, 210, 90}, {140, 136, 128}, {125, 100, 80}, {60, 150, 70}, {120, 120, 50}};
+    for (int cell = 0; cell < 16; cell++) for (int y = 0; y < C2; y++) for (int x = 0; x < C2; x++) {
+        float a = (x + 0.5f) / C2, b = (y + 0.5f) / C2, n = WNoise(a * 8 + cell, b * 8, 16, 80 + cell), r, g, bl;
+        if (cell < 8) {
+            float k = 0.75f + 0.35f * n; if (cell < 4) k *= 0.85f + 0.3f * powf(fabsf(sinf((a + n * 0.3f) * 40)), 6.0f);   // (coral polyps)
+            if (cell >= 6) k *= 0.8f + 0.3f * sinf(b * 30 + n * 4) * 0.5f + 0.15f;                                    // (seaweed veins)
+            r = base[cell][0] * k; g = base[cell][1] * k; bl = base[cell][2] * k;
+        } else {
+            int sp = cell - 8; float belly = std::max(0.0f, std::min(1.0f, (b - 0.35f) * 2.5f));
+            switch (sp) {
+                case 0: { bool white = fabsf(a - 0.78f) < 0.05f || fabsf(a - 0.5f) < 0.06f || fabsf(a - 0.22f) < 0.04f; r = white ? 245 : 250; g = white ? 245 : 120; bl = white ? 245 : 30; } break;
+                case 1: r = 30; g = 80 + 40 * n; bl = 220; if (a < 0.12f) { r = 250; g = 210; bl = 40; } break;
+                case 2: r = 250; g = 215 + 30 * n; bl = 30; break;
+                case 3: { bool st = fmodf(a * 5.0f, 1.0f) < 0.35f; r = st ? 30 : 240; g = st ? 30 : 220; bl = st ? 40 : 120; } break;
+                case 4: r = 40 + 60 * n; g = 190 + 40 * n; bl = 170; break;
+                case 5: { bool sp2 = WNoise(a * 14, b * 14, 14, 70) > 0.6f; r = sp2 ? 70 : 120; g = sp2 ? 55 : 95; bl = sp2 ? 40 : 70; } break;
+                case 6: r = 190 + 40 * n; g = 200 + 40 * n; bl = 210 + 40 * n; break;
+                default: r = 200 + 50 * n; g = 210 + 40 * n; bl = 230; break;
+            }
+            float dk = 1.0f - 0.35f * (1 - belly); r = r * dk + 60 * belly * 0.3f; g = g * dk + 60 * belly * 0.3f; bl = bl * dk + 60 * belly * 0.3f;   // (darker back, lighter belly)
+            if (a > 0.86f && a < 0.9f && fabsf(b - 0.4f) < 0.06f) { r = 15; g = 15; bl = 15; }                                                         // (the eye)
+        }
+        im.px[(size_t)((cell / 4) * C2 + y) * N + (cell % 4) * C2 + x] = 0xFF000000u | (uint32_t)std::min(255.0f, std::max(0.0f, r)) << 16 | (uint32_t)std::min(255.0f, std::max(0.0f, g)) << 8 | (uint32_t)std::min(255.0f, std::max(0.0f, bl));
+    }
+    MakeGhost("w:life3dg", im);
+    return Upload("w:life3d", im);
+}
+static void DrawSeaLife(IDirect3DDevice9* d, bool ghost = false) {
+    if (lifeVerts.empty() && fishSchools.empty() && lifeItems.empty()) return;
+    Tex* t = SeaLifeTex(); if (!t) return;
+    if (ghost) { SeaLife3DTex(); t = GhostTex("w:life2g"); if (!t) return; }
+    DWORD at, ab, lt, cm; d->GetRenderState(D3DRS_ALPHATESTENABLE, &at); d->GetRenderState(D3DRS_ALPHABLENDENABLE, &ab); d->GetRenderState(D3DRS_LIGHTING, &lt); d->GetRenderState(D3DRS_CULLMODE, &cm);
+    d->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE); d->SetRenderState(D3DRS_ALPHATESTENABLE, TRUE); d->SetRenderState(D3DRS_ALPHAREF, 0x80); d->SetRenderState(D3DRS_ALPHAFUNC, D3DCMP_GREATEREQUAL);
+    d->SetRenderState(D3DRS_CULLMODE, D3DCULL_NONE);
+    DWORD zwG = TRUE;
+    if (ghost) {                                                       // (6.27: pressed flat onto the sea's surface, faint)
+        d->SetRenderState(D3DRS_ALPHATESTENABLE, FALSE); d->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE);
+        d->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA); d->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
+        d->GetRenderState(D3DRS_ZWRITEENABLE, &zwG); d->SetRenderState(D3DRS_ZWRITEENABLE, FALSE);
+        D3DMATRIX W = {}; W._11 = W._22 = W._44 = 1; W._33 = 0; W._43 = seaLevel + waterLap + 6.5f; d->SetTransform(D3DTS_WORLD, &W);
+    }
+    d->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP); d->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
+    d->SetTexture(0, t->t); d->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_SELECTARG1); d->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_TEXTURE);
+    d->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_SELECTARG1); d->SetTextureStageState(0, D3DTSS_ALPHAARG1, D3DTA_TEXTURE);
+    d->SetFVF(D3DFVF_XYZ | D3DFVF_NORMAL | D3DFVF_TEX1);
+    if (!lifeVerts.empty()) {
+        if (KeptReady(lifeVB, d, lifeVerts, D3DFVF_XYZ | D3DFVF_NORMAL | D3DFVF_TEX1)) KeptDraw(d, lifeVB, sizeof(wl::Vtx));
+        else for (size_t i = 0; i < lifeVerts.size(); i += 3 * 20000) d->DrawPrimitiveUP(D3DPT_TRIANGLELIST, (UINT)std::min<size_t>(20000, (lifeVerts.size() - i) / 3), &lifeVerts[i], sizeof(wl::Vtx));
+    }
+    // 5.46: corals, stones and seaweed in 3D - no cut-out, their own colours
+    Tex* t3 = SeaLife3DTex();
+    if (t3) {
+        d->SetRenderState(D3DRS_ALPHATESTENABLE, FALSE); d->SetTexture(0, t3->t);
+        if (ghost) { Tex* g3 = GhostTex("w:life3dg"); if (g3) d->SetTexture(0, g3->t); }
+        // (5.48: the shapes within 6000 units of the eye, made again when it has moved 1500 units)
+        static float lmx = 1e9f, lmy = 1e9f; static uint32_t lmGen = 0xFFFFFFFFu; static size_t lmItems = 0;
+        if (C == &ctxMain && (lmGen != bedGen || lmItems != lifeItems.size() || (lastEx - lmx) * (lastEx - lmx) + (lastEy - lmy) * (lastEy - lmy) > 1500.0f * 1500.0f)) {
+            LifeMeshes(lastEx, lastEy, 6000.0f); lmx = lastEx; lmy = lastEy; lmGen = bedGen; lmItems = lifeItems.size();
+            KeptRelease(life3dVB);
+        }
+        if (!life3dVerts.empty()) {
+            if (KeptReady(life3dVB, d, life3dVerts, D3DFVF_XYZ | D3DFVF_NORMAL | D3DFVF_TEX1)) KeptDraw(d, life3dVB, sizeof(wl::Vtx));
+            else for (size_t i = 0; i < life3dVerts.size(); i += 3 * 20000) d->DrawPrimitiveUP(D3DPT_TRIANGLELIST, (UINT)std::min<size_t>(20000, (life3dVerts.size() - i) / 3), &life3dVerts[i], sizeof(wl::Vtx));
+        }
+    }
+    { static DWORD lastL = 0; DWORD nw = GetTickCount(); if (nw - lastL > 10000) { lastL = nw; Diag("GPU world: sea life drawn - %u flat, %u 3D triangles (%s), %u schools", (unsigned)(lifeVerts.size() / 3), (unsigned)(life3dVerts.size() / 3), life3dVB.vb ? "on the card" : "from memory", (unsigned)fishSchools.size()); } }   // (3D: of the shapes near the eye)
+    // the fish: each school swims round its spot, each fish a little apart, wiggling (near the eye only)
+    if (!fishSchools.empty()) {
+        float tsec = (float)((double)(GetTickCount() % 3600000) / 1000.0);
+        static std::vector<wl::Vtx> fv; fv.clear();
+        for (const FishSchool& fs : fishSchools) {
+            if ((fs.x - lastEx) * (fs.x - lastEx) + (fs.y - lastEy) * (fs.y - lastEy) > 6000.0f * 6000.0f) continue;
+            for (int i = 0; i < fs.n; i++) {
+                float ang = fs.ph + tsec * fs.sp + i * 0.32f, rr = fs.r * (0.8f + 0.2f * sinf(i * 1.7f + tsec * 0.6f));
+                float fx = fs.x + cosf(ang) * rr, fy = fs.y + sinf(ang) * rr, fz = fs.z + 6.0f * sinf(i * 2.1f + tsec);
+                float hd = ang + (fs.sp > 0 ? 1.5707963f : -1.5707963f) + 0.15f * sinf(tsec * 6 + i);   // (swimming along the circle)
+                // (5.44: the school's kind and its size; 5.46: a 3D body - rings along its length, its width and height by kind,
+                //  the tail swinging as it swims - and an upright tail fin)
+                const float lenK[9] = {22, 16, 24, 26, 26, 38, 62, 72, 12};
+                const float hgtK[9] = {0.22f, 0.24f, 0.34f, 0.36f, 0.5f, 0.26f, 0.28f, 0.11f, 0.15f}, widK[9] = {0.11f, 0.13f, 0.1f, 0.09f, 0.08f, 0.14f, 0.18f, 0.08f, 0.07f};
+                int kd = fs.kind < 0 ? 0 : fs.kind; float L2 = lenK[kd] * (0.9f + 0.2f * (0.5f + 0.5f * sinf(i * 3.7f))), cx3 = cosf(hd), sy3 = sinf(hd);
+                int cell = kd == 0 ? 15 : 7 + kd; float cu0 = (cell % 4) * 0.25f + 0.01f, cv0 = (cell / 4) * 0.25f + 0.01f;
+                const int RINGS = 7, SIDES = 8; wl::Vtx g[RINGS + 1][SIDES + 1];
+                float tw = tsec * 9.0f + i * 1.3f;
+                for (int r2 = 0; r2 <= RINGS; r2++) {
+                    float t = r2 / (float)RINGS;                                              // (0 tail .. 1 head)
+                    float prof = powf(std::max(0.0f, sinf(3.14159265f * (0.08f + 0.92f * t))), 0.7f) * (t < 0.15f ? 0.35f + 4.3f * t : 1.0f);
+                    float hh = L2 * hgtK[kd] * 0.5f * prof, ww = L2 * widK[kd] * 0.5f * prof;
+                    float along = (t - 0.5f) * L2, side = sinf(tw - t * 3.0f) * L2 * 0.08f * (1 - t) * (1 - t);   // (the swing)
+                    float px0 = fx + cx3 * along - sy3 * side, py0 = fy + sy3 * along + cx3 * side;
+                    for (int j2 = 0; j2 <= SIDES; j2++) {
+                        float a = 6.2831853f * j2 / SIDES, ca = cosf(a), sa = sinf(a);     // (a: 0 up)
+                        float lx = sa * ww, lz = ca * hh;
+                        wl::Vtx q(px0 - sy3 * lx, py0 + cx3 * lx, fz + lz, cu0 + 0.23f * t, cv0 + 0.23f * (0.5f - 0.5f * ca));
+                        q.nx = -sy3 * sa; q.ny = cx3 * sa; q.nz = ca; g[r2][j2] = q;
+                    }
+                }
+                for (int r2 = 0; r2 < RINGS; r2++) for (int j2 = 0; j2 < SIDES; j2++) {
+                    fv.push_back(g[r2][j2]); fv.push_back(g[r2 + 1][j2]); fv.push_back(g[r2 + 1][j2 + 1]);
+                    fv.push_back(g[r2][j2]); fv.push_back(g[r2 + 1][j2 + 1]); fv.push_back(g[r2][j2 + 1]);
+                }
+                {   // the tail fin: upright, a forked triangle pair at the tail ring
+                    float side = sinf(tw) * L2 * 0.12f, bx0 = fx - cx3 * L2 * 0.5f - sy3 * side, by0 = fy - sy3 * L2 * 0.5f + cx3 * side;
+                    float ex2 = bx0 - cx3 * L2 * 0.22f - sy3 * side * 0.6f, ey2 = by0 - sy3 * L2 * 0.22f + cx3 * side * 0.6f, fh = L2 * hgtK[kd] * 0.55f;
+                    wl::Vtx a(bx0, by0, fz, cu0 + 0.01f, cv0 + 0.1f), b(ex2, ey2, fz + fh, cu0, cv0), c(ex2, ey2, fz - fh, cu0, cv0 + 0.2f), m2(ex2 + cx3 * L2 * 0.08f, ey2 + sy3 * L2 * 0.08f, fz, cu0 + 0.02f, cv0 + 0.1f);
+                    for (wl::Vtx* q : {&a, &b, &c, &m2}) { q->nx = -sy3; q->ny = cx3; q->nz = 0; }
+                    fv.push_back(a); fv.push_back(b); fv.push_back(m2); fv.push_back(a); fv.push_back(m2); fv.push_back(c);
+                }
+            }
+        }
+        if (!fv.empty()) d->DrawPrimitiveUP(D3DPT_TRIANGLELIST, (UINT)(fv.size() / 3), fv.data(), sizeof(wl::Vtx));
+    }
+    d->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_WRAP); d->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_WRAP);
+    d->SetRenderState(D3DRS_ALPHATESTENABLE, at); d->SetRenderState(D3DRS_ALPHABLENDENABLE, ab); d->SetRenderState(D3DRS_LIGHTING, lt); d->SetRenderState(D3DRS_CULLMODE, cm);
+    if (ghost) { D3DMATRIX I = {}; I._11 = I._22 = I._33 = I._44 = 1; d->SetTransform(D3DTS_WORLD, &I); d->SetRenderState(D3DRS_ZWRITEENABLE, zwG); }
+}
+static IDirect3DVertexBuffer9* bedVB = nullptr; static IDirect3DDevice9* bedVBDev = nullptr; static uint32_t bedVBGen = 0; static size_t bedVBN = 0;
+static void BedReleaseVB() { if (bedVB && (bedVBDev == texDev || !texDev)) { GWREL(bedVB); } if (bedVBDev == texDev || !texDev) { bedVB = nullptr; bedVBDev = nullptr; } KeptRelease(foamVB); KeptRelease(skinVB); KeptRelease(lifeVB); KeptRelease(life3dVB); KeptRelease(waterVB); KeptRelease(tintVB); KeptRelease(rtxSeaVB); KeptRelease(rtxCapsVB); KeptRelease(rtxUnderVB); }
+IDirect3DDevice9* BedVBDev() { return bedVB ? bedVBDev : nullptr; }
+int BedVBRefs(IDirect3DDevice9* d) { return (bedVB && bedVBDev == d ? 1 : 0) + (foamVB.vb && foamVB.dev == d ? 1 : 0) + (skinVB.vb && skinVB.dev == d ? 1 : 0) + (lifeVB.vb && lifeVB.dev == d ? 1 : 0) + (life3dVB.vb && life3dVB.dev == d ? 1 : 0) + (waterVB.vb && waterVB.dev == d ? 1 : 0) + (tintVB.vb && tintVB.dev == d ? 1 : 0) + (rtxSeaVB.vb && rtxSeaVB.dev == d ? 1 : 0) + (rtxCapsVB.vb && rtxCapsVB.dev == d ? 1 : 0) + (rtxUnderVB.vb && rtxUnderVB.dev == d ? 1 : 0); }
+static void DrawWater(IDirect3DDevice9* d, float ex, float ey, const wl::Mat& V) {
+    if (waterTris.empty() && seaTris.empty()) return;
+    // (5.01: RTX Remix - the map's own (HD) water picture on the surface, not the painted green one laid over it)
+    Tex* w = WaterTex();                                              // (5.03: the clear teal water in every mode again, as in 4.94)
+    if (!w) return;
+    float tsec = (float)((double)(GetTickCount() % 3600000) / 1000.0);
+    // the bed
+    Tex* bed = SeabedTex();
+    d->SetRenderState(D3DRS_ALPHATESTENABLE, FALSE); d->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE);
+    d->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_WRAP); d->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_WRAP);
+    if (bed && !bedVerts.empty()) {
+        d->SetTexture(0, bed->t);
+        d->SetFVF(D3DFVF_XYZ | D3DFVF_NORMAL | D3DFVF_DIFFUSE | D3DFVF_TEX1);
+        DWORD cv, dms, ams, lt0; d->GetRenderState(D3DRS_COLORVERTEX, &cv); d->GetRenderState(D3DRS_DIFFUSEMATERIALSOURCE, &dms); d->GetRenderState(D3DRS_AMBIENTMATERIALSOURCE, &ams); d->GetRenderState(D3DRS_LIGHTING, &lt0);
+        d->SetRenderState(D3DRS_COLORVERTEX, TRUE); d->SetRenderState(D3DRS_DIFFUSEMATERIALSOURCE, D3DMCS_COLOR1); d->SetRenderState(D3DRS_AMBIENTMATERIALSOURCE, D3DMCS_COLOR1);
+        d->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_MODULATE); d->SetTextureStageState(0, D3DTSS_COLORARG2, D3DTA_DIFFUSE);
+        // (5.21: on the presenting device the bed is kept on the card - it is much finer at the shores now)
+        if (C == &ctxMain && (!bedVB || bedVBDev != d || bedVBGen != bedGen)) {
+            BedReleaseVB();
+            if (SUCCEEDED(d->CreateVertexBuffer((UINT)(bedVerts.size() * sizeof(BedV)), D3DUSAGE_WRITEONLY, D3DFVF_XYZ | D3DFVF_NORMAL | D3DFVF_DIFFUSE | D3DFVF_TEX1, D3DPOOL_MANAGED, &bedVB, NULL))) {
+                void* pp = nullptr;
+                if (SUCCEEDED(bedVB->Lock(0, 0, &pp, 0))) { memcpy(pp, bedVerts.data(), bedVerts.size() * sizeof(BedV)); bedVB->Unlock(); bedVBDev = d; bedVBGen = bedGen; bedVBN = bedVerts.size(); }
+                else { bedVB->Release(); bedVB = nullptr; }
+            } else bedVB = nullptr;
+        }
+        if (C == &ctxMain && bedVB && bedVBDev == d) {
+            d->SetStreamSource(0, bedVB, 0, sizeof(BedV));
+            for (size_t i = 0; i < bedVBN; i += 3 * 20000) d->DrawPrimitive(D3DPT_TRIANGLELIST, (UINT)i, (UINT)std::min<size_t>(20000, (bedVBN - i) / 3));
+            d->SetStreamSource(0, NULL, 0, 0);
+        } else
+        for (size_t i = 0; i < bedVerts.size(); i += 3 * 20000)
+            d->DrawPrimitiveUP(D3DPT_TRIANGLELIST, (UINT)std::min<size_t>(20000, (bedVerts.size() - i) / 3), &bedVerts[i], sizeof(BedV));
+        d->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_SELECTARG1);
+        // 6.13: the light playing on the bed (RTX Remix: added on = light of its own; by day only, faint at dawn / dusk)
+        Tex* cau = CausticTex(); int palC = SkyPal();
+        if (cau && palC != 0 && C == &ctxMain && bedVB && bedVBDev == d) {
+            float kc = palC == 2 ? 0.42f : 0.16f;   // (6.18: the bright play of light of clear tropical water)
+            DWORD zwC; d->GetRenderState(D3DRS_ZWRITEENABLE, &zwC); d->SetRenderState(D3DRS_ZWRITEENABLE, FALSE);
+            d->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE); d->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA); d->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_ONE);
+            d->SetRenderState(D3DRS_TEXTUREFACTOR, D3DCOLOR_ARGB((int)(kc * 255), 255, 255, 255));
+            d->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_SELECTARG1); d->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_TEXTURE);
+            d->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_MODULATE); d->SetTextureStageState(0, D3DTSS_ALPHAARG1, D3DTA_TEXTURE); d->SetTextureStageState(0, D3DTSS_ALPHAARG2, D3DTA_TFACTOR);
+            D3DMATRIX mc = {}; mc._11 = 0.8f; mc._22 = 0.8f; mc._33 = mc._44 = 1; mc._31 = fmodf(tsec * 0.018f, 1.0f); mc._32 = fmodf(tsec * 0.011f, 1.0f);
+            d->SetTransform(D3DTS_TEXTURE0, &mc); d->SetTextureStageState(0, D3DTSS_TEXTURETRANSFORMFLAGS, D3DTTFF_COUNT2);
+            D3DMATRIX Wc = {}; Wc._11 = Wc._22 = Wc._33 = Wc._44 = 1; Wc._43 = 0.6f; d->SetTransform(D3DTS_WORLD, &Wc);
+            d->SetTexture(0, cau->t);
+            d->SetStreamSource(0, bedVB, 0, sizeof(BedV));
+            for (size_t i = 0; i < bedVBN; i += 3 * 20000) d->DrawPrimitive(D3DPT_TRIANGLELIST, (UINT)i, (UINT)std::min<size_t>(20000, (bedVBN - i) / 3));
+            d->SetStreamSource(0, NULL, 0, 0);
+            Wc._43 = 0; d->SetTransform(D3DTS_WORLD, &Wc);
+            d->SetTextureStageState(0, D3DTSS_TEXTURETRANSFORMFLAGS, D3DTTFF_DISABLE);
+            d->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_SELECTARG1); d->SetTextureStageState(0, D3DTSS_ALPHAARG1, D3DTA_TEXTURE);
+            d->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE); d->SetRenderState(D3DRS_ZWRITEENABLE, zwC);
+        }
+        d->SetRenderState(D3DRS_COLORVERTEX, cv); d->SetRenderState(D3DRS_DIFFUSEMATERIALSOURCE, dms); d->SetRenderState(D3DRS_AMBIENTMATERIALSOURCE, ams);
+        d->SetFVF(D3DFVF_XYZ | D3DFVF_NORMAL | D3DFVF_TEX1);
+        (void)lt0;
+    }
+    if (skyPassMode != 1) DrawSeaLife(d);                               // (5.40)
+    // 6.17: the depth's colour, under the surface (RTX Remix)
+    if (false && drawLit && waterDepth.size() == waterTris.size() && !waterTris.empty()) {
+        // (6.19: made every frame - away from the eye the water's top turns solid turquoise whatever the depth, as a
+        //  real sea does at a low angle, so the bed no longer shows as a band of brown sand out to the map's edge)
+        static std::vector<BedV> tintWV; tintWV.clear(); tintWV.reserve(waterTris.size());
+        for (size_t i = 0; i < waterTris.size(); i++) {
+            const wl::Vtx& v = waterTris[i]; float dx = v.x - ex, dy = v.y - ey, dist = sqrtf(dx * dx + dy * dy);
+            float farK = std::min(1.0f, std::max(0.0f, (dist - 2000.0f) / 5000.0f)); farK = farK * farK * (3 - 2 * farK) * 0.80f;
+            // (6.21: turquoise and only a little see-through all over - not clear: on the dirt made sea, a few units
+            //  deep, the brown bed showed through; it fades out only right at the shore's edge)
+            float sh = std::min(1.0f, waterDepth[i] / 45.0f); sh = sh * sh * (3 - 2 * sh); farK = std::max(farK, 0.50f * sh);
+            tintWV.push_back({v.x, v.y, v.z - 3.0f, 0, 0, 1, 0xFFFFFFFFu, 0.5f, std::max(0.002f, std::min(0.998f, std::max(waterDepth[i] / 420.0f, farK)))});
+        }
+        Tex* tt = DepthTintTex();
+        if (tt) {
+            DWORD zwT; d->GetRenderState(D3DRS_ZWRITEENABLE, &zwT); d->SetRenderState(D3DRS_ZWRITEENABLE, FALSE);
+            d->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE); d->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA); d->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
+            d->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_SELECTARG1); d->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_TEXTURE);
+            d->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_SELECTARG1); d->SetTextureStageState(0, D3DTSS_ALPHAARG1, D3DTA_TEXTURE);
+            d->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP); d->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
+            d->SetFVF(D3DFVF_XYZ | D3DFVF_NORMAL | D3DFVF_DIFFUSE | D3DFVF_TEX1);
+            D3DMATRIX Wt = {}; Wt._11 = Wt._22 = Wt._33 = Wt._44 = 1; Wt._43 = waterLap; d->SetTransform(D3DTS_WORLD, &Wt);
+            d->SetTexture(0, tt->t);
+            for (size_t i = 0; i + 2 < tintWV.size(); i += 3 * 20000) d->DrawPrimitiveUP(D3DPT_TRIANGLELIST, (UINT)std::min<size_t>(20000, (tintWV.size() - i) / 3), &tintWV[i], sizeof(BedV));
+            Wt._43 = 0; d->SetTransform(D3DTS_WORLD, &Wt);
+            d->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_WRAP); d->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_WRAP);
+            d->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE); d->SetRenderState(D3DRS_ZWRITEENABLE, zwT);
+            d->SetFVF(D3DFVF_XYZ | D3DFVF_NORMAL | D3DFVF_TEX1);
+        }
+    }
+    // 4.97: the water laps - its whole level rising and falling a few units, so its edge creeps up the beach and back
+    float lap = 1.0f * sinf(tsec * 0.85f) + 0.4f * sinf(tsec * 2.1f + 1.3f);   // (5.27: a little - against the beach's edge)
+    waterLap = lap;
+    // the waves: four, mostly one way (the wind), long and short; they fade out towards the edge of the wavy ring and
+    // at the map's edge (the flat water and the sea beyond meet them without a step)
+    struct Wv { float kx, ky, a, om, ph; };
+    static Wv wv[5]; static bool init = false;
+    if (!init) {
+        init = true;
+        // (5.06: little waves, as in a calm tropical bay)
+        const float lens[5] = {420, 300, 210, 150, 100}, amps[5] = {2.2f, 1.5f, 1.0f, 0.6f, 0.4f}, angs[5] = {0.5f, 0.9f, 0.2f, 1.4f, -0.3f};
+        for (int i = 0; i < 5; i++) { float k = 6.2831853f / lens[i]; wv[i] = {cosf(angs[i]) * k, sinf(angs[i]) * k, amps[i], sqrtf(980.0f * k), i * 1.7f}; }
+    }
+    const float RW = 3200.0f;
+    auto wave = [&](float x, float y, float& h, float& gx, float& gy) {
+        h = gx = gy = 0;
+        float dc = sqrtf((x - ex) * (x - ex) + (y - ey) * (y - ey));
+        float f = std::max(0.0f, std::min(1.0f, (RW - dc) / (RW * 0.4f)));
+        float de = std::min(std::min(x + 32768.0f, 32256.0f - x), std::min(y + 32256.0f, 32768.0f - y));
+        f *= std::max(0.0f, std::min(1.0f, (de - 300.0f) / 700.0f));
+        // (5.01: the waves stay in the water - calm at the shore, full a couple of tiles out)
+        if (waveCalm.size() == 128 * 128) {
+            float gx2 = x / 512.0f + 64, gy2 = 64 - y / 512.0f; int ix = (int)floorf(gx2), iy = (int)floorf(gy2);
+            if (ix >= 0 && iy >= 0 && ix < 127 && iy < 127) {
+                float fx = gx2 - ix, fy = gy2 - iy;
+                float c = (waveCalm[iy * 128 + ix] * (1 - fx) + waveCalm[iy * 128 + ix + 1] * fx) * (1 - fy) + (waveCalm[(iy + 1) * 128 + ix] * (1 - fx) + waveCalm[(iy + 1) * 128 + ix + 1] * fx) * fy;
+                f *= c / 255.0f;
+            } else f = 0;
+        }
+        if (f <= 0) return;
+        for (const Wv& q : wv) { float p = q.kx * x + q.ky * y - q.om * tsec + q.ph, s = sinf(p), c = cosf(p); h += q.a * s; gx += q.a * c * q.kx; gy += q.a * c * q.ky; }
+        h *= f; gx *= f; gy *= f;
+    };
+    // 5.06: the water's colour by its depth (clear, sandy turquoise in the shallows, deep blue further out - as in a
+    // tropical sea), carried by the vertices; without RTX also its see-through-ness (clear in the shallows)
+    struct WV { float x, y, z, nx, ny, nz; D3DCOLOR c; float u, v; };
+    const bool rtx = drawLit;
+    // (5.07: as the clear image (4.94): the clear teal water texture, see-through, the bed showing - only a light
+    //  touch of depth (a little deeper blue further out))
+    auto colOf = [&](float dep) {
+        float t = std::max(0.0f, std::min(1.0f, dep / (drawLit ? 900.0f : 300.0f)));   // (6.38: RTX - to 900 deep)
+        int r = (int)(255 - 60 * t), g = (int)(255 - 40 * t), b = 255;
+        return D3DCOLOR_ARGB(255, r, g, b);
+    };
+    // 6.13: the water in three depths (shallow, middling, deep) - each with its own clearness and colour
+    // (6.15: one water for all of the map's water - 6.13's three depths met in hard-edged triangles of different
+    //  colour; RTX Remix leaves the vertices' colours out, so the depth can't be blended across them)
+    auto bucketOf = [](float) { return 1; };
+    static std::vector<WV> outs[3], farOut; for (auto& o : outs) o.clear(); farOut.clear();
+    static int rtxFarTrans = -1;                                       // (6.25: [Display] RtxFarWaterSeeThrough, 1 by default again)
+    if (rtxFarTrans < 0) rtxFarTrans = GetPrivateProfileIntA("Display", "RtxFarWaterSeeThrough", 0, (ExeDirPath() + "MM6_DX9.ini").c_str()) != 0;
+    std::vector<WV>* cur = &outs[0];
+    auto push = [&](const wl::Vtx& v, float dep) { cur->push_back({v.x, v.y, v.z, v.nx, v.ny, v.nz, colOf(dep), v.u, v.v}); };
+    const int N = 6;
+    const bool haveDep = waterDepth.size() == waterTris.size();
+    // 5.48: the water in blocks of 8 x 8 tiles - those away from the eye kept on the card (flat, the lapping by a
+    // transform), only the blocks near the eye made every frame (with their waves); 5.47 and before made all of the
+    // map's water every frame
+    static std::vector<uint32_t> blkTris[256]; static std::vector<BedV> farWV; static std::pair<UINT, UINT> blkRange[256][3];
+    static uint32_t blkGen = 0xFFFFFFFFu; static size_t blkN = 0;
+    if (blkGen != bedGen || blkN != waterTris.size()) {
+        blkGen = bedGen; blkN = waterTris.size(); farWV.clear();
+        for (auto& b : blkTris) b.clear();
+        for (size_t i = 0; i + 2 < waterTris.size(); i += 3) {
+            float mx = (waterTris[i].x + waterTris[i + 1].x + waterTris[i + 2].x) / 3, my = (waterTris[i].y + waterTris[i + 1].y + waterTris[i + 2].y) / 3;
+            int bx = std::max(0, std::min(15, (int)((mx / 512.0f + 64) / 8))), by = std::max(0, std::min(15, (int)((64 - my / 512.0f) / 8)));
+            blkTris[by * 16 + bx].push_back((uint32_t)i);
+        }
+        for (int b = 0; b < 256; b++) for (int bk = 0; bk < 3; bk++) {
+            blkRange[b][bk].first = (UINT)farWV.size();
+            for (uint32_t i : blkTris[b]) {
+                float dm = haveDep ? (waterDepth[i] + waterDepth[i + 1] + waterDepth[i + 2]) / 3 : 200;
+                if (bucketOf(dm) != bk) continue;
+                for (int k = 0; k < 3; k++) { const wl::Vtx& v = waterTris[i + k]; float dp = haveDep ? waterDepth[i + k] : 200; farWV.push_back({v.x, v.y, v.z, v.nx, v.ny, v.nz, colOf(dp), v.u, v.v}); }
+            }
+            blkRange[b][bk].second = (UINT)farWV.size() - blkRange[b][bk].first;
+        }
+        KeptRelease(waterVB);
+    }
+    bool nearB[256]; std::vector<uint32_t> nearIdx;
+    for (int b = 0; b < 256; b++) {
+        float x0 = ((b % 16) * 8 - 64) * 512.0f, x1 = x0 + 4096, y1 = (64 - (b / 16) * 8) * 512.0f, y0 = y1 - 4096;
+        float dx = std::max({0.0f, x0 - ex, ex - x1}), dy = std::max({0.0f, y0 - ey, ey - y1});
+        nearB[b] = dx * dx + dy * dy < (RW + 600) * (RW + 600) || C != &ctxMain || drawLit;   // (6.19: RTX - all of it drawn directly; the kept far blocks did not show, the bed did)
+        if (nearB[b]) nearIdx.insert(nearIdx.end(), blkTris[b].begin(), blkTris[b].end());
+    }
+    auto drawFar = [&](float zOff, int onlyK) {
+        if (C != &ctxMain || !KeptReady(waterVB, d, farWV, D3DFVF_XYZ | D3DFVF_NORMAL | D3DFVF_DIFFUSE | D3DFVF_TEX1)) return;
+        D3DMATRIX W = {}; W._11 = W._22 = W._33 = W._44 = 1; W._43 = zOff; d->SetTransform(D3DTS_WORLD, &W);
+        d->SetStreamSource(0, waterVB.vb, 0, sizeof(BedV));
+        for (int b = 0; b < 256; b++) if (!nearB[b]) for (int bk = 0; bk < 3; bk++) {
+            if (onlyK >= 0 && bk != onlyK) continue;
+            const auto& rg = blkRange[b][bk]; if (!rg.second) continue;
+            for (UINT k = 0; k < rg.second; k += 3 * 20000) d->DrawPrimitive(D3DPT_TRIANGLELIST, rg.first + k, std::min<UINT>(20000, (rg.second - k) / 3));
+        }
+        d->SetStreamSource(0, NULL, 0, 0);
+        W._43 = 0; d->SetTransform(D3DTS_WORLD, &W);
+    };
+    // 6.39: RTX - the whole sea one mesh made once (small triangles, each point its own gentle slope, its colour by
+    // the depth under it) and kept on the card: drawn the same everywhere, nothing made around you as you walk
+    static std::vector<BedV> rtxSea, rtxCaps; static uint32_t rtxSeaGen = 0xFFFFFFFFu; static size_t rtxSeaN = 0;
+    if (drawLit && haveDep && (rtxSeaGen != bedGen || rtxSeaN != waterTris.size())) {
+        rtxSeaGen = bedGen; rtxSeaN = waterTris.size(); rtxSea.clear(); rtxCaps.clear();
+        KeptRelease(rtxSeaVB); KeptRelease(rtxCapsVB);
+        const int n2 = 2;
+        for (size_t i = 0; i + 2 < waterTris.size(); i += 3) {
+            const wl::Vtx& A = waterTris[i]; const wl::Vtx& B = waterTris[i + 1]; const wl::Vtx& Cv = waterTris[i + 2];
+            float dA = waterDepth[i], dB = waterDepth[i + 1], dC = waterDepth[i + 2];
+            auto Q = [&](int a, int b, bool caps) {
+                float u = a / (float)n2, v = b / (float)n2, w0 = 1 - u - v;
+                float x = A.x * w0 + B.x * u + Cv.x * v, y = A.y * w0 + B.y * u + Cv.y * v, z = A.z * w0 + B.z * u + Cv.z * v;
+                float gx = 0.06f * sinf(x * 0.0113f + y * 0.0041f) + 0.035f * sinf(x * -0.0057f + y * 0.0149f) + 0.02f * sinf(x * 0.031f + y * 0.023f);
+                float gy = 0.06f * cosf(x * 0.0047f - y * 0.0121f) + 0.035f * cosf(x * 0.0163f + y * 0.0069f) + 0.02f * cosf(x * -0.027f + y * 0.035f);
+                float nl = sqrtf(gx * gx + gy * gy + 1);
+                float dep = dA * w0 + dB * u + dC * v, t = std::max(0.004f, std::min(0.996f, dep / 900.0f));
+                return BedV{x, y, z + (caps ? 0.4f : 0.0f), -gx / nl, -gy / nl, 1 / nl, 0xFFFFFFFFu, caps ? x / 512.0f : 0.5f, caps ? -y / 512.0f : t};
+            };
+            for (int a = 0; a < n2; a++) for (int b = 0; a + b < n2; b++) {
+                for (int cp = 0; cp < 1; cp++) {
+                    auto& dst = rtxSea;
+                    dst.push_back(Q(a, b, cp)); dst.push_back(Q(a + 1, b, cp)); dst.push_back(Q(a, b + 1, cp));
+                    if (a + b + 1 < n2) { dst.push_back(Q(a + 1, b, cp)); dst.push_back(Q(a + 1, b + 1, cp)); dst.push_back(Q(a, b + 1, cp)); }
+                }
+            }
+        }
+        for (size_t i = 0; i < waterTris.size(); i++) { const wl::Vtx& q = waterTris[i]; rtxCaps.push_back(BedV{q.x, q.y, q.z + 0.4f, 0, 0, 1, 0xFFFFFFFFu, q.x / 512.0f, -q.y / 512.0f}); }
+        while (rtxCaps.size() % 3) rtxCaps.pop_back();
+        Diag("GPU world: RTX sea mesh %u triangles", (unsigned)(rtxSea.size() / 3));
+    }
+    for (uint32_t i : nearIdx) {
+        if (drawLit && !rtxSea.empty()) break;                         // (6.39: RTX - the kept mesh instead)
+        const wl::Vtx& A = waterTris[i]; const wl::Vtx& B = waterTris[i + 1]; const wl::Vtx& Cv = waterTris[i + 2];
+        float dA = haveDep ? waterDepth[i] : 200, dB = haveDep ? waterDepth[i + 1] : 200, dC = haveDep ? waterDepth[i + 2] : 200;
+        cur = &outs[bucketOf((dA + dB + dC) / 3)];
+        float mx = (A.x + B.x + Cv.x) / 3, my = (A.y + B.y + Cv.y) / 3;
+        if (drawLit || (mx - ex) * (mx - ex) + (my - ey) * (my - ey) > (RW + 500) * (RW + 500)) {   // (6.38: RTX - the same everywhere, no ring of waves round you)
+            wl::Vtx a2 = A, b2 = B, c2 = Cv; a2.z += lap; b2.z += lap; c2.z += lap;
+            // (6.22: the waves' slopes on the far water too, though it stays flat - flat as a mirror, RTX Remix showed
+            //  it dark at a low angle, the near water bright; and past 7000 units the open sea's own solid turquoise)
+            // (6.39: RTX - every point its own gentle slope, swaying with the swell: RTX Remix did not show flat
+            //  see-through water (all its points facing straight up) at all - the near water, with its waves, it did)
+            if (drawLit) for (wl::Vtx* q : {&a2, &b2, &c2}) {
+                float gx = 0.07f * sinf(q->x * 0.0113f + q->y * 0.0041f + tsec * 0.9f) + 0.04f * sinf(q->x * -0.0057f + q->y * 0.0149f + tsec * 1.3f);
+                float gy = 0.07f * cosf(q->x * 0.0047f - q->y * 0.0121f + tsec * 0.8f) + 0.04f * cosf(q->x * 0.0163f + q->y * 0.0069f + tsec * 1.1f);
+                float nl = sqrtf(gx * gx + gy * gy + 1); q->nx = -gx / nl; q->ny = -gy / nl; q->nz = 1 / nl;
+            }
+            if (!drawLit) for (wl::Vtx* q : {&a2, &b2, &c2}) { float h, gx, gy; wave(q->x, q->y, h, gx, gy); gx *= 2.0f; gy *= 2.0f; float nl = sqrtf(gx * gx + gy * gy + 1); q->nx = -gx / nl; q->ny = -gy / nl; q->nz = 1 / nl; }
+            float d2 = (mx - ex) * (mx - ex) + (my - ey) * (my - ey);
+            if (drawLit && rtxFarTrans && d2 < 14000.0f * 14000.0f) {
+                // (6.23: see-through out to 14000 units - in smaller triangles, as the near water: RTX Remix showed the
+                //  see-through water in whole 512-unit tiles black from a low angle, in small ones bright)
+                const int n2 = 3;
+                auto Q = [&](int a, int b) {
+                    float u = a / (float)n2, v = b / (float)n2, w0 = 1 - u - v;
+                    float x = A.x * w0 + B.x * u + Cv.x * v, y = A.y * w0 + B.y * u + Cv.y * v, z = A.z * w0 + B.z * u + Cv.z * v + lap, h, gx, gy;
+                    wave(x, y, h, gx, gy); gx = gx * 2.0f + 0.04f * sinf(x * 0.011f + y * 0.007f + tsec * 0.9f); gy = gy * 2.0f + 0.04f * cosf(x * 0.008f - y * 0.012f + tsec * 0.7f);
+                    float nl = sqrtf(gx * gx + gy * gy + 1);
+                    return WV{x, y, z, -gx / nl, -gy / nl, 1 / nl, colOf(dA * w0 + dB * u + dC * v), A.u * w0 + B.u * u + Cv.u * v, A.v * w0 + B.v * u + Cv.v * v};
+                };
+                for (int a = 0; a < n2; a++) for (int b = 0; a + b < n2; b++) {
+                    cur->push_back(Q(a, b)); cur->push_back(Q(a + 1, b)); cur->push_back(Q(a, b + 1));
+                    if (a + b + 1 < n2) { cur->push_back(Q(a + 1, b)); cur->push_back(Q(a + 1, b + 1)); cur->push_back(Q(a, b + 1)); }
+                }
+                continue;
+            }
+            if (drawLit) cur = &farOut;   // (6.23: RTX - past that the flat water drawn solid, below)
+            push(a2, dA); push(b2, dB); push(c2, dC); continue;
+        }
+        auto P = [&](int a, int b) {                                     // the point a / N along A->B, b / N along A->C
+            float u = a / (float)N, v = b / (float)N, w0 = 1 - u - v;
+            wl::Vtx o(A.x * w0 + B.x * u + Cv.x * v, A.y * w0 + B.y * u + Cv.y * v, A.z * w0 + B.z * u + Cv.z * v, A.u * w0 + B.u * u + Cv.u * v, A.v * w0 + B.v * u + Cv.v * v);
+            float h, gx, gy; wave(o.x, o.y, h, gx, gy);
+            if (drawLit) { gx *= 0.45f; gy *= 0.45f; }                    // (6.28: gentler slopes - the light glinted off them as you moved)
+            o.z += h + lap; float nl = sqrtf(gx * gx + gy * gy + 1); o.nx = -gx / nl; o.ny = -gy / nl; o.nz = 1 / nl;
+            WV r{o.x, o.y, o.z, o.nx, o.ny, o.nz, colOf(dA * w0 + dB * u + dC * v), o.u, o.v};
+            return r;
+        };
+        for (int a = 0; a < N; a++) for (int b = 0; a + b < N; b++) {
+            cur->push_back(P(a, b)); cur->push_back(P(a + 1, b)); cur->push_back(P(a, b + 1));
+            if (a + b + 1 < N) { cur->push_back(P(a + 1, b)); cur->push_back(P(a + 1, b + 1)); cur->push_back(P(a, b + 1)); }
+        }
+    }
+    // the texture drifting, the sky's mirror (not RTX Remix: it makes its own)
+    D3DMATRIX m = {}; m._11 = m._22 = m._33 = m._44 = 1; m._31 = tsec * 0.010f; m._32 = tsec * 0.006f;
+    d->SetTransform(D3DTS_TEXTURE0, &m); d->SetTextureStageState(0, D3DTSS_TEXTURETRANSFORMFLAGS, D3DTTFF_COUNT2);
+    bool mirror = !drawLit && g_cfg.realSky;
+    if (mirror) {
+        IDirect3DCubeTexture9* cube = SkyCube(d, SkyWeatherId(SkyPal()));
+        if (cube) {
+            D3DMATRIX inv = {}; for (int i = 0; i < 3; i++) for (int j = 0; j < 3; j++) (&inv._11)[i * 4 + j] = V.m[j][i]; inv._44 = 1;
+            D3DMATRIX sw = {}; sw._11 = 1; sw._23 = 1; sw._32 = 1; sw._44 = 1;
+            D3DMATRIX m2 = {}; for (int i = 0; i < 4; i++) for (int j = 0; j < 4; j++) { float s2 = 0; for (int k = 0; k < 4; k++) s2 += (&inv._11)[i * 4 + k] * (&sw._11)[k * 4 + j]; (&m2._11)[i * 4 + j] = s2; }
+            d->SetTexture(1, cube); d->SetTransform(D3DTS_TEXTURE1, &m2);
+            d->SetTextureStageState(1, D3DTSS_TEXCOORDINDEX, D3DTSS_TCI_CAMERASPACEREFLECTIONVECTOR); d->SetTextureStageState(1, D3DTSS_TEXTURETRANSFORMFLAGS, D3DTTFF_COUNT3);
+            d->SetRenderState(D3DRS_TEXTUREFACTOR, D3DCOLOR_ARGB(175, 255, 255, 255));
+            d->SetTextureStageState(1, D3DTSS_COLOROP, D3DTOP_BLENDFACTORALPHA); d->SetTextureStageState(1, D3DTSS_COLORARG1, D3DTA_TEXTURE); d->SetTextureStageState(1, D3DTSS_COLORARG2, D3DTA_CURRENT);
+            d->SetTextureStageState(1, D3DTSS_ALPHAOP, D3DTOP_SELECTARG1); d->SetTextureStageState(1, D3DTSS_ALPHAARG1, D3DTA_CURRENT);
+            d->SetSamplerState(1, D3DSAMP_MINFILTER, D3DTEXF_LINEAR); d->SetSamplerState(1, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR);
+            d->SetTextureStageState(2, D3DTSS_COLOROP, D3DTOP_DISABLE);
+        } else mirror = false;
+    }
+    d->SetTexture(0, w->t);
+    // (without RTX the normals only bend the mirror; with RTX Remix's lighting they make the waves)
+    DWORD lt; d->GetRenderState(D3DRS_LIGHTING, &lt);
+    // the ripples (light) times the depth colour; alpha: the vertices' (5.06: RTX Remix solid - blended it showed
+    // patches of water, bed and black)
+    DWORD cv, dms, ams; d->GetRenderState(D3DRS_COLORVERTEX, &cv); d->GetRenderState(D3DRS_DIFFUSEMATERIALSOURCE, &dms); d->GetRenderState(D3DRS_AMBIENTMATERIALSOURCE, &ams);
+    d->SetRenderState(D3DRS_COLORVERTEX, TRUE); d->SetRenderState(D3DRS_DIFFUSEMATERIALSOURCE, D3DMCS_COLOR1); d->SetRenderState(D3DRS_AMBIENTMATERIALSOURCE, D3DMCS_COLOR1);
+    d->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_MODULATE); d->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_TEXTURE); d->SetTextureStageState(0, D3DTSS_COLORARG2, D3DTA_DIFFUSE);
+    d->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_SELECTARG1); d->SetTextureStageState(0, D3DTSS_ALPHAARG1, D3DTA_TEXTURE);
+    d->SetFVF(D3DFVF_XYZ | D3DFVF_NORMAL | D3DFVF_DIFFUSE | D3DFVF_TEX1);
+    if (!seaTris.empty()) {                                           // the open sea: deep, solid (nothing under it)
+        static std::vector<WV> sea; sea.clear();
+        for (const wl::Vtx& v : seaTris) { D3DCOLOR c = colOf(400); c |= 0xFF000000u; sea.push_back({v.x, v.y, v.z + lap, 0, 0, 1, c, v.u, v.v}); }
+        static int encW0 = -1; if (encW0 < 0) encW0 = GetPrivateProfileIntA("Display", "RtxEnhancerWater", 0, (ExeDirPath() + "MM6_DX9.ini").c_str()) != 0;
+        Tex* wenc = (drawLit && waterTexId >= 0 && encW0) ? BitmapTex(waterTexId) : nullptr;
+        if (wenc && wenc->t) { d->SetTexture(0, wenc->t); for (WV& q : sea) { q.u = q.x / 512.0f; q.v = -q.y / 512.0f; } }   // (6.54: the enhancer's water out to the horizon)
+        Tex* wd = drawLit && !(wenc && wenc->t) ? SeaSurfTex() : nullptr;   // (6.35: the open sea the far water's colour)
+        if (wd) { d->SetTexture(0, wd->t); for (WV& q : sea) { q.u = 0.5f; q.v = 0.92f; } d->SetTextureStageState(0, D3DTSS_TEXTURETRANSFORMFLAGS, D3DTTFF_DISABLE); d->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP); d->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP); }
+        d->DrawPrimitiveUP(D3DPT_TRIANGLELIST, (UINT)(sea.size() / 3), sea.data(), sizeof(WV));
+        if (wd) { d->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_WRAP); d->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_WRAP); d->SetTextureStageState(0, D3DTSS_TEXTURETRANSFORMFLAGS, D3DTTFF_COUNT2); }
+        d->SetTexture(0, w->t);
+        // 6.18: the distant islands (solid ground)
+        Tex* isl = IslandTex();
+        if (isl && !islandTris.empty()) {
+            DWORD abI, zwI; d->GetRenderState(D3DRS_ALPHABLENDENABLE, &abI); d->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE);
+            d->GetRenderState(D3DRS_ZWRITEENABLE, &zwI); d->SetRenderState(D3DRS_ZWRITEENABLE, TRUE); d->SetRenderState(D3DRS_COLORVERTEX, FALSE);
+            d->SetTextureStageState(0, D3DTSS_TEXTURETRANSFORMFLAGS, D3DTTFF_DISABLE); d->SetTextureStageState(1, D3DTSS_COLOROP, D3DTOP_DISABLE);
+            d->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_SELECTARG1); d->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_TEXTURE);
+            d->SetFVF(D3DFVF_XYZ | D3DFVF_NORMAL | D3DFVF_TEX1); d->SetTexture(0, isl->t);
+            d->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_WRAP); d->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_WRAP);
+            DrawTris(d, islandTris);
+            Tex* bch = BeachTex(); if (bch && !beachTris.empty()) { d->SetTexture(0, bch->t); DrawTris(d, beachTris); }
+            Tex* rf = ReefTex();
+            if (rf && !reefTris.empty()) {                              // (the reef's shallow water, over the sea)
+                d->SetRenderState(D3DRS_ZWRITEENABLE, FALSE); d->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE);
+                d->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA); d->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
+                d->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_SELECTARG1); d->SetTextureStageState(0, D3DTSS_ALPHAARG1, D3DTA_TEXTURE);
+                d->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP); d->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
+                d->SetTexture(0, rf->t); DrawTris(d, reefTris);
+                d->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_WRAP); d->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_WRAP);
+                d->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE);
+            }
+            d->SetFVF(D3DFVF_XYZ | D3DFVF_NORMAL | D3DFVF_DIFFUSE | D3DFVF_TEX1);
+            d->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_MODULATE); d->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_TEXTURE); d->SetTextureStageState(0, D3DTSS_COLORARG2, D3DTA_DIFFUSE);
+            d->SetTexture(0, w->t); d->SetRenderState(D3DRS_ALPHABLENDENABLE, abI); d->SetRenderState(D3DRS_ZWRITEENABLE, zwI); d->SetRenderState(D3DRS_COLORVERTEX, TRUE);
+            d->SetTextureStageState(0, D3DTSS_TEXTURETRANSFORMFLAGS, D3DTTFF_COUNT2);
+            if (mirror) d->SetTextureStageState(1, D3DTSS_COLOROP, D3DTOP_BLENDFACTORALPHA);
+        }
+    }
+    d->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE); d->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA); d->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
+    (void)rtx;
+    for (int bk = 0; bk < 3; bk++) {
+        // (6.13: RTX - each depth its own water; without RTX the one water picture as before)
+        Tex* wk = drawLit ? WaterTexK(bk) : nullptr; d->SetTexture(0, wk ? wk->t : w->t);
+        // (6.26: RTX - one solid sea surface everywhere, the open sea's turquoise with its waves and white lines: RTX
+        //  Remix's see-through water came out dark over deep water and in the distance, in patches)
+        if (drawLit) { Tex* ws = WaterTexK(2); if (ws) { wk = ws; d->SetTexture(0, ws->t); } d->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE); }
+        // (6.28: the water near the eye translucent - the same turquoise sea, the bed and its life showing through)
+        // (6.29: in three rings, less translucent further out, so it goes into the solid sea further out without a seam)
+        // (6.30: no - all of it RTX Remix's own translucent water (the mod), thin as a sheet of glass: see below)
+        // (6.35: no - the sea's surface by depth and distance, SeaSurfTex; RTX Remix's own translucent water left out)
+        Tex* sst = drawLit ? SeaSurfTex() : nullptr;
+        // (6.36: by the depth alone - nothing by the distance from the eye, which showed as a lighter patch moving
+        //  with you; and all of it drawn, near or far: deep water (no longer see-through anyway) solid, the rest
+        //  translucent, triangle by triangle, the same wherever you stand)
+        static std::vector<WV> sv, svS; sv.clear(); svS.clear();
+        auto surfUV = [&](const std::vector<WV>& src, bool) {
+            sv.clear(); svS.clear();
+            for (size_t i = 0; i + 2 < src.size(); i += 3) {
+                WV q[3] = {src[i], src[i + 1], src[i + 2]}; float vmax = 0;
+                for (WV& v : q) {
+                    float t = std::min(1.0f, (255.0f - ((v.c >> 16) & 255)) / 60.0f);   // (the depth, from colOf: 0 - 900)
+                    v.u = 0.5f; v.v = std::max(0.004f, std::min(0.996f, t)); vmax = std::max(vmax, v.v);
+                }
+                auto& dst = sv; (void)vmax;   // (6.37: never solid - in RTX Remix solid water casts a shadow on the bed under the clear water beside it)
+                dst.push_back(q[0]); dst.push_back(q[1]); dst.push_back(q[2]);
+            }
+        };
+        auto drawSolid = [&]() {
+            if (svS.empty()) return;
+            d->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE);
+            for (size_t i = 0; i < svS.size(); i += 3 * 20000) d->DrawPrimitiveUP(D3DPT_TRIANGLELIST, (UINT)std::min<size_t>(20000, (svS.size() - i) / 3), &svS[i], sizeof(WV));
+            d->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE);
+        };
+        if (sst) { wk = sst; d->SetTexture(0, sst->t); d->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE); d->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP); d->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP); d->SetTextureStageState(0, D3DTSS_TEXTURETRANSFORMFLAGS, D3DTTFF_DISABLE); }
+        const std::vector<WV>* po = &outs[bk];
+        if (sst) { surfUV(outs[bk], false); po = &sv; drawSolid(); }
+        const std::vector<WV>& o = *po;
+        for (size_t i = 0; i < o.size(); i += 3 * 20000)
+            d->DrawPrimitiveUP(D3DPT_TRIANGLELIST, (UINT)std::min<size_t>(20000, (o.size() - i) / 3), &o[i], sizeof(WV));
+        if (bk == 1 && !farOut.empty()) {
+            // (6.23: RTX Remix took the blended (see-through) water further out for a lit glass sheet and showed it
+            //  black from a low angle, whatever its picture; drawn solid with the open sea's turquoise it shows as the
+            //  sea at the horizon does - the see-through water with its depth and sea life near the eye)
+            // (6.35: the far water solid, its colour by depth and distance as the near water's further out)
+            const std::vector<WV>* pf = &farOut;
+            if (sst) { surfUV(farOut, true); pf = &sv; drawSolid(); } else d->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE);
+            for (size_t i = 0; i < pf->size(); i += 3 * 20000)
+                d->DrawPrimitiveUP(D3DPT_TRIANGLELIST, (UINT)std::min<size_t>(20000, (pf->size() - i) / 3), &(*pf)[i], sizeof(WV));
+            if (sst) d->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE);
+            if (!drawLit) d->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE);
+            d->SetTexture(0, wk ? wk->t : w->t);
+        }
+        if (drawLit) d->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE);
+        drawFar(lap, bk);                                                // (5.48)
+    }
+    // 6.54: RTX - the water as the enhancer shows it: its own water picture (MM6's water tile, the enhancer's HD one),
+    // over the whole sea as one solid 3D surface, drifting as its waves do - [Display] RtxEnhancerWater=0: 6.48's sea
+    static int encW = -1; if (encW < 0) encW = GetPrivateProfileIntA("Display", "RtxEnhancerWater", 0, (ExeDirPath() + "MM6_DX9.ini").c_str()) != 0;
+    bool encDone = false;
+    if (drawLit && encW && !rtxCaps.empty() && waterTexId >= 0) {
+        Tex* wt = BitmapTex(waterTexId);
+        if (wt && wt->t && KeptReady(rtxCapsVB, d, rtxCaps, D3DFVF_XYZ | D3DFVF_NORMAL | D3DFVF_DIFFUSE | D3DFVF_TEX1)) {
+            d->SetTexture(0, wt->t);
+            d->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE); d->SetRenderState(D3DRS_ALPHATESTENABLE, FALSE);
+            d->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_SELECTARG1); d->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_TEXTURE);
+            d->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_WRAP); d->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_WRAP);
+            D3DMATRIX tm = {}; tm._11 = tm._22 = tm._33 = tm._44 = 1; tm._31 = fmodf(tsec * 0.010f, 1.0f); tm._32 = fmodf(tsec * 0.006f, 1.0f);
+            d->SetTransform(D3DTS_TEXTURE0, &tm); d->SetTextureStageState(0, D3DTSS_TEXTURETRANSFORMFLAGS, D3DTTFF_COUNT2);
+            d->SetFVF(D3DFVF_XYZ | D3DFVF_NORMAL | D3DFVF_DIFFUSE | D3DFVF_TEX1);
+            D3DMATRIX W = {}; W._11 = W._22 = W._33 = W._44 = 1; W._43 = lap - 0.4f; d->SetTransform(D3DTS_WORLD, &W);
+            DWORD zwE; d->GetRenderState(D3DRS_ZWRITEENABLE, &zwE); d->SetRenderState(D3DRS_ZWRITEENABLE, TRUE);
+            KeptDraw(d, rtxCapsVB, sizeof(BedV));
+            d->SetRenderState(D3DRS_ZWRITEENABLE, zwE);
+            W._43 = 0; d->SetTransform(D3DTS_WORLD, &W);
+            d->SetTextureStageState(0, D3DTSS_TEXTURETRANSFORMFLAGS, D3DTTFF_DISABLE);
+            encDone = true;
+            static bool said = false; if (!said) { said = true; Diag("RTX water: the enhancer's water picture (bitmap %d, %dx%d) over the whole sea", waterTexId, wt->w, wt->h); }
+        }
+    }
+    if (drawLit && !rtxSea.empty() && !encDone) {
+        // (6.47: RTX Remix's own water material (the mod, on WaterTexK(1)'s picture): real water - it reflects the trees,
+        //  shores and sky, bends the view of the bed and darkens with depth; a see-through blended surface took the
+        //  trees' shadows as black patches instead)
+        // (6.48: back to 6.46 - RTX Remix's water material only shows after the game is started twice, and showed no
+        //  water at all in its place; the sea's own translucent colour by depth, one layer, nothing on or under it)
+        Tex* sst2 = SeaSurfTex();
+        if (sst2 && KeptReady(rtxSeaVB, d, rtxSea, D3DFVF_XYZ | D3DFVF_NORMAL | D3DFVF_DIFFUSE | D3DFVF_TEX1)) {
+            // (6.44: the translucent water of 6.42 again - and, from 2500 units out, a solid copy of it just under its
+            //  surface, so where RTX Remix leaves the translucent water out further off, the same sea shows instead)
+            d->SetTexture(0, sst2->t);
+            d->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_SELECTARG1); d->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_TEXTURE);
+            d->SetTextureStageState(0, D3DTSS_TEXTURETRANSFORMFLAGS, D3DTTFF_DISABLE);
+            d->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP); d->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
+            {   // (6.45: the solid sea under the whole surface, near you too - made once, kept on the card)
+                static std::vector<BedV> under; static uint32_t underGen = 0xFFFFFFFFu; static size_t underN = 0;
+                if (underGen != bedGen || underN != waterTris.size()) {
+                    underGen = bedGen; underN = waterTris.size(); under.clear(); KeptRelease(rtxUnderVB);
+                    for (size_t i = 0; i < waterTris.size(); i++) { const wl::Vtx& q = waterTris[i]; float t = std::max(0.004f, std::min(0.996f, waterDepth[i] / 900.0f)); under.push_back(BedV{q.x, q.y, q.z - 1.5f, 0, 0, 1, 0xFFFFFFFFu, 0.5f, t}); }
+                }
+                d->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE); d->SetFVF(D3DFVF_XYZ | D3DFVF_NORMAL | D3DFVF_DIFFUSE | D3DFVF_TEX1);
+                // (6.46: off - the sea translucent all over, one layer only. RTX Remix lost the translucent water further off
+                //  where another see-through layer lay just above or below it (the foam 0.4 above, this 1.5 below, 6.17's tint
+                //  3 below): past some distance a ray going on from the first layer starts beyond the second and misses it)
+                if (false && KeptReady(rtxUnderVB, d, under, D3DFVF_XYZ | D3DFVF_NORMAL | D3DFVF_DIFFUSE | D3DFVF_TEX1)) {
+                    D3DMATRIX Wu = {}; Wu._11 = Wu._22 = Wu._33 = Wu._44 = 1; Wu._43 = lap; d->SetTransform(D3DTS_WORLD, &Wu);
+                    KeptDraw(d, rtxUnderVB, sizeof(BedV));
+                    Wu._43 = 0; d->SetTransform(D3DTS_WORLD, &Wu);
+                }
+            }
+            d->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE);
+            d->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA); d->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
+            d->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_SELECTARG1); d->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_TEXTURE);
+            d->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_SELECTARG1); d->SetTextureStageState(0, D3DTSS_ALPHAARG1, D3DTA_TEXTURE);
+            d->SetTextureStageState(0, D3DTSS_TEXTURETRANSFORMFLAGS, D3DTTFF_DISABLE);
+            d->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP); d->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
+            d->SetFVF(D3DFVF_XYZ | D3DFVF_NORMAL | D3DFVF_DIFFUSE | D3DFVF_TEX1);
+            D3DMATRIX W = {}; W._11 = W._22 = W._33 = W._44 = 1; W._43 = lap; d->SetTransform(D3DTS_WORLD, &W);
+            DWORD zwS; d->GetRenderState(D3DRS_ZWRITEENABLE, &zwS); d->SetRenderState(D3DRS_ZWRITEENABLE, TRUE); d->SetRenderState(D3DRS_ALPHATESTENABLE, FALSE);
+            KeptDraw(d, rtxSeaVB, sizeof(BedV));
+            d->SetRenderState(D3DRS_ZWRITEENABLE, zwS);
+            W._43 = 0; d->SetTransform(D3DTS_WORLD, &W);
+            d->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_WRAP); d->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_WRAP);
+        }
+    }
+    d->SetTexture(0, w->t);
+    if (false && !skinVerts.empty()) {                                  // (5.38: none - the shore's foam covers the wet edge; 5.35 - 5.37's layers showed as strips)
+        D3DMATRIX W = {}; W._11 = W._22 = W._33 = W._44 = 1;
+        bool kept = KeptReady(skinVB, d, skinVerts, D3DFVF_XYZ | D3DFVF_NORMAL | D3DFVF_DIFFUSE | D3DFVF_TEX1);
+        for (int layer = 0; layer < 3; layer++) {
+            W._43 = layer * 0.25f; d->SetTransform(D3DTS_WORLD, &W);
+            if (kept) KeptDraw(d, skinVB, sizeof(BedV));
+            else for (size_t i = 0; i < skinVerts.size(); i += 3 * 20000) d->DrawPrimitiveUP(D3DPT_TRIANGLELIST, (UINT)std::min<size_t>(20000, (skinVerts.size() - i) / 3), &skinVerts[i], sizeof(BedV));
+        }
+        W._43 = 0; d->SetTransform(D3DTS_WORLD, &W);
+    }
+    d->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE);
+    d->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_SELECTARG1); d->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_SELECTARG1); d->SetTextureStageState(0, D3DTSS_ALPHAARG1, D3DTA_TEXTURE);
+    d->SetRenderState(D3DRS_COLORVERTEX, cv); d->SetRenderState(D3DRS_DIFFUSEMATERIALSOURCE, dms); d->SetRenderState(D3DRS_AMBIENTMATERIALSOURCE, ams);
+    d->SetFVF(D3DFVF_XYZ | D3DFVF_NORMAL | D3DFVF_TEX1);
+    d->SetTextureStageState(0, D3DTSS_TEXTURETRANSFORMFLAGS, D3DTTFF_DISABLE);
+    if (mirror) {
+        d->SetTextureStageState(1, D3DTSS_COLOROP, D3DTOP_DISABLE); d->SetTextureStageState(1, D3DTSS_ALPHAOP, D3DTOP_DISABLE);
+        d->SetTextureStageState(1, D3DTSS_TEXCOORDINDEX, 1); d->SetTextureStageState(1, D3DTSS_TEXTURETRANSFORMFLAGS, D3DTTFF_DISABLE);
+        d->SetTexture(1, NULL);
+    }
+    // 6.31: RTX - the water's own look laid lightly over the clear translucent water: its turquoise and its ripples,
+    // the bed and the sea life still showing through
+    if (false && drawLit) {                                              // (6.32: off - one translucent water only)
+        Tex* wl6 = WaterTexK(6);
+        if (wl6) {
+            DWORD zw3; d->GetRenderState(D3DRS_ZWRITEENABLE, &zw3); d->SetRenderState(D3DRS_ZWRITEENABLE, FALSE);
+            d->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE); d->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA); d->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
+            d->SetTexture(0, wl6->t);
+            d->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_SELECTARG1); d->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_TEXTURE);
+            d->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_SELECTARG1); d->SetTextureStageState(0, D3DTSS_ALPHAARG1, D3DTA_TEXTURE);
+            D3DMATRIX W = {}; W._11 = W._22 = W._33 = W._44 = 1; W._43 = 0.25f; d->SetTransform(D3DTS_WORLD, &W);
+            d->SetFVF(D3DFVF_XYZ | D3DFVF_NORMAL | D3DFVF_DIFFUSE | D3DFVF_TEX1);
+            for (const auto* o : {&outs[0], &outs[1], &outs[2], &farOut}) for (size_t i = 0; i < o->size(); i += 3 * 20000)
+                d->DrawPrimitiveUP(D3DPT_TRIANGLELIST, (UINT)std::min<size_t>(20000, (o->size() - i) / 3), &(*o)[i], sizeof(WV));
+            W._43 = 0; d->SetTransform(D3DTS_WORLD, &W);
+            d->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE); d->SetRenderState(D3DRS_ZWRITEENABLE, zw3);
+            d->SetFVF(D3DFVF_XYZ | D3DFVF_NORMAL | D3DFVF_TEX1);
+        }
+    }
+    // 5.31: white lines on the moving water - thin, broken streaks of foam on the waves, drifting with the wind
+    if (!outs[0].empty() || !outs[1].empty() || !outs[2].empty() || (drawLit && !rtxCaps.empty())) {
+        Tex* ct = WaveCapsTex();
+        if (ct) {
+            DWORD zw2; d->GetRenderState(D3DRS_ZWRITEENABLE, &zw2); d->SetRenderState(D3DRS_ZWRITEENABLE, FALSE);
+            d->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE); d->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA); d->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
+            d->SetTexture(0, ct->t);
+            d->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_SELECTARG1); d->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_TEXTURE);
+            d->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_SELECTARG1); d->SetTextureStageState(0, D3DTSS_ALPHAARG1, D3DTA_TEXTURE);
+            d->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_WRAP); d->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_WRAP);
+            D3DMATRIX m = {}; m._11 = 0.4f; m._22 = 0.4f; m._33 = m._44 = 1; m._31 = fmodf(tsec * 0.012f, 1.0f); m._32 = fmodf(tsec * 0.007f, 1.0f);   // (6.34: larger, so its repeats do not show in rows)
+            d->SetTransform(D3DTS_TEXTURE0, &m); d->SetTextureStageState(0, D3DTSS_TEXTURETRANSFORMFLAGS, D3DTTFF_COUNT2);
+            D3DMATRIX W = {}; W._11 = W._22 = W._33 = W._44 = 1; W._43 = 0.4f; d->SetTransform(D3DTS_WORLD, &W);
+            d->SetFVF(D3DFVF_XYZ | D3DFVF_NORMAL | D3DFVF_DIFFUSE | D3DFVF_TEX1);
+            for (const auto& o : outs) for (size_t i = 0; i < o.size(); i += 3 * 20000)
+                d->DrawPrimitiveUP(D3DPT_TRIANGLELIST, (UINT)std::min<size_t>(20000, (o.size() - i) / 3), &o[i], sizeof(WV));
+            for (size_t i = 0; i < farOut.size(); i += 3 * 20000)             // (6.36: the foam on all of the sea, not only near you)
+                d->DrawPrimitiveUP(D3DPT_TRIANGLELIST, (UINT)std::min<size_t>(20000, (farOut.size() - i) / 3), &farOut[i], sizeof(WV));
+
+            // (6.46: no foam layer over the sea - see the solid sea above)
+            if (false && drawLit && !rtxCaps.empty() && KeptReady(rtxCapsVB, d, rtxCaps, D3DFVF_XYZ | D3DFVF_NORMAL | D3DFVF_DIFFUSE | D3DFVF_TEX1)) {
+                W._43 = lap; d->SetTransform(D3DTS_WORLD, &W); KeptDraw(d, rtxCapsVB, sizeof(BedV));   // (6.39: on all of the sea)
+            }
+            W._43 = 0; d->SetTransform(D3DTS_WORLD, &W);
+            drawFar(lap + 0.4f, -1);                                            // (5.48: the far water's white lines too)
+            d->SetTextureStageState(0, D3DTSS_TEXTURETRANSFORMFLAGS, D3DTTFF_DISABLE);
+            d->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE); d->SetRenderState(D3DRS_ZWRITEENABLE, zw2);
+            d->SetFVF(D3DFVF_XYZ | D3DFVF_NORMAL | D3DFVF_TEX1);
+        }
+    }
+    DrawShoreFoam(d);                                                   // (5.30)
+    (void)lt;
+}
+static float extL = 0, extT = 0, extR = 0, extB = 0;                 // 4.98: the window past the frame's sides, in frame pixels
+void GpuWorld_SetExtend(float l, float t, float r, float b) { extL = std::max(0.0f, l); extT = std::max(0.0f, t); extR = std::max(0.0f, r); extB = std::max(0.0f, b); }
+// 4.98: RTX Remix takes the frame's first draw for the sky (rtx.skyDrawcallIdThreshold = 1, launch.exe): where there
+// is no sky dome (indoors, a picture alone) this tiny, invisible draw comes first instead
+void GpuWorld_SkyFirst(IDirect3DDevice9* d) {
+    D3DVIEWPORT9 vpOld; d->GetViewport(&vpOld);
+    D3DVIEWPORT9 vp = vpOld; vp.MinZ = 1.0f; vp.MaxZ = 1.0f; d->SetViewport(&vp);
+    DWORD z; d->GetRenderState(D3DRS_ZENABLE, &z); d->SetRenderState(D3DRS_ZENABLE, D3DZB_FALSE);
+    // (5.13: the frame's first SKY_DRAWS draw calls are sky - in a frame without the world, see-through patches)
+    D3DMATRIX m0, m1, m2; d->GetTransform(D3DTS_WORLD, &m0); d->GetTransform(D3DTS_VIEW, &m1); d->GetTransform(D3DTS_PROJECTION, &m2);
+    D3DMATRIX id = {}; id._11 = id._22 = id._33 = id._44 = 1;
+    wl::Mat pr = wl::ProjMatrix(500, 320, 240, 640, 480, 16.0f, 90000.0f);
+    d->SetTransform(D3DTS_WORLD, &id); d->SetTransform(D3DTS_VIEW, &id); SetMat(d, D3DTS_PROJECTION, pr);
+    { Ctx* o = C; C = &ctxMain; if (!texDev) texDev = d; if (texDev == d) { skyDrawN = 0; SkyPad(d); } C = o; }
+    d->SetTransform(D3DTS_WORLD, &m0); d->SetTransform(D3DTS_VIEW, &m1); d->SetTransform(D3DTS_PROJECTION, &m2);
+    d->SetRenderState(D3DRS_ZENABLE, z); d->SetViewport(&vpOld);
+}
+static bool DrawImpl(IDirect3DDevice9* d, int vx, int vy, int vw, int vh, int fw, int fh);
+static wl::Mat lastV, lastP; static float lastYaw = 0;
+static wl::Mat rxV, rxP; static int rxVX = 0, rxVY = 0, rxVW = 0, rxVH = 0; static DWORD rxAt = 0;   // 6.03: RTX Remix's camera this frame                // the camera of the last DrawImpl
+// 6.53: MM6's own screen (Game.Screen, 640x480) gets the GPU world's picture in its 3D view (8,8 - 468,352) every few
+// seconds: MM6 takes the saved game's picture (and the autosave's when travelling) from there, and with the world on
+// the graphics card it held old pieces - a close-up of the ground. RTX mode: RTX Remix's own picture cannot be read
+// back, so it is the same world drawn on MM6 DX9's own device.
+static void FillMM6Screen() {
+    static DWORD at = 0; DWORD now = GetTickCount();
+    if (now - at < (g_cfg.dx9Output == 2 ? 2000u : 500u)) return;
+    at = now;
+    const uint32_t SCR = 0x971068;
+    if (!Readable((void*)(uintptr_t)SCR, 0x40028)) return;
+    int w = Rd<int32_t>(SCR + 4), h = Rd<int32_t>(SCR + 8), pitch = Rd<int32_t>(SCR + 0xC); uint32_t buf = Rd<uint32_t>(SCR + 0x40024);
+    if (pitch >= 1280) pitch /= 2;                                       // (in pixels)
+    if (w != 640 || h != 480 || pitch < 640 || pitch > 4096 || !buf || !Readable((void*)(uintptr_t)buf, (size_t)pitch * 2 * 352)) return;
+    if (g_cfg.dx9Output == 2) ShotPrivate();
+    ShotLock(true);
+    if (shotOk && shotPx.size() == 640 * 400) {
+        const int X0 = 8, Y0 = 8, X1 = 468, Y1 = 352;
+        for (int y = Y0; y < Y1; y++) {
+            uint16_t* row = (uint16_t*)(uintptr_t)buf + (size_t)y * pitch;
+            int sy = (y - Y0) * 400 / (Y1 - Y0);
+            for (int x = X0; x < X1; x++) row[x] = shotPx[(size_t)sy * 640 + (x - X0) * 640 / (X1 - X0)];
+        }
+    }
+    ShotLock(false);
+}
+bool GpuWorld_Draw(IDirect3DDevice9* d, int vx, int vy, int vw, int vh, int fw, int fh) {
+    C = &ctxMain; drawLit = g_cfg.dx9Output == 2;
+    bool ok = DrawImpl(d, vx, vy, vw, vh, fw, fh);
+    if (ok) g_diag.worldDrawn++; else g_diag.worldFailed++;
+    if (ok) FillMM6Screen();
+    return ok;
+}
+static bool DrawImpl(IDirect3DDevice9* d, int vx, int vy, int vw, int vh, int fw, int fh) {
+    if (!GpuWorld_Enabled()) { Diag_Fail(DR_WORLD, "GPU world off"); return false; }
+    if (vw <= 0 || vh <= 0 || fw <= 0 || fh <= 0) { Diag_Fail(DR_WORLD, "empty viewport"); return false; }
+    int where = Rd<int32_t>(mm::INDOOR_OR_OUTDOOR);
+    if (where != 1 && where != 2) { Diag_Fail(DR_WORLD, "not in a map"); return false; }
+    OpenFiles();
+    if (!lodBmp.p) { Diag_Fail(DR_WORLD, "Data\\BITMAPS.LOD could not be opened"); return false; }
+    if (d != texDev) { ReleaseAll(); texDev = d; }
+    // 5.09: the game is a 32-bit program (2 - 4 GB for everything): when the textures of all the maps visited add up
+    // past ~300 MB they are let go and the current map's are loaded again ("Out of memory" in MM6patch.dll otherwise)
+    // (5.10: checked only when a new map is entered - 5.09 checked every frame, and a map whose own textures pass
+    // 300 MB was let go and rebuilt, geometry and all, every single frame: the lag)
+    {
+        uint32_t key = (uint32_t)where << 28 ^ (where == 2 ? Rd<uint32_t>(mm::OUTDOOR + 216) ^ (Rd<uint32_t>(mm::OUTDOOR + 176) << 20) ^ Rd<uint32_t>(mm::OUTDOOR + 180)
+                                                         : Rd<uint32_t>(mm::INDOOR + 636) ^ Rd<uint32_t>(mm::INDOOR + 624) << 12);
+        static uint32_t lastKey = 0;
+        if (C == &ctxMain && key != lastKey) {
+            if (lastKey && texBytesMain > 300u * 1024 * 1024) { Diag("GPU world: textures past 300 MB - released on entering a new map"); ReleaseAll(); texDev = d; }
+            lastKey = key;
+        }
+    }
+    // the camera: MM6's own
+    float px = (float)Rd<int32_t>(mm::PARTY_X), py = (float)Rd<int32_t>(mm::PARTY_X + 4), pz = (float)Rd<int32_t>(mm::PARTY_X + 8);
+    float ex = (float)Rd<int32_t>(mm::CAMERA_X), ey = (float)Rd<int32_t>(mm::CAMERA_X + 4), ez = (float)Rd<int32_t>(mm::CAMERA_X + 8);
+    if (fabsf(ex - px) > 200 || fabsf(ey - py) > 200 || fabsf(ez - pz - 160) > 200) { ex = px; ey = py; ez = pz + 160; }
+    float yaw = Rd<int32_t>(mm::PARTY_DIR) * 3.14159265f / 1024, pitch = Rd<int32_t>(mm::PARTY_LOOK) * 3.14159265f / 1024;
+    pitch = std::max(-1.3f, std::min(1.3f, pitch));
+    // 4.82: RTX Remix's picture - looking around eased a little (MM6 turns the view in steps of its game ticks; the
+    // path-traced world followed every step as a jerk): the drawn view follows MM6's in about 1 / 30 s, a big jump
+    // (a teleport, a map change, a fast 90 degree turn key) at once. [Display] LookSmoothing = 0 ... 100 ms (0 = off).
+    if (C == &ctxMain && g_cfg.dx9Output == 2 && g_cfg.lookSmooth > 0) {
+        static float sYaw = 0, sPitch = 0; static bool have = false; static LARGE_INTEGER qf, ql;
+        LARGE_INTEGER qn; QueryPerformanceCounter(&qn); if (!qf.QuadPart) QueryPerformanceFrequency(&qf);
+        float dt = have ? (float)((double)(qn.QuadPart - ql.QuadPart) / qf.QuadPart) : 1.0f; ql = qn;
+        float dy = yaw - sYaw; while (dy > 3.14159265f) dy -= 6.2831853f; while (dy < -3.14159265f) dy += 6.2831853f;
+        float dp = pitch - sPitch;
+        if (!have || dt > 0.25f || fabsf(dy) > 1.2f || fabsf(dp) > 0.8f) { sYaw = yaw; sPitch = pitch; have = true; }
+        else {
+            float k = 1.0f - expf(-dt * 1000.0f / (float)g_cfg.lookSmooth);
+            sYaw += dy * k; sPitch += dp * k;
+        }
+        yaw = sYaw; pitch = sPitch;
+    }
+    float S = fh / 480.0f;
+    int mul = Rd<int32_t>(mm::VIEW_MUL);
+    float f = mul > 0 && mul < 5000 ? mul * S : fw * 0.5f / tanf(37.5f * 3.14159265f / 180);
+    int cx640 = Rd<int32_t>(mm::CENTER_X), cy640 = Rd<int32_t>(mm::CENTER_Y);
+    float cx = (cx640 > 0 && cx640 < 640) ? fw * 0.5f + (cx640 - 320) * S : fw * 0.5f;
+    float cy = (cy640 > 0 && cy640 < 480) ? cy640 * S : fh * 0.5f;
+    bool truePersp = Gfx_Ready() && Gfx_Get(22) == 1;                  // the enhancer's "True perspective"
+    g_diag.camX = ex; g_diag.camY = ey; g_diag.camZ = ez; g_diag.yawDeg = yaw * 57.29578f; g_diag.pitchDeg = pitch * 57.29578f; g_diag.focal = f;
+    wl::Mat V = wl::ViewMatrix(ex, ey, ez, yaw, truePersp ? pitch : 0.0f);
+    // 4.98: any screen shape - the world drawn over the whole window, past the frame's own sides (the frame's 4:3 /
+    // 16:9 picture stays where the enhancer puts it, the view simply goes on beyond it: no black bars)
+    float eL = 0, eT = 0, eR = 0, eB = 0;
+    if (C == &ctxMain) { eL = extL; eT = extT; eR = extR; eB = extB; }
+    wl::Mat P = wl::ProjMatrix(f, cx + eL, cy + eT, (float)fw + eL + eR, (float)fh + eT + eB, 16.0f, 90000.0f);
+    wl::Mat I = {{{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {0, 0, 0, 1}}};
+    lastV = V; lastP = P; lastYaw = yaw; lastEx = ex; lastEy = ey;
+    if (C == &ctxMain && drawLit) { rxV = V; rxP = P; rxVX = vx; rxVY = vy; rxVW = vw; rxVH = vh; rxAt = GetTickCount(); }   // (6.03: the RTX sky drawn to match)
+
+    // geometry
+    static wl::Geo inGeo;
+    if (where == 2) {
+        uint32_t sig = Rd<uint32_t>(mm::OUTDOOR + 216) ^ (Rd<uint32_t>(mm::OUTDOOR + 176) << 20) ^ Rd<uint32_t>(mm::OUTDOOR + 180) ^ (uint32_t)Rd<int32_t>(mm::TILEBIN);
+        if (sig != outSig) {
+            DWORD tb0 = GetTickCount();
+            BuildOutdoor(outGeo);
+            DWORD tbMs = GetTickCount() - tb0;
+            outSig = sig;
+            if (outVB) { outVB->Release(); outVB = nullptr; }
+            outRanges.clear();
+            size_t total = 0; for (auto& kv : outGeo.tris) total += kv.second.size();
+            if (total && SUCCEEDED(d->CreateVertexBuffer((UINT)(total * sizeof(wl::Vtx)), D3DUSAGE_WRITEONLY, D3DFVF_XYZ | D3DFVF_NORMAL | D3DFVF_TEX1, D3DPOOL_MANAGED, &outVB, NULL))) {
+                uint8_t* p;
+                if (SUCCEEDED(outVB->Lock(0, 0, (void**)&p, 0))) {
+                    UINT first = 0;
+                    for (auto& kv : outGeo.tris) {
+                        memcpy(p + first * sizeof(wl::Vtx), kv.second.data(), kv.second.size() * sizeof(wl::Vtx));
+                        outRanges.push_back({kv.first, {first, (UINT)kv.second.size()}});
+                        first += (UINT)kv.second.size();
+                    }
+                    outVB->Unlock();
+                } else { outVB->Release(); outVB = nullptr; }
+            }
+            Log("GPU world: outdoor map, %u triangles, %u textures%s", (unsigned)outGeo.count, (unsigned)outGeo.tris.size(), outVB ? "" : " (no vertex buffer)");
+            Diag("GPU world: outdoor map built in %lu ms - %u triangles with %u textures%s (shore: %u foam, %u water-edge vertices)", (unsigned long)tbMs, (unsigned)outGeo.count, (unsigned)outGeo.tris.size(), outVB ? "" : " (no vertex buffer: drawn the slow way)", (unsigned)foamVerts.size(), (unsigned)skinVerts.size());
+        }
+    } else BuildIndoor(inGeo);
+    CollectSprites(ex, ey);
+    g_diag.tris = (int)(where == 2 ? outGeo.count : inGeo.count); g_diag.sprites = (int)bills.size(); g_diag.textures = (int)texCache.size();
+    if (where == 2 && !outGeo.count) Diag_Fail(DR_WORLD, "drawn, but the outdoor map gave no triangles (map data not read)");
+    if (where == 1 && !inGeo.count) Diag_Fail(DR_WORLD, "drawn, but the dungeon gave no triangles (map data not read)");
+
+    // states
+    D3DVIEWPORT9 vp = {(DWORD)vx, (DWORD)vy, (DWORD)vw, (DWORD)vh, 0.0f, 1.0f};
+    d->SetViewport(&vp);
+    IDirect3DSurface9* ds = nullptr;
+    bool haveZ = SUCCEEDED(d->GetDepthStencilSurface(&ds)) && ds;
+    if (ds) ds->Release();
+    D3DRECT rc = {vx, vy, vx + vw, vy + vh};
+    // (4.93: outdoors the clear colour is the sky's own colour at the horizon, by time of day and clouds - RTX Remix shows
+    //  it wherever no sky was drawn)
+    D3DCOLOR clr = D3DCOLOR_XRGB(0, 0, 0);
+    if (where == 2) {
+        int64_t gt0 = Rd<int64_t>(0x908D08); int hr0 = (int)((gt0 / 256 / 60) % 24);
+        const sky::Pal& p0 = sky::pals[hr0 < 5 || hr0 >= 21 ? 0 : hr0 < 8 ? 1 : hr0 < 18 ? 2 : 3];
+        float c0 = wx::cur.cloud, r0 = (p0.zen[0] + p0.hor[0]) * 0.5f, g0 = (p0.zen[1] + p0.hor[1]) * 0.5f, b0 = (p0.zen[2] + p0.hor[2]) * 0.5f, l0 = r0 * 0.3f + g0 * 0.59f + b0 * 0.11f;
+        r0 += (l0 * 0.8f - r0) * c0; g0 += (l0 * 0.8f - g0) * c0; b0 += (l0 * 0.85f - b0) * c0;
+        clr = D3DCOLOR_XRGB((int)r0, (int)g0, (int)b0);
+    }
+    if (where == 2 && drawLit && rsClearAt && GetTickCount() - rsClearAt < 1000) {
+        // (5.97: RTX - the painted sky's own colour; 6.04: its hue only, at the brightness of the hour - RTX Remix lights
+        //  the world with this colour too, and the brighter painted colour lit the world up at night)
+        auto lum = [](D3DCOLOR c) { return ((c >> 16) & 255) * 0.3f + ((c >> 8) & 255) * 0.59f + (c & 255) * 0.11f; };
+        float k = lum(clr) / std::max(1.0f, lum(rsClear)); k = std::min(k, 1.0f);
+        clr = D3DCOLOR_XRGB((int)(((rsClear >> 16) & 255) * k), (int)(((rsClear >> 8) & 255) * k), (int)((rsClear & 255) * k));
+    }
+    // (6.05: RTX - the sky is a dome in the world, added on as light of its own over this background: the background
+    //  dimmed so the two together are the painted sky's own brightness)
+    if (where == 2 && RtxWorldSkyOn()) clr = D3DCOLOR_XRGB((int)(((clr >> 16) & 255) * 0.55f), (int)(((clr >> 8) & 255) * 0.55f), (int)((clr & 255) * 0.55f));   // (6.07: 0.55 - it lights the shade too: 0.3 left the shadows black, 0.8 drowned the dome)
+    if (skyPassMode == 1) clr = D3DCOLOR_XRGB(255, 0, 255);
+    d->Clear(1, &rc, D3DCLEAR_TARGET | (haveZ ? D3DCLEAR_ZBUFFER : 0), clr, 1.0f, 0);
+    d->SetVertexShader(NULL); d->SetPixelShader(NULL);
+    d->SetFVF(D3DFVF_XYZ | D3DFVF_NORMAL | D3DFVF_TEX1);
+    SetMat(d, D3DTS_WORLD, I); SetMat(d, D3DTS_VIEW, V); SetMat(d, D3DTS_PROJECTION, P);
+    d->SetRenderState(D3DRS_ZENABLE, haveZ ? D3DZB_TRUE : D3DZB_FALSE); d->SetRenderState(D3DRS_ZWRITEENABLE, TRUE);
+    d->SetRenderState(D3DRS_ZFUNC, D3DCMP_LESSEQUAL);
+    d->SetRenderState(D3DRS_LIGHTING, FALSE); d->SetRenderState(D3DRS_CULLMODE, D3DCULL_NONE);
+    d->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE); d->SetRenderState(D3DRS_ALPHATESTENABLE, FALSE);
+    d->SetRenderState(D3DRS_FOGENABLE, FALSE); d->SetRenderState(D3DRS_STENCILENABLE, FALSE); d->SetRenderState(D3DRS_SCISSORTESTENABLE, FALSE);
+    d->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_SELECTARG1); d->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_TEXTURE);
+    d->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_SELECTARG1); d->SetTextureStageState(0, D3DTSS_ALPHAARG1, D3DTA_TEXTURE);
+    d->SetTextureStageState(1, D3DTSS_COLOROP, D3DTOP_DISABLE);
+    // drawn at the full resolution of the target (the display / window): mipmaps plus anisotropic filtering keep the
+    // textures sharp and calm at a distance
+    static int aniso = -1;
+    if (aniso < 0) { D3DCAPS9 caps; aniso = SUCCEEDED(d->GetDeviceCaps(&caps)) && (caps.TextureFilterCaps & D3DPTFILTERCAPS_MINFANISOTROPIC) ? std::min<int>(8, std::max<int>(1, caps.MaxAnisotropy)) : 0; }
+    d->SetSamplerState(0, D3DSAMP_MINFILTER, aniso > 1 ? D3DTEXF_ANISOTROPIC : D3DTEXF_LINEAR); d->SetSamplerState(0, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR);
+    if (aniso > 1) d->SetSamplerState(0, D3DSAMP_MAXANISOTROPY, aniso);
+    d->SetSamplerState(0, D3DSAMP_MIPFILTER, D3DTEXF_LINEAR);
+    d->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_WRAP); d->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_WRAP);
+    // RTX mode: lights for RTX Remix (it turns Direct3D 9's lights into its own): MM6 itself gives it none, and a
+    // path-traced world without light is black. Outdoors the sun by the game's clock (a dim moon at night), indoors a
+    // light at the party like a torch. Fixed-function lighting is on with a white ambient material, so the picture
+    // Direct3D 9 itself would draw stays the plain textures.
+    bool lit = drawLit;
+    if (lit) {
+        int64_t gt = Rd<int64_t>(0x908D08);                            // Game.Time: 256 a minute
+        // 4.82: the sun moved every game minute - RTX Remix took each step for a new light (its light history starts
+        // again: shimmering). It moves in 10-minute steps now.
+        float hour = (float)((gt / 256 / 10 * 10) % (24 * 60)) / 60.0f;
+        float a = (hour - 6.0f) / 12.0f * 3.14159265f;              // 6:00 east, 12:00 high in the south, 18:00 west
+        float sx = cosf(a), sy = -0.35f * sinf(a), sz = sinf(a);
+        bool day = sz > 0.05f;
+        if (!day) { sx = 0.3f; sy = 0.2f; sz = 0.9f; }              // moonlight from above
+        float sl = sqrtf(sx * sx + sy * sy + sz * sz); sx /= sl; sy /= sl; sz /= sl;
+        D3DLIGHT9 L = {};
+        if (where == 2) {
+            L.Type = D3DLIGHT_DIRECTIONAL;
+            L.Direction = {-sx, -sy, -sz};
+            float k = day ? 1.0f : 0.15f;
+            k *= 1.0f - 0.7f * wx::cur.cloud - 0.15f * wx::cur.storm;           // 4.93: clouds dim the sun
+            L.Diffuse = {1.0f * k, 0.95f * k, 0.85f * k, 1};
+        } else {
+            L.Type = D3DLIGHT_POINT;
+            // 4.82: the party's light moved with every step - a new light for RTX Remix every frame (shimmering, noisy
+            // shadows). It stays put until the party is 128 units away, then jumps to it.
+            static float lx = 1e9f, ly = 1e9f, lz = 1e9f;
+            if (fabsf(ex - lx) + fabsf(ey - ly) + fabsf(ez - lz) > 128) { lx = ex; ly = ey; lz = ez; }
+            L.Position = {lx, ly, lz};
+            L.Range = 4000; L.Attenuation0 = 1; L.Attenuation1 = 0.0004f;
+            L.Diffuse = {1.0f, 0.82f, 0.6f, 1};
+        }
+        L.Specular = L.Diffuse;
+        d->SetLight(0, &L); d->LightEnable(0, TRUE);
+        // 4.93: lightning - a bright blue-white flash over the whole world for a moment
+        if (where == 2 && wx::flashK > 0.02f) {
+            D3DLIGHT9 F = {}; F.Type = D3DLIGHT_DIRECTIONAL; F.Direction = {0.3f, 0.25f, -0.92f};
+            float f = 3.0f * wx::flashK; F.Diffuse = {0.8f * f, 0.85f * f, 1.0f * f, 1}; F.Specular = F.Diffuse;
+            d->SetLight(1, &F); d->LightEnable(1, TRUE);
+        } else d->LightEnable(1, FALSE);
+        D3DMATERIAL9 m = {}; m.Diffuse = {1, 1, 1, 1}; m.Ambient = {1, 1, 1, 1};
+        d->SetMaterial(&m);
+        d->SetRenderState(D3DRS_LIGHTING, TRUE); d->SetRenderState(D3DRS_AMBIENT, 0xFFFFFFFF);
+        d->SetRenderState(D3DRS_NORMALIZENORMALS, TRUE);
+        static int lastKind = -1; int kind = where == 2 ? (day ? 1 : 2) : 3;
+        if (kind != lastKind) { lastKind = kind; Diag("RTX lighting: %s", kind == 1 ? "sun (by the game's clock)" : kind == 2 ? "moonlight (night)" : "a torch light at the party (indoors)"); }
+    }
+    // 4.93: the weather - its state, the world dimmed under clouds (without RTX Remix: lighting with a grey ambient and
+    // no lights, so the textures are only darkened), fog thickening with rain, snow and sand (RTX Remix turns the fog
+    // into its volumetric fog with rtx.volumetrics.enableFogRemap)
+    if (C == &ctxMain) wx::Update();
+    bool fogOn = false;
+    if (where == 2 && g_cfg.realWeather) {
+        float c = wx::cur.cloud, fl = wx::flashK;
+        if (!lit && (c > 0.02f || fl > 0.02f)) {
+            float k = std::min(1.0f, 1.0f - 0.38f * c - 0.12f * wx::cur.storm + 0.9f * fl);
+            int g = (int)(255 * k);
+            D3DMATERIAL9 m = {}; m.Diffuse = {1, 1, 1, 1}; m.Ambient = {1, 1, 1, 1}; d->SetMaterial(&m);
+            for (int i = 0; i < 2; i++) d->LightEnable(i, FALSE);
+            d->SetRenderState(D3DRS_LIGHTING, TRUE); d->SetRenderState(D3DRS_AMBIENT, D3DCOLOR_XRGB(g, g, std::min(255, g + 6)));
+        }
+        float dens = 0.04f + 0.25f * c + 0.55f * wx::cur.rain + 0.8f * wx::cur.storm;
+        if (wx::Snow()) dens += 0.5f + 0.9f * wx::cur.storm;
+        if (wx::Sand()) dens += 1.8f;
+        float fend = 70000.0f / (1.0f + 5.0f * dens), fstart = fend * (wx::Sand() ? 0.02f : 0.12f);
+        int64_t gt = Rd<int64_t>(0x908D08); int hr = (int)((gt / 256 / 60) % 24);
+        const sky::Pal& pp = sky::pals[hr < 5 || hr >= 21 ? 0 : hr < 8 ? 1 : hr < 18 ? 2 : 3];
+        float fr = pp.hor[0], fg = pp.hor[1], fb = pp.hor[2], lum = fr * 0.3f + fg * 0.59f + fb * 0.11f, gk = std::min(1.0f, c * 0.9f);
+        fr += (lum * 0.85f - fr) * gk; fg += (lum * 0.85f - fg) * gk; fb += (lum * 0.9f - fb) * gk;
+        if (wx::Sand()) { fr = 186; fg = 152; fb = 104; }
+        if (wx::Snow()) { fr = fr * 0.4f + 200 * 0.6f; fg = fg * 0.4f + 206 * 0.6f; fb = fb * 0.4f + 214 * 0.6f; }
+        // (4.98: only in real weather - in clear weather RTX Remix's volumetric fog, driven by this fog, washed the whole
+        //  view and the sky out to white)
+        bool weatherFog = wx::cur.rain > 0.05f || wx::cur.storm > 0.05f || wx::cur.cloud > 0.6f || wx::Snow() || wx::Sand();
+        if (weatherFog) {
+        d->SetRenderState(D3DRS_FOGENABLE, TRUE); d->SetRenderState(D3DRS_FOGTABLEMODE, D3DFOG_LINEAR); d->SetRenderState(D3DRS_FOGVERTEXMODE, D3DFOG_NONE);
+        d->SetRenderState(D3DRS_FOGSTART, *(DWORD*)&fstart); d->SetRenderState(D3DRS_FOGEND, *(DWORD*)&fend);
+        d->SetRenderState(D3DRS_FOGCOLOR, D3DCOLOR_XRGB((int)fr, (int)fg, (int)fb));
+        fogOn = true;
+        } else d->SetRenderState(D3DRS_FOGENABLE, FALSE);
+        static DWORD lastW = 0; DWORD nw = GetTickCount();
+        if (nw - lastW > 10000) { lastW = nw; Diag("Weather: clouds %.2f, rain %.2f, storm %.2f, %s%s, fog to %.0f", wx::cur.cloud, wx::cur.rain, wx::cur.storm, wx::Snow() ? "snow" : wx::Sand() ? "sand" : "rain", wx::cur.roof ? ", under a roof" : "", fend); }
+    }
+    bool inScene = SUCCEEDED(d->BeginScene());
+    if (where != 2 && drawLit) { GpuWorld_SkyFirst(d); d->SetFVF(D3DFVF_XYZ | D3DFVF_NORMAL | D3DFVF_TEX1); }
+    if (where == 2) {
+        if (skyPassMode != 1) DrawSky(d, V);
+        if (skyPassMode == 2) { if (inScene) d->EndScene(); return true; }
+        // 6.07: the textures repeat (the sky left V clamped: every wall whose texture repeats downwards showed its
+        // last row smeared into stripes below the first repeat)
+        d->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_WRAP); d->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_WRAP);
+        if (outVB) {
+            d->SetStreamSource(0, outVB, 0, sizeof(wl::Vtx));
+            for (auto& r : outRanges) {
+                const bool rib = r.first >= (1 << 20);                          // (5.28: a beach's edge ribbon - its picture, no cut-out)
+                Tex* t = BitmapTex(rib ? r.first - (1 << 20) : r.first); if (!t) continue;
+                bool realW = !rib && r.first == waterTexId && g_cfg.realWater;
+                if (realW) {
+                    Tex* w = WaterTex(); if (w) t = w;
+                    // 4.93: clear water - a sandy, pebbled bed a little below, seen through the water
+                    Tex* bed = SeabedTex();
+                    if (bed) {
+                        D3DMATRIX Wd = {}; Wd._11 = Wd._22 = Wd._33 = Wd._44 = 1; Wd._43 = -120;
+                        d->SetTransform(D3DTS_WORLD, &Wd);
+                        d->SetTexture(0, bed->t); d->SetRenderState(D3DRS_ALPHATESTENABLE, FALSE);
+                        for (UINT k = 0; k < r.second.second; k += 3 * 20000)
+                            d->DrawPrimitive(D3DPT_TRIANGLELIST, r.second.first + k, std::min<UINT>(20000, (r.second.second - k) / 3));
+                        SetMat(d, D3DTS_WORLD, I);
+                    }
+                    d->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE); d->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA); d->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
+                }
+                d->SetTexture(0, t->t);
+                d->SetRenderState(D3DRS_ALPHATESTENABLE, t->cut && !rib ? TRUE : FALSE);
+                if (t->cut) { d->SetRenderState(D3DRS_ALPHAREF, 0x80); d->SetRenderState(D3DRS_ALPHAFUNC, D3DCMP_GREATEREQUAL); }
+                // 4.44: the water moves (its texture drifts slowly, as the enhancer's waves did); RTX Remix keeps the
+                // texture transform, and with the water texture marked "Animated Water" in ALT+X it makes it reflect
+                bool moving = r.first == waterTexId;
+                // 5.08: running water (the fountain's streams): their texture runs down as the enhancer scrolls it
+                float flowSp = 0;
+                if (!geFlow.empty() && r.first >= 0 && r.first < (int)bmpName.size()) { auto fi = geFlow.find(wl::Lower(bmpName[r.first])); if (fi != geFlow.end()) flowSp = fi->second; }
+                if (flowSp > 0) {
+                    // 5.09: clear running water, like the rivers' (the clear teal water texture, blended)
+                    if (g_cfg.realWater) { Tex* wt2 = WaterTex(); if (wt2) { t = wt2; d->SetTexture(0, t->t); d->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE); d->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA); d->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA); } }
+                    float tsec = (GetTickCount() % 600000) / 1000.0f;
+                    int th = t->uh; { auto gs = geTexSize.find(wl::Lower(bmpName[r.first])); if (gs != geTexSize.end()) th = gs->second.second; }   // (the size its coordinates use)
+                    float sc = fmodf(tsec * flowSp / std::max(1, th), 1.0f);
+                    D3DMATRIX m = {}; m._11 = m._22 = m._33 = m._44 = 1; m._32 = -sc;
+                    d->SetTransform(D3DTS_TEXTURE0, &m);
+                    d->SetTextureStageState(0, D3DTSS_TEXTURETRANSFORMFLAGS, D3DTTFF_COUNT2);
+                    moving = true;
+                }
+                if (moving && flowSp <= 0) {
+                    float tsec = (GetTickCount() % 600000) / 1000.0f;
+                    D3DMATRIX m = {}; m._11 = m._22 = m._33 = m._44 = 1; m._31 = tsec * 0.010f; m._32 = tsec * 0.006f;   // (2D: the offsets go in row 3)
+                    d->SetTransform(D3DTS_TEXTURE0, &m);
+                    d->SetTextureStageState(0, D3DTSS_TEXTURETRANSFORMFLAGS, D3DTTFF_COUNT2);
+                }
+                // 4.91: the sky mirrored in the water (not for RTX Remix: it makes its own reflections)
+                bool mirror = realW && !drawLit && g_cfg.realSky;
+                if (mirror) {
+                    IDirect3DCubeTexture9* cube = SkyCube(d, SkyWeatherId(SkyPal()));
+                    if (cube) {
+                        D3DMATRIX inv = {};                                          // camera space -> the world: the view's rotation, transposed
+                        for (int i = 0; i < 3; i++) for (int j = 0; j < 3; j++) (&inv._11)[i * 4 + j] = V.m[j][i];
+                        inv._44 = 1;
+                        // (world z up -> cube y up: the cube's x, y, z = world x, z, y)
+                        D3DMATRIX sw = {}; sw._11 = 1; sw._23 = 1; sw._32 = 1; sw._44 = 1;
+                        D3DMATRIX m2 = {}; for (int i = 0; i < 4; i++) for (int j = 0; j < 4; j++) { float s2 = 0; for (int k = 0; k < 4; k++) s2 += (&inv._11)[i * 4 + k] * (&sw._11)[k * 4 + j]; (&m2._11)[i * 4 + j] = s2; }
+                        d->SetTexture(1, cube);
+                        d->SetTransform(D3DTS_TEXTURE1, &m2);
+                        d->SetTextureStageState(1, D3DTSS_TEXCOORDINDEX, D3DTSS_TCI_CAMERASPACEREFLECTIONVECTOR);
+                        d->SetTextureStageState(1, D3DTSS_TEXTURETRANSFORMFLAGS, D3DTTFF_COUNT3);
+                        d->SetRenderState(D3DRS_TEXTUREFACTOR, D3DCOLOR_ARGB(175, 255, 255, 255));   // (4.93: more mirror-like still)
+                        d->SetTextureStageState(1, D3DTSS_COLOROP, D3DTOP_BLENDFACTORALPHA);
+                        d->SetTextureStageState(1, D3DTSS_COLORARG1, D3DTA_TEXTURE); d->SetTextureStageState(1, D3DTSS_COLORARG2, D3DTA_CURRENT);
+                        d->SetTextureStageState(1, D3DTSS_ALPHAOP, D3DTOP_SELECTARG1); d->SetTextureStageState(1, D3DTSS_ALPHAARG1, D3DTA_CURRENT);
+                        d->SetSamplerState(1, D3DSAMP_MINFILTER, D3DTEXF_LINEAR); d->SetSamplerState(1, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR);
+                        d->SetTextureStageState(2, D3DTSS_COLOROP, D3DTOP_DISABLE);
+                    } else mirror = false;
+                }
+                for (UINT k = 0; k < r.second.second; k += 3 * 20000)
+                    d->DrawPrimitive(D3DPT_TRIANGLELIST, r.second.first + k, std::min<UINT>(20000, (r.second.second - k) / 3));
+                if (realW) d->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE);
+                if (moving) d->SetTextureStageState(0, D3DTSS_TEXTURETRANSFORMFLAGS, D3DTTFF_DISABLE);
+                if (flowSp > 0) d->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE);
+                if (mirror) {
+                    d->SetTextureStageState(1, D3DTSS_COLOROP, D3DTOP_DISABLE); d->SetTextureStageState(1, D3DTSS_ALPHAOP, D3DTOP_DISABLE);
+                    d->SetTextureStageState(1, D3DTSS_TEXCOORDINDEX, 1); d->SetTextureStageState(1, D3DTSS_TEXTURETRANSFORMFLAGS, D3DTTFF_DISABLE);
+                    d->SetTexture(1, NULL);
+                }
+            }
+            d->SetStreamSource(0, NULL, 0, 0);
+            DrawWater(d, ex, ey, V);
+            // 4.92: the surf: foam running up the shore and back (three groups a little apart in time)
+            // (4.97: a thin line of foam right at the shore, riding the water's lapping up the beach and back - blended,
+            //  not cut out, so RTX Remix shows it right too)
+            if (g_cfg.realWater && !shoreQ.empty() && !drawLit) {   // (5.00: not RTX Remix - white outlines and seams there)
+                d->SetRenderState(D3DRS_ALPHATESTENABLE, FALSE); d->SetRenderState(D3DRS_ZWRITEENABLE, FALSE);
+                d->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE); d->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA); d->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
+                d->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP); d->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
+                std::map<Tex*, std::vector<wl::Vtx>> by;
+                for (const ShoreQ& s : shoreQ) {
+                    Tex* st = BitmapTex(s.bmp); if (!st || !st->foam) continue;
+                    auto& v = by[st->foam];
+                    wl::Vtx q[4]; for (int k = 0; k < 4; k++) { q[k] = s.q[k]; q[k].z += waterLap; }
+                    v.push_back(q[0]); v.push_back(q[1]); v.push_back(q[2]); v.push_back(q[0]); v.push_back(q[2]); v.push_back(q[3]);
+                }
+                for (auto& kv : by) { d->SetTexture(0, kv.first->t); DrawTris(d, kv.second); }
+                d->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE); d->SetRenderState(D3DRS_ZWRITEENABLE, TRUE);
+                d->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_WRAP); d->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_WRAP);
+            }
+        } else for (auto& kv : outGeo.tris) { bool rib = kv.first >= (1 << 20); Tex* t = BitmapTex(rib ? kv.first - (1 << 20) : kv.first); if (t) { d->SetTexture(0, t->t); d->SetRenderState(D3DRS_ALPHATESTENABLE, t->cut && !rib ? TRUE : FALSE); d->SetRenderState(D3DRS_ALPHAREF, 0x80); d->SetRenderState(D3DRS_ALPHAFUNC, D3DCMP_GREATEREQUAL); DrawTris(d, kv.second); } }
+        d->SetRenderState(D3DRS_ALPHATESTENABLE, FALSE);
+    } else { d->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_WRAP); d->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_WRAP);
+             for (auto& kv : inGeo.tris) { Tex* t = BitmapTex(kv.first); if (t) { d->SetTexture(0, t->t); DrawTris(d, kv.second); } } }
+    // sprites: upright quads facing the eye, cut out by alpha
+    if (!bills.empty()) {
+        d->SetRenderState(D3DRS_ALPHATESTENABLE, TRUE); d->SetRenderState(D3DRS_ALPHAREF, 0x80); d->SetRenderState(D3DRS_ALPHAFUNC, D3DCMP_GREATEREQUAL);
+        d->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP); d->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
+        d->SetSamplerState(0, D3DSAMP_MIPFILTER, D3DTEXF_LINEAR);                         // (HD sprites: calm at a distance)
+        float rx = sinf(yaw), ry = -cosf(yaw);                       // the eye's right, flat
+        std::sort(bills.begin(), bills.end(), [](const Bill& a, const Bill& b) { return a.t < b.t; });
+        std::vector<wl::Vtx> q;
+        // 4.88: decorations as solid shapes (Sprite3DMesh); the rest (monsters, items, spells) face where the eye stands,
+        // not where it looks: turning the view no longer swings every sprite (and in RTX Remix its shadow) around
+        bool any3D = false;
+        meshBudget = 6;
+        if (g_cfg.sprites3D) for (const Bill& b : bills) if (b.t) {
+            if ((b.pid & 7) == 5) {
+                if (g_cfg.realTrees && TreeMesh(d, b.t)) any3D = true;
+                else if (Sprite3DMesh(d, b.t)) any3D = true;
+            } else if (g_cfg.sprites3DAll && Sprite3DMesh(d, b.t, 1)) any3D = true;
+        }
+        for (size_t i = 0; i < bills.size(); i++) {
+            const Bill& b = bills[i];
+            if (!Is3D(b) && !Is3DFacing(b)) {
+                float hw = b.w * 0.5f, u0 = b.mirror ? 1.0f : 0.0f, u1 = 1 - u0;
+                float bx = rx, by = ry, nx = -cosf(yaw), ny = -sinf(yaw);
+                if (g_cfg.steadySprites) { float fx = b.x - ex, fy = b.y - ey, l = sqrtf(fx * fx + fy * fy); if (l > 1) { fx /= l; fy /= l; bx = fy; by = -fx; nx = -fx; ny = -fy; } }
+                wl::Vtx a(b.x - bx * hw, b.y - by * hw, b.z + b.h, u0, 0), c(b.x + bx * hw, b.y + by * hw, b.z + b.h, u1, 0);
+                wl::Vtx e(b.x + bx * hw, b.y + by * hw, b.z, u1, 1), g(b.x - bx * hw, b.y - by * hw, b.z, u0, 1);
+                for (wl::Vtx* t : {&a, &c, &e, &g}) { t->nx = nx; t->ny = ny; t->nz = 0; }   // facing the eye
+                q.push_back(a); q.push_back(c); q.push_back(e); q.push_back(a); q.push_back(e); q.push_back(g);
+            }
+            if ((i + 1 == bills.size() || bills[i + 1].t != b.t) && !q.empty()) { d->SetTexture(0, b.t->t); DrawTris(d, q); q.clear(); }
+        }
+        if (any3D) {
+            for (const Bill& b : bills) if (Is3D(b) && !IsTree(b)) { d->SetTexture(0, b.t->t); DrawSprite3D(d, b); }
+            for (const Bill& b : bills) if (Is3DFacing(b)) { d->SetTexture(0, b.t->t); DrawSpriteFacing(d, b, ex, ey); }
+            DrawTrees(d, bills);
+            d->SetStreamSource(0, NULL, 0, 0);
+            SetMat(d, D3DTS_WORLD, I);
+        }
+    }
+    if (where == 2) DrawGrass(d, ex, ey, yaw);
+    if (where == 2 && skyPassMode != 1) DrawReeds(d, ex, ey);           // (6.55)                          // (6.02: in the sky check too - the sky was laid over grass)
+    if (where == 2) DrawClouds3D(d, ex, ey, ez);                       // (5.98: RTX - the clouds as 3D shapes)
+    if (where == 2 && RtxWorldSkyOn()) DrawSkyWorld(d, ex, ey, ez);   // (5.94 / 6.05: the sky as a dome in the world, behind everything)
+    if (where == 2 && g_cfg.realWeather) DrawPrecip(d, ex, ey, ez);
+    if (fogOn) d->SetRenderState(D3DRS_FOGENABLE, FALSE);
+    if (inScene) d->EndScene();
+    d->SetTexture(0, NULL);
+    if (lit) { d->LightEnable(0, FALSE); d->SetRenderState(D3DRS_LIGHTING, FALSE); }
+    return true;
+}
+
+// called by the bridge script (Scripts\General\MM6DX9Bridge.lua) with the frame in the shared block
+void GpuWorld_KeyFromShared(int32_t buf, int32_t w, int32_t h, int32_t pitch) { GpuWorld_KeyFrame((uint16_t*)(uintptr_t)(uint32_t)buf, w, h, pitch); }
+
+// ================================================================ 4.29: the enhancer's Full HD world on the graphics card
+// With GrayFace's patch and the Graphics Enhancer, MM6's own software renderer draws the Full HD world on the CPU into
+// the enhancer's HD buffers (colour 565 and MM6's 32-bit reference / depth buffer: depth << 16 | object reference, the
+// latter is how MM6 knows what is under the mouse). Here it is drawn on the graphics card instead, through Direct3D 9
+// on a private device (its own, never RTX Remix's): the same world as the GPU world, into an offscreen picture of the
+// HD size, plus a second pass with a small shader that writes each pixel's object reference and depth. Both are read
+// back into the enhancer's buffers; MM6's CPU render of the HD world is skipped (MM6GE_57_FullHD.lua, one line added
+// by launch.exe; the bridge script calls MM6DX9_HDWorld). Outdoors only - indoors stays on the CPU (MM6 marks the
+// rooms it draws as seen for the map). Off = the enhancer's own CPU render, as before.
+#include <d3dcompiler.h>
+extern volatile bool g_privateDeviceCreate;
+namespace hdw {
+static HMODULE sysD3d = nullptr; static IDirect3D9* d3d = nullptr; static IDirect3DDevice9* dev = nullptr; static HWND wnd = nullptr;
+static IDirect3DSurface9 *colRT = nullptr, *pickRT = nullptr, *ds = nullptr, *colSys = nullptr, *pickSys = nullptr;
+static int W = 0, H = 0; static bool failed = false;
+static IDirect3DVertexShader9* vs = nullptr; static IDirect3DPixelShader9* ps = nullptr; static IDirect3DVertexDeclaration9* decl = nullptr;
+struct PV { float x, y, z, pid, u, v; };
+static std::vector<PV> pickTris; static uint32_t pickSig = 0;
+
+static const char* VS_SRC =
+    "row_major float4x4 WVP : register(c0); row_major float4x4 WV : register(c4);\n"
+    "struct I { float3 p : POSITION; float pid : TEXCOORD0; float2 uv : TEXCOORD1; };\n"
+    "struct O { float4 p : POSITION; float2 uv : TEXCOORD0; float2 pz : TEXCOORD1; };\n"
+    "O main(I i) { O o; float4 q = float4(i.p, 1); o.p = mul(q, WVP); o.uv = i.uv; o.pz = float2(i.pid, mul(q, WV).z); return o; }\n";
+static const char* PS_SRC =
+    "sampler s : register(s0); float4 cut : register(c0);\n"
+    "float4 main(float2 uv : TEXCOORD0, float2 pz : TEXCOORD1) : COLOR {\n"
+    "  if (cut.x > 0.5) clip(tex2D(s, uv).a - 0.5);\n"
+    "  float pid = pz.x + 0.5; float ph = floor(pid / 256); float pl = floor(pid - ph * 256);\n"
+    "  float z = clamp(pz.y, 0, 65535); float zh = floor(z / 256); float zl = floor(z - zh * 256);\n"
+    "  return float4(zl, ph, pl, zh) / 255.0; }\n";       // A8R8G8B8 read back: zh << 24 | zl << 16 | ph << 8 | pl
+
+static void ReleaseTargets() {
+    IDirect3DSurface9* a[5] = {colRT, pickRT, ds, colSys, pickSys};
+    colRT = pickRT = ds = colSys = pickSys = nullptr; W = H = 0;
+    for (auto* x : a) if (x) x->Release();
+}
+static bool Compile(const char* src, const char* prof, std::vector<char>& out) {
+    static HMODULE dc = nullptr;
+    if (!dc) dc = LoadLibraryA("d3dcompiler_47.dll");
+    if (!dc) dc = LoadLibraryA("d3dcompiler_43.dll");
+    typedef HRESULT(WINAPI * Comp_t)(LPCVOID, SIZE_T, LPCSTR, const D3D_SHADER_MACRO*, ID3DInclude*, LPCSTR, LPCSTR, UINT, UINT, ID3DBlob**, ID3DBlob**);
+    Comp_t f = dc ? (Comp_t)GetProcAddress(dc, "D3DCompile") : nullptr;
+    if (!f) { Diag("Full HD on the graphics card: no shader compiler (d3dcompiler_47.dll) - the enhancer draws on the CPU"); return false; }
+    ID3DBlob *code = nullptr, *err = nullptr;
+    HRESULT hr = f(src, strlen(src), "mm6dx9", nullptr, nullptr, "main", prof, 0, 0, &code, &err);
+    if (FAILED(hr) || !code) {
+        Diag("Full HD on the graphics card: shader %s failed: %s", prof, err ? (const char*)err->GetBufferPointer() : "?");
+        if (err) err->Release(); if (code) code->Release(); return false;
+    }
+    out.assign((const char*)code->GetBufferPointer(), (const char*)code->GetBufferPointer() + code->GetBufferSize());
+    code->Release(); if (err) err->Release();
+    return true;
+}
+static bool Init() {
+    if (dev) return true;
+    if (failed) return false;
+    failed = true;                                       // (until it worked)
+    char sys[MAX_PATH]; GetSystemDirectoryA(sys, MAX_PATH);
+    // 4.33: Windows' own d3d9.dll under another name. Loaded by its own path it came back as the d3d9.dll already in
+    // the process - RTX Remix's in RTX mode (the device then went to RTX Remix and the game hung). A copy named
+    // mm6dx9_d3d9.dll in %TEMP%\MM6DX9 is a module of its own: Windows' Direct3D 9 on the graphics card, next to RTX Remix.
+    {
+        char tmp[MAX_PATH]; GetTempPathA(MAX_PATH, tmp);
+        std::string dirT = std::string(tmp) + "MM6DX9", copy = dirT + "\\mm6dx9_d3d9.dll", src = std::string(sys) + "\\d3d9.dll";
+        CreateDirectoryA(dirT.c_str(), NULL);
+        WIN32_FILE_ATTRIBUTE_DATA a = {}, b = {};
+        bool have = GetFileAttributesExA(copy.c_str(), GetFileExInfoStandard, &a) && GetFileAttributesExA(src.c_str(), GetFileExInfoStandard, &b)
+                    && a.nFileSizeLow == b.nFileSizeLow && a.nFileSizeHigh == b.nFileSizeHigh;
+        if (!have) CopyFileA(src.c_str(), copy.c_str(), FALSE);
+        sysD3d = LoadLibraryA(copy.c_str());
+        if (!sysD3d && g_cfg.dx9Output != 2) sysD3d = LoadLibraryA(src.c_str());
+        if (sysD3d && sysD3d == GetModuleHandleA("d3d9.dll") && g_cfg.dx9Output == 2) sysD3d = nullptr;   // never RTX Remix's
+    }
+    typedef IDirect3D9*(WINAPI * Create_t)(UINT);
+    Create_t cr = sysD3d ? (Create_t)GetProcAddress(sysD3d, "Direct3DCreate9") : nullptr;
+    d3d = cr ? cr(D3D_SDK_VERSION) : nullptr;
+    if (!d3d) { Diag("Full HD on the graphics card: Windows' d3d9.dll not usable"); return false; }
+    WNDCLASSA wc = {}; wc.lpfnWndProc = DefWindowProcA; wc.hInstance = GetModuleHandleA(NULL); wc.lpszClassName = "MM6DX9HDWorld";
+    RegisterClassA(&wc);
+    wnd = CreateWindowA("MM6DX9HDWorld", "", WS_POPUP, 0, 0, 16, 16, NULL, NULL, wc.hInstance, NULL);
+    D3DPRESENT_PARAMETERS pp = {}; pp.Windowed = TRUE; pp.SwapEffect = D3DSWAPEFFECT_DISCARD; pp.BackBufferWidth = 16; pp.BackBufferHeight = 16;
+    pp.BackBufferFormat = D3DFMT_UNKNOWN; pp.hDeviceWindow = wnd; pp.PresentationInterval = D3DPRESENT_INTERVAL_IMMEDIATE;
+    DWORD fl = D3DCREATE_MULTITHREADED | D3DCREATE_FPU_PRESERVE;
+    // (4.32: Windows hands back the d3d9.dll already loaded - RTX Remix's in RTX mode: the 4.30 render log showed this
+    //  device taken for RTX Remix's own "back buffer 16x16" and one frame taking 28 s. Not done in RTX mode any more,
+    //  and the device hook leaves it alone.)
+    g_privateDeviceCreate = true;
+    if (FAILED(d3d->CreateDevice(D3DADAPTER_DEFAULT, D3DDEVTYPE_HAL, wnd, fl | D3DCREATE_HARDWARE_VERTEXPROCESSING, &pp, &dev))
+        && FAILED(d3d->CreateDevice(D3DADAPTER_DEFAULT, D3DDEVTYPE_HAL, wnd, fl | D3DCREATE_SOFTWARE_VERTEXPROCESSING, &pp, &dev))) {
+        dev = nullptr; g_privateDeviceCreate = false; Diag("Full HD on the graphics card: no Direct3D 9 device"); return false;
+    }
+    g_privateDeviceCreate = false;
+    std::vector<char> vb, pb;
+    if (!Compile(VS_SRC, "vs_2_0", vb) || !Compile(PS_SRC, "ps_2_0", pb)
+        || FAILED(dev->CreateVertexShader((const DWORD*)vb.data(), &vs)) || FAILED(dev->CreatePixelShader((const DWORD*)pb.data(), &ps))) {
+        dev->Release(); dev = nullptr; return false;
+    }
+    D3DVERTEXELEMENT9 el[] = {{0, 0, D3DDECLTYPE_FLOAT3, 0, D3DDECLUSAGE_POSITION, 0}, {0, 12, D3DDECLTYPE_FLOAT1, 0, D3DDECLUSAGE_TEXCOORD, 0},
+                              {0, 16, D3DDECLTYPE_FLOAT2, 0, D3DDECLUSAGE_TEXCOORD, 1}, D3DDECL_END()};
+    if (FAILED(dev->CreateVertexDeclaration(el, &decl))) { dev->Release(); dev = nullptr; return false; }
+    failed = false;
+    Diag("Full HD on the graphics card: private Direct3D 9 device ready");
+    return true;
+}
+static bool Targets(int w, int h) {
+    if (colRT && W == w && H == h) return true;
+    ReleaseTargets();
+    if (FAILED(dev->CreateRenderTarget(w, h, D3DFMT_X8R8G8B8, D3DMULTISAMPLE_NONE, 0, FALSE, &colRT, NULL))
+        || FAILED(dev->CreateRenderTarget(w, h, D3DFMT_A8R8G8B8, D3DMULTISAMPLE_NONE, 0, FALSE, &pickRT, NULL))
+        || FAILED(dev->CreateDepthStencilSurface(w, h, D3DFMT_D24S8, D3DMULTISAMPLE_NONE, 0, TRUE, &ds, NULL))
+        || FAILED(dev->CreateOffscreenPlainSurface(w, h, D3DFMT_X8R8G8B8, D3DPOOL_SYSTEMMEM, &colSys, NULL))
+        || FAILED(dev->CreateOffscreenPlainSurface(w, h, D3DFMT_A8R8G8B8, D3DPOOL_SYSTEMMEM, &pickSys, NULL))) {
+        ReleaseTargets(); Diag("Full HD on the graphics card: no %dx%d pictures on the card", w, h); return false;
+    }
+    W = w; H = h;
+    return true;
+}
+// outdoor pick geometry: terrain (reference 0) and every model facet (model << 6 | facet) << 3 | 6
+// 4.56: indoors - every visible face of the dungeon with MM6's reference (face << 3 | 6)
+static void BuildPickIndoor() {
+    int nv = Rd<int32_t>(mm::INDOOR + 624), nf = Rd<int32_t>(mm::INDOOR + 632);
+    uint32_t vp = Rd<uint32_t>(mm::INDOOR + 628), fp = Rd<uint32_t>(mm::INDOOR + 636);
+    uint32_t sig = vp ^ (fp << 7) ^ (uint32_t)nf ^ ((uint32_t)nv << 16) ^ 0x5A5A0001u;
+    if (sig == pickSig && !pickTris.empty()) return;
+    pickSig = sig; pickTris.clear();
+    if (nv <= 0 || nf <= 0 || nv > 100000 || nf > 8191) return;
+    if (!Readable((void*)(uintptr_t)vp, (size_t)nv * 6) || !Readable((void*)(uintptr_t)fp, (size_t)nf * 0x50)) return;
+    const int16_t* V = (const int16_t*)(uintptr_t)vp;
+    for (int i = 0; i < nf; i++) {
+        const uint8_t* f = (const uint8_t*)(uintptr_t)fp + (size_t)i * 0x50;
+        uint32_t bits = Get<uint32_t>(f + 0x1C);
+        int n = f[0x4D];
+        if ((bits & (wl::FB_INVISIBLE | wl::FB_PORTAL)) || n < 3 || n > 64) continue;
+        const uint16_t* ids = (const uint16_t*)(uintptr_t)Get<uint32_t>(f + 0x20);
+        if (!Readable(ids, n * 2)) continue;
+        float pid = (float)((i << 3) | 6);
+        PV p[64]; bool ok = true;
+        for (int k = 0; k < n; k++) { int vi = ids[k]; if (vi >= nv) { ok = false; break; } p[k] = {(float)V[vi * 3], (float)V[vi * 3 + 1], (float)V[vi * 3 + 2], pid, 0, 0}; }
+        if (!ok) continue;
+        for (int q = 1; q + 1 < n; q++) { pickTris.push_back(p[0]); pickTris.push_back(p[q]); pickTris.push_back(p[q + 1]); }
+    }
+}
+static void BuildPick() {
+    uint32_t sig = Rd<uint32_t>(mm::OUTDOOR + 216) ^ (Rd<uint32_t>(mm::OUTDOOR + 176) << 20) ^ Rd<uint32_t>(mm::OUTDOOR + 180) ^ (uint32_t)Rd<int32_t>(mm::TILEBIN);
+    if (sig == pickSig && !pickTris.empty()) return;
+    pickSig = sig; pickTris.clear();
+    // terrain: the heights, every cell (no textures needed)
+    uint32_t hm = Rd<uint32_t>(mm::OUTDOOR + 180);
+    if (Readable((void*)(uintptr_t)hm, 16384)) {
+        const uint8_t* hgt = (const uint8_t*)(uintptr_t)hm;
+        auto Hh = [&](int x, int y) { return (float)hgt[y * 128 + x] * 32; };
+        for (int y = 0; y < 127; y++)
+            for (int x = 0; x < 127; x++) {
+                float x0 = (float)(x - 64) * 512, x1 = x0 + 512, y0 = (float)(64 - y) * 512, y1 = y0 - 512;
+                PV a = {x0, y0, Hh(x, y), 0, 0, 0}, b = {x1, y0, Hh(x + 1, y), 0, 0, 0}, c = {x1, y1, Hh(x + 1, y + 1), 0, 0, 0}, d = {x0, y1, Hh(x, y + 1), 0, 0, 0};
+                pickTris.push_back(a); pickTris.push_back(b); pickTris.push_back(c);
+                pickTris.push_back(a); pickTris.push_back(c); pickTris.push_back(d);
+            }
+    }
+    int nm = Rd<int32_t>(mm::OUTDOOR + 176); uint32_t models = Rd<uint32_t>(mm::OUTDOOR + 216);
+    if (nm <= 0 || nm > 1000 || !Readable((void*)(uintptr_t)models, (size_t)nm * 0xBC)) return;
+    for (int k = 0; k < nm; k++) {
+        const uint8_t* b = (const uint8_t*)(uintptr_t)models + (size_t)k * 0xBC;
+        int nv = Get<int32_t>(b + 0x44), nf = Get<int32_t>(b + 0x4C);
+        uint32_t vp = Get<uint32_t>(b + 0x48), fp = Get<uint32_t>(b + 0x54);
+        if (nv <= 0 || nf <= 0 || nv > 10000 || nf > 10000) continue;
+        if (!Readable((void*)(uintptr_t)vp, (size_t)nv * 12) || !Readable((void*)(uintptr_t)fp, (size_t)nf * 0x134)) continue;
+        const uint8_t* verts = (const uint8_t*)(uintptr_t)vp;
+        for (int i = 0; i < nf && i < 64; i++) {
+            const uint8_t* f = (const uint8_t*)(uintptr_t)fp + (size_t)i * 0x134;
+            uint32_t bits = Get<uint32_t>(f + 0x1C);
+            int n = f[0x12E];
+            if ((bits & (wl::FB_INVISIBLE | wl::FB_PORTAL)) || n < 3 || n > 20) continue;
+            // MM6's 16-bit ref: (model * 64 + facet) * 8 | 6; models 128..511 (the enhancer's raised limit, 39_ModelLimit)
+            // as kinds 7, 4, 1 counted from 128, 256, 384
+            static const int kinds[4] = {6, 7, 4, 1};
+            int grp = k >> 7; if (grp > 3) continue;
+            float pid = (float)(((((k & 127) << 6) | i) << 3) | kinds[grp]);
+            PV p[20]; bool ok = true;
+            for (int q = 0; q < n; q++) {
+                int vi = Get<int16_t>(f + 0x20 + 2 * q);
+                if (vi < 0 || vi >= nv) { ok = false; break; }
+                const uint8_t* v = verts + (size_t)vi * 12;
+                p[q] = {(float)Get<int32_t>(v), (float)Get<int32_t>(v + 4), (float)Get<int32_t>(v + 8), pid, 0, 0};
+            }
+            if (!ok) continue;
+            for (int q = 1; q + 1 < n; q++) { pickTris.push_back(p[0]); pickTris.push_back(p[q]); pickTris.push_back(p[q + 1]); }
+        }
+    }
+}
+static wl::Mat Mul(const wl::Mat& a, const wl::Mat& b) {
+    wl::Mat r = {};
+    for (int i = 0; i < 4; i++) for (int j = 0; j < 4; j++) { float s2 = 0; for (int k = 0; k < 4; k++) s2 += a.m[i][k] * b.m[k][j]; r.m[i][j] = s2; }
+    return r;
+}
+static void DrawPV(const std::vector<PV>& v) {
+    for (size_t i = 0; i + 2 < v.size(); i += 3 * 20000)
+        dev->DrawPrimitiveUP(D3DPT_TRIANGLELIST, (UINT)std::min<size_t>(20000, (v.size() - i) / 3), &v[i], sizeof(PV));
+}
+}  // namespace hdw
+
+// (never while a map loads: only once the game has shown world frames for a while; 4.33: in RTX mode too - the private
+//  device is Windows' own Direct3D 9 now, see Init)
+static DWORD hdWorldSince = 0;
+bool GpuWorld_HDOn() { return GpuWorld_Enabled() && g_cfg.hdGpu; }
+// the picking picture (object reference + depth of every pixel) into pickRT-like target rt, size w x h, with the camera
+// of the last DrawImpl on this device
+static void DrawPickScene(IDirect3DSurface9* rt, int where, int w, int h) {
+    using namespace hdw;
+    if (where == 2) BuildPick(); else BuildPickIndoor();
+    dev->SetRenderTarget(0, rt);
+    D3DVIEWPORT9 vp = {0, 0, (DWORD)w, (DWORD)h, 0.0f, 1.0f}; dev->SetViewport(&vp);
+    dev->Clear(0, NULL, D3DCLEAR_TARGET | D3DCLEAR_ZBUFFER, D3DCOLOR_ARGB(255, 255, 0, 0), 1.0f, 0);   // nothing: depth 65535, ref 0
+    wl::Mat WVP = Mul(lastV, lastP);
+    dev->SetVertexShader(vs); dev->SetPixelShader(ps); dev->SetVertexDeclaration(decl);
+    dev->SetVertexShaderConstantF(0, &WVP.m[0][0], 4); dev->SetVertexShaderConstantF(4, &lastV.m[0][0], 4);
+    float cut0[4] = {0, 0, 0, 0}, cut1[4] = {1, 0, 0, 0};
+    dev->SetPixelShaderConstantF(0, cut0, 1);
+    dev->SetRenderState(D3DRS_ZENABLE, D3DZB_TRUE); dev->SetRenderState(D3DRS_ZWRITEENABLE, TRUE); dev->SetRenderState(D3DRS_ZFUNC, D3DCMP_LESSEQUAL);
+    dev->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE); dev->SetRenderState(D3DRS_ALPHATESTENABLE, FALSE); dev->SetRenderState(D3DRS_CULLMODE, D3DCULL_NONE);
+    dev->SetRenderState(D3DRS_COLORWRITEENABLE, 0xF);
+    if (SUCCEEDED(dev->BeginScene())) {
+        DrawPV(pickTris);
+        // sprites (cut out by their pictures, as MM6 picks them)
+        dev->SetPixelShaderConstantF(0, cut1, 1);
+        dev->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP); dev->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
+        dev->SetSamplerState(0, D3DSAMP_MINFILTER, D3DTEXF_POINT); dev->SetSamplerState(0, D3DSAMP_MAGFILTER, D3DTEXF_POINT); dev->SetSamplerState(0, D3DSAMP_MIPFILTER, D3DTEXF_NONE);
+        std::vector<PV> q;
+        for (const Bill& b : bills) {
+            float rx = sinf(lastYaw), ry = -cosf(lastYaw);
+            if (g_cfg.steadySprites || Is3D(b)) { float fx = b.x - lastEx, fy = b.y - lastEy, l = sqrtf(fx * fx + fy * fy); if (l > 1) { rx = fy / l; ry = -fx / l; } }
+            float hw = b.w * 0.5f, u0 = b.mirror ? 1.0f : 0.0f, u1 = 1 - u0, pid = (float)b.pid;
+            PV a = {b.x - rx * hw, b.y - ry * hw, b.z + b.h, pid, u0, 0}, c = {b.x + rx * hw, b.y + ry * hw, b.z + b.h, pid, u1, 0};
+            PV e = {b.x + rx * hw, b.y + ry * hw, b.z, pid, u1, 1}, g = {b.x - rx * hw, b.y - ry * hw, b.z, pid, u0, 1};
+            if (b.lying && g_cfg.sprites3D && g_cfg.sprites3DAll && b.t && b.t->mesh) {   // (5.84: where it lies, flat)
+                float ca = cosf(b.ang), sa = sinf(b.ang), hh = b.h * 0.5f, z0 = b.z + 2;
+                float wx = ca * hw, wy = sa * hw, hx = -sa * hh, hy = ca * hh;
+                a = {b.x - wx + hx, b.y - wy + hy, z0, pid, u0, 0}; c = {b.x + wx + hx, b.y + wy + hy, z0, pid, u1, 0};
+                e = {b.x + wx - hx, b.y + wy - hy, z0, pid, u1, 1}; g = {b.x - wx - hx, b.y - wy - hy, z0, pid, u0, 1};
+            }
+            q.clear(); q.push_back(a); q.push_back(c); q.push_back(e); q.push_back(a); q.push_back(e); q.push_back(g);
+            dev->SetTexture(0, b.t ? b.t->t : NULL);
+            DrawPV(q);
+        }
+        dev->SetTexture(0, NULL);
+        dev->EndScene();
+    }
+    dev->SetVertexShader(NULL); dev->SetPixelShader(NULL);
+}
+// draws the outdoor HD world into the enhancer's buffers; false = not done (the enhancer draws it on the CPU)
+bool GpuWorld_HDWorld(int w, int h, int pitch, uint32_t colBuf, uint32_t refBuf) {
+    using namespace hdw;
+    static DWORD lastDiag = 0;
+    if (!GpuWorld_HDOn()) return false;
+    int where = Rd<int32_t>(mm::INDOOR_OR_OUTDOOR);
+    static int lastWhere = 0;
+    if (where != lastWhere) { lastWhere = where; hdWorldSince = 0; }
+    if (where != 1 && where != 2) { hdWorldSince = 0; return false; }   // (4.56: indoors too)
+    if (g_diag.worldDrawn == 0 && !hdWorldSince) return false;        // the GPU world itself not drawing yet (loading)
+    if (!hdWorldSince) hdWorldSince = GetTickCount();
+    if (GetTickCount() - hdWorldSince < 3000) return false;           // the map settled first
+    if (w < 640 || h < 480 || w > 4096 || h > 2160 || pitch < w) return false;
+    if (!Readable((void*)(uintptr_t)colBuf, (size_t)pitch * 2 * (h - 1) + w * 2) || !Readable((void*)(uintptr_t)refBuf, (size_t)pitch * 4 * (h - 1) + w * 4)) return false;
+    if (!Init() || !Targets(w, h)) return false;
+    if (dev->TestCooperativeLevel() != D3D_OK) return false;
+    // 4.81: RTX Remix output - this whole pass (the HD world drawn and read back for MM6's mouse picking) took 30 - 50 ms a
+    // frame, on the same graphics card RTX Remix path-traces with: the game ran at about 15 frames a second in the world
+    // (60 in the menus). In RTX mode the picture itself is never seen (the world is the key colour, RTX Remix draws its
+    // own), so it is not read back at all, and the picking buffer is made every third frame only (MM6 reads it for what
+    // is under the mouse - a frame or two old is not noticed). Set [Display] RtxPickEvery=1 for every frame.
+    const bool rtx = g_cfg.dx9Output == 2;
+    if (rtx && hdLastOk && GetTickCount() - hdLastOk < 300) {
+        static int skip = 0;
+        int every = g_cfg.rtxPickEvery < 1 ? 1 : g_cfg.rtxPickEvery;
+        if (++skip % every != 0) { g_diag.hdGpuFrames++; return true; }
+    }
+    DWORD t0 = GetTickCount();
+    // 1. the picture (the GPU world's own drawing, at the HD size)
+    Ctx* oldC = C; bool oldLit = drawLit;
+    C = &ctxHD; drawLit = false;
+    dev->SetRenderTarget(0, colRT); dev->SetDepthStencilSurface(ds);
+    bool ok = DrawImpl(dev, 0, 0, w, h, w, h);
+    if (!ok) { C = oldC; drawLit = oldLit; return false; }
+    // 2. object reference + depth of every pixel
+    DrawPickScene(pickRT, where, w, h);
+    C = oldC; drawLit = oldLit;
+    // 3. back into the enhancer's buffers
+    D3DLOCKED_RECT lr;
+    if (!rtx) {                                       // (RTX: the picture is the key colour anyway - not read back)
+        if (FAILED(dev->GetRenderTargetData(colRT, colSys))) return false;
+        if (FAILED(colSys->LockRect(&lr, NULL, D3DLOCK_READONLY))) return false;
+        for (int y = 0; y < h; y++) {
+            const uint32_t* s2 = (const uint32_t*)((const uint8_t*)lr.pBits + (size_t)y * lr.Pitch);
+            uint16_t* d2 = (uint16_t*)(uintptr_t)colBuf + (size_t)y * pitch;
+            for (int x = 0; x < w; x++) { uint32_t c = s2[x]; d2[x] = (uint16_t)(((c >> 19) & 31) << 11 | ((c >> 10) & 63) << 5 | ((c >> 3) & 31)); }
+        }
+        colSys->UnlockRect();
+    }
+    if (FAILED(dev->GetRenderTargetData(pickRT, pickSys))) return false;
+    if (FAILED(pickSys->LockRect(&lr, NULL, D3DLOCK_READONLY))) return false;
+    for (int y = 0; y < h; y++) memcpy((uint8_t*)(uintptr_t)refBuf + (size_t)y * pitch * 4, (const uint8_t*)lr.pBits + (size_t)y * lr.Pitch, (size_t)w * 4);
+    pickSys->UnlockRect();
+    g_diag.hdGpuFrames++;
+    DWORD now = GetTickCount();
+    hdLastOk = now;
+    if (now - lastDiag > 10000) { lastDiag = now; Diag("Full HD on the graphics card (%s): %dx%d world drawn and read back in %lu ms (%u pick triangles, %u sprites)", where == 2 ? "outdoors" : "indoors", w, h, (unsigned long)(now - t0), (unsigned)(pickTris.size() / 3), (unsigned)bills.size()); }
+    return true;
+}
+
+// 5.95: RTX mode - the sky laid over RTX Remix's picture. RTX Remix shows only the clear colour where the sky is (flat
+// blue): none of the sky draws ever reached its picture. So the sky is made on our own Direct3D 9 device, at half the
+// frame's size, every frame: (1) the world without its sky, cleared to pure magenta - where magenta is left, nothing
+// is in front of the sky; (2) the painted sky alone (clouds, sun, moon, stars, by the hour and the weather - the sky
+// seen without RTX). In the frame's interface layer (GePresent) those see-through pixels get the sky's colour, solid:
+// RTX Remix lays the interface over its picture, so the sky is there, behind the HUD, in front of nothing.
+static std::vector<uint32_t> rsImg; static int rsW = 0, rsH = 0; static bool rsOk = false; static DWORD rsSerial = 0; static DWORD rsMadeAt = 0;
+static bool RsTarget(IDirect3DSurface9*& rt, IDirect3DSurface9*& dsS, IDirect3DSurface9*& sys, int& tw, int& th, int w, int h) {
+    using namespace hdw;
+    if (rt && tw == w && th == h) return true;
+    if (rt) rt->Release(); if (dsS) dsS->Release(); if (sys) sys->Release(); rt = dsS = sys = nullptr; tw = th = 0;
+    if (FAILED(dev->CreateRenderTarget(w, h, D3DFMT_X8R8G8B8, D3DMULTISAMPLE_NONE, 0, FALSE, &rt, NULL))
+        || FAILED(dev->CreateDepthStencilSurface(w, h, D3DFMT_D24S8, D3DMULTISAMPLE_NONE, 0, TRUE, &dsS, NULL))
+        || FAILED(dev->CreateOffscreenPlainSurface(w, h, D3DFMT_X8R8G8B8, D3DPOOL_SYSTEMMEM, &sys, NULL))) {
+        if (rt) rt->Release(); if (dsS) dsS->Release(); if (sys) sys->Release(); rt = dsS = sys = nullptr;
+        Diag("RTX sky: no %dx%d pictures on our own device", w, h); return false;
+    }
+    tw = w; th = h; return true;
+}
+bool GpuWorld_SkyPrepare(int fw, int fh) {
+    using namespace hdw;
+    rsOk = false;
+    static DWORD whyAt = 0;
+    auto why = [&](const char* m) { if (GetTickCount() - whyAt > 10000) { whyAt = GetTickCount(); Diag("RTX sky: not laid in - %s", m); } return false; };
+    if (!RtxSkyOverlayOn()) return why("off ([Display] RtxSkyOverlay=0, or Real sky off)");
+    if (!GpuWorld_Enabled()) return why("the GPU world is off");
+    if (Rd<int32_t>(mm::INDOOR_OR_OUTDOOR) != 2) return false;
+    if (g_diag.worldDrawn == 0) return why("the world is not drawn yet");
+    if (fw < 64 || fh < 48 || fw > 8192 || fh > 4096) return why("the frame's size is not sane");
+    static int fails = 0;
+    static IDirect3DSurface9 *mRt = nullptr, *mDs = nullptr, *mSys = nullptr;
+    static int mtw = 0, mth = 0;
+    if (fails > 5) return why("our own Direct3D 9 device failed 6 times");
+    if (!Init()) { fails++; return why("our own Direct3D 9 device could not be made"); }
+    // the world (only where something stands in front of the sky), at half the frame's size
+    int mw = std::max(32, fw / 2), mh = std::max(24, fh / 2);   // (6.03: only the world check - the sky itself is drawn on RTX Remix's device)
+    if (!RsTarget(mRt, mDs, mSys, mtw, mth, mw, mh)) { fails++; return why("no pictures on our own device"); }
+    if (dev->TestCooperativeLevel() != D3D_OK) return why("our own device is lost");
+    DWORD t0 = GetTickCount();
+    Ctx* oldC = C; bool oldLit = drawLit; int oldMode = skyPassMode;
+    C = &ctxHD; drawLit = false;
+    static std::vector<uint32_t> world;
+    bool ok = false;
+    {
+        dev->SetRenderTarget(0, mRt); dev->SetDepthStencilSurface(mDs);
+        skyPassMode = 1;
+        ok = DrawImpl(dev, 0, 0, mw, mh, mw, mh);
+        skyPassMode = 0;
+        D3DLOCKED_RECT lr;
+        if (ok && SUCCEEDED(dev->GetRenderTargetData(mRt, mSys)) && SUCCEEDED(mSys->LockRect(&lr, NULL, D3DLOCK_READONLY))) {
+            world.resize((size_t)mw * mh);
+            for (int y = 0; y < mh; y++) memcpy(&world[(size_t)y * mw], (const uint8_t*)lr.pBits + (size_t)y * lr.Pitch, (size_t)mw * 4);
+            mSys->UnlockRect();
+        } else ok = false;
+    }
+    C = oldC; drawLit = oldLit; skyPassMode = oldMode;
+    if (!ok) { static DWORD n = 0; if (GetTickCount() - n > 10000) { n = GetTickCount(); Diag("RTX sky: our own device did not draw the world check"); } return false; }
+    // where the sky is (magenta left): sky pixels right beside the world a little see-through (smoothly scaled up)
+    static std::vector<uint8_t> m; m.resize((size_t)mw * mh);
+    for (size_t i = 0; i < m.size(); i++) { uint32_t c = world[i]; int r = (c >> 16) & 255, g = (c >> 8) & 255, b = c & 255; m[i] = (r >= 240 && g <= 16 && b >= 240) ? 1 : 0; }
+    rsImg.resize((size_t)mw * mh);
+    size_t nsky = 0;
+    for (int y = 0; y < mh; y++) for (int x = 0; x < mw; x++) {
+        int A = 0;
+        if (m[(size_t)y * mw + x]) {
+            bool edge = (x > 0 && !m[(size_t)y * mw + x - 1]) || (x + 1 < mw && !m[(size_t)y * mw + x + 1]) || (y > 0 && !m[(size_t)(y - 1) * mw + x]) || (y + 1 < mh && !m[(size_t)(y + 1) * mw + x]);
+            A = edge ? 150 : 255; nsky++;
+        }
+        rsImg[(size_t)y * mw + x] = (uint32_t)A << 24 | 0xFFFFFF;
+    }
+    // RTX Remix's own background: the painted sky's colour a little above the horizon (where edges mostly are)
+    {
+        static int clrFor = -2;
+        if (skyLastId != clrFor && !skyLast.px.empty()) {
+            clrFor = skyLastId; uint64_t r = 0, g = 0, b = 0, n = 0;
+            int v0 = skyLast.h * 50 / 100, v1 = skyLast.h * 85 / 100;
+            for (int y = v0; y < v1; y += 4) for (int x = 0; x < skyLast.w; x += 8) { uint32_t c = skyLast.px[(size_t)y * skyLast.w + x]; r += (c >> 16) & 255; g += (c >> 8) & 255; b += c & 255; n++; }
+            if (n) rsClear = D3DCOLOR_XRGB((int)(r / n), (int)(g / n), (int)(b / n));
+        }
+        if (clrFor != -2) rsClearAt = GetTickCount();
+    }
+    rsW = mw; rsH = mh; rsSerial++; rsMadeAt = GetTickCount();
+    rsOk = true;
+    static DWORD lastD = 0; DWORD now = GetTickCount();
+    if (now - lastD > 15000) { lastD = now; Diag("RTX sky: %u of %u pixels are sky (world check %dx%d in %lu ms)", (unsigned)nsky, (unsigned)rsImg.size(), mw, mh, (unsigned long)(now - t0)); }
+    return true;
+}
+// 6.03: the painted sky drawn straight on RTX Remix's device, in screen space (its interface), under the frame's
+// interface: the dome's corners worked out with RTX Remix's own camera this frame, so it is full sharpness and needs
+// no picture read back; its see-through from the world check (mask, laid over the frame's place fx0..fy1)
+bool GpuWorld_DrawSkyScreen(IDirect3DDevice9* d, IDirect3DTexture9* mask, float fx0, float fy0, float fx1, float fy1) {
+    if (!d || !mask || !rxAt || GetTickCount() - rxAt > 500 || rxVW <= 0 || rxVH <= 0) return false;
+    Ctx* oldC = C; C = &ctxMain;
+    Tex* t = texDev == d ? SkyTex(SkyWeatherId(SkyPal()) + (Clouds3DOn() ? 100 : 0)) : nullptr;
+    C = oldC;
+    if (!t || !t->t) return false;
+    struct SV { float x, y, z, rhw, u, v, mu, mv; };
+    const int RINGS = 24, SEG = 64;
+    static std::vector<SV> grid, tri; grid.resize((size_t)(RINGS + 1) * (SEG + 1)); tri.clear();
+    static std::vector<uint8_t> ok; ok.assign(grid.size(), 0);
+    float tsec = (float)((double)(GetTickCount() % 7200000) / 1000.0), drift = fmodf(tsec * (0.0006f + 0.002f * wx::cur.storm), 1.0f);
+    const float e0 = -0.25f;
+    for (int r = 0; r <= RINGS; r++) for (int sg = 0; sg <= SEG; sg++) {
+        float el = e0 + (1.5707963f - e0) * r / RINGS, az = 6.2831853f * sg / SEG;
+        float c = cosf(el), w[3] = {c * cosf(az), c * sinf(az), sinf(el)}, e[4] = {0, 0, 0, 0}, k[4] = {0, 0, 0, 0};
+        for (int j = 0; j < 4; j++) for (int i = 0; i < 3; i++) e[j] += w[i] * rxV.m[i][j];   // (direction: no position)
+        for (int j = 0; j < 4; j++) for (int i = 0; i < 3; i++) k[j] += e[i] * rxP.m[i][j];
+        SV& v = grid[(size_t)r * (SEG + 1) + sg];
+        float pv = std::max(0.002f, std::min(0.998f, (1.5707963f - el) / (1.5707963f + 0.15f)));
+        v.u = (float)sg / SEG + drift; v.v = pv; v.z = 0.5f; v.rhw = 1.0f;
+        if (k[3] > 0.08f) {
+            float nx = k[0] / k[3], ny = k[1] / k[3];
+            v.x = rxVX + (nx + 1) * 0.5f * rxVW - 0.5f; v.y = rxVY + (1 - ny) * 0.5f * rxVH - 0.5f;
+            v.mu = (v.x + 0.5f - fx0) / std::max(1.0f, fx1 - fx0); v.mv = (v.y + 0.5f - fy0) / std::max(1.0f, fy1 - fy0);
+            ok[(size_t)r * (SEG + 1) + sg] = std::fabs(nx) < 40 && std::fabs(ny) < 40;
+        }
+    }
+    for (int r = 0; r < RINGS; r++) for (int sg = 0; sg < SEG; sg++) {
+        size_t a = (size_t)r * (SEG + 1) + sg, b = a + 1, c = a + SEG + 1, dd = c + 1;
+        if (!(ok[a] && ok[b] && ok[c] && ok[dd])) continue;
+        tri.push_back(grid[a]); tri.push_back(grid[c]); tri.push_back(grid[b]);
+        tri.push_back(grid[b]); tri.push_back(grid[c]); tri.push_back(grid[dd]);
+    }
+    if (tri.empty()) return false;
+    d->SetFVF(D3DFVF_XYZRHW | D3DFVF_TEX2);
+    d->SetTexture(0, t->t); d->SetTexture(1, mask);
+    d->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE); d->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA); d->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
+    d->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_SELECTARG1); d->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_TEXTURE);
+    d->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_SELECTARG1); d->SetTextureStageState(0, D3DTSS_ALPHAARG1, D3DTA_TEXTURE);
+    d->SetTextureStageState(0, D3DTSS_TEXCOORDINDEX, 0); d->SetTextureStageState(0, D3DTSS_TEXTURETRANSFORMFLAGS, D3DTTFF_DISABLE);
+    d->SetTextureStageState(1, D3DTSS_COLOROP, D3DTOP_SELECTARG2); d->SetTextureStageState(1, D3DTSS_COLORARG2, D3DTA_CURRENT);
+    d->SetTextureStageState(1, D3DTSS_ALPHAOP, D3DTOP_SELECTARG1); d->SetTextureStageState(1, D3DTSS_ALPHAARG1, D3DTA_TEXTURE);
+    d->SetTextureStageState(1, D3DTSS_TEXCOORDINDEX, 1); d->SetTextureStageState(2, D3DTSS_COLOROP, D3DTOP_DISABLE);
+    d->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_WRAP); d->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
+    d->SetSamplerState(0, D3DSAMP_MINFILTER, D3DTEXF_LINEAR); d->SetSamplerState(0, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR); d->SetSamplerState(0, D3DSAMP_MIPFILTER, D3DTEXF_LINEAR);
+    d->SetSamplerState(1, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP); d->SetSamplerState(1, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
+    d->SetSamplerState(1, D3DSAMP_MINFILTER, D3DTEXF_LINEAR); d->SetSamplerState(1, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR); d->SetSamplerState(1, D3DSAMP_MIPFILTER, D3DTEXF_NONE);
+    d->DrawPrimitiveUP(D3DPT_TRIANGLELIST, (UINT)(tri.size() / 3), tri.data(), sizeof(SV));
+    d->SetTexture(1, NULL);
+    d->SetTextureStageState(1, D3DTSS_COLOROP, D3DTOP_DISABLE); d->SetTextureStageState(1, D3DTSS_ALPHAOP, D3DTOP_DISABLE); d->SetTextureStageState(1, D3DTSS_TEXCOORDINDEX, 1);
+    d->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP); d->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP); d->SetSamplerState(0, D3DSAMP_MIPFILTER, D3DTEXF_NONE);
+    return true;
+}
+// the sky picture made for this frame (A8R8G8B8, alpha = how much is sky): false = none
+bool GpuWorld_SkyImage(const uint32_t** px, int* w, int* h, unsigned* serial) {
+    // (6.01: a frame the sky could not be made for keeps the last one for a moment - no blue flash)
+    if (rsImg.empty() || (!rsOk && GetTickCount() - rsMadeAt > 500)) return false;
+    *px = rsImg.data(); *w = rsW; *h = rsH; *serial = rsSerial; return true;
+}
+// RTX mode: the menus' world picture (640x400) drawn on the private device
+static void ShotPrivate() {
+    using namespace hdw;
+    static DWORD at = 0; static int fails = 0;
+    static IDirect3DSurface9 *rt = nullptr, *dsS = nullptr, *sys = nullptr;
+    DWORD now = GetTickCount();
+    if (fails > 3 || (shotOk && now - at < 500)) return;
+    at = now;
+    int where = Rd<int32_t>(mm::INDOOR_OR_OUTDOOR);
+    if (where != 1 && where != 2) return;
+    if (!Init()) { fails++; return; }
+    if (!rt && (FAILED(dev->CreateRenderTarget(640, 480, D3DFMT_X8R8G8B8, D3DMULTISAMPLE_NONE, 0, FALSE, &rt, NULL))
+                || FAILED(dev->CreateDepthStencilSurface(640, 480, D3DFMT_D24S8, D3DMULTISAMPLE_NONE, 0, TRUE, &dsS, NULL))
+                || FAILED(dev->CreateOffscreenPlainSurface(640, 480, D3DFMT_X8R8G8B8, D3DPOOL_SYSTEMMEM, &sys, NULL)))) {
+        if (rt) rt->Release(); if (dsS) dsS->Release(); if (sys) sys->Release(); rt = dsS = sys = nullptr; fails++; return;
+    }
+    if (dev->TestCooperativeLevel() != D3D_OK) return;
+    Ctx* oldC = C; bool oldLit = drawLit;
+    C = &ctxHD; drawLit = false;
+    dev->SetRenderTarget(0, rt); dev->SetDepthStencilSurface(dsS);
+    bool ok = DrawImpl(dev, 0, 0, 640, 480, 640, 480);
+    C = oldC; drawLit = oldLit;
+    if (!ok || FAILED(dev->GetRenderTargetData(rt, sys))) return;
+    D3DLOCKED_RECT lr;
+    if (FAILED(sys->LockRect(&lr, NULL, D3DLOCK_READONLY))) return;
+    ShotLock(true);
+    shotPx.resize(640 * 400);
+    for (int y = 0; y < 400; y++) {
+        const uint32_t* row = (const uint32_t*)((const uint8_t*)lr.pBits + (size_t)y * lr.Pitch);
+        for (int x = 0; x < 640; x++) { uint32_t c = row[x]; shotPx[y * 640 + x] = (uint16_t)(((c >> 19) & 31) << 11 | ((c >> 10) & 63) << 5 | ((c >> 3) & 31)); }
+    }
+    shotOk = true; shotAt = now;
+    ShotLock(false);
+    sys->UnlockRect();
+}

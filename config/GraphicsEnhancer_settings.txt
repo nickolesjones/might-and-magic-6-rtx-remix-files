@@ -1,0 +1,30 @@
+Graphics settings for MM6 Graphics Enhancer (anti-aliasing, texture filtering, Full HD)
+=====================================================================================
+
+WHAT THIS TURNS ON
+  Anti-aliasing      High edge anti-aliasing (EdgeAA=2). Smooths edges of buildings,
+                     trees, monsters and terrain; runs on the graphics card (FXAA) with
+                     the renderer below.
+  Texture filtering  GPU texture filtering (TexFilter=1): MM6's blocky magnified
+                     textures are blended smoothly on terrain, buildings, dungeon walls
+                     and the sky. HD textures stay on (TexturesHD=1).
+  Upscaling          Full HD (FullHD=1): the 3D world is drawn natively at 1920x1080
+                     instead of 640x480; the 640x480 interface is scaled up over it.
+                     GrayFace's patch then scales the frame to your monitor
+                     (BorderlessFullscreen=1 in MM6.ini).
+  Renderer           Graphics card (Renderer=1), required for texture filtering. If
+                     the card can't do it, the enhancer falls back to software by itself.
+  Everything else is the enhancer's normal default.
+
+HOW TO INSTALL
+  Copy data\MM6GraphicsEnhancer.ini into the "data" folder of your game
+  (C:\Program Files\GOG Galaxy\Games\Might and Magic 6\data). Allow the
+  administrator prompt. Start the game.
+
+  You can change all of this later in the enhancer's in-game menu (Graphics tab),
+  and the game keeps this file up to date itself.
+
+OPTIONAL - EVEN SMOOTHER, MUCH SLOWER
+  Supersampling=2 (or 3) renders the outdoor world 4 (or 9) times per frame and
+  averages it. It's experimental and very hard on the CPU; try it only on a fast PC.
+  To undo everything: delete data\MM6GraphicsEnhancer.ini.

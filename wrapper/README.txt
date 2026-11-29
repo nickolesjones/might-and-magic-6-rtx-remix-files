@@ -1,0 +1,3050 @@
+MM6 DX9 v6.58 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+=========================================================================================
+
+INSTALL AND PLAY
+  1. Copy launch.exe into your Might and Magic 6 folder (next to MM6.exe).
+  2. Double-click launch.exe. Make a desktop shortcut to it if you like.
+
+  launch.exe carries the DX9 layer inside it and writes it next to MM6.exe as
+  ddraw.dll (only when missing or out of date), then starts the game. Another
+  ddraw.dll already there is kept as ddraw.dll.original. Under Program Files,
+  Windows asks for permission once. After that, MM6.exe on its own also
+  starts with DX9.
+  Uninstall: delete ddraw.dll and MM6_DX9.ini.
+
+SETTINGS FILES KEPT IN LINE AUTOMATICALLY (new in 2.7)
+  Every start with launch.exe brings all settings files in line with the
+  settings you chose in the pause menu, before the game opens:
+    * MM6_DX9.ini       - an older file is rewritten once with every new
+                          setting and its default (your values stay).
+    * MM6DX9Bridge.cfg  - Force Full HD and Full HD resolution are always set.
+    * MM6.ini           - window size, BorderlessFullscreen (see above).
+    * dxwrapper.ini     - Dd7to9 = 1 and DdrawHookSystem32 = 1 (needed for
+                          the Direct3D 9 output).
+    * Data\MM6GraphicsEnhancer.ini - with Force Full HD on: NewHUD, FullHD,
+                          TexturesHD = 1 and Supersampling = 0, so the game
+                          starts straight in the 1080p / 2K world (the
+                          renderer you picked is left alone).
+  What was changed is listed in MM6_DX9_launch.log.
+
+3D DECORATIONS (new in 2.5)
+  launch.exe adds one line to the Graphics Enhancer's Scripts\Modules\
+  MM6GE_36_Ships3D.lua (original kept as .orig) so it also uses the extra 3D
+  decorations of MM6_3D_Decorations.zip (Scripts\Modules\MM6DX9_3D_Kinds.lua).
+  Without that package the line does nothing.
+
+WINDOW / FULL SCREEN, DISPLAY AND RESOLUTION (new in 2.4)
+  F10 > Settings > Options (with GrayFace's patch; Display tab without it):
+    * Display mode: Window or Full screen. With GrayFace's patch this does what
+      its F4 key does (borderless full screen) and is remembered.
+    * Display: which screen the game is on (main display, second display...).
+      The game moves there when you return to it.
+    * Resolution: Desktop (no change) or any resolution + refresh rate the
+      chosen display offers, used in full screen. Since 2.5.1 launch.exe sets
+      it before the game opens (switching it under the running game flickered
+      and could crash) and puts your desktop resolution back when the game
+      closes - so it applies from the next start with launch.exe.
+  Crash guard (2.5.1): launch.exe stays in the background while you play. If
+  the game crashes while 2560x1440 (Full HD resolution) or a custom display
+  resolution or Direct3D 9 output is in use, those are set back (1920x1080,
+  desktop resolution, DirectDraw output) and a
+  message tells you, so the next start works.
+    * Window size (2.6): size of the game window, Automatic = the largest of
+      1920x1080 / 1600x900 / 1280x720 that fits the chosen display.
+    * Aspect ratio (2.9, 3.0): ONE shape for the screen, the window and the
+      enhancer's 3D world with its interface - so the interface always lies
+      exactly over MM6's click areas and every icon stays clickable.
+      Like the screen (default), 4:3, 16:10, 16:9, 21:9, 32:9. A fixed shape
+      that differs from your display picks a display mode of that shape
+      (written as Resolution); window sizes always have the same shape.
+      The world's height is "Full HD resolution", its width follows the shape
+      (limit 4096 pixels: 32:9 at 1440/1584 lines becomes 4096x1152).
+    * Stretch to fill (2.9): stretches GrayFace's 4:3 picture over the whole
+      screen instead of black bars. Not used while the Full HD world is on
+      (3.0): the enhancer draws its interface at the 4:3 place, a stretched
+      picture moved the click areas away from the icons.
+    Both apply from the next start with launch.exe.
+  MM6.ini no longer controls the resolution (2.6): before every start
+  launch.exe writes these settings into GrayFace's MM6.ini (WindowWidth,
+  WindowHeight; BorderlessFullscreen 0 -> 1, so full screen never switches the
+  resolution on its own). Your original is kept as MM6.ini.orig. Change them in
+  the pause menu, not in MM6.ini.
+  Settings are kept in MM6_DX9.ini [Display]: GrayFaceFullscreen (-1 = leave
+  as is), Monitor, ResolutionWidth / ResolutionHeight, RefreshRate,
+  WindowWidth / WindowHeight.
+
+DIRECT3D 9 OUTPUT WITH GRAYFACE'S PATCH (new in 2.3; off by default with the
+Graphics Enhancer since 3.3: the enhancer shows its Full HD frames through its
+own OpenGL window / GDI, and DxWrapper's Direct3D 9 output of the same window
+made parts of the picture vanish for a frame, flicker or look grainy)
+  GrayFace's patch draws through DirectDraw (DirectX 7 era). launch.exe now
+  installs DxWrapper (dxwrapper.dll + dxwrapper.ini, by elishacloud, zlib
+  license - dxwrapper_License.txt) and ddraw.dll sends all of the patch's
+  DirectDraw / Direct3D calls through it, so they run on Direct3D 9
+  ("Dd7to9"). Settings > Options > Graphics output: Direct3D 9 (default) or
+  DirectDraw (Windows); restart the game to switch. MM6_DX9.log says which
+  one is active. If the game misbehaves with Direct3D 9, switch back there
+  (or set [General] DirectX9Output=0 in MM6_DX9.ini).
+  Note: with the Graphics Enhancer's Full HD + "Graphics card" renderer, the
+  3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
+  carries everything that goes through DirectDraw (interface, menus, videos,
+  and the whole picture with the software renderer).
+
+READY TO SHARE (6.58)
+  * launch.exe has its own icon now (a blue shield with "6 DX9") instead of
+    the game's dragon, so nothing of the game's own artwork is in the build.
+  * The source is set up as a GitHub repository (see README.md there): the
+    DX9 wrapper, the HD upscaler, the texture smoother, the 3D decorations
+    generator and the settings files, with what you need to install first.
+  * The bridge's tests run against the bridge in this source again
+    (run_tests.sh); before, they tested an older copy.
+
+YOUR CONTROLLER LAYOUT IS THE DEFAULT (6.57)
+  The controller layout from your MM6_DX9_controls.txt is now the default,
+  so "Reset to default" and a fresh install give you exactly this:
+    A  interact (Space), and also a left click
+    B  cancel / close            X  attack
+    Y  inventory                 LB run (hold Shift)
+    LT always run                RT jump
+    L3 jump                      R3 center view
+    D-pad up / down  look up / look down
+    D-pad left / right  spellbook / rest
+    Left stick  move forward, back, turn left, turn right
+    RB, Back and Start  nothing
+    Hold LB + D-pad  jump the cursor between clickable things
+  Stick settings are unchanged (cursor speed 10, deadzone 25, D-pad snap on).
+  With nothing on Back or Start, open the controls menu with F11 and the
+  game menu with Esc. The keyboard keys were not changed.
+
+A COPY OF ALL YOUR CONTROLS (6.56)
+  The game now writes MM6_DX9_controls.txt next to MM6.exe, every time it
+  starts and every time you save settings in the Controls menu. It lists
+  every controller button (both bindings), the hold-combos, the stick
+  settings and every keyboard key, each with its name. Set the controls the
+  way you like them, start the game once, then send that file back: those
+  controls become the game's default controller controls.
+
+THE ENHANCER'S REEDS IN 3D (6.55)
+- GPU world and RTX: the Graphics Enhancer's reeds stand on the banks as 3D clumps. They use its own reed pictures
+  (Data\MM6GraphicsEnhancer-Reeds.bin, read from your install) and their eight poses, bending as gusts of wind sweep
+  over them. Each clump is two crossed pictures, lit, shadowed and path-traced by RTX Remix like the grass. They are
+  placed as the enhancer describes its own: on land of grass, dirt, swamp or jungle beside rivers, ponds and the sea,
+  not on steep banks, in stands of one to six clumps with now and then a whole field, rich stretches and bare ones,
+  and fewer by the sea. MM6_DX9_render.log says how many there are.
+- 6.54's water change is undone: the water is as in 6.53. ([Display] RtxEnhancerWater=1 would use the enhancer's water
+  picture.)
+
+THE ENHANCER'S WATER IN RTX, IN 3D (6.54)
+- RTX: the water uses the Graphics Enhancer's own water picture, the deep blue water with bright rippling light seen
+  without RTX. It is laid over the whole sea as one solid 3D surface, out to the horizon and the sea beyond the map,
+  drifting as its ripples do, and lit by RTX Remix like the rest of the world. Being solid, it shows everywhere at all
+  times.
+- [Display] RtxEnhancerWater=0 in MM6_DX9.ini goes back to 6.48's translucent sea coloured by depth. (6.55: undone,
+  off by default.)
+
+SAVED GAMES' PICTURES SHOW THE WORLD (6.53)
+- The picture MM6 takes when saving (and when it autosaves as you travel), shown on the Load Game screen, held old
+  pieces such as a close-up of the ground. With the world on the graphics card, MM6's own screen no longer holds
+  it. MM6 DX9 now puts the GPU world's picture into MM6's screen every few seconds, so a save's picture shows what
+  you were looking at:
+  - without RTX: the world as you see it;
+  - in RTX mode: the same world drawn on MM6 DX9's own device, because RTX Remix's path-traced picture cannot be
+    read back.
+
+NO PURPLE FLASH WHEN TRAVELLING (6.52)
+- RTX: a purple flash showed when leaving a map (travelling to Castle Ironfist), and on other short in-between frames.
+  Those frames are neither a game view nor a menu over the world: a map being left or loaded, or a fade. The
+  enhancer's see-through key colour in them showed as it is, bright or darkened purple. On such frames in the game
+  it now goes black. The main menu and movies are left as they are.
+
+ANIMATED PORTRAITS, WHOLE FACES, RIGHT STICK, SMOOTH NORMALS CRASH (6.51)
+- HUD: the four heroes' faces animate as in MM6: blinking, smiling, wincing when hit, and every other expression the
+  game gives them, frame by frame from MM6's own face animation table (dpft.bin). They stood still on their first
+  picture before. The faces also show more of the head in the ring, forehead to chin, instead of a close crop.
+- Controller, the main menu's Load Game screen: the right stick moves the cursor freely, up and down too. Up / down
+  scrolled the list there, as in the game menu.
+- RTX: switching on smooth normals in RTX Remix's menu (ALT+X) crashed the game. MM6 DX9's own shapes had triangles of
+  no size: the top of the sky dome and of the star layer, and the middle of each distant island. They are left out
+  now. If it still crashes, send MM6_DX9_crash.log and the RTX Remix log.
+- RTX, before 6.39: a comment had swallowed the line that filled the per-frame sea, so that sea was empty (no
+  water). It is fixed, though RTX uses the kept sea mesh since 6.39.
+
+LEFT STICK STEPS FROM BUTTON TO BUTTON IN THE MAIN MENU (6.50)
+- Controller, the main menu's screens (Load Game, New Game, Create Party ...): the left stick only steps from one
+  button or line to the next, like the D-pad: left / right between the tick and the cross, up / down along the list,
+  repeating while held. It went through to the game as arrow keys, which moved the cursor freely over the screen.
+  The right stick still moves the cursor freely.
+
+THE GAME MENU'S PICTURE FRAME (6.49)
+- RTX, world behind the menus: the game menu's "Saved game" picture frame had a bright magenta line along its
+  bottom. That was the see-through key colour, blurred into the frame's edge by the enhancer's scaling and missed by
+  the key test. It is now see-through too, so the frame shows the world cleanly:
+  - with the GPU world on, RTX Remix's world;
+  - with it off, the game's own picture.
+
+THE WATER BACK, ONE TRANSLUCENT LAYER OVER THE WHOLE SEA (6.48)
+- RTX: 6.47's RTX Remix water material showed no water at all. It is taken out, and the material file is removed
+  ([Display] RtxRealWater=1 puts it back).
+- The sea is 6.46's again: one translucent layer over the whole sea, coloured by depth, light aqua in the
+  shallows to deep blue over the deeps, with nothing on or under it that could make RTX Remix leave it out further
+  off. No need to start the game twice.
+
+REAL WATER: REFLECTIONS, NOT BLACK SHADOWS (6.47)
+- RTX: trees and shores cast pitch-black shadows on the water, because a see-through blended surface is lit like
+  ground. The sea is now RTX Remix's own water material again, the one layer over the whole sea:
+  - it reflects the trees, the shores and the sky;
+  - it bends the view of the bed under it;
+  - it lets the bed and sea life show through;
+  - it turns from clear aqua in the shallows to deep teal-blue over the deeps, by the real depth of water the
+    light goes through.
+  Shadows on it are no longer black.
+- The material file changes (rtx-remix\mods\MM6DX9Water\mod.usda), so start the game once, quit, and start it
+  again.
+
+TRANSLUCENT ALL OVER, ONE LAYER (6.46)
+- RTX: the sea is translucent everywhere again, so the bed, sea life and depth show through it out to the horizon.
+- Why the translucent water used to vanish further off: it always had a second see-through layer just above or
+  below it, such as the foam 0.4 units above, 6.44's solid copy 1.5 below, or 6.17's depth sheet 3 below. A ray
+  that RTX Remix carries on past the first layer starts a little beyond it, and the further off it is, the further
+  beyond. Past some distance it started past the second layer as well and missed it, so the water was left out
+  beyond a line that moved with you. The sea is now one layer only: no foam layer on it and no solid copy under it.
+- The foam on the open water is gone for now. The surf along the shores stays.
+
+ONE SEA EVERYWHERE, NOTHING UNCOVERED AS YOU MOVE (6.45)
+- RTX: 6.44's solid sea under the water started 2500 units from you, so near you there were blocks, a dark edge
+  and its shadow, and it moved as you moved. It is now under the whole sea, near you as well. The whole surface
+  looks the same as the far sea in 6.44, the same wherever you stand or look:
+  - turquoise and aqua over the shallows;
+  - deep blue where it is deep;
+  - the foam over it.
+- It is made once when the map loads and kept on the graphics card, so nothing is made or uncovered around you.
+- The sea bed no longer shows through.
+
+6.42'S TRANSLUCENT SEA, WITH THE WHOLE SEA SHOWN AT ALL TIMES (6.44)
+- RTX: the translucent sea you liked (6.42) is back: the bed, sea life and depth colour show through it.
+- Beyond about 2500 units from you, RTX Remix leaves the translucent water out, so the patch past it came in only
+  as you walked towards it. A solid copy of the same sea, in the same colours by depth, now lies just under the
+  water's surface from 2500 units out. Where RTX Remix leaves the translucent water out, that sea shows instead:
+  the whole surface is drawn at all times, out to the horizon.
+- MM6_DX9_render.log now lists RTX Remix's settings (rtx.conf and user.conf, next to MM6.exe), to find out why it
+  leaves translucent water out further off.
+
+THE WHOLE SEA SHOWN AT ALL TIMES (6.43)
+- RTX: the sea is drawn solid, all of it, out to the edge of the play area and beyond. RTX Remix showed translucent
+  water only near you, appearing as you walked towards it, whatever was tried. Solid water it shows everywhere,
+  always. Its colour still follows the depth, so it reads as a real sea from a distance:
+  - light aqua over the shallows and along the shores;
+  - turquoise and teal further out;
+  - dark navy over the deeps.
+  The foam drifts over all of it.
+- The sea bed and sea life no longer show through.
+
+THE WATER SHOWN ALL THE WAY OUT, NOT ONLY NEAR YOU (6.42)
+- RTX: the water only showed nearer than a line across the view, a set angle below the horizon, and moving brought
+  more of it in. That angle is where the painted sky dome's lower edge was: the dome went on below the horizon,
+  behind the sea, as the far ocean. Wherever it was behind the water, RTX Remix left the translucent water out and
+  showed the bed. The dome now stops at the horizon, and the sea round the map runs out to the horizon itself, so
+  nothing is behind the water and all of it should show at all times.
+
+WATER THAT SHOWS AS WATER FROM AFAR (6.41)
+- RTX: the whole sea is drawn at all times. The bare-looking stretch past the water near you was the bed of shallow
+  water, seen through water so clear (about 70% see-through) that from a distance it read as dry ground with no water
+  on it. The water is now always at least half covered: turquoise over the shallows, as you see from afar, with the
+  bed still showing through, darkening to deep blue over deep water.
+
+THE REST OF THE BROWN BAND MADE SEA, AS DEEP AS THE REST (6.40)
+- The brown band still showing past the water was more of MM6's flat bare dirt at the sea's edge. 6.20 turned it into
+  sea only within 20 tiles of the map's edge, and it went on further (in New Sorpigal, round the river mouth to the
+  north). It is now turned into sea out to 32 tiles from the edge, so the water runs on to the far sea, with no dirt
+  strip between them.
+- RTX: that sea is now as deep as the rest of the sea, darkening further from land, instead of a shallow bank that
+  showed its bed through clear water.
+
+THE WATER IS BACK, AS ONE MESH OVER THE WHOLE SEA (6.39)
+- RTX: in 6.38 the water did not show at all, only the bed. RTX Remix showed the translucent water when it was made
+  of small triangles with gentle slopes (the water around you, with its waves), but not in whole flat 512-unit tiles.
+- The whole sea is now one mesh, made once when the map loads and kept on the graphics card:
+  - small triangles, each point with its own gentle slope, like a calm sea's surface;
+  - its colour and translucency by the depth under it: clear aqua in the shallows, turquoise, teal, then dark aqua
+    and navy where the bed is far down, out to 900 units deep;
+  - the same everywhere, near and far, so nothing changes as you walk, and cheap to draw.
+- The foam drifts over all of it.
+
+THE SAME SEA EVERYWHERE, LIGHT TO DARK WITH DEPTH (6.38)
+- RTX: the water around you was made differently from the rest (moving waves in a ring round you), so the sea
+  changed as you walked, as if being uncovered. All of it is now made the same way, near and far: the whole sea is
+  there at once and nothing changes as you move. The foam drifts over all of it.
+- RTX: the sea gets deeper the further it is from land, out to 900 units, and its colour follows:
+  - light, clear aqua at the shore;
+  - turquoise further out;
+  - blue;
+  - dark navy far from land.
+  The light-to-dark shading shows the depth across the whole sea. The open sea beyond the map is the dark navy of
+  the deep water at the map's edge.
+
+NO SOLID WATER, NO SHADOW UNDER IT (6.37)
+- RTX: deep water was drawn solid. RTX Remix treats solid water as solid ground for the sun's light, so it cast a
+  shadow on the sea bed under the clear water next to it: dark patches and bands under the shallows, and solid,
+  non-see-through water over the deeps.
+- All of the sea is now translucent, deep water too. RTX Remix casts no sun shadow from translucent surfaces, so
+  the bed under the shallows is lit evenly. Deep water is still deep blue but a little see-through.
+
+THE WHOLE SEA AT ONCE, NOTHING MOVING WITH YOU (6.36)
+- RTX: the sea's colour and clearness now go by the depth alone, the same wherever you stand. In 6.35 they also
+  went by the distance from you, and the clearer water around you showed as a lighter patch that moved as you
+  walked, as if uncovering the sea. Shallows are clear wherever they are, near or far, and deep water deep blue.
+- All of the sea is drawn the same way, near and far: no ring around you where it changed from translucent to solid.
+- The foam is on the whole sea, not only near you.
+
+A REAL TROPICAL SEA: CLEAR SHALLOWS, DEEP BLUE DEPTHS (6.35)
+- RTX: the water was too light and clear everywhere, because RTX Remix's own glass-like water only tints, the
+  same at every depth. The sea's surface now takes its colour and clearness from the depth under it and the
+  distance from you, as a real tropical sea does:
+  - clear aqua over the sandy shallows, where the sand ripples, sea life and light on the bed show through;
+  - turquoise further out;
+  - deep ocean blue, no longer see-through, over deep water and far off.
+  It blends smoothly across the sea, with no patches or edges. The sea beyond the map is the far water's colour.
+- The sea bed has its natural depth again: it was held at 90 units under the water in 6.25 so deep water would not
+  turn dark, and deep water is now meant to be dark blue.
+- The white foam stays on the waves near you.
+- RTX Remix's water material is no longer drawn, so there is no need to start the game twice.
+
+NO SEAMS, OCEAN TURQUOISE (6.34)
+- RTX: the water was nearly clear in 6.33, so the sand looked dry. RTX Remix did not take the ocean textures
+  (normal map and tint), and the water lost its tint with them. They are left out. The one translucent water is now
+  tinted a strong Bahamas turquoise, so the sand and sea life show through it as through a real tropical sea.
+- No seams: the water's pictures (its ripples and the foam) started again at every 512-unit tile, and scaled, they
+  broke at each tile's edge in lines and rows. They now run on across the whole sea.
+- The foam is larger and sparser, so its repeats no longer line up in rows.
+- The material changes, so start the game once, quit, and start it again.
+
+OCEAN SURFACE AND REAL FOAM ON THE ONE TRANSLUCENT WATER (6.33)
+- RTX: the one translucent water now has an ocean surface of its own: a normal map of crossing wind ripples and
+  swells, so the light bends and glints off it as off a real sea, and a turquoise tint that varies a little across
+  it. Both are part of RTX Remix's water material, not another layer:
+  rtx-remix\mods\MM6DX9Water\ocean_normal_v1.dds and ocean_tint_v1.dds, written next to mod.usda.
+- The white lines are now sea foam: scattered whitecaps of lacy, bubbly foam with holes in them, trailing off
+  downwind in thin broken streaks, with clear water between.
+- The material changes, so start the game once, quit, and start it again.
+
+ONE TRANSLUCENT WATER (6.32)
+- RTX: the water is one translucent water only, RTX Remix's own, tinted turquoise, everywhere out to the map's edge.
+  6.31's second layer (the water picture laid over it) is gone. The white lines on the waves near you stay.
+- The water's material file changes again, so start the game once, quit, and start it again.
+
+THE WATER'S TURQUOISE AND RIPPLES OVER THE TRANSLUCENT WATER (6.31)
+- RTX: 6.30's water was so clear it hardly showed: the sand bed looked dry. The translucent water is now tinted a
+  stronger turquoise, and the water picture (its turquoise and ripples) is laid lightly over it, everywhere out to
+  the map's edge. It looks like water, with the sand, fish, corals and seaweed still showing through.
+- The water's material file changes again, so start the game once, quit, and start it again.
+
+TRANSLUCENT ALL THE WAY ACROSS, LIKE A SHEET OF GLASS (6.30)
+- RTX: all of the map's water, near and far, is RTX Remix's own translucent water again, out to the map's edge.
+  There are no more rings, no solid stretch and no block where they met.
+- The water is now thin-walled: a turquoise-tinted surface, like a sheet of glass, rather than a body of water that
+  takes up light the deeper you look into it. That depth effect made deep water and far water dark, and darkened
+  the bed under the near water in steps. Now the bed and sea life show through evenly, with the same turquoise
+  tint everywhere.
+- The water's material file changes (rtx-remix\mods\MM6DX9Water\mod.usda). RTX Remix reads it when the game
+  starts, so start the game once, quit, and start it again to see it.
+
+NO SEAM BETWEEN THE TRANSLUCENT AND THE SOLID SEA (6.29)
+- RTX: where the translucent water near you met the solid sea further out, a dark band showed. That band was the
+  bed seen at a low angle through the edge of the clear water. The near water now becomes less translucent in three
+  rings as it goes out:
+  - clear up to about 1500 units;
+  - less so up to 2600;
+  - nearly solid up to 3700, where it meets the solid sea.
+  The bed and sea life show plainly near you and fade out with distance, with no band.
+
+TRANSLUCENT NEAR WATER, LESS GLINT AND SHIMMER (6.28)
+- RTX: the water near you (about 3700 units) is translucent again, so the sea bed, fish, corals and seaweed show
+  through it. It is the same turquoise as the sea further out, which stays solid. This replaces 6.27's faint
+  images drawn on the surface.
+- RTX: less glinting and shimmering as you move and look around:
+  - the near waves' slopes are gentler, so the light flashes off them less;
+  - the water picture has fewer bright crests;
+  - the white lines are only on the water near you, not on the far water, where they flickered in the distance.
+
+A HINT OF SEA LIFE THROUGH THE SEA (6.27)
+- RTX: the sea stays the same solid turquoise surface as in 6.26, but the sea life under it now barely shows
+  through: the fish, corals, seaweed and stones near you. A faint turquoise-tinted ghost of each is drawn on the
+  surface, about a quarter strength, and the fish swim as they do below.
+
+ONE SEA SURFACE EVERYWHERE (6.26)
+- RTX: the water is now one plain sea surface everywhere, near and far. It uses the open sea's bright turquoise,
+  with its moving waves near the eye and the white lines all the way out, lit by RTX Remix like the land.
+- No more see-through layers. RTX Remix's see-through water and the depth-colour sheet under it came out dark and
+  patchy over deep water and in the distance, with the ground showing through, so neither is used in RTX any more.
+
+TRANSLUCENT WATER ALL OVER, NO DARK DEEP PATCHES (6.25)
+- RTX: the dark patches were the deep water. RTX Remix's translucent water takes up light on its way down to the
+  bed and back, so over a deep bed it came out dark, with the ground dimly showing through. Only the shallows were
+  bright turquoise. In RTX the sea bed is now never more than 90 units under the water, like the shallow banks of
+  the Bahamas, and the water lets light through over a longer distance. All of it should show as bright translucent
+  turquoise, deep enough for the fish.
+- The water is translucent out to 14000 units again, in place of 6.24's solid middle stretch, with the far water's
+  bright turquoise past that, out to the map's edge. [Display] RtxFarWaterSeeThrough=0 gives 6.24's solid
+  turquoise past the waves.
+
+NO SEE-THROUGH PATCH IN THE MIDDLE DISTANCE (6.24)
+- RTX: between the waves near the eye and 14000 units out, the translucent water still showed as a big dark patch
+  you could see straight through to the bed. Cutting it into small pieces (6.23) did not change how RTX Remix shows
+  it. That stretch now uses the far water's bright turquoise with the white lines, the same as past 14000 units,
+  which came out right.
+- Near the eye (about 3700 units) the water stays translucent, with its waves, sea bed and sea life.
+- [Display] RtxFarWaterSeeThrough=1 brings back 6.23's translucent middle stretch.
+
+TRANSLUCENT TURQUOISE OUT TO THE WORLD'S EDGE (6.23)
+- RTX: the water further out came out black, while the water near the eye was bright translucent turquoise. RTX
+  Remix showed the translucent water black from a low angle when it was drawn in whole 512-unit tiles, and bright
+  when it was in small pieces, as the near water is. The water out to 14000 units is now cut into small pieces, with
+  the waves' slopes, so it stays translucent turquoise with the white lines on it.
+- Past 14000 units, where it is only a thin line at the horizon, it is drawn in the open sea's bright turquoise with
+  the white lines, out to the map's edge, then the sea beyond.
+- [Display] RtxFarWaterSeeThrough=0 in MM6_DX9.ini draws everything past the waves in the open sea's turquoise
+  instead, if the translucent far water still shows dark on your setup.
+- The open sea and the far water are a brighter turquoise, closer to the near water.
+
+NO DARK WATER FURTHER OUT (6.22)
+- RTX: the water further out came out dark and shimmering, while the water near the eye was bright turquoise. The
+  far water was perfectly flat, like a mirror, and RTX Remix showed it dark at a low angle. It now has the waves'
+  slopes too, like the near water, though its surface stays flat.
+- RTX: past 7000 units the map's water uses the open sea's solid turquoise, as at the horizon.
+- The dirt made sea in 6.20 is a shallow sandy bank, about 60 units deep, like the shallows of the Bahamas. It was
+  200 deep, which made it dark.
+
+TURQUOISE ALL THE WAY ACROSS, NO SHIMMER FAR OUT (6.21)
+- RTX: the water is bright Bahamas turquoise and only a little see-through everywhere: in the shallows, out at sea
+  and over the dirt made sea in 6.20, where it is only a few units deep and the brown bed showed through. It fades
+  to clear only right at the shore's edge, and deepens to teal-blue in deep water. 6.20's clearer water is undone.
+- The white lines on the water stop about 7000 units out. In the distance they shimmered.
+
+THE BROWN EDGE BAND MADE SEA, CLEARER WATER (6.20)
+- The brown band beyond the water was MM6's own filler: flat bare dirt bordering the sea maps out to their edge
+  (the original game shows it too). On a map whose water reaches its edge, the flat dirt within 20 tiles of the edge
+  and joined to it is now water, at its own height. Its ground is taken away and a sandy sea bed laid under it, with
+  the same turquoise water, waves and white lines as the rest. Slopes stay as banks, so the land runs down into the
+  water. The sea round the map starts at the height of the water at the edge, so the two meet with no step.
+  MM6_DX9_render.log says how many tiles were made sea. Maps without sea at their edges (snow, inland) are left alone.
+- RTX: the water is clearer, so the sea bed and sea life show through better. The water material lets light
+  through over a longer distance, the depth colour is lighter, and the far water turns solid turquoise only
+  further out.
+
+BAHAMAS WATER ALL THE WAY OUT, ISLANDS WITH BEACHES AND REEFS (6.19)
+- RTX: the map's water now shows all the way to the edge of the map. Only the water near the eye showed before;
+  farther out the sea bed showed through as a wide band of brown sand. All of it is now drawn directly.
+- RTX: away from the eye the water's surface turns a solid turquoise whatever the depth, as a real sea does when
+  seen at a low angle, so it reads as one Bahamas-blue sheet out to the sea beyond the map. Up close it stays clear
+  over the sand.
+- The open sea round the map is brighter turquoise, to match.
+- The distant islands look like Bahamas cays: 10 to 15 of them, mostly low, long and narrow, a few taller hills.
+  Each has a white sand beach all round, lush green scrub inland and a ring of bright shallow turquoise water (the
+  reef) fading into the deeper sea.
+
+TURQUOISE WATER, SEA MEETING THE SKY, DISTANT ISLANDS (6.18)
+- Islands on the horizon: 7 to 11 low green hills with grey rock and ragged coasts stand on the sea well outside
+  the map (56 000 - 82 000 units out), so the world no longer ends in a bare sea. They are real 3D ground, so
+  RTX Remix lights, shadows and hazes them like everything else. Each map gets its own fixed layout.
+- The water is clear Caribbean turquoise. The shallows are bright turquoise, and the colour deepens to teal-blue
+  with depth. The open sea and the far ocean painted below the dome's horizon now use the same teal, with a soft
+  haze where they meet the sky, so no separate band shows at the horizon.
+- RTX: the light patterns on the sea bed (caustics) are about twice as bright by day. The see-through water
+  material is tinted more turquoise.
+
+THE SEA BEYOND THE MAP LIKE THE ORIGINAL, DEPTH COLOUR, LOAD GAME WITH THE CONTROLLER (6.17)
+- RTX: deep water is deep blue again, as in the enhancer's own picture - a sheet just under the water's surface,
+  see-through over the shallows (the sand shows) and blending into a deep blue where the water is deep, smoothly
+  across the bay (it picks its colour by the depth at each corner). The flat sand showing at the map's deep edges is
+  covered by it.
+- The sea round the map goes out in a circle (its square's corners showed as a bent edge at the horizon), and the far
+  ocean painted below the horizon is the sea's own blue at the brightness of the hour (it took the sky's pink at
+  dusk - the pink band between the sea and the sky).
+- The main menu's Load Game screen: the controller's D-pad and sticks worked there as in the in-game menu (its
+  panels), so the tick and the cross could not be reached. In the main menu they now go over that screen's own
+  buttons, as on MM6's other screens.
+
+REAL WATER IN RTX REMIX, LIKE SHADER-PACK WATER (6.16)
+- RTX mode: the map's water gets RTX Remix's own translucent water material - it bends the view of the bed under it
+  (refraction), mirrors the sky and the shore when looked at across it and is clear when looked down into (the
+  angle decides, as on real water), and its colour deepens with the depth of water the light goes through: clear
+  over the sand at the shore, turquoise further out, blue in deep water - one surface, no patches.
+- How: RTX Remix gives a texture another material through a mod. MM6 DX9 writes one for its water -
+  rtx-remix\mods\MM6DX9Water\mod.usda next to MM6.exe - keyed by the water picture's hash (it is always the same
+  picture, so the hash stays). RTX Remix reads mods when it starts: the first time, start the game once more.
+  MM6_DX9_render.log says "RTX water: ... in place" once it is set. [Display] RtxRealWater=0 removes the mod.
+- Uses xxHash (BSD 2-clause, Yann Collet) to work out the hash - see xxhash_License.txt.
+
+WATER FIXED: ONE CLEAR AQUA, A FAINT PLAY OF LIGHT (6.15)
+- 6.13's three depths of water met in hard-edged triangles (RTX Remix leaves out the colours that would blend them):
+  violet-blue patches on the bay. The map's water is one clear tropical aqua again (green-blue, not violet over the
+  pink sand), the open sea a deep blue.
+- The light on the bed was a strong tiled web: now thin, broken, faint lines drifting.
+
+THE HORIZON: OCEAN, NO MORE BLUE STRIPES (6.14)
+- At the horizon there was a light blue and a dark blue stripe between the land and the sky: the end of the sea's
+  geometry far out and RTX Remix's bare background past it. The sea's geometry now ends just inside the sky dome, and
+  the dome goes on below the horizon painted as the far ocean (darker downwards, hazy where it meets the sky, in the
+  colours of the hour) - water all the way to the horizon.
+
+WATER LIKE THE BLACK FLAG REMAKE'S (6.13)
+- RTX mode: the water by its depth - nearly clear in the shallows (the bed in its own colours under a light aqua
+  tint and the ripples' light), bluer and less see-through where it is deeper, a deep blue out at sea.
+- Light playing on the bed: a soft web of bright lines drifting over the sand under the water (by day; faint at dawn
+  and dusk, none at night).
+- The white foam lines on the waves stay (6.12).
+
+BLUER WATER, MORE FOAM, THE SEA TO THE HORIZON (6.12)
+- The water is bluer - closer to Black Flag's open-water blue - and a little less see-through, still clear enough to see
+  the bed in the shallows.
+- More white foam lines on the waves (more of them, less broken up, a little brighter).
+- The sea round the map goes on much farther (600 000 units out), right to the horizon - the place where the world
+  ended at the horizon is covered. The sky dome now stops at the horizon (it no longer lies over the far sea).
+
+RTX SKY: WHITE 3D CLOUDS, SMOOTHER MOVEMENT (6.11)
+- The 3D cloud sheets came out nearly black (teal from the sea in them): RTX Remix took them, blended as see-through
+  sheets, for lit glass, dark from below. They are now added on by their see-through-ness, which RTX Remix shows as
+  light of their own: white by day, warm at dawn and dusk, faint at night - like the painted sky behind them.
+- Smoother: the painted sky turns more calmly (once round in about 10 minutes), and a new painted sky (the hour or
+  the weather changing) fades in over the old one in 6 seconds instead of changing at once.
+
+RTX SKY: 3D CLOUDS THAT LOOK LIKE THE PAINTED ONES, A SKY ALWAYS MOVING (6.10)
+- The 3D clouds were round blocks. Each is now three soft cloud sheets stacked a little apart - billowing patches,
+  see-through at their ragged edges, made the same way as the painted sky's clouds: greyer at the bottom (the belly),
+  white on top. RTX Remix lights them with its sun and sees through their edges; they drift with the wind and are
+  wider (6 000 - 13 000 units). More and greyer as the weather turns.
+- The sky moves all the time, visibly: the painted sky turns round once in about 6 minutes (faster in storms, on a
+  smooth clock - no jump every two hours) and the 3D clouds drift about 110 units a second (more in storms).
+
+RTX SKY: THE PAINTED CLOUDS AND THE 3D CLOUDS TOGETHER (6.09)
+- The dome in the world shows the painted sky with its clouds again (6.08 took them off when the 3D clouds were on,
+  leaving a plain blue): the big painted cloud cover by the time of day and the weather (white by day, warm at dawn
+  and dusk, dark with stars at night, grey when it turns), with the 3D clouds drifting in front of it.
+- The dome a little brighter by day (60%, [Display] RtxSkyBrightness).
+
+RTX SKY: ROUND SUN AND MOON, WHITE 3D CLOUDS, BRIGHTER NIGHTS (6.08)
+- The moon (and the sun) showed as a white square: the dome's pieces are added on as light, which ignores
+  see-through-ness - their pictures are now premultiplied (the colour fades to black outside the disc): round.
+- The clouds are 3D again (5.98's, whiter): puffs heaped together drifting with the wind, lit by RTX Remix's sun (and
+  darker at night), their shadows moving over the land. The painted dome behind them has no clouds of its own then
+  ([Display] RtxClouds3D=0: the painted clouds instead).
+- The dome is brighter: 50% by day, 2.6x that at night and 1.6x at dawn and dusk (their colours are dark already).
+
+RTX SKY DOME SHOWS AGAIN, STRIPED WALLS FIXED AT THE ROOT, A CRASH FIXED (6.07)
+- The render log showed why the sky was missing: the painted sky took 18 seconds to make (on one processor core,
+  with slow 32-bit floating point), and every change of the hour or weather started another 18 s without one. It is
+  now made on all the processor's cores, and ddraw.dll uses SSE2 floating point - a second or two.
+- The dome is a little brighter (40%, [Display] RtxSkyBrightness) and RTX Remix's background behind it 55% (shade
+  lighter than 6.05, the dome not drowned as in 6.06).
+- Texture tearing: 6.06 remade 33 building faces it took for streaked - faces whose texture is scaled on purpose.
+  Back to 6.05's rule (the badly streaked ones only).
+- The real cause of the striped walls (top of a wall right, the rest smeared into vertical stripes): the sky is drawn
+  with its picture clamped top to bottom, and that setting stayed on for the whole world after it - every wall whose
+  texture repeats downwards showed its last row stretched below the first repeat. The world's textures are set to
+  repeat again before it is drawn (outdoors and in dungeons).
+- Crash when the window lost focus (MM6_DX9_crash.log: a null call inside RTX Remix's d3d9.dll while DxWrapper let go
+  of its device and MM6 DX9 released its ~600 textures into it): in RTX mode they are no longer released into RTX
+  Remix's bridge then, only forgotten; everything is made anew on DxWrapper's next device.
+
+RTX SKY DOME: NOT WHITE, ALWAYS THERE, DOWN PAST THE HORIZON; SOFTER SHADOWS; STREAKS (6.06)
+- The sky dome showed (6.05) but white: RTX Remix gives additive surfaces their light at full strength. The dome's
+  picture is the painted sky darkened to 22% now ([Display] RtxSkyBrightness, in percent - higher = brighter sky).
+- Changing the time of day (or the weather) left no sky for a moment, then a white one: while the next painted sky
+  is made, the last one stays on the dome (no plain stand-in any more).
+- The dark blue band between the far end of the sea and the sky: the dome now goes on below the horizon and covers it.
+- Shadows were very dark: RTX Remix's background (which also lights the shade) had been dimmed to 30% for the dome;
+  80% now.
+- Streaked building walls: faces whose texture barely changes along one direction (less than half a texel per unit,
+  0.2 before) get that direction made again from their corners - the walls still streaked were stretched a little
+  less badly than 6.05 looked for.
+
+RTX: THE SKY AS A REAL DOME IN RTX REMIX'S WORLD, NO OVERLAY (6.05)
+- The sky laid over RTX Remix's picture (5.96 - 6.04) is off. The painted sky is now a real dome in the 3D world,
+  85 000 units out round the eye (past the whole map), down to the horizon, drawn with additive blending: RTX Remix
+  path-traces it as a surface that gives off its own light (its emissive blending) - it is not lit, casts no shadow
+  and does not block the sun. The sun and the moon sit on it by the hour; its clouds drift.
+- RTX Remix's own background behind it is dimmed (the dome's light is added on top of it).
+- If the dome does not show: [Display] RtxSkyOverlay=1 brings back the overlay (and RtxWorldSky=0 takes the dome
+  away). If it shows too dark or too bright: rtx.emissiveBlendOverrideEmissiveIntensity in rtx.conf (RTX Remix's
+  brightness for everything drawn with additive blending, 0.2 by default) - tell me which, it can be set from here.
+
+NIGHT IS DARK AGAIN IN RTX MODE (6.04)
+- Since 5.97 RTX Remix's background was set to the painted sky's colour (so no rim of another colour shows at the
+  sky's edges). RTX Remix lights the world with that colour as well - and the painted sky's clouds are much brighter
+  than the night itself, so at night the town was lit up as if by day. The background now keeps the sky's hue but
+  at the brightness of the hour (dark at night, as before 5.97), and the night sky's clouds are darker.
+
+RTX SKY: FASTER, SHARPER, MATCHING THE WORLD (6.03)
+- Frame rate: the sky was made on our own device every frame - the world drawn twice more (once without its sky,
+  once the sky alone) and both pictures read back from the graphics card. Now only the check of where the sky shows
+  is made there (once, at half size); the sky itself is drawn straight on RTX Remix's device with RTX Remix's own
+  camera of that very frame - nothing read back for it, at full sharpness (no half-size blur).
+- The grass was still left out of that check in RTX mode (6.02 did not reach it): it is in now, near grass only
+  (the grass far off never stands against the sky), so the sky is no longer laid over grass.
+- RTX Remix's background behind the sky's edges is the painted sky's colour just above the horizon.
+
+RTX SKY: NO LONGER LAID OVER GRASS AND HILLTOPS (6.02)
+- The check for what stands in front of the sky left the grass out (and the rain), so the sky was laid over grass
+  blades against the sky and over the tops of grassy hills. The grass is in it now - the very same grass RTX Remix
+  shows (still, crossed tufts) - and the rain too.
+- The sky no longer leans over the edge of anything: only pixels that are sky get it, those right beside the world
+  fade out (RTX Remix's background, in the sky's colour, shows there).
+
+RTX SKY: NO FLICKER, NO WHITE OUTLINES, IN MENUS TOO (6.01)
+- Flicker: a frame the sky could not be made for (or the enhancer showing a frame without its world note) showed
+  RTX Remix's plain background for that frame - a blue flash. The last sky is kept for half a second instead.
+- The white / blue outlines round trees and roofs: the check for what stands in front of the sky was made at a
+  quarter of the frame's size - its blocky edge left a rim of RTX Remix's background colour. It is made at half size
+  now (the same as the sky), and the sky's edge is softened over a pixel, leaning a little over the world's edge;
+  RTX Remix's background is the sky's colour along those edges (not its average), so what rim is left blends in.
+- The game menu and other screens over the world (the world dimmed behind their glass) have the sky too - it no
+  longer turned blue when a menu opened.
+
+A DRAMATIC SKYRIM-LIKE SKY (6.00)
+- The painted sky is new: big billowing heaps of cloud over most of the sky, bright white where the light falls on
+  their tops and thin edges, heavy grey-blue bellies, deep blue showing through the gaps - like Skyrim's. The clouds
+  are lit as a heaped surface (their slopes towards the light bright, away from it shaded, thick parts darker
+  underneath). Warm and glowing at dawn and dusk, dark with stars between them at night, closing in grey when the
+  weather turns. Twice as sharp as before (2048 x 1024), and no longer compressed (no blocky banding).
+- RTX mode: this sky is the one laid in behind the world (as in 5.97); the 3D clouds of 5.98 - 5.99 are off by
+  default now (the painted ones look like the reference) - [Display] RtxClouds3D=1 brings them back.
+- MM6_DX9_render.log now says every 10 s why the RTX sky is not laid in, if it is not ("RTX sky: ..." lines).
+
+RTX SKY: THE PAINTED SKY BACK BEHIND ROUNDER 3D CLOUDS (5.99)
+- The painted sky is back behind the 3D clouds: its colours by the hour (blue day, warm dawn and dusk, dark night),
+  the glow at the horizon, the sun, the moon and the stars - without its painted clouds (the clouds are the 3D
+  ones). RTX Remix's own background is the sky's colour, so where the two meet nothing stands out.
+- The 3D clouds are rounder: each a body of big puffs with smaller ones heaped on top and round the sides, smooth
+  and a little lumpy, flat underneath (cumulus) - no more faceted blocks.
+- Why the sky is laid in and not handed to RTX Remix: RTX Remix should take a dome drawn at the far end of the depth
+  range as its sky (it does so in its source) - here it has only ever shown the clear colour. MM6_DX9_render.log and
+  RTX Remix's own log (rtx-remix\logs\remix-dxvk.log or .trex\logs) would show why.
+
+RTX SKY: REAL 3D CLOUDS, NO OVERLAY (5.98)
+- The flat sky picture laid over RTX Remix's view (5.96 - 5.97) is gone (it never matched RTX Remix's own frame
+  exactly: it slid and flickered against trees and roofs while looking around). [Display] RtxSkyOverlay=1 brings it back.
+- The clouds are now real 3D shapes in the world, 5 000 - 10 000 units up: puffs heaped together, flat underneath,
+  drifting with the wind. RTX Remix path-traces them like everything else - lit by its sun, darker underneath, their
+  shadows moving over the land - so nothing is laid over the picture and nothing can slide or flicker. Few, white
+  clouds in fair weather; more and greyer when cloudy; a low dark ceiling of them in storms; dark at night.
+- Behind them RTX Remix's background is the sky's colour for the hour and the weather (blue by day, warm at dawn and
+  dusk, dark at night). [Display] RtxClouds3D=0 turns the 3D clouds off.
+
+RTX SKY: SMOOTH AND NO BLUE OUTLINES (5.97)
+- The 5.96 sky could be made only every 2nd or 3rd frame on a busy card, so it trailed behind while looking around,
+  and its edges were cut hard, leaving a blue line around trees and buildings. Now the check for what stands in front
+  of the sky is drawn at a quarter size without the grass, sea life and rain (much quicker), every frame, nothing
+  skipped; the sky is laid under the interface as its own picture, smoothly scaled with soft edges; and RTX Remix's own
+  background behind it is the painted sky's colour, so no blue shows at the edges any more.
+
+THE PAINTED SKY IN RTX MODE (5.96), STREAKED BUILDING TEXTURES (5.95)
+- RTX mode: RTX Remix kept showing a flat blue sky - that blue is only the clear colour; none of the sky draws ever
+  reached its picture. The sky is now made on our own Direct3D 9 device every frame at half size: the world without its
+  sky (to find where nothing is in front of the sky) and the painted sky alone - clouds, sun, moon, stars, dawn, dusk,
+  night and the weather, the same sky as without RTX. It is put into the frame's interface layer where the world
+  shows through and nothing stands in front, so RTX Remix lays it over its picture like the HUD. Nothing to set: it is
+  on by itself ([Display] RtxSkyOverlay=0 turns it off). On a slow card it is made every 2nd or 3rd frame by itself.
+- The 5.94 sky dome inside RTX Remix's world is off now ([Display] RtxWorldSky=1 brings it back).
+- Buildings, bridge ramps and other model faces whose stored texture positions did not change along one direction
+  (the picture smeared into long stripes) get that direction made again from the face's corners. The log
+  (MM6_DX9_render.log) counts how many faces were fixed.
+
+A REAL SKY IN RTX MODE - AS PART OF THE WORLD (5.94)
+  * Every way of handing RTX Remix a sky of its own (draw order, depth
+    range, sky camera - 5.12 to 5.50) gave a flat colour at best. The sky
+    is now real geometry in the world, drawn with the world's own camera:
+      - a dome 40 000 units round you with the painted sky - its colours by
+        the time of day (night, dawn, day, dusk) and the weather, its
+        clouds drifting, the stars at night;
+      - the sun and the moon on it, where the hour puts them (the same path
+        as the world's lighting), the moon across the sky from the sun.
+    It is added on as light of its own (additive): RTX Remix shows it
+    unlit, as it is, and it does not block the sun or cast shadows; it lies
+    behind everything nearer. RTX Remix's own sky behind it stays a dim
+    copy of the colours (for its light from the sky).
+  * MM6_DX9.ini [Display] RtxWorldSky=0 goes back to 5.50's way.
+
+REEDS, GRASSES AND FLOWERS AS 3D PLANTS (5.93)
+  * GPU world / RTX: thin, airy decorations - reeds, tall grasses, ferns,
+    flowers, weeds - were made into a solid "puffed" shape like rocks and
+    bushes, which lost their thin blades (a lump, or next to nothing). They
+    are 3D plants now: the picture on four upright cards crossing in the
+    middle, 45 degrees apart, cut out by the picture - full and leafy from
+    every side, casting real shadows in RTX Remix. Bushes, rocks, statues
+    and trees stay as they were.
+
+GAME MENU: PAGES OPEN UNDER THE POINTER, LB / RB CHANGE SETTINGS (5.92)
+  * The settings pages below SETTINGS (Display & performance, Effects,
+    World & nature, Interface & language, Key bindings, Controller,
+    Gameplay, Experimental) open as soon as the pointer - or the D-pad - is
+    on them, no click needed. Sound & controls (MM6's own window) still
+    opens with a click / A. launch.exe changes MM6GE_65_GameMenu.lua
+    (backup *.lua.orig, exact match only).
+  * Controller in the game menu: the left stick does nothing any more; LB /
+    RB change the setting under the cursor one value back / on (held:
+    repeats). Scrolling: the D-pad at the last row (5.91). The right stick
+    moves the cursor.
+
+GAME MENU: D-PAD ALONG THE PANELS, SCROLLING AT THE END (5.91)
+  * Controller in the game menu:
+      - D-pad up / down goes along the panel the cursor is in - the pages
+        on the left, or the settings on the right - each one lit as the
+        cursor is on it;
+      - left / right goes over to the other panel, to the row at about the
+        same height (in a row of several buttons - the presets - along
+        that row first);
+      - at the last (or first) row shown, down (up) scrolls the list on and
+        the cursor goes to the row that came next.
+
+GAME MENU: THE STICKS SWAPPED (5.90)
+  * Controller in the game menu: the left stick now scrolls (up / down)
+    and changes the setting under the cursor (left / right); the right
+    stick moves the cursor. The D-pad still goes from button to button.
+
+RB ONLY OPENS REST, R3 = RIGHT CLICK, START SKIPS MOVIES, SAND STORM (5.89)
+  * Controller:
+      - RB in the game view only opens the rest screen - it rested at once
+        before (its R key was still held when the screen opened).
+      - The right stick pressed in, on every screen other than the game
+        view (menus, houses, chests, character pages): a right click, held
+        as long as the stick is.
+      - Start skips MM6's movies (the death movie, the intro) as Escape
+        does.
+  * RTX mode: MM6's movies (the death movie, the intro, the ending) fill
+    the whole screen now, stretched and smoothed - before they were shown
+    at their own small size in the middle with black around them.
+  * The enhancer's sand storm (an orange veil over the picture, cut off in
+    big blocks) is left out while MM6 DX9 draws the weather - its own sand
+    storm in the 3D world stays (as for fog and storm mist in 5.52).
+
+Y OPENS THE INVENTORY (5.88)
+  * Controller: Y opens the Inventory again (in the game view; on the
+    character pages the Inventory, on it the item info) - also in settings
+    saved by 5.80 - 5.87, where Y was the game menu. Start stays the game
+    menu. Y can be changed again in the game menu > Controller.
+
+TYPING A SAVE NAME: NO OLD NAME BLINKING BACK (5.87)
+  * Save page: a name erased with Backspace showed the slot's old name
+    again, and with MM6's blinking caret the old name kept flashing back.
+    The name being typed now stays exactly as typed - empty too - with a
+    steady caret, so a new name can be written in its place. launch.exe
+    changes MM6GE_65_GameMenu.lua (backup *.lua.orig, exact match only).
+
+SAVE / LOAD / CANCEL LIGHT UP UNDER THE POINTER (5.86)
+  * The game menu's save and load pages: the Save (Load) button was lit all
+    the time, Cancel only got a gold rim. Both light up (filled, gold) only
+    while the pointer is on them now, as every other button. launch.exe
+    changes those two lines of MM6GE_65_GameMenu.lua (backup *.lua.orig,
+    only on an exact match).
+
+RB = REST IN THE GAME VIEW (5.85)
+  * Controller: RB in the game view opens the rest screen. On the
+    character pages LB / RB still switch the pages; elsewhere RB does what
+    it did.
+
+ITEMS LIE ON THE GROUND AS 3D OBJECTS (5.84)
+  * GPU world: items at rest on the ground - armour, boots, helmets,
+    horseshoes, weapons, gold, potions, scrolls - are no longer pictures
+    standing up and turning with you: each is a solid 3D body made from
+    its picture (5.82), lying flat on the ground, turned its own way, with
+    its thickness upwards. Clicking it works where it lies. Items in
+    flight (thrown, dropped, spells) stay upright. Needs "3D creatures &
+    items" (World & nature) on.
+
+NO MOONWALKING (5.83)
+  * GPU world: monsters and people walking across the view looked as if
+    they ran backwards - the picture for their view direction was chosen
+    the other way round than MM6 does (left and right swapped). It is
+    MM6's own choice now: seen from the side, they face where they go.
+
+EVERY SPRITE A 3D BODY (5.82)
+  * GPU world: not only the decorations (4.88) - monsters, people, items on
+    the ground and spells are solid 3D bodies now too, made from their own
+    pictures the same way: the outline puffed up front and back, rounded
+    inside. Every animation frame and view direction gets its own body,
+    turned to face you as the picture did; a new picture's body is made in
+    the background (a few per frame - its first frames can be flat). In
+    RTX Remix they cast real shadows and catch light from the sides, and
+    each body can be replaced with a model in the RTX Remix toolkit.
+  * Game menu > World & nature: "3D decorations" and "3D creatures &
+    items" (MM6_DX9.ini [Display] Sprites3D / Sprites3DAll).
+
+Y: ONLY THE GAME MENU (5.81)
+  * Controller: Y only ever opens the game menu now - as Start - on every
+    screen (on the character pages it no longer opens the Inventory / item
+    info; the left stick press is the right click there, 5.67). In the
+    game menu's Controller page Start, Y and Select show as fixed.
+
+Y OPENS THE GAME MENU (5.80)
+  * Controller: Y's default is now the game menu (as Start) - also in
+    settings saved before (Y was the inventory). On the character pages Y
+    still opens the Inventory / item info. Another action for Y: game menu
+    > Controller > Y.
+
+D-PAD SNAPS TO THE GAME MENU'S BUTTONS AGAIN (5.79)
+  * The D-pad found no buttons in the game menu: the character screen's
+    click places stay in the enhancer's table after that screen closed and
+    were taken for the game menu's (where nothing is snapped to). The game
+    menu's own buttons and rows come first now.
+
+RIGHT STICK LEFT / RIGHT CHANGES SETTINGS IN THE GAME MENU (5.78)
+  * Controller in the game menu: the right stick right = the setting under
+    the cursor's right arrow (next value), left = its left arrow (the one
+    before); held, it repeats. Up / down still scrolls (5.75). The left
+    stick moves the cursor, the D-pad goes from row to row.
+
+GAME MENU: THE D-PAD ONLY GOES FROM BUTTON TO BUTTON (5.77)
+  * Controller in the game menu: the D-pad moves the cursor only onto the
+    menu's buttons and settings rows - never freely (before, with nothing
+    further in that direction, it moved the cursor a step). At the last one
+    in a direction it stays where it is. Free movement is the left stick's.
+
+GAME MENU: D-PAD SNAPS, LEFT STICK MOVES FREELY (5.76)
+  * Controller in the game menu (and its save, load and sound & controls
+    pages): the D-pad jumps from button to button (always, whatever "D-pad
+    snaps in menus" says), the left stick moves the cursor freely - no
+    steps, no pulling onto buttons. The right stick scrolls up / down (5.75).
+
+RIGHT STICK SCROLLS IN THE GAME MENU (5.75)
+  * Controller: in the game menu (and its save, load and sound & controls
+    pages) the right stick up / down scrolls the list, like the mouse
+    wheel - faster the further it is pushed. Left / right still moves the
+    cursor; elsewhere the right stick is the cursor as before.
+
+START = GAME MENU, SELECT = 3D WORLD ON / OFF (5.74)
+  * Controller: Start always opens the game menu (the Graphics Enhancer's).
+  * Select switches the 3D world on the graphics card off and on again
+    while you play (off: the enhancer's own picture of the world). This
+    works when the game was started with "3D world on graphics card" on -
+    that is set up at the start; started without it, Select does nothing
+    (switch it on in Display & performance and restart).
+
+NO MAGENTA SCREEN WHEN SWITCHING THE 3D WORLD, NO MAGENTA BLOCK (5.73)
+  * Switching "3D world on graphics card" (or the Mode) in the game menu
+    turned the screen magenta: the running game took it at once, the world
+    became the key colour with nothing drawn under it. Both are used from
+    the next start only now, as the row says.
+  * The magenta block in the game menu's help panel: the floppy disk's
+    corner was filled with the key colour, and the enhancer's menu backdrop
+    is taken from that picture as it is. The corner now gets the colour
+    next to it instead.
+
+NO MAGENTA BLOCK IN THE GAME MENU (5.72)
+  * 5.64's floppy disk fix cleared its corner of the picture every frame -
+    also over the enhancer's finished game menu, where it showed as a
+    magenta block in the help panel. It is cleared only before the menu is
+    drawn now.
+
+MM6 DX9'S SETTINGS INSIDE THE GAME MENU (5.71)
+  * MM6 DX9's settings are now rows of the Graphics Enhancer's game menu
+    itself, on the page where they belong - no separate menu needed:
+      Display & performance  Mode (Normal / RTX), Display mode, Display,
+                             Resolution, Aspect ratio, Refresh rate,
+                             Frame rate, 3D world on graphics card,
+                             Enhancer Full HD on graphics card, Restart
+      Effects                RTX Remix's effects (RTX mode): volumetric
+                             light, fog, bloom, water waves, reflections,
+                             motion blur
+      Gameplay               Pause while in menus, Intro videos
+      Controller (new page)  Controller on / off, cursor speed, stick
+                             deadzone, D-pad snapping, cursor magnet, what
+                             every button does, the combos
+    They look and work like the enhancer's own rows: click (or the right
+    arrow) for the next value, the left arrow / right click for the one
+    before; the help panel explains the row under the pointer. Changes are
+    saved at once.
+  * The 5.69 buttons under Experimental are gone again. F10 still opens
+    MM6 DX9's own menu (keyboard), e.g. for the keyboard remapping.
+  * launch.exe changes MM6GE_65_GameMenu.lua for this (backup *.lua.orig,
+    only on an exact match).
+
+MM6 DX9'S MENUS IN THE ENHANCER'S LOOK (5.70)
+  * MM6 DX9's own menus (F10, and the buttons under Experimental in the
+    game menu) are drawn like the Graphics Enhancer's menus now: black
+    panels with a thin gold frame and gold corner pieces, a book serif
+    (Palatino) for all text, titles in gold italics, cream text, gold and
+    dark bronze for frames, lines and the chosen row, small corners
+    instead of round ones - no more blue-grey.
+
+MM6 DX9'S MENUS IN THE GAME MENU (5.69)
+  * The Graphics Enhancer's game menu has MM6 DX9's own menus under
+    Experimental now (section "MM6 DX9"):
+      MM6 DX9 menu            its whole menu (as F10)
+      Controller & display    the controller's buttons and combos,
+                              resolution, frame rate, RTX Remix
+      Graphics (MM6 DX9)      the 3D world on the graphics card, water,
+                              sky, weather and more
+    Click (or A on the controller) opens it over the game menu; closing it
+    goes back to the game menu.
+  * launch.exe adds the rows to MM6GE_65_GameMenu.lua (backup *.lua.orig,
+    only when the file matches exactly).
+
+SELECT = GAME MENU (5.68)
+  * Controller: Select (Back / View) only ever opens the game menu (the
+    Graphics Enhancer's), as Start does - whatever it was bound to in the
+    controls before.
+
+LEFT STICK PRESS = RIGHT CLICK ON THE CHARACTER SCREEN (5.67)
+  * Controller: pressing the left stick in on the character screen (stats,
+    skills, inventory, awards) is a right click - item and stat info, held
+    as long as the stick is held. Everywhere else it does what it did.
+
+CONTROLLER MENU BUTTON: NO STUTTER (5.66)
+  * Two differences to the keyboard's Escape made the controller's menu
+    button stutter or fail:
+      - its Escape was held 150 ms - still down when the menu had opened,
+        so the menu could take it as its own Escape and close again. It is
+        as short as a key tap now (40 ms);
+      - the first controller press switches the screens' button prompts to
+        the controller, and the game menu that was just opening was rebuilt
+        for that - a stutter, sometimes no menu. The open menu is left as
+        it is now (its prompts change the next time it opens).
+
+CONTROLLER: THE GAME MENU OPENS ON THE FIRST PRESS (5.65)
+  * The menu button sometimes did nothing and had to be pressed several
+    times:
+      - just after the menu was closed, MM6 DX9 still thought the menu was
+        up (its copy of the screen is a few frames old) and dropped the
+        press - MM6's own screen number is read at the moment now;
+      - MM6 sometimes misses the Escape: if the game view is still there
+        half a second later it is sent again (twice at most);
+      - a second press while the first is on its way is not sent (it
+        closed the menu that was just opening).
+
+GAME MENU OPENS AGAIN (5.64)
+  * 5.62 broke the Graphics Enhancer's game menu: to hide MM6's old menu it
+    cleared MM6's whole picture - but the enhancer builds its menu's
+    background from that picture, found nothing and drew no menu at all
+    (Escape / the controller's menu button seemed to do nothing, pressing
+    again closed the invisible menu). That is undone.
+  * The floppy disk is now cleared on its own (only its corner of MM6's
+    picture), so it does not end up in the menu's background.
+  * The last picture is held at most 3 s while the enhancer's menu comes
+    (as in 5.60).
+
+ONLY THE ENHANCER'S GAME MENU (5.62)
+  * MM6 DX9's stand-in game menu (5.55 - 5.61) is gone again: Escape and
+    the controller (Start, and now Back too) open only the Graphics
+    Enhancer's game menu. Until its first picture is drawn the last picture
+    stays up, so MM6's old menu does not flash.
+  * MM6 DX9's own settings menu is still on F10 (keyboard).
+  * 5.63: MM6 DX9's blue game menu can no longer be opened at all.
+  * The floppy disk (and the rest of MM6's old menu picture) no longer
+    shows: while MM6's menu is up and the enhancer's is not drawn over it,
+    MM6's old picture is cleared - the world shows instead.
+
+GAME MENU: NO OLD FLOPPY DISK SCREEN (5.61)
+  * With the game menu open and the window in the background (or between
+    the Graphics Enhancer's menu pictures) MM6's old menu could show as the
+    darkened world with its floppy disk in the corner. The last picture now
+    stays up for as long as the enhancer's menu is not drawn.
+  * MM6 DX9's stand-in game menu (5.60) no longer opens while the game
+    window is in the background.
+
+GAME MENU OPENS AT ONCE (5.60)
+  * 5.59: Escape seemed to do nothing for a second (the last picture was
+    held while waiting for the Graphics Enhancer's menu, which did not
+    come) - pressed again, it closed the menu before it was seen. Now MM6
+    DX9's own game menu opens 0.15 s after MM6's whenever the enhancer's
+    menu is not on screen. If the enhancer's menu does come, it is used.
+    Escape / B closes the menu again and the game resumes.
+
+GAME MENU OPENS WITHOUT A GLITCH (5.59)
+  * Opening the game menu (Esc, or Start / the menu button on the
+    controller) no longer flashes MM6's old menu or the old interface:
+      - while the Graphics Enhancer's own menu is coming, the last picture
+        stays up (up to 3 s, every time - before, only once its menu had
+        been seen in this game);
+      - when the enhancer will not draw its menu (New HUD off, its menu
+        module not ready), MM6 DX9's own game menu opens at once.
+
+LT / RT SWITCH HEROES ON EVERY SCREEN (5.58)
+  * Controller: LT / RT choose the previous / next hero on every screen
+    other than the game view - houses and shops (who talks, buys, trains),
+    chests, the character pages and the other menus.
+
+LOOT ALL NOT LIT ALL THE TIME (5.57)
+  * The chest window's Loot All button was drawn lit by the Graphics
+    Enhancer itself, all the time. launch.exe now changes those two lines
+    of MM6GE_64_CharScreen.lua (backup *.lua.orig, only on an exact match)
+    so it is drawn like Close; it lights up only under the pointer.
+
+BUTTONS LIT ONLY UNDER THE POINTER (5.56)
+  * The Kodex buttons light up only while the pointer is on them: Loot All
+    and Close in chest windows, Back / Enter / Travel / Leave in houses and
+    on the dungeon and travel screens (Loot All and Enter / Travel were lit
+    all the time).
+
+NO OLD GAME MENU IN DIRECT3D 9 / RTX MODE (5.55)
+  * MM6's own game menu (Escape: Resume Game, Controls, New / Load / Save
+    Game, Quit) came up as the old 640x480 picture with the old interface
+    around it (minimap, floppy disk, stone frame) whenever the Graphics
+    Enhancer did not draw its own game menu - e.g. with its New HUD off.
+  * Now, when MM6's menu is up and no enhancer picture comes, MM6 DX9's own
+    game menu opens over it and covers the screen. Its choices work through
+    MM6's menu (Save, Load, New game, Quit, Quick save / load); leaving it
+    (Resume, Esc, B) resumes the game. "Classic menu" in it leaves MM6's
+    own menu up if you want that one.
+  * With the enhancer's game menu shown as usual nothing changes.
+  * Dungeon / travel screens: "Back" now presses MM6's own cancel button of
+    that window (5.53 sent Escape, which could go on and open the game
+    menu); "Enter" / "Travel" is lit and does what the picture does.
+
+CHEST WINDOW CLICKS, LT / RT IN CHESTS (5.54)
+  * The real cause of the dead chest buttons: MM6 DX9's own HUD (portraits
+    at the bottom, the map in the top right corner) kept taking the clicks
+    on its places on every screen, also where it is not shown. In the
+    chest window that was the Loot All and Close buttons (bottom band) and
+    the top right of the chest grid (the map corner) - those clicks never
+    reached the game. The HUD now takes clicks only in the game view.
+  * Controller: LT / RT in a chest window switch to the previous / next
+    hero (and his backpack), as on the character pages.
+
+BACK / ENTER / TRAVEL ON THE DUNGEON AND TRAVEL SCREENS (5.53)
+  * On the Graphics Enhancer's Kodex screen for entering a dungeon (and
+    for travelling), "Back" did not go back and "Enter" / "Travel" did
+    nothing - only a click on the picture worked. Their clicks went to
+    fixed places of MM6's old screen where nothing is. Now Back is MM6's
+    Escape and Enter / Travel does exactly what the click on the picture
+    does.
+
+NO GREY VEIL OVER THE SKY IN STORMS (5.52)
+  * With MM6 DX9's weather on (rain, fog and clouds drawn in the 3D world),
+    the Graphics Enhancer's own distance fog and storm mist were still
+    painted into the picture - from MM6's depth buffer, which does not
+    match the world drawn on the graphics card. They came out as a flat
+    grey veil over the world and most of the sky, cut off in big blocks.
+    Both are left out now while MM6 DX9 draws the weather (its own fog,
+    rain and clouds stay).
+
+ROUND SHORE EDGES AGAIN, CHEST LOOT ALL, BUTTON HIGHLIGHT (5.51)
+  * The shore's edge is round again. 5.50 traced it in steps of two texels,
+    which made it angular; now it is traced texel by texel as before, the
+    pieces are joined into lines, smoothed and thinned out (a point every
+    40 units) - round, and still as few pieces as in 5.50.
+  * Chest window (the Graphics Enhancer's Kodex look) with AutoLoot:
+      - "Loot All" works: AutoLoot looked for its button where MM6's old
+        chest screen has it, not where the Kodex window draws it.
+      - Items in the top right of a big chest can be picked up: AutoLoot's
+        old button place lies over those cells, and a click there was taken
+        as "Loot All" (the item never reached the game).
+      - Controller: X in the chest window = Loot All (the cursor goes onto
+        the button and clicks it).
+  * The hovered button lights up: Loot All and Close in the chest window,
+    Back / Travel / Leave / Enter in houses.
+  * RTX Remix's log is not remix-dxvk.log in every Remix version: look in
+    the game folder (and its "rtx-remix\logs" folder) for a .log file with
+    "remix" or "dxvk" in its name, e.g. d3d9.log or MM6.exe_d3d9.log, or
+    in %LOCALAPPDATA%\NVIDIA\RTX Remix. Send it together with
+    MM6_DX9_render.log if the sky still does not show.
+
+LIGHTER: SEA LIFE AND SHORES CUT DOWN (5.50)
+  * Your render log showed far too much: 1000 - 1300 reefs, 1400 - 1800
+    seaweed meadows and 4000 - 5000 schools of fish on one map, a water bed
+    of 675 000 triangles, 650 000 foam and almost a million water-edge
+    vertices, 5.3 s to build the map. Now:
+      - reefs on about one water tile in 125, meadows one in 85, lone fish
+        schools one in 330 (a few dozen of each on a map, each as full as
+        before, fish round every reef and meadow);
+      - the shore edges traced in steps of 32 units (was 16): a quarter of
+        the pieces for the bed's edge and the foam;
+      - the water-edge skin (switched off since 5.38) no longer made.
+
+THE SKY IN RTX REMIX BY ITS CAMERA TOO (5.49)
+  * RTX Remix showed no sky (no clouds, sun or moon) - only its clear colour.
+    launch.exe now also sets rtx.skyAutoDetect = 1: the sky dome, its
+    clouds, sun, moon and stars are all drawn round their own camera (at
+    the world's centre, without depth test, as the frame's first draws),
+    the world round the party's - RTX Remix takes the first camera it sees
+    as the sky camera. The HUD is a screen-space draw and is not taken for
+    sky (the trouble 4.24 had with this mode). The depth range and draw
+    order rules stay too. rtx.skyForceAutoDetectedToReproject = False (the
+    sky rasterized into RTX Remix's sky, not put into the world).
+  * MM6_DX9.ini [Display] RtxSkyAutoDetect = 0 / 1 / 2 to choose (1).
+
+REEFS AND SEAWEED BACK, FASTER WATER (5.48)
+  * Reefs and seaweed missing: 5.46 made the 3D shapes of all of a map's
+    sea life at once and stopped at its triangle limit after the first
+    reefs at the top of the map - most reefs and seaweed never showed. Now
+    each piece is only recorded (where, what, how big) and its 3D shape is
+    made near the eye: everything within 6000 units, made again when you
+    have moved 1500 units. Every reef and meadow shows, and far less memory.
+  * Faster water: the map's water is in blocks of 8 x 8 tiles; the blocks
+    away from the eye are kept on the graphics card (their lapping by a
+    transform), only the blocks near the eye are made every frame with their
+    waves. Before, all of the map's water was made and sent every frame
+    (and twice, for the white lines).
+  * The render log says how much sea life is drawn and how.
+
+THE PAINTED SKY ON THE 3D SKY DOME (5.47)
+  * The painted sky - 1024 x 512, made on a worker thread for the time of
+    day and the weather: its colours, the glow at the horizon, its clouds,
+    the stars - is laid on the 3D sky dome (Direct3D 9 geometry around the
+    world) and drifts slowly round, the clouds moving (faster in storms).
+    RTX Remix takes the dome as its sky (by its depth range and as the
+    frame's first draws, 5.13) - no tagging. Until a painted sky is ready
+    the dome shows the plain sky colours. The sun, moon and stars are
+    still drawn over it.
+  * The painted skies are compressed (DXT1) and kept in the texture cache.
+
+SEA LIFE IN 3D (5.46)
+  * Fish are 3D: rounded bodies (each kind its own length, height and
+    width - flat tall angelfish, long thin barracudas, stout groupers...),
+    coloured skins with a darker back, lighter belly and eyes, an upright
+    forked tail fin, and the tail swinging as they swim.
+  * Corals are 3D: brain coral domes, low branching clumps and tall
+    branching coral trees, in pink, orange, purple and yellow.
+  * Stones are lumpy 3D rocks; seaweed is 3 - 5 bending blades standing up
+    from the bed (green seaweed or olive kelp).
+  * Starfish, shells, urchins and sand dollars stay flat on the bed.
+  * Reefs a little rarer (one water tile in eleven) to keep the 3D within
+    the game's memory (at most 180 000 triangles a map, kept on the
+    graphics card only).
+
+LIFE CLUSTERED IN REEFS AND MEADOWS (5.45)
+  * The sea life gathers together: reefs are denser (22 - 41 pieces packed
+    into less than a tile - corals, stones, urchins, starfish, shells and
+    seaweed), each ringed with seaweed, their fish schools close around
+    them; the seaweed meadows are packed tighter too. Few things lie about
+    alone any more, and fewer schools wander the open water.
+
+MORE KINDS OF FISH, LARGER (5.44)
+  * Eight kinds of fish, each school its own: clownfish, blue tangs, yellow
+    tangs, angelfish, parrotfish, groupers, barracudas and sardines - all
+    larger than before (12 - 72 units long). Big fish swim alone or in
+    small groups on wider circles; sardines in big shoals.
+
+SEAWEED MEADOWS, BIG CORAL REEFS, MORE FISH (5.43)
+  * Seaweed meadows: about one water tile in eight starts a large patch
+    (14 - 33 tall seaweeds, up to 170 units, over more than a tile), with a
+    school of fish in it.
+  * Coral reefs twice as often and much larger: 16 - 33 pieces spread over
+    about a tile and a half - big corals (up to 200 units), standing coral
+    fans, stones, urchins, seaweed - with two or three schools of fish
+    (6 - 14 fish each) around every reef.
+
+THE SEA FLOOR IN THE GAME'S GROUND COLOURS (5.42)
+  * The sea floor takes the colour of each map's own shore ground: the
+    average colour of its beach pictures, brought to the sand's brightness,
+    half-way mixed into the sand - the game's ground going on under the
+    water.
+
+A REAL SEA FLOOR (5.41)
+  * The bed's texture (5.38's web of light lines looked like tiles or cracked
+    mud) is a sea floor now: fine, speckled sand in soft, broken ripples,
+    lighter and darker drifts of it, patches of sea grass, scattered shell
+    grit and pebbles - twice as large (it repeats every 600 units).
+
+SEA LIFE: CORAL, REEFS, ROCKS, SEAWEED, FISH (5.40)
+  * The bed is alive: starfish, scallop shells, sea urchins, sand dollars,
+    corals and stones lie on it, and seaweed stands up from it (up to just
+    under the surface) - each tile's own, the same every visit.
+  * Reefs here and there: clusters of corals (lying and standing up),
+    stones, urchins and seaweed.
+  * Schools of little fish swim round over the deeper parts and around
+    every reef.
+
+THE TEXTURE CACHE CLEARED WITH EVERY NEW VERSION (5.39)
+  * The MM6DX9Cache folder remembers which MM6 DX9 version filled it
+    (version.txt). When a different version starts, the folder is emptied
+    first and filled again - nothing old is ever used. The render log
+    says when it was cleared.
+
+SURF AT THE SHORE, CARIBBEAN WATER (5.38)
+  * The shore is surf now: dense lacy foam over the wet edge and two or
+    three thin lines of foam out in the water (the waves before they
+    break), washing in and out. The layers of water over the wet edge
+    (5.35 - 5.37, they showed as strips) are gone.
+  * The water as in Black Flag: bright turquoise and very clear, the sand
+    showing through, sparkling crests.
+  * The bed: bright, warm sand with soft ripples and the light's caustics as
+    an uneven web of thin bright lines - no more tile grid.
+
+LOADING AND SPEED (5.37)
+  * The shore foam and the water's skin over the wet edge (5.30 - 5.36)
+    were sent from the game's memory every frame - on maps with long
+    shores millions of vertices a frame (the skin three times over): the
+    game crawled and seemed to load for ever. They are kept on the graphics
+    card now, like the bed.
+  * The shore pictures' colours carried under their see-through edge in two
+    sweeps instead of up to 16 rounds (an HD picture: 15 ms).
+  * The render log says how long each outdoor map took to build and how big
+    its shore pieces are.
+
+MORE WATER OVER THE LINE (5.36)
+  * The water's skin over the wet edge is wider (from 16 units under the
+    beach's edge to 19 units out, overlapping the water) and three layers
+    thick, so the light bed under it no longer shows through as a line.
+
+WATER OVER THE LAST THIN LINE (5.35)
+  * The thin light line of bed between the water and the beach is covered
+    by a skin of the same clear water, laid over the bed where the bed is
+    still above the water's level - from under the beach's edge out to
+    where the bed goes under. The foam lies over it (it was hidden under
+    the bed there in 5.34).
+
+NO GAP AND NO LIGHT STRIP: FOAM ON THE WET EDGE (5.34)
+  * 5.33 took the bed under the water right at the beach's edge - the gap
+    under the edge and its shadow came back. The bed is as in 5.32 again
+    (meeting the beach's edge - no gap), and the light strip of bed still
+    above the water there is covered by the shore foam instead: the foam
+    now lies on the bed where the bed is above the water and on the water
+    further out, full and white along the wet edge, then the white
+    waterline, then fading outward.
+
+WATER AND FOAM UP TO THE BEACH (5.33)
+  * The bed at the beach's edge goes under the water right at the edge (it
+    showed as a light strip above the water): the water - and its foam,
+    which now starts under the beach's edge - reach the beach itself.
+
+THE SHORE'S EDGE CLEANED UP (5.32)
+  * The bend at the beach's edge used each tile's beach picture - it came
+    out stretched, bluish, stepped and clipping where tiles met, with grey
+    lines and a seam. It is now part of the bed, in the bed's own texture
+    (the same everywhere, no seams): hidden just under the beach (0.3 units
+    under, 32 units in - no seam line), out of it at the edge, under the
+    water 13 units out and into the bed further out.
+  * The shore foam starts right at the edge (6 units out), over the wet
+    strip.
+
+THE BEACH'S BEND MEETS THE BED, WHITE LINES ON THE WAVES (5.31)
+  * The bend of the beach's edge now goes on down into the bed (3 units
+    under it, about 50 units out) - its foot no longer hangs over the bed
+    with a gap and a shadow under it.
+  * White lines on the water: thin, broken streaks of foam over the waves,
+    drifting with the wind, show the water moving.
+
+NO OVERHANG LEFT, SHORE FOAM AND A WATERLINE (5.30)
+  * The beach's edge ribbon now lies at the very same height as the beach
+    from 32 units inside to 10 units outside the traced edge (lit the same
+    way), and only then goes down - 6 units (the water) 20 out, 14 units
+    34 out. Wherever the beach picture's drawn edge falls, it lies on the
+    ribbon: no step under it, no gap, nothing to cast a shadow.
+  * Shore foam: a band of lacy white foam on the water all along the
+    shores, with a white line at the waterline; it washes up and back and
+    drifts along the shore, riding on the water's lapping.
+
+THE BEACH'S EDGE SLOPES FURTHER DOWN, NO SEAM (5.29)
+  * The ribbon at the beach's edge now starts 32 units inside the edge
+    just UNDER the beach (5.28 started just over it - a thin dark seam line
+    and a step) and curves down: 1.5 units down at the edge, 5 down 8 units
+    out, 12 down (well under the water) 20 units out. No step, no gap left
+    to cast a shadow.
+
+THE BEACH CURVES SMOOTHLY INTO THE WATER (5.28)
+  * 5.27's pieces stood off the beach's edge, each on its own (a fence of
+    strips). Now the edge is one smooth ribbon of the beach itself:
+      - traced where the picture's see-through edge crosses half (between
+        texels - it follows the smoothed curve, not texel steps);
+      - its pieces joined into one line, one direction at every joint;
+      - from 16 units inside the edge (just over the beach - its cut edge
+        hidden) it curves down to 1 unit under the water, 8 units out;
+      - in the beach's own picture, without the cut-out - the same ground
+        going down into the water.
+
+THE BEACH GOES DOWN INTO THE WATER (5.27)
+  * The water is 6 units under the ground again (5.26's 1.5 let it stand
+    over low ground), lapping a little.
+  * The gap between the beach's edge and the water (its dark underside and
+    shadow) is closed by the beach itself: along the edge of every shore
+    picture the ground continues 7 units down and 5 out, into the water -
+    drawn with the same beach picture (read just inside its edge), so it
+    is the same ground going down, not another texture. The beach's
+    smoothed edge always lies over it.
+
+THE WATER JUST UNDER THE BEACH, A SMOOTH EDGE (5.26)
+  * 5.25's bank strip is gone (it showed as a separate light texture).
+  * The water stands just under the beach - 1.5 units under the ground at
+    its banks (was 6) - so it meets the shore line itself. To keep it from
+    coming up through the ground (5.24): no waves within one corner of the
+    land (half a corner further out), and no lapping.
+  * The bed stays under the water there too.
+  * The beach's edge smooth, not ridged: the shore pictures' see-through
+    edge is blurred by the picture's size (the HD pictures were hardly
+    smoothed before - their edges stayed in steps).
+
+A BANK UNDER THE BEACH'S EDGE (5.25)
+  * 5.24 raised the water to 2 units under the ground - its waves came up
+    through the ground. The water is 6 under the ground again (as before
+    5.24), lapping a little.
+  * The overhang: along the edge of every shore picture (traced through
+    its texels, 16 units apart) a bank now goes down from the ground into
+    the water - 10 units down over 24 out, in the bed's texture - so the
+    beach's edge no longer hangs over open water with a dark gap and a
+    shadow under it.
+
+THE WATER UP TO THE BEACH, THE BED UNDER IT (5.24)
+  * The water stands 2 units under the ground at its banks (was 6): the
+    gap - the "overhang" - between the beach's edge and the water is 2
+    units now. Its lapping is smaller too (about 1 unit), so it never
+    rises over the beach.
+  * The bed never rises above the water where there is water (5.21 - 5.23
+    let it stand out of it at the shore - light patches, and the water
+    seemed to run under the beach). At the beach's edge it is 4 under the
+    ground, 2 under the water.
+
+LOADING FIXED, REALLY (5.23)
+  * 5.21 / 5.22 laid the bed at the shores 16 x 16 a tile: on a map with a
+    lot of water (the main menu's) that is millions of vertices, and the
+    game stalled while loading. Back to 8 x 8 a tile (as 5.18 - 5.20, which
+    loaded fine) - the beach's edge is still measured exactly (5.21), only
+    the bed's points are 64 units apart. The render log says how big the
+    bed is ("water bed - ... triangles").
+
+LOADING FIXED (5.22)
+  * 5.21 measured the distance to the beach's edge by searching whole
+    neighbouring tiles' pictures for every point near the shore - loading
+    an outdoor map took minutes and the game seemed frozen. Now only the
+    picture's texels within 64 units of the point are searched (81 of
+    them), with each tile's kind looked up once: the same result, loaded
+    in a moment.
+
+ONLY THE BED SLOPES - TO THE BEACH'S VERY EDGE (5.21)
+  * 5.20's sloping land is gone: MM6's shore tiles lie as they always did.
+  * Only the bed rises, to the very tip of the beach picture's edge: the
+    distance to the nearest solid texel of the shore pictures (32 a tile)
+    is measured exactly near the shore, on a lattice of 16 points a tile
+    (32 units). At the edge the bed is 1 unit under the ground; from 4
+    units out it goes down 0.5 a unit until its usual depth.
+  * The bed is kept on the graphics card (it is much finer at the shores).
+
+A BEACH THAT SLOPES INTO THE WATER (5.20)
+  * 5.19 left a small ledge, and its flat strip of bed at the water's own
+    level poked out of the water and went black in RTX Remix (two surfaces
+    at one height). Now the land itself slopes into the water: inside the
+    shore tiles the ground starts going down 48 units before the edge of
+    the beach picture (0.35 a unit), so the beach's edge lies under the
+    water's surface, and the bed follows the very same slope 2 units
+    below it. One surface for both - no ledge, no gap, no shadow under the
+    edge, nothing flat at the water's level. Where a shore tile meets a
+    plain ground tile it keeps MM6's height (no cracks). The shore tiles
+    are drawn 8 x 8 finer for it.
+
+NO LEDGE AT THE SHORE (5.19)
+  * The beach's edge runs between the points the bed is laid on (8 a tile),
+    and 5.18's bed already sloped away from the land at the first point
+    past it: a ledge under the edge, and its shadow. The bed now stays
+    flat, 5 units under the beach (about the water's level - the water laps
+    over it), for one point past the land before it slopes down (0.5 a
+    unit) - the beach's edge always lies over it.
+
+THE BED MEETS THE BEACH'S EDGE EXACTLY (5.18)
+  * 5.17's bed sloped from tile corner to tile corner - the beach's grey
+    edge runs across the shore tiles in its own curves, so between the two
+    stayed a gap, and the beach's shadow fell into it (a dark band).
+    Now the bed follows the edge itself: where the shore tiles' picture is
+    solid land (and on all ground) is found on a lattice of 8 x 8 points a
+    tile; the bed rises to just under the ground (3 units) at the land's
+    edge and slopes down from it (0.4 units down per unit out) until it
+    reaches its usual depth. Those tiles are drawn 8 x 8 finer.
+
+THE BED AS DEEP AS BEFORE, SLOPING UP AT THE SHORE (5.17)
+  * Out in the water the bed is back at its old depth (160 - 200 units
+    under the surface). Only at the shore does it slope up: 30 units down
+    one corner off the land, 120 two corners off, rising across the shore
+    tile to meet the grey edge of the beach texture (just under the land).
+    5.03 - 5.15 dropped it 120 units right at the shore; 5.16 made the
+    whole bed shallow.
+
+THE BED CURVES UP TO THE SHORE (5.16)
+  * The water's bed (the rippled, light-lined one) is a shelf now: just
+    under the water by the shore, deeper a step at a time going out (10,
+    22, 46, 79 ... down to 180 units). Before it dropped 120 - 200 units at
+    every water corner right at the shore: a deep, dark band along both
+    banks, as if in the beach's shadow.
+
+THE WATER BACK IN ITS BANKS (5.15)
+  * 5.14 let the water stand over the beach again, two ways:
+      - the smoothed (tessellated) ground could round a beach down under
+        the water's level - by the water the ground is now never smoothed
+        (MM6's own shape, the water stays below it);
+      - shore tiles far from the water tiles got water at the map's usual
+        level - they get only the bed under them now (no dark holes, no
+        water over the sand).
+  * The bed lies right under the beach (4 units below, was 10): it meets
+    the shore like a river mouth running into the sand, with no dark,
+    shadowed strip beneath the shore line.
+
+TEXTURE CACHE, TESSELLATED GROUND, SHORES THAT MEET (5.14)
+  * Texture compression + cache: the GPU world's bitmaps and sprites are
+    compressed (DXT1, or DXT5 where see-through) - 4 to 8 times less memory
+    in the 32-bit game and on the graphics card. Each is made once and kept
+    in the MM6DX9Cache folder next to MM6.exe; later loads read it from
+    there. Delete the folder to clear it.
+    MM6_DX9.ini [Display]: TextureCompress=1, TextureCache=1.
+    (RTX Remix knows textures by their data: anything you tagged in ALT+X
+    on a big MM6 bitmap may need tagging again.)
+  * Tessellation: every ground triangle split 2 x 2 (Tessellate=1; 2 = 4 x 4,
+    3 = 8 x 8, 0 = off) along a smooth surface through MM6's own corner
+    heights - rounded hills instead of flat facets, smooth lighting. MM6's
+    corners stay put and the ground is never more than 24 units off what
+    the party walks on; where it meets the water's bed its edge stays
+    straight (no cracks).
+  * Shores: the beach and the water's bed (the rippled, light-lined bed)
+    meet at the shore line:
+      - a shore tile always has water and bed under it (far from the
+        water tiles there was nothing: dark holes between beach and bed);
+      - the water's pictures on sloping ground became holes too - they are
+        the bed now;
+      - the shore tiles' cut-out edge is smoothed (enlarged, its edge
+        blurred and sharpened again): a curved shore line, not steps.
+
+THE SKY IN RTX REMIX, BY ITSELF (5.13)
+  * 5.12's sky showed as one flat blue-grey: that is the frame's clear
+    colour, which RTX Remix shows where it has no sky. launch.exe now
+    sets, in rtx.conf (each start, nothing to do in ALT+X):
+      rtx.skyDrawcallIdThreshold = 5      the sky = the first 5 draws
+      rtx.skyUseProbeForPrimaryRays = True  the sky shown by direction
+      rtx.fogIgnoreSky = True
+    and MM6 DX9 draws the sky as exactly the first 5 draw calls of every
+    frame (dome, stars, clouds, sun, moon - see-through stand-ins for
+    what is not shown), besides the depth range RTX Remix already used.
+  * 64-bit: not possible. MM6.exe, GrayFace's patch, MMExtension and the
+    Graphics Enhancer are all 32-bit programs without source code; none
+    of them can be rebuilt as 64-bit. RTX Remix's renderer already runs
+    in its own 64-bit process; the game keeps its 4 GB (Large Address
+    Aware, set by launch.exe).
+
+THE SKY'S COLOURS IN RTX REMIX, MEMORY (5.12)
+  * RTX Remix leaves out vertex colours, and 5.09 - 5.11 carried the sky's
+    colours (and the clouds' tint) in them: in RTX mode the dome was a
+    plain white texture. The colours are now in the textures themselves:
+    a small sky gradient for each time of day and weather, and tinted
+    copies of the two cloud layers. RTX Remix tells the sky apart by its
+    depth range (rtx.skyMinZThreshold) - nothing needs tagging. If you
+    tagged textures as Sky in ALT+X for 5.09, that does no harm.
+  * Memory: launch.exe already marks MM6.exe "Large Address Aware" - 4 GB,
+    the most any 32-bit program can have (MM6 cannot be made 64-bit). The
+    render log now says on its first lines whether that is on and how
+    much the game may use.
+
+NO CRASH ON QUITTING (5.11)
+  * Quitting the game in RTX Remix mode could end in "access violation in
+    d3d9.dll": as the window closed, MM6 DX9 handed its ~600 textures back
+    to RTX Remix's device while that device was already being taken apart.
+    When the game is closing they are now simply left to Windows, which
+    frees everything when the game ends anyway.
+
+THE LAG FIXED (5.10)
+  * 5.09's memory guard checked every frame: on a map whose own textures
+    pass ~300 MB it let them all go and rebuilt the whole world - textures,
+    ground and grass - on every frame, making the game crawl. It now checks
+    only when you enter a new map (and lets go of the old maps' textures
+    then, if they add up past ~300 MB).
+  * The sky dome works out its colours once per ring, not per corner.
+
+OUT OF MEMORY FIXED, A SKY RTX REMIX CAN KEEP, CLEAR FOUNTAINS (5.09)
+  * "Exception EOutOfMemory in module MM6patch.dll": MM6 is a 32-bit program
+    and everything shares its 2 - 4 GB. MM6 DX9 now keeps far less in it:
+      - the sky no longer makes a 1024 x 512 picture per time of day and
+        weather (two dozen of them, each kept twice), nor big copies for
+        the water's mirror;
+      - the grass, once on the graphics card, is not kept a second time;
+      - when the textures of all the maps visited add up past ~300 MB they
+        are let go and only the current map's load again (a short pause).
+  * The sky: one fixed set of small textures - the sky's base (its colours
+    for the time of day and the weather are carried by the dome itself),
+    the stars, the sun, the moon, and two cloud layers (fair and overcast,
+    tinted and darkened by the weather, drifting with the wind). They never
+    change, so in RTX Remix tag them once: ALT+X > Game Setup > Sky
+    Textures - the plain white sky base, the star field, the sun, the moon
+    and the two cloud textures. RTX Remix keeps that in rtx.conf.
+    rtx.skyAutoDetect is set back to 0 (5.08's 2 gave a broken sky).
+  * Fountains: their running water is the clear, see-through teal of the
+    rivers and lakes now, still flowing down.
+  * A dialog over the game view (leaving a dungeon, a door's question):
+    shown as a menu - its darkened world see-through to the 3D world, no
+    MM6 DX9 HUD drawn into it (it showed dark purple with pieces of the HUD
+    cut out).
+
+A LIVING SKY, RUNNING FOUNTAINS (5.08)
+  * The sky dome is now layered: the painted sky (its colours by the time of
+    day and the weather), a sun - a bright disc in a soft glow - crossing it
+    by the game's clock, the moon (a pale disc with darker seas and a faint
+    halo) across the sky from it at night, and a layer of clouds drifting
+    across it with the wind: scattered fair-weather clouds when it is clear,
+    more and greyer when cloudy, a low grey ceiling when overcast and a dark
+    one in storms (they move faster in a storm). The sun and moon fade
+    behind thick cloud.
+  * RTX Remix sky: launch.exe sets rtx.skyAutoDetect = 2 - RTX Remix tells
+    the sky by its own camera (the eye at its centre) and its draws without
+    depth test, which the sky dome is. (4.24's mode 1 had taken the HUD for
+    sky; the HUD is interface now.)
+  * Fountains: their water streams run - their texture flows down, as the
+    enhancer's 3D fountain data asks (its "flow" tables are read for every
+    3D object with running water).
+
+CLEAR WATER AS IN 4.94 (5.07)
+  * The water is the clear, see-through teal of 4.94 again in every mode
+    (RTX Remix too): the sandy bed with its light ripples shows through it,
+    only a light touch deeper blue further out. The bed is lighter and lies
+    closer under the surface (120 - 200 units), so it shows clearly.
+  * The little waves of 5.06 stay.
+
+TROPICAL WATER: CLEAR SHALLOWS, DEEP BLUE, LITTLE WAVES (5.06)
+  * The water's colour now follows its depth, as in a tropical sea: clear,
+    sandy turquoise in the shallows along the banks, blending into deep
+    blue further out. The surface itself is a light ripple pattern drifting
+    over it; the waves are small and gentle now (a calm bay, not a swell).
+  * RTX Remix: the water is solid again (blended, RTX Remix showed it in
+    patches - water here, the bed there, black between). The depth colours
+    make it look clear and blended all the same; mark the water's ripple
+    texture "Animated Water" in ALT+X for RTX Remix's reflections.
+  * Without RTX: the shallows are see-through (the sandy bed shows), deeper
+    water more solid, with the sky mirrored in it.
+
+NO WATER ON THE SLOPES (5.05)
+  * Water lay over hillsides by the river - tiles there were taken for
+    water (by their mark or 5.04's picture names). Water is now only a tile
+    MM6 marks as water AND that lies flat (its four corners within a step
+    of each other); a sloping tile is never water. The picture-name rule of
+    5.04 is gone.
+  * The riverbed stays just under the ground on the banks (it flickered
+    with the ground where both met).
+
+NO WATER ON THE HILLS (5.04)
+  * 5.03 counted MM6's tile flags 0x100 / 0x200 as water - they are not: the
+    hillsides with those tiles became "water" (see-through water sheets on
+    the slopes, holes where their ground was taken out). Water is again a
+    tile marked as water (flag 2), or a tile whose picture is named as water
+    ("wtr...", "swmtyl") and is not cut out - the river tiles that 5.02 left
+    with their ground over the water.
+
+THE WATER ON TOP, AS IN 4.94 (5.03)
+  * The texture lying over the rivers was the ground itself: some of the
+    river's tiles are MM6's "water edge" kinds (not marked plain water), and
+    their ground - 6 units above the water surface - stayed in the terrain,
+    covering the new water. Every ground triangle of a water cell goes now,
+    whatever its picture, and those water edge kinds count as water.
+  * The water is the clear teal water of 4.94 again in every mode (RTX
+    Remix included): blended but fairly solid, the bed showing through.
+  * The bed lies lower (at least 120 units under the surface in the river)
+    and has its light ripples (caustics) again.
+
+THE WATER ON TOP OF THE RIVERBED (5.02)
+  * 5.01 took the corners of the water tiles for banks: MM6 keeps the ground
+    under its water tiles a little above the water surface, so the riverbed
+    was raised to that ground there and lay over the water - a green-brown
+    sandy texture where the river should be. The water tiles' corners are
+    water now: the bed lies well below the surface everywhere in the river
+    and only meets the ground at the real banks.
+
+RIVERS IN THEIR BANKS (5.01)
+  * The water had one level for the whole map - but a river runs downhill:
+    above that level its banks were flooded (water lying on the ground,
+    waves running over it), below it the water sank under the ground. The
+    water now takes its level from the map's own water tiles, corner by
+    corner (and up to three tiles out along the banks), so every river and
+    lake lies at its own height, inside its banks; the ground above the
+    water hides it, as a bank does.
+  * Waves: calm at the shore, full a couple of tiles out - they no longer
+    run up onto the ground.
+  * The bed follows each river's own level, falling away gently from its
+    banks.
+  * RTX Remix: the water's surface shows the map's own (HD) water picture
+    again instead of the painted green one laid over it.
+
+RIVERS AND LAKES WITH WATER IN THEM AGAIN (5.00)
+  * RTX Remix: the water was blended (see-through) - RTX Remix left it nearly
+    invisible: only the bed showed, with white seams along its tiles and a
+    white outline along every bank (the surf). With RTX Remix the water is
+    now a solid surface and there is no surf; launch.exe adds
+    rtx.opaqueMaterial.layeredWaterNormalEnable to rtx.conf - mark the
+    water texture "Animated Water" once in ALT+X and it gets moving,
+    reflective ripples. (Without RTX: clear water and surf as before.)
+  * The bed falls away gently from the banks (no more black pits along the
+    shore), and every bit of ground that dips under the water level gets
+    water and bed too - no holes between the land's edge and the water.
+
+NO MORE MAGENTA SCREEN (4.99)
+  * A game view could come from the enhancer without this frame's "world is
+    keyed" note (the enhancer showing a frame again, or keying it a frame
+    early). It was then taken for a menu and went out as it was: the whole
+    world magenta (the key colour) with the enhancer's own HUD over it. A
+    frame whose world is still largely the plain key colour is now always
+    drawn as a game view - the 3D world under it, MM6 DX9's HUD over it. The
+    render log notes when it happens ("a game view came without its key
+    note").
+
+ANY SCREEN SHAPE, HUD BUTTONS WHERE THEY ARE DRAWN, NO WATER FLICKER (4.98)
+  * Any aspect ratio, any window or screen size (RTX Remix output): the 3D
+    world is drawn over the whole window - its view simply goes on past the
+    sides of the enhancer's picture (no black bars, whatever the shape of
+    the window or the enhancer's 4:3 / 16:9 picture). MM6 DX9's HUD is laid
+    out for the window itself and drawn over it on its own: the portraits,
+    bars, minimap, compass, clock and the menu button always fit the window.
+  * The HUD's buttons: their places were worked out for the window while
+    the HUD was drawn inside the enhancer's picture - with a picture of
+    another shape than the window the clicks missed. Drawing and clicking
+    now use the same layout.
+  * The water flickering back to the old water: the map's water uses more
+    than one picture; only one was taken out of the terrain, the others
+    stayed at nearly the same height as the new water and the two showed in
+    turns. All water tiles' pictures go now.
+  * Sky: in clear weather no fog is set any more (RTX Remix turns it into its
+    volumetric fog, which washed the view and the sky out to white). If RTX
+    Remix still shows no painted sky, mark the sky's texture "Sky Texture"
+    in ALT+X once - the sky pictures are always the same, so RTX Remix keeps
+    that.
+
+THE LAND MEETS THE WATER, CLEAR WATER, LAPPING SHORES (4.97)
+  * One flat water level for the whole map. 4.92 - 4.96 laid the water under
+    the shore tiles along the land's slope - sheets of water on the beaches,
+    the land seeming to float, the sky showing through gaps beneath it.
+  * Under the water a real bed now runs on from the land: at the shore it is
+    the land's own height, and it falls away into the deep the further it is
+    from land (up to a few metres), lighter sand in the shallows, darker in
+    the deep. The land touches down into the water all round every island
+    and riverbank - no sky below anywhere.
+  * The water is clear again (you see the bed in the shallows) and keeps the
+    sky's mirror (without RTX Remix). With RTX Remix: mark the water texture
+    "Animated Water" once in ALT+X for its reflections.
+  * The shore: the water laps - its level rises and falls a few units, so
+    its edge creeps up the beach and back - with only a thin line of foam
+    right at the shore riding along with it (blended now, so it also shows
+    right in RTX Remix; the big foam sheets are gone).
+
+FLUFFY GREEN TREES (4.96)
+  * No more pines: every tree is a regular, full green broadleaf tree (the
+    red, pink and orange ones stay cherries in blossom).
+  * Fluffier crowns: about 300 small leaf clusters per tree, each two cards
+    turned every which way (4.93's three square cards per cluster read as
+    cubes), filling soft lumps around the limbs' ends, shaded as one round
+    mass, twigs reaching into the lumps. Smaller, denser leaves in the
+    clusters; a shorter trunk with the crown starting lower, a little wider.
+
+SHORES WITHOUT PATCHES, SPRUCES EVERYWHERE (4.95)
+  * RTX Remix: the white and black patches along the shores were the surf's
+    foam - RTX Remix took its moving cut-out for a solid sheet (white where
+    the foam is, black where it is see-through). No surf with RTX Remix now;
+    without RTX it stays.
+  * The bed under the water had light lines that read as a tiled pool floor:
+    now a darker, muddier bed with pebbles and weed, and the water is less
+    see-through.
+  * Trees: the round green trees looked like lumps of cubes - every tree is
+    now a tall spruce, except the red, pink and orange ones, which stay
+    cherry trees in blossom.
+
+WAVES, THE WORLD PAST THE EDGE, NORTHERN SPRUCES (4.94)
+  * Waves: the water near you (about 30 m around) is real moving geometry -
+    five overlapping waves, mostly one way like wind, long swells and short
+    chop, rising and falling; their slopes catch the light (RTX Remix) and
+    bend the sky's mirror (without RTX). Further out the water lies flat;
+    the waves fade into it without a step.
+  * The bottom of the world: past the map's edge the ground now slopes on
+    outward and down under the sea, the sea reaches to the horizon, and the
+    sky dome goes on well below the horizon - no more looking into the void
+    at the world's edge.
+  * Trees: the pines are now tall northern spruces like the ones in
+    Skyrim's forests - a long straight trunk, bare below with a few dead
+    stubs, reddish bark with dark scaly patches, and a narrow crown in the
+    upper half: layers of branches reaching out and drooping at their tips,
+    curtains of needle sprays hanging from them. More of MM6's trees become
+    spruces (tree02, 05, 06 and the bare 27-29); the cherry blossoms and a
+    few broad green trees stay.
+
+REAL WEATHER, CLEAR WATER, PINES AND CHERRY BLOSSOMS, NO LIGHT BLOCKS (4.93)
+  * Weather ([Display] RealWeather = 1): the enhancer still decides when it
+    clouds over, rains, storms, snows or blows sand (and plays the rain and
+    thunder), but all of it is now drawn in the 3D world - RTX Remix sees
+    and lights it:
+      - the painted sky clouds over (more, greyer clouds; three steps:
+        clear, cloudy, overcast), made on a worker thread - no stutter;
+      - the sun dims under the clouds (without RTX the world darkens);
+      - fog thickens with rain, snow and sand (RTX Remix: its volumetric
+        fog - launch.exe adds rtx.volumetrics.enableFogRemap and
+        enableFogColorRemap to rtx.conf);
+      - rain falls as thin streaks around you, anchored to the world,
+        slanting and gusting with the wind, heavier in storms; none under a
+        roof; snow drifts down in flakes, sand blows across;
+      - lightning lights the whole world for a moment.
+    The enhancer's flat picture of the weather (its rain streaks, darkening
+    and snow) is left out of the frame. The weather's changes ease in over a
+    few seconds. 0 = the enhancer's weather picture as before.
+  * The light blocks in the rain (4.89 - 4.92): where the old HUD had been,
+    the weather laid over the world was cut away with it; and an unknown New
+    HUD setting was taken for MM6's original HUD. Both fixed.
+  * RTX Remix sky: where RTX Remix shows no sky, it shows the clear colour -
+    that is now the painted sky's own colour for the time of day and the
+    clouds instead of a fixed light blue.
+  * Water: clearer - a light, partly see-through teal over a sandy, pebbled
+    bed with soft light ripples, and more mirror-like (without RTX Remix the
+    sky's reflection is stronger still).
+  * Trees: only the height comes from MM6 now. Every tree becomes a tall
+    dark-green pine (the conifers and tree25), a pink cherry in full blossom
+    (the red, pink and orange trees: tree03, tree04, tree34) or a full,
+    rounded green tree (all the others, the bare ones too), each with its
+    own proportions and a thicker, darker trunk.
+
+REAL TREES, SKYRIM-LIKE GRASS, SURF AND A MIRRORING SEA (4.92)
+  * Trees ([Display] RealTrees = 1): MM6's tree pictures are replaced by
+    real 3D trees made on the fly - a trunk with furrowed bark, branches and
+    leaves or needles. Conifers (fir, tree30/31/33) get whorls of drooping
+    needle branches; broadleaf trees a trunk forking into limbs and a lumpy
+    crown of leaf clusters; the bare ones (tree27/28/29) a trunk and a
+    tangle of bare branches. Each takes its height, crown width, where the
+    crown starts, the trunk's thickness and its leaf and bark colours from
+    MM6's own picture, so a red maple stays red and a blue spruce blue.
+    Every tree of a kind is one mesh, turned and sized a little differently
+    (RTX Remix: replace one mesh, all of that kind change). Not Skyrim's own
+    trees - those belong to Bethesda - but made in that spirit.
+    0 = the pictures as solid shapes (4.88).
+  * Grass: most of it is now Skyrim-like tufts - each clump three crossed
+    cards of a painted tuft of about 70 thin blades fanning out from the
+    root, dark below, light and partly dry at the tips - with a few single
+    blades, flowers and leafy plants among them close by.
+  * Water: darker and deeper, more mirror-like (without RTX Remix the sky's
+    reflection is stronger), and surf along the shores: white, bubbly foam
+    that runs up the beach and draws back, in three waves a little apart.
+
+LUSHER GRASS, A PAINTED SKY, REALISTIC WATER (4.91)
+  * Grass: bushier and lusher - up to 24 broader blades a clump, more clumps,
+    packed closer, and leafy plants (broad leaves fanning out from the root)
+    among them.
+  * Sky ([Display] RealSky = 1): a painted sky in the manner of Skyrim's - deep
+    blue overhead fading to a pale haze at the horizon, big soft layered
+    clouds with bright tops and grey-blue undersides, seen in perspective.
+    Warm orange dawns and dusks, a dark night sky with stars. It turns
+    slowly (once an hour). 0 = the map's own sky picture.
+  * Water ([Display] RealWater = 1): deep blue-green water made of many
+    overlapping waves (one way mostly, like wind), with lighter crests, still
+    drifting. Without RTX Remix the painted sky is mirrored in it. With RTX
+    Remix: mark the water texture "Animated Water" once in ALT+X (the
+    texture is always the same, so RTX Remix keeps that) for path-traced
+    reflections and refraction.
+
+A KNEE-HIGH MEADOW, NO OLD HUD BEHIND THE MENUS (4.90)
+  * Real grass is now a knee-high meadow: denser clumps of long, thin,
+    leaning blades in five greens (a few dry, straw-coloured ones among
+    them), with seed plumes, purple lupine spikes, pink campions, dandelions
+    and daisies scattered through it. Close by up to 16 blades a clump,
+    fewer further away; flowers in the near and middle distance.
+  * RTX Remix: the meadow is built once and kept on the graphics card while
+    you stay within the same 128 units, instead of half a million vertices
+    sent anew every frame - RTX Remix keeps its geometry, and it costs
+    almost nothing while standing or turning.
+  * The game menu, the pause screen and the other menus over the game showed
+    MM6's original HUD behind them, darkened (the menus take their backdrop
+    from MM6's own 640x480 frame). With MM6 DX9's HUD on, that backdrop is
+    now the world alone over the whole frame - the old HUD's bottom bar and
+    side panel are gone there too.
+
+MM6'S ORIGINAL HUD GONE FOR GOOD, REAL GRASS (4.89)
+  * With the Graphics Enhancer's New HUD switched off, the game showed MM6's
+    original 640x480 HUD (stone frame, portraits, minimap, buttons) around a
+    small 3D view. That HUD is now cleared completely: the world is drawn
+    over the whole screen and MM6 DX9's own HUD sits over it. Clicks on the
+    places where MM6's hidden old buttons were go nowhere. This works from
+    the first frame, even before the bridge script sends its data: the frame
+    itself shows which HUD is there. (The 3D view keeps MM6's own centre, so
+    the horizon sits where it did in the old view.)
+  * Grass: the grass pictures are replaced by real 3D grass - clumps of thin,
+    tapering blades that bend and lean, in four shades of green, thinning
+    out with distance. In RTX Remix they stand still (each blade is real
+    geometry for the path tracer); otherwise they sway a little in the
+    wind. [Display] RealGrass = 1 (0 = the enhancer's grass pictures). Works
+    without the enhancer's grass file too; the enhancer's Grass setting
+    still sets how far it reaches (0 = no grass).
+  * The render log now says every 10 s whether MM6 DX9's HUD is drawn and,
+    if not, why (Own HUD: ...).
+
+SOLID 3D TREES AND DECORATIONS, STEADY SPRITES, HUD PORTRAITS (4.88)
+  * Trees, bushes, rocks, statues and the other decorations were flat
+    pictures turned towards the camera: they swung round while looking about
+    (in RTX Remix their shadows and lighting swung with them) and had no
+    sides. Each one is now a solid shape made from its own picture: the
+    outline puffed up front and back (a round crown, a narrow trunk), in three
+    such slices 60 degrees apart, standing still in the world at a fixed
+    angle. They look solid from every side and no longer move as you turn.
+    These are built from MM6's own pictures, not hand-made models.
+  * RTX Remix: every decoration of a kind is the same mesh drawn with its own
+    position, so in the RTX Remix toolkit you can replace one tree kind with
+    a real 3D model and every tree of that kind gets it.
+  * Monsters, items and spells stay pictures (they have views from 8 sides)
+    but face where you stand rather than where you look: turning the view no
+    longer swings them around.
+  * [Display] Sprites3D = 1 (0 = flat pictures as before), SteadySprites = 1.
+  * HUD portraits: only the face inside MM6's oval frame is used, smoothly
+    scaled - no white zigzag over the heads, no black specks.
+  * The enhancer's HUD no longer shows for a moment after a menu, while
+    loading or when the HUD's data comes late: the last drawn HUD stays.
+
+MM6 DX9'S OWN IN-GAME HUD - NO OLD HUD UNDER IT (4.87)
+  * The Graphics Enhancer's New HUD is built on MM6's original one: it draws
+    over it and hands its clicks on to MM6's old buttons underneath. In the
+    game view MM6 DX9 now uses a HUD of its own instead, drawn into the picture
+    itself (part of the frame RTX Remix / Direct3D 9 show, at its
+    resolution), and its clicks act directly - MM6's old interface is never
+    used for them:
+      - bottom: the four heroes as round gold-ringed portraits (MM6's faces)
+        with HP and SP bars (numbers in them), a gem for "ready"; food on the
+        left, gold on the right. Click a hero: select; again: character screen
+      - top right: the minimap (MM6's area map, monsters as dots, your arrow)
+        in a gold ring, a compass, + / - to zoom it, a clock. Click the map:
+        MM6's map
+      - top left: the menu plate - the game menu
+    The look follows the enhancer's HUD; it is all drawn by MM6 DX9 (no
+    picture of the enhancer's is used).
+  * The enhancer's HUD areas are see-through in the game view; its menus,
+    character pages, houses etc. stay as they are.
+  * MM6_DX9.ini [Display] OwnHud = 0 gives back the enhancer's HUD.
+
+NO OLD ESCAPE MENU (FLOPPY DISK) BEFORE THE NEW GAME MENU (4.86)
+  * Opening the game menu showed MM6's old Escape menu - its floppy disk and
+    old buttons - for its first frames: the Graphics Enhancer draws its new
+    game menu over MM6's own, and until it has, MM6's is in the picture. The
+    same for the character screen, spellbook, rest and info pages.
+  * Until the new menu / page is drawn, the last picture now stays up (at most
+    1.5 s). With the enhancer's New HUD off its old menus are the only ones,
+    and nothing is held.
+  * launch.exe updates its lines in MM6GE_57_FullHD.lua (backup *.lua.orig).
+
+THE ORIGINAL GAME'S OLD INTERFACE NO LONGER FLASHES UP (4.85)
+  * Now and then MM6's own old 640x480 picture (its original interface) showed
+    for a moment between two of the Graphics Enhancer's pictures - when the
+    enhancer had none of its own for a frame (opening or leaving a screen, a
+    house, a dialog, and in the game view) and during map loading.
+  * In the game, MM6's old picture is now never put on screen while the
+    enhancer draws: the last new picture simply stays up until the next one
+    (up to 1.5 s - a screen the enhancer never draws still comes through
+    after that), and during a map's loading for as long as it loads.
+  * The title screen and main menu (before a game is loaded) are MM6's own
+    and stay as they are.
+  * launch.exe updates its line in MM6GE_57_FullHD.lua (backup *.lua.orig).
+
+NO MORE DOUBLED, STUTTERING PEOPLE IN RTX (4.84)
+  * 4.82 told RTX Remix to keep its scene objects 4 frames (instance /
+    acceleration structure caching). For walls and ground that is fine, but
+    every moving sprite - a walking peasant, a monster - then showed its places
+    of the last frames as well: doubled people that stuttered along.
+  * launch.exe sets those two rtx.conf lines back to RTX Remix's own value, 1
+    (only lines 4.82 wrote - a value of your own stays). The dungeon caching
+    of 4.82 (MM6 DX9's own) stays: it never touched the sprites.
+
+NO LIGHT FLICKER ON THE GRASS TUFTS IN RTX (4.83)
+  * The grass tufts were flat pictures that always turned to face the camera,
+    and swapped to another wind pose picture every frame. In RTX Remix that
+    meant their shadows on each other and on the ground turned while looking
+    around, and every tuft got a new material each frame - flickering light
+    and dark patches on every bush.
+  * In RTX mode they now stand still: each tuft is two crossed pictures at its
+    own fixed angle (like real plants, the same from every side), with one
+    picture (no wind poses). Shadows and light stay put.
+  * MM6_DX9.ini [Display] RtxStillGrass = 0 brings back the turning, swaying
+    tufts. (Plain Direct3D 9 output keeps them as before.)
+
+RAIN, CACHING, SMOOTHER LOOKING, CALMER LIGHT IN RTX (4.82)
+  * Rain was purple: the enhancer draws its weather (rain, the storm's
+    darkening, mist) over the world - over the key colour - so rain drops
+    came out as purple streaks and the darkened key as a solid purple screen.
+    Each pixel is now taken apart: the key colour's share (at its level this
+    frame - the darkening lowers it) becomes see-through, what lies over it
+    keeps its colour. Rain falls over RTX Remix's world.
+  * Caching: dungeons were built again every frame (twice in RTX mode) - now
+    only when something in them changed (a door, an animated texture). RTX
+    Remix kept instances 4 frames (taken back in 4.84: doubled sprites).
+    Your last log (4.81): about 28 frames a second in the world (was 15).
+  * Smoother looking around: the path-traced view eases after MM6's turning
+    steps (about 1/30 s; big jumps at once). MM6_DX9.ini [Display]
+    LookSmoothing = 0 (off) ... 100 ms, 30 by default. Reflex and DLSS frame
+    generation are switched on in rtx.conf (frame generation needs an RTX 40
+    or 50 card).
+  * Light shimmering: the sun moved every game minute and the party's light
+    indoors moved with every step - RTX Remix took each as a new light and
+    started its light history again. The sun now moves in 10-minute steps,
+    the party's light jumps after 128 units; RTX Remix keeps a longer light
+    history (rtx.di.maxHistoryLength = 8).
+  * rtx.conf lines are only added when missing - your own values stay.
+
+LESS LAG IN THE WORLD WITH RTX (4.81)
+  * Your render log showed the game at about 15 frames a second in the
+    world (60 in the menus): every frame the Full HD world was also drawn on
+    a second Direct3D 9 device and read back to the CPU for MM6's mouse
+    picking - 30 to 50 ms a frame, on the same graphics card RTX Remix
+    path-traces with.
+  * In RTX mode that picture is never seen (RTX Remix draws the world), so it
+    is no longer read back at all, and the picking buffer (what is under the
+    mouse) is made every third frame only. The HD buffer is also no longer
+    copied every frame just to be put back. Expect roughly 2 - 3 times the
+    frame rate in the world.
+  * MM6_DX9.ini [Display] RtxPickEvery = 1 ... 8 (3 by default): how often
+    the picking is made - 1 is every frame (slower), higher is faster.
+
+A REAL CRASH LOG: MM6_DX9_crash.log (4.80)
+  * When the game dies with an error, MM6 DX9 writes MM6_DX9_crash.log next
+    to MM6.exe (the one before is kept as MM6_DX9_crash.old.log):
+      - the error and exactly where it happened, as module + offset
+        (e.g. MM6.exe+0x8A3C1, d3d9.dll+0x1F00, MM6patch.dll+...), and for a
+        memory error which address was read or written
+      - the registers and the code bytes at that place
+      - the call stack: the frame chain and the return addresses found on
+        the stack, each as module + offset
+      - what the game was doing: MM6's screen, indoors / outdoors / main
+        menu, graphics mode and options, controller / interface, how long
+        ago the enhancer last showed a picture
+      - the last 96 lines MM6 DX9 noted before the crash (also when
+        MM6_DX9.log is off)
+      - every loaded module with its place in memory
+    Then the crash goes on to MMExtension / Windows as before (ErrorLog.txt
+    is still written).
+  * After a crash launch.exe says so and names the files to send.
+  * The render log you sent (4.78) ends with MM6's own 640x480 frames right
+    after a menu opened - most likely that crash; the new log will show where.
+
+SMOOTH FADE INTO AND OUT OF THE GAME MENU (4.79)
+  * RTX Remix: opening or closing the game menu (and any change of screen -
+    character pages, houses, chests) now fades: the last picture of the old
+    screen fades out over the new one in about a quarter of a second, instead
+    of a hard cut with a flicker.
+  * A menu picture with nothing see-through in it (its first frame or two)
+    left RTX Remix's picture without the world for that frame - a flash. The
+    world is now always drawn under the enhancer's menus.
+  * MM6_DX9.ini [Display] SmoothMenus=0 turns the fade off.
+
+NO GLITCH WHEN THE GAME MENU OPENS (4.78)
+  * For the first frames of the game menu (and other screens of the
+    Graphics Enhancer) the enhancer has no picture of its own yet and let
+    GrayFace show MM6's old 640x480 screen for a moment - a flash of the old
+    menu / a different picture size. Now the last picture simply stays up
+    until the enhancer's own is ready (at most 0.4 s; screens the enhancer
+    never draws still show as before).
+  * launch.exe adds one line to MM6GE_57_FullHD.lua for this (backup
+    MM6GE_57_FullHD.lua.orig).
+
+START ONLY OPENS THE GAME MENU, LEFT STICK OVER ITS BUTTONS (4.77)
+  * Start opens the game menu from the game view and does nothing anywhere
+    else (it no longer closes the game menu or other screens - B does that).
+  * In the game menu (and save / load, houses, chests, conversations) the
+    left stick goes over the buttons like the D-pad: up / down through Resume,
+    Save game, Load game, New game, Quit game and the settings categories,
+    left / right over to the rows and buttons beside them. Held, it repeats.
+    In the game view the left stick still walks and turns.
+
+B IN THE GAME VIEW REALLY DOES NOTHING NOW, NO STUTTER BETWEEN PAGES (4.76)
+  * 4.75's check for "a spell is waiting for its target" took the enhancer's
+    answer as yes whenever it gave back anything but false - so in the game
+    view B still sent Escape, and the game menu came up. Only a real yes
+    counts now.
+  * A second B right after B closed something (a page, a house) is ignored
+    for a moment, so it cannot reach the game view as a second Escape.
+  * LB / RB (and Y from another page) switching pages: for the few frames
+    between closing one page and opening the next, the game view showed - a
+    stutter. The last picture of the page now stays up meanwhile, the way the
+    enhancer does it for its own chapter icons.
+
+B ONLY CANCELS, START OPENS THE GAME MENU (4.75)
+  * B on the controller only cancels / closes: a page, a house, a chest, a
+    dialog, the game menu itself, a spell waiting for its target. In the bare
+    game view B does nothing - it no longer opens the game menu.
+  * The game menu has its own action, "Open / close the game menu", on Start
+    by default (MM6 DX9's own pause menu was there: it stays on F10, and can be
+    put on any button in Controls & display (Back) > Controller).
+  * Settings with B on Escape / Start on the pause menu are switched once.
+
+Y OPENS THE INVENTORY ON THE PAGES TOO (4.74)
+  * Y on the character screen's other tabs (Stats, Skills, Awards) goes to the
+    Inventory; on the spellbook, quests, notes, map, calendar or rest page it
+    closes that page and opens the character screen on its Inventory.
+  * On the Inventory itself Y is item info (right click), as before.
+  * Next school in the spellbook moved from Y to X (the footer shows it).
+
+Y OPENS THE INVENTORY (4.73)
+  * Y in the game view opens the character screen's inventory (GrayFace's
+    inventory key, I by default). Quick cast (S) is no longer on Y - it can
+    be put on any button again in Controls & display (Back) > Controller.
+    Settings that still had Y on quick cast are switched once.
+  * On the pages Y stays item info (spellbook: next school).
+
+LEFT STICK LEFT / RIGHT LIKE THE D-PAD ON THE PAGES (4.72)
+  * On the character / spellbook / info pages the left stick pushed left or
+    right does what the D-pad does: on the character screen Stats - Skills -
+    Inventory - Awards, on the other pages a cursor step (held: repeats).
+    In the game view the left stick still walks and turns.
+
+SORT BUTTON, LT / RT HEROES, D-PAD TABS ON THE CHARACTER SCREEN (4.71)
+  * The backpack has a Sort button (top right of the BACKPACK panel; X on the
+    controller): the items are grouped by kind - weapons, armour, ... scrolls,
+    potions - the bigger first, packed from the top left. If MM6's grid would
+    not take them all back that way, they are packed by size alone; if not
+    even that, nothing changes.
+  * On the character / spellbook / info pages, with the controller:
+      LT / RT          previous / next hero
+      D-pad left/right Stats - Skills - Inventory - Awards (character screen)
+      A                click   (was: Space)
+      Y                item info (right click); in the spellbook: next school
+      X                sort the backpack (Inventory)
+      LB / RB          pages, B close - as before
+    The footer shows LT RT Next hero and D-pad Tabs while the controller is
+    used. Everywhere else LT / RT / A / X / Y / the D-pad are unchanged.
+
+LB / RB NEVER OPEN THE GAME MENU (4.70)
+  * LB / RB on the pages switched by pressing Escape and then the next page's
+    key - an Escape that reached the game view opened MM6's game menu. Now
+    the page is switched the way the enhancer's own chapter icons do it: MM6's
+    close action of the open page, then the next page's open action once the
+    game view is back. No Escape key is used, so the game menu cannot come up.
+  * Everything else the bumpers do is unchanged (game view: next character /
+    turn-based mode, LB + D-pad snapping; MM6 DX9's menus: tabs).
+
+CONTROLLER OR KEYBOARD & MOUSE INTERFACE - SWITCHES BY ITSELF (4.69)
+  * Whatever you used last decides the interface, by itself: touch the
+    controller (a button or a stick) and the controller interface shows;
+    move the mouse or press a real key and it goes back to keyboard & mouse.
+    (The controller's own cursor moves and clicks do not count as mouse.)
+  * The controller interface:
+      - the enhancer's character / spellbook / info screens show the pad's
+        buttons in their footer: B Close, Y Next hero (spellbook: next
+        school), LB RB Pages
+      - Y on those screens is now next hero / next school (like Tab)
+      - the enhancer's game menu (Escape) shows B Resume, A Select, D-pad
+        Move, and "B" on its Resume row; its rows and buttons are D-pad stops
+        (the cursor jumps to them, no pulling-around)
+      - MM6 DX9's own menus (Start / F10) show A / B / LB / RB prompts
+  * The keyboard & mouse interface: the same screens show Esc / Tab / Wheel
+    as the enhancer made them, MM6 DX9's menus show Enter / Esc / F9.
+  * launch.exe adds the prompts to MM6GE_64_CharScreen.lua and
+    MM6GE_65_GameMenu.lua (backups *.lua.orig).
+
+NO SNAPPING ON THE ENHANCER'S CHARACTER / INFO SCREENS (4.68)
+  * On the Graphics Enhancer's Kodex screens (character pages, spellbook,
+    quests, notes, map, calendar, rest, chests) the cursor is never pulled
+    onto anything any more: no settling onto a button after the right stick
+    lets go, and the D-pad moves the cursor in plain steps (held: repeats).
+    The right stick and the mouse move it freely as before.
+  * Everywhere else (game view with LB + D-pad, houses, menus) snapping works
+    as before.
+
+SEE-THROUGH PANELS, WHITE GRID LINES, STEADY CURSOR ON KODEX SCREENS (4.67)
+  * The black panels (backpack, equipment, item, lists) and the backpack /
+    chest cells are half see-through now as well (RTX: the world shows
+    through them at about 50%; without RTX the glass under them shows).
+  * The grid lines are white instead of blue; the inner panel lines and the
+    selected tab are grey. The outer trim stays gold.
+    (launch.exe starts again from MM6GE_64_CharScreen.lua.orig for this.)
+  * The controller cursor jumped around on the character screen: 4.64's
+    correction compared the cursor with where MM6 sees its mouse - but on the
+    enhancer's Kodex screens the controller's stops are the places as drawn,
+    and MM6 sees its mouse in its old layout there, so it "corrected" towards
+    the wrong places (also after letting go of the right stick). On those
+    screens the cursor is now put exactly on the drawn place and left there.
+
+BLACK GLASS, BUMPERS NO LONGER OPEN SETTINGS (4.66)
+  * The see-through background of the enhancer's screens is black instead of
+    blue, just as see-through (RTX: the world shows through about half). The
+    grid lines, the inner lines and the selected tab stay blue, the trim gold.
+    A file changed by 4.65 is updated by launch.exe (only the glass line).
+  * LB / RB on the pages sometimes opened MM6's game menu (Settings): the
+    next page's key went out on a timer, and when the page took longer to
+    close - or the Escape reached the game view as well - the game menu came
+    up. Now the page is closed, the game view is waited for, and only then is
+    the next page opened; a game menu that comes up anyway is closed again.
+
+THE ENHANCER'S SCREENS IN BLUE GLASS, BLACK PANELS, GOLD TRIM (4.65)
+  * The Graphics Enhancer's "Kodex" screens - character pages, spellbook,
+    quests, notes, map, calendar, rest, chests - get MM6 DX9's look:
+      - the background: blue, see-through glass over the world (in RTX the
+        path-traced world shows through it, tinted blue, half see-through)
+      - the panels (backpack, equipment, item, lists): black, opaque
+      - the backpack / chest grid: black cells with blue grid lines
+      - the panels' outer frames: gold trim (brighter than before); the inner
+        lines and the selected tab in blue
+  * launch.exe changes the colours in Scripts\Modules\MM6GE_64_CharScreen.lua
+    (backup MM6GE_64_CharScreen.lua.orig; only where the original lines are
+    found, so another version of the enhancer is left alone). Pictures, icons
+    and layout are the enhancer's own and unchanged; clicks and controller
+    snapping work the same.
+  * MM6_DX9.ini [Display] HudStyle=0 gives back the enhancer's own look
+    (purple-grey glass, brown panels) at the next start.
+  * Without RTX, in Full HD the glass behind the panels is made by the
+    enhancer's DLL and stays grey; the panels, grid and trim change.
+
+CONTROLLER SNAPPING LANDS ON WHAT IT AIMS AT (4.64)
+  * The Graphics Enhancer moves the mouse on its HD HUD (party, minimap,
+    buttons in the side bars and corners) and on its 16:9 screens (character
+    screen, spellbook ...) to MM6's 640x480 places - not a straight scaling of
+    the window. The D-pad / right-stick snapping put the cursor by straight
+    scaling, so it often sat beside the button it meant.
+  * Now the cursor is put there and then corrected by what MM6 itself reports
+    as its mouse, a few times a second, until MM6 sees it on the button (up to
+    five small steps, usually one or two). Moving the stick stops it at once.
+  * On the enhancer's screens the next target is chosen from where MM6 sees
+    the cursor, so D-pad directions follow the picture.
+  * Where no button is known, the D-pad step now moves the cursor a fixed
+    step on screen from where it is (before: it could jump on the 16:9
+    screens).
+  * MM6_DX9.log notes the first few corrections ("snap: MM6 saw ...").
+
+LB / RB SWITCH BETWEEN THE GAME'S PAGES (4.63)
+  * On the character screen, spellbook, quests, notes, map, calendar or
+    rest screen, LB goes to the previous page and RB to the next, in this
+    order (it wraps around): Character - Spells - Quests - Notes - Map -
+    Calendar - Rest. In the game view LB and RB keep their own jobs (next
+    character / turn-based mode, LB + D-pad snapping).
+  * The page is closed and the next opened with its key, following your key
+    settings in GrayFace's controls (character screen: InventoryKey, I).
+  * A screen the bumpers do not know is named in MM6_DX9.log ("LB/RB on MM6
+    screen N") - send it if one of the pages is missed.
+
+DOOR STRETCHING INDOORS, PURPLE MENU BACKGROUND (4.62)
+  * Indoors (Castle Goblinwatch and others): with a door open, the ceiling
+    and floor around it showed stretched streaks. Faces moved by a door keep
+    the texture positions of where their corners used to be; where those no
+    longer fit the corners, the texture is now laid out again from the
+    corners (MM6's own texture directions, learnt from the faces that fit).
+    The render log names the first few faces refitted this way.
+  * RTX: the character screen showed a flat purple background. The
+    enhancer's glass over the world comes out darker and greyer (about
+    38 0E 38) than 4.61 looked for, so only a 3x3 spot was see-through (the
+    render log's "see-through box 1383,601 - 1385,603"). That colour is now
+    recognised too, so the world shows behind it.
+
+THE WORLD BEHIND MENUS IN RTX, 640x480 SCREENS SCALED UP (4.61)
+  * RTX Remix: when the game is paused in a menu (Escape menu, save/load,
+    character screen, houses, chests, travel), the path-traced world now
+    stays visible behind it instead of the Graphics Enhancer's darkened copy.
+    The enhancer's darkened world backdrop is made see-through and the 3D
+    world is drawn under it on the graphics card, so RTX Remix lights it.
+    MM6_DX9.ini [General] RtxMenuWorld=0 brings back the old backdrop (use it
+    if a purple tint shows anywhere instead of the world).
+  * MM6's own 640x480 screens (title, screens GrayFace shows itself) are
+    scaled to the full picture at the display's resolution. With "Stretch to
+    screen" on they now fill the whole screen in RTX mode too (before: a 4:3
+    box), and the clicks follow GrayFace's own stretch.
+  * The enhancer's interface is drawn at the display's own lines ("Full HD
+    resolution: Match the display", up to 1584) and scaled from there.
+
+STRETCH MODE WITH THE ENHANCER'S SCREENS - CLICKS MATCHED (4.60)
+  * "Stretch to screen" stays as you set it (4.59 turned it off, which
+    squeezed the picture into the middle and cut the enhancer's screens).
+  * The cause of the dead clicks (4.58's click trace): GrayFace takes the
+    mouse over the whole stretched width, while the Graphics Enhancer
+    draws its character screen, houses, chests and menus in the 4:3
+    middle. MM6 DX9 now moves every mouse message on those screens before
+    GrayFace sees it, so a click reaches what is drawn under the cursor.
+    The game view is left as it is (the enhancer handles its HUD there).
+  * Controller: the D-pad and the cursor magnet use the same places -
+    the 4:3 middle on the enhancer's screens, the whole stretched window
+    in the game view. (Before, they used MM6's 3D view rectangle as if it
+    were the screen position: the cursor went to the top left corner.)
+
+CLICK TRACE (4.58)
+  * The render log (MM6_DX9_render.log) now notes the first 30 left clicks:
+    where in the window, GrayFace's 4:3 box and the 640x480 point it
+    should give, the point MM6 actually got, the screen, the size of the
+    enhancer's frame and the aspect / stretch settings - to find out why
+    clicks on the enhancer's screens (character screen, houses) miss.
+
+GRAPHICS SETTINGS CLEANED UP, RTX REMIX EFFECTS (4.57)
+  * F10 > Settings > Graphics, with the 3D world on the graphics card:
+    the Graphics Enhancer settings that no longer change anything are
+    left out - preset, anti-aliasing, supersampling, texture filtering,
+    renderer, sky, view distance, terrain detail, cloud shadows, god
+    rays, lens flare, particles, model shadows, ambient occlusion, water
+    reflections, waves, morning mist, wildlife, true perspective, night.
+    Kept: Force Full HD, Full HD resolution, Full HD, New HUD, HD
+    textures, field of view, grass (the GPU world's grass uses it).
+  * In RTX mode the effects become RTX Remix's own, written into rtx.conf
+    next to MM6.exe and used from the next start (or live in ALT+X):
+    Volumetric light (god rays), Fog / morning mist, Bloom (lens glow),
+    Water waves, Reflections, Motion blur.
+  * Less CPU per frame in RTX mode: a pass over every pixel of the
+    enhancer's frame that built rectangles nobody used any more is gone.
+
+DUNGEONS IN FULL HD ON THE GRAPHICS CARD (4.56)
+  * Indoors, the Graphics Enhancer's Full HD view (MM6's dungeon renderer
+    run band by band on the CPU) is now drawn by MM6 DX9 on the graphics
+    card too, with MM6's click / pick buffer filled from the card (every
+    dungeon face, monster, item and decoration) - as outdoors since 4.29.
+    With the 3D world on the graphics card nothing of the enhancer's
+    world picture is computed on the CPU any more, in RTX mode as well.
+  * launch.exe adds one line to the enhancer's MM6GE_57_FullHD.lua for
+    it (original kept as .orig). It is added only when that function
+    looks as expected; a newer enhancer whose code differs is left alone
+    (dungeons then stay on the CPU there) - so updates of the enhancer do
+    not break. The render log says "Full HD on the graphics card
+    (indoors)". Off with everything else: F10 > Settings > Options >
+    "Enhancer Full HD on graphics card".
+
+OVERLAY INTERFACES REMOVED (4.55)
+  The interfaces of 4.48 - 4.53 that lay over the Graphics Enhancer's are
+  gone: MM6 DX9's game menu (Esc), graphics menu (F9), character screen
+  (stats, skills, inventory, equipment, awards, using / mixing items) and
+  HUD (party bar, minimap, clock). Esc, the character screen, the HUD and
+  the menus are the Graphics Enhancer's / MM6's own again, as before 4.48.
+  The pause hub's "Game menu" opens MM6's / the enhancer's menu again.
+  Kept: the D-pad on the enhancer's screens (below), the full-screen
+  movies in RTX mode (4.46), the monster and sprite fixes (4.46, 4.47),
+  and the Graphics tab in F10 > Settings.
+
+CONTROLLER ON THE GRAPHICS ENHANCER'S OWN SCREENS (4.54)
+  * The D-pad now jumps between the buttons of the enhancer's styled
+    escape menu (all its plates, also Key Bindings, Graphics Enhancer and
+    the language row - before only MM6's own buttons under it).
+  * On the enhancer's other screens with few of MM6's own buttons, the
+    D-pad also jumps to the buttons of the enhancer panel that is open
+    (read from the enhancer's own tables, so it follows its updates).
+  * Where no button is known in that direction, the D-pad moves the
+    cursor a step that way - so every screen can be used with the
+    controller (A clicks, the right stick moves freely). Nothing in the
+    enhancer's files is changed.
+
+DEATH MOVIE AND OTHER FULL-SCREEN MOVIES IN RTX MODE - FIXED (4.46)
+  * MM6 plays its full-screen movies (the death movie, the intro after
+    "New game", the ending) by writing each frame straight onto the screen
+    surface, without showing it the normal way. Through DxWrapper into
+    RTX Remix nothing came out: about 20 s of a frozen picture with sound.
+  * In RTX mode the bridge script now takes each decoded movie frame and
+    MM6 DX9 shows it through RTX Remix, centred, 4:3, with black bars.
+    Skipping with a key or click is still handled by MM6 itself.
+  * The render log says "movie (MM6's full-screen video): ... frames shown".
+
+MONSTERS - BETTER RENDER LOG (4.46)
+  * The 4.45 log line counted "hostile" monsters by a flag MM6 only sets on
+    monsters turned against the party, so it always said 0. It now says how
+    many monsters are within 5000 of the party, and lists the 6 nearest:
+    name, distance, height, AI state, and the picture drawn and its size
+    (or NOT drawn). Every monster on the maps of your 4.45 log was drawn
+    (406 of 406, 181 of 181, 284 of 284), so the 4.46 log is needed to see
+    what goes on with the enemies at that bridge.
+
+MONSTERS IN THE GPU WORLD (4.45)
+  * A monster whose current animation has no picture is now drawn with
+    its standing picture, as MM6 does, instead of being left out.
+  * Every 10 s the render log says what became of the map's monsters:
+    drawn (hostile of all hostile), removed, invisible, no picture -
+    and the first animation without a picture.
+
+WATER IN THE GPU WORLD / RTX REMIX (4.44)
+  * White lines across the water - fixed. The water under the shore
+    tiles lay 6 units lower than the map's own water tiles, and the
+    sky showed through the step between them. All water is now at the
+    same height.
+  * Dark outline along the shores - fixed. The see-through part of the
+    shore tiles was black, and texture filtering blended it in. It is
+    water blue now.
+  * Moving water: the water texture drifts slowly, like the enhancer's
+    waves (a texture transform, which RTX Remix keeps).
+  * Reflections: RTX Remix makes water reflective and see-through once
+    its texture is marked as water. Do this once:
+      ALT+X > texture categorization (Game Setup) > click the water >
+      tick "Animated Water" (or "Water").
+    RTX Remix saves it in its rtx.conf.
+
+WRONG TEXTURES AFTER TRAVELLING - FIXED (4.43)
+  MM6 loads the textures of each map anew, so the same texture number
+  is a different texture on the next map. The GPU world kept its
+  number -> texture list from the first map, so after travelling the
+  hills and roads showed house walls and windows.
+  A texture is now reused only while the game still has the same name
+  under that number.
+
+GRASS SIZE AND DENSITY (4.42)
+  Tufts are about 1.7x the size of 4.39's, which was too small: now
+  between 4.38's and 4.39's. There are also about 2.4x as many: a
+  meadow rather than single tufts.
+
+3D CRATES / BARRELS TEXTURES - FIXED PROPERLY (4.41)
+  The enhancer's 3D objects get texture coordinates made for the sizes
+  in its data files. MM6GE_36_*3DData.lua lists them, for example
+  GEBrlSide = {256, 128}.
+  Their only pictures are HD ones (GEBrlSide is 1024 x 512), and that
+  is also the size the game holds in memory. So 4.40 still showed them
+  4x too big.
+  The sizes are now read from those data files. For all other
+  textures, the order is MM6's own file first, then the game's memory.
+
+STRETCHED / SMEARED TEXTURES ON 3D OBJECTS - FIXED (4.40)
+  The enhancer's 3D crates, barrels, wells and other objects showed
+  stretched or smeared textures in the GPU world.
+  MM6's texture coordinates on each surface go with the size the game
+  itself has loaded for that texture. The GPU world divided them by the
+  size in MM6's original files instead. It now uses the game's own
+  size from its memory, for outdoor models and for dungeons.
+
+GRASS COLOUR AND SIZE (4.39)
+  The grass pictures store red, green, blue, alpha in that order. 4.38
+  read them the other way round, so the grass came out blue-teal. Now
+  it is green. Tufts are also less than half as tall as in 4.38: about
+  ankle to knee high instead of hip high.
+
+GRASS IN THE GPU WORLD / RTX REMIX (4.38)
+  The enhancer's grass was drawn by its GrassNative.dll into the CPU
+  picture that the GPU world replaces, so it was missing in Direct3D 9
+  and RTX. It is now real geometry on the graphics card, made from the
+  enhancer's own grass pictures (Data\MM6GraphicsEnhancer-Grass.bin:
+  12 tufts x 17 wind poses).
+    * Placed on the same tiles: full grass, jungle, and the grass/dirt
+      and jungle edges at half.
+    * Not under houses or bridges, and not on trees or rocks.
+    * The same tufts every time you pass, swaying with the wind.
+    * Cut out by alpha test, so RTX Remix lights and shades it.
+  Range follows the enhancer's own Grass setting (1500 / 2500 / 4000 /
+  5000 units); Grass Off = no grass.
+
+CYAN SHORES IN THE GPU WORLD / RTX - FIXED (4.37)
+  MM6's shore tiles (wtrdr*, the enhancer's HD ge0054 - ge0065) have
+  cyan (0, 252, 252) where the water shows through. The GPU world drew
+  that cyan, so bright bands ran along every river and coast.
+    * The cyan is now see-through (alpha test, as RTX Remix expects for
+      cut-out surfaces).
+    * The map's water tile is laid just under those tiles.
+
+PURPLE BESIDE MENUS AND CHARACTER PAGES - FIXED (4.36)
+  The enhancer's menus, character pages and conversations show the
+  last HD world, darkened, beside their 4:3 panels. With the GPU world
+  that HD world had been filled with the key colour (magenta) for the
+  frame before, and darkened magenta is purple.
+  The HD world is now kept and put back right after each frame is
+  shown. launch.exe adds one line to MM6GE_57_FullHD.lua for this,
+  after the enhancer's FHD_Present.
+
+GRAPHICS ENHANCER PROFILE FOR THE GPU WORLD / RTX REMIX (4.35)
+  While "3D world on graphics card" is on, launch.exe switches off the
+  enhancer settings that only draw on its hidden CPU picture, or that
+  disagree with the Direct3D 9 / RTX world:
+    Edge AA, Cloud shadows, God rays, Lens flare, Ambient particles,
+    Model shadows, Wildlife, Grass, Ambient occlusion,
+    Water reflections, Morning mist, Waves, View shear, Supersampling.
+  RTX Remix makes real shadows, light shafts, reflections and AO.
+  View shear tilted the enhancer's camera, so clicks missed what the
+  GPU world shows.
+  Kept: Full HD, New HUD, HD textures, weather, view range, and all
+  interface and gameplay options.
+  Your own values are kept in MM6_DX9.ini [GraphicsEnhancerSaved] and
+  are put back as soon as the GPU world is switched off.
+
+OUT OF MEMORY - FIXED (4.34)
+  ErrorLog.txt 11:42 PM: "Not enough memory resources are available to
+  process this command" (MM6patch.dll, during RTX Remix's present). MM6
+  is a 32-bit program.
+  The GPU world mapped every archive it reads whole into the game's
+  memory: the enhancer's 207 MB HD texture archive, its 64 MB HD
+  sprites, and MM6's own archives - about 300 MB.
+  Now only their directories are read, and each picture is read when
+  it is needed. Sprite palettes (a few KB) are kept.
+
+ENHANCER FULL HD ON THE GRAPHICS CARD - REBUILT, ALSO WITH RTX (4.33)
+  OpenGL is not used anywhere. Everything below is Direct3D 9 on the
+  graphics card (NVIDIA or any other).
+  * Its own Direct3D 9: Windows' d3d9.dll is loaded from a copy named
+    %TEMP%\MM6DX9\mm6dx9_d3d9.dll. Loaded by its own path, Windows had
+    handed back RTX Remix's d3d9.dll, which caused the 4.30 hang. Now it
+    is a separate Direct3D 9 on the card, working next to RTX Remix. So
+    "Enhancer Full HD on graphics card" works in RTX mode too, and is on
+    again (switched on once for everyone).
+  * Object references follow MM6 exactly (MM6GE_39_ModelLimit's notes):
+    (model * 64 + facet) * 8 | 6, models 128-511 as kinds 7 / 4 / 1,
+    monsters | 3, decorations | 5, items | 2, depth in the high word,
+    sky = depth 0xFFFF.
+  * The enhancer's CPU effects (cloud shadows, god rays, haze, AO,
+    water ...) are skipped while the GPU world is what is shown. They
+    were drawn on the hidden HD picture that is never seen.
+  * The textures of this device live on the card only, at most 512
+    texels. There is no second copy in the 32-bit game's memory.
+  * RTX mode: the game menu's "Saved game" picture and the talk / house
+    backdrops are drawn by this device. 4.32 gave a flat blue picture.
+  * With the HD world drawn on the card, the enhancer's own 640 copy of
+    it is right already, so nothing is pasted over it.
+  launch.exe updates its line in MM6GE_57_FullHD.lua (backup: .orig).
+  If clicking buildings, people or items outdoors misbehaves:
+  Options > "Enhancer Full HD on graphics card" > Off, and send
+  MM6_DX9_render.log.
+
+RTX REMIX'S DEVICE NO LONGER TAKEN OVER (4.32)
+  The 4.30 render log showed the "Full HD on the graphics card" device
+  being created inside RTX Remix (Windows gave back the d3d9.dll that
+  was already loaded). MM6 DX9 then took it for RTX Remix's own device
+  ("back buffer 16x16"), one frame took 28 s, and the world stopped.
+    * The device is never made in RTX mode now.
+    * The RTX Remix device hook leaves MM6 DX9's own private device
+      alone.
+
+HANG AT THE LOADING SCREEN - FIXED (4.31)
+  The game hung at the loading screen in RTX mode. The likely cause is
+  4.29's "Enhancer Full HD on graphics card": it opens a second Direct3D
+  9 device next to RTX Remix's, the first time the world is drawn.
+    * It is now off by default, and switched off once for everyone.
+    * It only works in Normal mode (not with RTX Remix).
+    * It starts only after the map has been shown for 3 seconds.
+  To try it, in Normal mode: Options > "Enhancer Full HD on graphics
+  card" > On.
+
+RTX: HUD AND SKY BY RTX REMIX'S OWN RULES (4.30)
+  RTX Remix's option list showed why the HUD stayed away:
+    * A screen-space (pre-transformed) draw - how the HUD over the world
+      is drawn since 4.27 - is interface only with
+      rtx.preTransformedVerticesIsUI = True. The default is off.
+      launch.exe now sets it in rtx.conf.
+    * rtx.skyAutoDetect = 1 (sky by camera position), added in 4.24,
+      took the HUD - drawn without a camera - for sky, behind the world.
+      launch.exe sets the line it wrote back to 0.
+  The sky dome is now drawn at the far end of the depth range (viewport
+  depth 1). RTX Remix takes such a draw as sky (rtx.skyMinZThreshold,
+  default 1).
+  Start once with launch.exe so rtx.conf is updated.
+
+ENHANCER FULL HD WORLD ON THE GRAPHICS CARD - DIRECT3D 9 (4.29)
+  With the Graphics Enhancer's Full HD, MM6's own software renderer
+  drew the HD world on the CPU every frame. It writes two buffers:
+    - the picture,
+    - MM6's reference / depth buffer, which is how MM6 knows what is
+      under the mouse.
+  Now, outdoors, the graphics card draws both through Direct3D 9:
+    - It uses a private device: Windows' own d3d9.dll, never RTX
+      Remix's.
+    - The picture is the same world as the GPU world, at the HD size.
+    - A second pass with a small shader writes each pixel's object
+      reference (model facets, monsters, decorations, items) and its
+      depth.
+    - Both are read back into the enhancer's buffers, and MM6's CPU
+      render of the HD world is skipped.
+  OpenGL is not used.
+  Setting: Options > "Enhancer Full HD on graphics card" (on, applies
+  at once). It needs "3D world on graphics card". Dungeons stay on the
+  CPU: MM6 marks the rooms it draws as seen for the map.
+  Experimental: if clicking buildings, people or items outdoors stops
+  working, switch it off and send MM6_DX9_render.log.
+  launch.exe adds one line to MM6GE_57_FullHD.lua (backup: .orig).
+
+RTX: HUD LAYER PICTURE FOR CHECKING (4.28)
+  15 seconds into the world, the interface layer of one frame is saved
+  as MM6_DX9_hud.bmp next to MM6.exe. Magenta marks where the 3D world
+  shows through. If something such as the minimap is missing on
+  screen, this picture shows whether it reached RTX Remix.
+
+RTX: HUD AS A SCREEN-SPACE DRAW (4.27)
+  The 4.26 render log showed 402 solid interface rectangles reaching
+  RTX Remix and none on screen. With 3D in the frame, Remix does not
+  put orthographic draws over its picture.
+  The HUD over the world now goes in as a screen-space (pre-transformed)
+  alpha-blended draw. Games' own interfaces use this kind of draw, and
+  Remix rasterizes it over the path-traced world.
+  The render log also says whether rtx.conf has rtx.skyAutoDetect, and
+  which sky picture the dome uses.
+
+RTX: PARTY PORTRAITS, MINIMAP AND CLOCK SHOWN (4.26)
+  The New HUD's party portraits, minimap and clock float over the 3D
+  world. RTX Remix showed neither an alpha-blended nor an alpha-tested
+  interface over its path-traced world, so they were missing. The
+  interface now goes to RTX Remix as solid rectangles only: runs of
+  solid pixels, joined over the rows where they stay the same, drawn
+  in one call. No see-through pixels are involved, so nothing is left
+  for Remix to drop.
+
+RTX BACK ON, GAME MENU PICTURE, HD TREE SIZES (4.25)
+  * RTX: the crash guard switched the GPU world off whenever ErrorLog.txt
+    was written. That file also gets a line for a harmless script
+    message. Without the GPU world, RTX Remix only had the enhancer's
+    flat picture to work with, so there was no path tracing.
+      - Now only a real crash counts, and never in RTX mode.
+      - RTX mode always has the GPU world.
+      - A GPU world the guard had switched off comes back on once.
+  * Game menu (Esc): the "Saved game" picture and the backdrop of talk
+    and house pages showed streaks. They are taken from MM6's 640x480
+    frame, which has no world when the graphics card draws it.
+    ddraw.dll now keeps a 640x400 picture of its own world, updated
+    twice a second, and pastes it in. launch.exe adds one line to
+    MM6GE_26_PauseControlsLoadSave.lua for this (backup: .orig).
+  * People and HD trees: sprites are sized from the picture the game
+    itself loaded, times its SFT scale. The enhancer loads HD sprites
+    and lowers their scale to match. 4.24 drew HD trees at a quarter
+    of their size.
+  * Memory: HD pictures are kept at most 1024 texels on a side (sprites
+    512), so the 32-bit game does not run out of memory.
+
+RTX: HUD, SKY, HD TEXTURES AND HD SPRITES IN THE GPU WORLD (4.24)
+  * HUD in RTX mode: the interface around the 3D world is now drawn as
+    solid pieces: the top, the bottom HUD and the sides. The single
+    see-through frame used before did not show over RTX Remix's world.
+    Text and icons over the world are cut out by alpha test.
+  * Sky: the GPU world now draws the map's own sky (plansky1, plansky2
+    ...) as a slowly drifting dome, HD when the enhancer has an HD
+    version. launch.exe adds rtx.skyAutoDetect = 1 to rtx.conf, so RTX
+    Remix shows the dome as sky.
+  * HD textures: the enhancer's HD texture archives are now used, the
+    *.bitmaps.lod files in Data such as
+    zz_MM6GraphicsEnhancer-Test.bitmaps.lod, with 256 to 1024 texel
+    textures. Repeats stay MM6's own, so nothing gets smaller, only
+    sharper.
+  * HD sprites: the enhancer's HD sprites are now used (hd.sprites.lod
+    with the names in MM6GraphicsEnhancer-HDSprites.tsv, mostly trees),
+    at MM6's own size in the world. Sprites use mipmaps now, so they stay
+    calm at a distance.
+  * The enhancer's "HD textures" switch is followed: off = MM6's own
+    textures.
+  4K: the 3D world is drawn at the screen's full resolution (4K on a 4K
+  screen, in both modes). The enhancer's HUD comes from its Full HD DLL,
+  which makes at most 1584 lines; it is scaled up to the screen. MM6's
+  own interface logic is 640x480 inside MM6.exe.
+
+RTX FULL SCREEN SHRUNK TO THE DESKTOP AREA - FIXED (4.23)
+  4.21 added a check in RTX mode that fits a window to the screen. It
+  mistook the game's full screen for a window and shrank it to the work
+  area, so the desktop and taskbar showed around it. Full screen is now
+  recognised as full screen: no title bar, or a window that covers its
+  whole display. It is left alone. Only real windows are fitted.
+
+RTX FULL SCREEN ZOOMED IN / CUT OFF - FIXED (4.22)
+  In RTX mode, a Resolution other than the screen's own size made the
+  Direct3D 9 picture that size. RTX Remix shows that picture pixel for
+  pixel, so a bigger one came out zoomed in, with the right and bottom
+  cut off.
+  RTX Remix's picture is now always exactly the screen (full screen) or
+  the window's inside. Resolution still sets the game's own picture,
+  which is scaled into it. How many pixels RTX Remix really renders is
+  set in its own menu: ALT+X, then DLSS / upscaler and resolution
+  scale.
+
+NO FORCED RESTART, UNLOCKED RESOLUTION, ASPECT RATIO (4.21)
+  * The game never restarts by itself any more.
+      Normal mode: Window / Full screen, Display and Resolution are used as
+      soon as you leave Settings.
+      Mode (Normal / RTX), Aspect ratio, Stretch, frame rate, GPU world and
+      Full HD size are saved and used from the next start. In RTX mode the
+      picture size also waits for the next start: RTX Remix keeps the one
+      picture size it started with. "Restart now" in Settings still does
+      it at once if you want.
+  * Resolution is unlocked: Fit to screen, Stretch to screen, then every
+    size your display offers plus 640x480, 1280x720, 1600x900, 1920x1080,
+    2560x1440, 3200x1800, 3840x2160, 5120x2880 and 7680x4320. Sizes bigger
+    than the screen are drawn at that size and scaled down (sharper).
+  * Aspect ratio is back: Like the screen, 4:3, 16:10, 16:9, 21:9, 32:9.
+    It sets the shape of the screen, window and 3D world together, so the
+    icons stay clickable.
+  * RTX title screen shifted down under a black band and cut off - fixed:
+      - The game and launch.exe are now DPI aware. At 125% / 150% Windows
+        scaling, RTX Remix saw different pixel sizes from the game.
+      - The window frame is measured at the real scaling. A fixed 16 x 40
+        let the window reach below the screen.
+      - In RTX mode the inside of the window is set once to exactly RTX
+        Remix's picture shape, and it is kept on the screen.
+    The enhancer's 16:9 menus on a 16:10 screen still get thin black bands
+    at the top and bottom. Aspect ratio 16:9 removes them.
+
+ONE RESOLUTION SETTING (4.20)
+  Options > Resolution is now the only size setting (Window size, Render
+  resolution, Aspect ratio and Stretch are gone from the menu):
+    Fit to screen       the screen's own size and shape (in a window: the
+                        biggest window that fits); 4:3 menus keep their shape
+    Stretch to screen   the same, and 4:3 menus / screens fill the screen
+    640 x 480   1280 x 720   1920 x 1080   2560 x 1440   3840 x 2160
+                        full screen: drawn at that size, scaled to the screen;
+                        window: a window of exactly that size (the game takes
+                        its shape) - bigger than the screen: the biggest window
+                        that fits, drawn at the chosen size
+  Display mode (Window / Full screen) stays its own row. The display mode of
+  the screen itself is no longer switched (Refresh rate can still raise the
+  rate). Older settings: display mode and shape are reset once to the screen's.
+
+WINDOW SIZE: FIT TO SCREEN OR 480p - 4K (4.18)
+  Options > Window size works like Render resolution now:
+    Fit to screen   the biggest window of the game's shape that fits the
+                    screen (exactly, not the next size from a list)
+    480p 720p 900p 1080p 1440p (2K) 2160p (4K)   always offered
+  A size bigger than the screen (e.g. 4K on a 1200-line display): the window
+  is the biggest that fits, and the picture is drawn at the chosen size and
+  scaled into it - the GPU world, RTX Remix's picture and (Match the display)
+  the enhancer's Full HD world. Render resolution, when set, wins.
+
+RENDER RESOLUTION: FIT TO SCREEN OR 480p - 4K (4.17)
+  Options > "Render resolution" (under Resolution):
+    Fit to screen   drawn with as many pixels as the screen / window shows
+    480p 720p 900p 1080p 1440p (2K) 2160p (4K)
+                    drawn at that size and scaled to the screen - higher than
+                    the screen = sharper (supersampling), lower = faster
+  It sets: the GPU world's size (Normal mode), RTX Remix's picture (RTX mode,
+  the width follows the screen / window shape) and, with Full HD resolution
+  "Match the display", the enhancer's Full HD world (its limit: 1584 lines).
+  "Resolution" still picks the display mode itself; the game restarts to apply
+  either. If RTX Remix stays black with a render size other than the window's,
+  go back to Fit to screen and send the render log.
+
+RTX LIGHTING (4.16)
+  The GPU world was sent to RTX Remix without surface normals and without any
+  light - RTX Remix path-traces it, and that comes out black.
+  * Every triangle now has its normal: MM6's own facet normals for buildings
+    and dungeons (they face the open side - checked on New Sorpigal: floors up,
+    ceilings down), terrain normals pointing up, sprites facing the camera.
+  * RTX mode gives RTX Remix lights the way Direct3D 9 games do (it turns them
+    into its own): outdoors the sun, placed by the game's clock (east in the
+    morning, high at noon, west in the evening; dim moonlight at night),
+    indoors a torch-like light at the party. The render log says which.
+  * The sky is not part of the GPU world yet: RTX Remix shows it black.
+
+OPENGL KEPT OFF FOR REAL (4.15)
+  The render log showed the game running (key requests every frame) while no
+  frame at all reached Direct3D 9 / RTX Remix: the Graphics Enhancer had
+  switched its OpenGL renderer back on (a preset can), and its frames went to
+  its own OpenGL window. The bridge script's check that keeps OpenGL off
+  shared a counter with the GPU world's Full HD check, which always reset it
+  first - so it never ran. It has its own counter now and runs ~3 times a
+  second. The render log says PROBLEM when OpenGL is on or when no frame
+  reaches Direct3D 9.
+
+RTX MODE: WINDOW LOCK WITHOUT CHANGING THE WINDOW (4.14)
+  4.9 took the maximize button and sizing frame away to keep the RTX window at
+  its size. That changed the inside of the window by a few pixels after RTX
+  Remix had set up its picture for it - and it has been black ever since (the
+  4.8 screenshot still showed a picture). The window's style is now left as
+  it is; maximize, double-click and dragging the edges are just refused.
+
+RTX MODE: BLACK SCREEN WITH THE GPU WORLD (4.13)
+  The render log showed every frame reaching RTX Remix and the GPU world
+  drawn every frame - yet the window stayed black. Once a frame holds real 3D
+  geometry, RTX Remix path-traces it and treats the pre-transformed quad that
+  carried the HUD as part of the scene. The HUD frame is now drawn as an
+  orthographic draw, which RTX Remix lays over its picture as interface, and
+  launch.exe adds to rtx.conf (only when missing, your values stay):
+      rtx.orthographicIsUI = True
+      rtx.fallbackLightMode = 1      (a light when the scene has none)
+  The render log's header shows what rtx.conf has.
+
+RENDER LOG (4.12)
+  MM6_DX9_render.log, next to MM6.exe, is always written (a new one each game
+  start, at most 4 MB) - no .enable file needed. It says in plain words:
+  * at the top: version, mode (Normal / RTX), GPU world on/off, window or full
+    screen, resolution, and whether the files that matter are there
+    (dxwrapper.dll, RTX Remix's d3d9.dll and .trex, BITMAPS.LOD, SPRITES.LOD,
+    the enhancer's Full HD script, the bridge script), with PROBLEM lines
+  * every 2 seconds while something happens:
+      - the enhancer's frames that came in, how many were shown with Direct3D
+        9 / RTX Remix and how many were left to GDI - with the reason
+      - GPU world: key requests from the bridge script, keyed frames, world
+        drawn or not - with the reason - triangles, sprites, textures and the
+        camera (position, direction, focal length)
+      - MM6's own 640x480 frames shown by DxWrapper (RTX mode)
+  Send that file when the picture is wrong.
+
+MAGENTA WORLD FIXED (4.11)
+  * The world was filled with the key colour (magenta) but the GPU world was
+    not drawn under it: the frame was only treated as keyed when it came at
+    exactly the HD world's size, and the enhancer shows it at its own output
+    size (e.g. the window's). Any keyed frame now gets the GPU world; if the
+    world cannot be drawn, the keyed part shows black, never magenta.
+    MM6_DX9.log: "GPU world: keyed frame ...".
+
+GPU WORLD AT 1080p (4.10)
+  * The 3D world on the graphics card is drawn under the Full HD frame; with
+    Full HD off you only saw MM6's own 640x480 CPU picture. While "3D world on
+    graphics card" is on, the Full HD world and New HUD now stay on (launch.exe
+    and the bridge script), whatever Force Full HD says; the Graphics tab marks
+    them "kept on". Full HD resolution only sets the size of the interface
+    layer then (640x480 is fine and fastest) - not the world's.
+  * Normal mode: the GPU world is drawn at 1080 lines or more - in a smaller
+    window or at a low resolution it is drawn at 1080p into its own picture and
+    scaled down (MM6_DX9.log: "GPU world: drawn at 1920x1080, scaled to ...").
+    At 1080 lines and above it is drawn at the screen's own resolution.
+  * RTX mode: RTX Remix draws the world at its picture size - choose a 1080p
+    picture (Full screen + Resolution 1920x1080, or Window size 1080).
+
+RTX MODE: NO MORE CUT-OFF CORNER IN A WINDOW (4.9)
+  * In RTX mode RTX Remix draws into one picture of exactly the window's size
+    at start. A maximized (or dragged-bigger) window got a picture drawn for
+    the big window but showed only its top-left part, black elsewhere. The
+    window now keeps its size: no maximize button, no sizing frame, maximize /
+    double-click / size changes are refused, and a window that starts
+    maximized goes back to its own size. MM6_DX9.log: "RTX mode: window size
+    locked at ...".
+  * For a big RTX picture choose Display mode "Full screen" with Resolution
+    1920x1080, or a bigger Window size (e.g. 1080) - the game restarts.
+
+RTX MODE WITH THE FULL HD (1080p) WORLD (4.8)
+  * The Full HD frames go into RTX Remix's device the way DxWrapper's own do:
+    a dynamic texture refilled every frame (a managed one was not taken up
+    by RTX Remix each frame); it is let go of before the device resets.
+  * They are shown from the game thread from the first frame on (the
+    enhancer's blitter thread is switched off by ddraw.dll right away; before,
+    only the bridge script did it, some frames later).
+  * A lost / resetting device skips the frame instead of drawing it with GDI
+    (which only blanked the window under RTX Remix).
+  * MM6_DX9.log says how the Full HD frames go to RTX Remix ("RTX: Full HD
+    frame 1920x1080 ... -> RTX Remix's device") or why they don't.
+  Resolution 1920x1080 (or Match the display on a 1080p screen) with Full HD
+  resolution 1920x1080 gives RTX Remix a 1080p picture.
+
+FULL HD RESOLUTION 640x480 (4.7)
+  * Graphics > Full HD resolution: new "640x480 (480 lines)" - the world and
+    interface at MM6's own size (the width follows the shape: 854x480 at 16:9),
+    with the Full HD world's New HUD and effects. Fastest; the GPU world and
+    RTX mode still draw at the screen's resolution. The game restarts to apply.
+
+FULL HD OFF WORKS, NO BLACK SCREEN IN RTX MODE (4.6)
+  * Switching Full HD off (the Graphics Enhancer's own switch, or Graphics >
+    "Full HD" / "New HUD" off) now stays off: Force Full HD switched it straight
+    back on before. It steps back and says so; Graphics > Force Full HD turns
+    it on again. (A preset or the enhancer's Defaults button still gets undone.)
+  * RTX mode with the 3D world on the graphics card: DxWrapper's device has a
+    depth buffer for the world, and its own 2D picture - MM6's 640x480 frames,
+    i.e. everything with Full HD off, and the menus - was depth-tested against
+    a buffer nobody cleared: black. Depth testing is now off on that device
+    except while the world draws (also after a device reset).
+
+640x480 AND OTHER SMALL RESOLUTIONS (4.5)
+  * Resolution now lists every mode the graphics card offers, also the ones the
+    display's own list leaves out (640x480 on most flat panels) and the ones
+    Windows only lists with a scaling setting. Before, 640x480 never showed up.
+  * If Windows still refuses to switch the display to it, the desktop mode
+    stays and RTX mode draws its picture at the chosen size anyway (RTX Remix
+    renders 640x480, the graphics card scales it to the screen); a refresh rate
+    the display does not take falls back to its own.
+  * Window size also offers 480 and 600 lines.
+
+NORMAL MODE AND RTX MODE, RESTART TO APPLY (4.4)
+  * Pause menu > Settings > Options, first row "Mode":
+      Normal - Direct3D 9           everything drawn with Direct3D 9
+      RTX    - RTX Remix (d3d9.dll) the same into RTX Remix
+  * Mode, Display mode (window / full screen), Display, Resolution, Refresh
+    rate, Frame rate, Window size, Aspect ratio, Stretch, 3D world on graphics
+    card and Graphics > Full HD resolution are now all set up by launch.exe
+    before MM6 opens. Change any of them and the game restarts by itself when
+    you leave Settings (or use "Restart to apply"); unsaved progress is lost,
+    so save first. Setting a value back cancels the restart. The game starts
+    straight in a window or full screen (MM6's own "startinwindow" setting).
+  * RTX mode at any resolution, in a window too: DxWrapper's back buffer is
+    now exactly the size of the picture on screen - the window's inside in a
+    window, the display mode in full screen (DdrawOverrideWidth / Height).
+    4.3 used the desktop's size, and in a smaller window RTX Remix showed only
+    black. MM6_DX9_launch.log names the size ("RTX mode: Direct3D 9 picture").
+
+CRASH FIX (4.3)
+  * RTX Remix + 3D world on the graphics card: when DxWrapper let go of its
+    Direct3D 9 device (window / mode change, alt-tab, closing), MM6 DX9 freed
+    its world textures - and each freed texture came back through the hooked
+    device release and freed them all again, until it crashed in DDRAW.dll /
+    d3d9.dll (ErrorLog.txt: the same DDRAW.dll / d3d9.dll lines over and over).
+    The textures are now taken out of the lists before they are freed, and the
+    hook passes its own releases straight through.
+
+ONLY DIRECT3D 9 DRAWS, IN A WINDOW AND IN FULL SCREEN (4.2)
+  * Graphics output is Direct3D 9 (DxWrapper) or RTX Remix - the DirectDraw
+    choice is gone, and an old DirectDraw setting becomes Direct3D 9.
+  * The Graphics Enhancer's OpenGL renderer stays off always ("Renderer" and
+    "Texture filtering" show off; the "Enhancer HD world" option is gone).
+    Its card-only extras go with it: the 3D cloud sky. The GPU world's own
+    texture filtering is on the graphics card through Direct3D 9.
+  * The enhancer's frames are taken over within ~20 ms of its DLL loading
+    (was ~1 s), so no early frame goes out through GDI.
+  * After a crash launch.exe no longer switches to DirectDraw; it turns the
+    experimental "3D world on graphics card" off instead.
+  * Still not Direct3D 9: MM6 DX9's own pause / settings menu, a separate
+    see-through window over the game.
+
+DRAWN AT THE DISPLAY'S RESOLUTION (4.1)
+  * Graphics tab > Full HD resolution: new "Match the display" (now the
+    default): the world and the interface are drawn with as many lines as the
+    picture has on screen - the display mode the game runs in, or the window's
+    height in a window. The enhancer's limit is 1584 lines; on taller screens
+    (e.g. 4K) it stays at 1584 and is scaled up.
+  * The GPU world (Options > 3D world on graphics card) is always drawn at the
+    full resolution of the screen or window - 4K included - now with
+    anisotropic texture filtering.
+  * MM6's own menus are 640x480 pictures; they are scaled up as before.
+
+3D WORLD ON THE GRAPHICS CARD (4.0, experimental)
+  Options > "3D world on graphics card" (on by default with Graphics output
+  Direct3D 9 or RTX Remix). MM6 draws its world on the CPU; now ddraw.dll draws
+  it again as real Direct3D 9 3D geometry - world / view / projection
+  matrices, textured triangles, a depth buffer - which is what RTX Remix
+  needs to capture and path-trace a scene:
+    * outdoors: the 128 x 128 terrain with its tile textures and every model
+      (houses, castles, bridges, ships, walls)
+    * dungeons and houses: every wall, floor and ceiling (rebuilt each frame,
+      so doors move)
+    * monsters, NPCs, trees, torches and other decorations, items on the
+      ground and spells in flight: upright sprites facing the camera, with
+      their animation frame and the picture for the direction they face
+  Everything is read from the game's memory, textures from Data\BITMAPS.LOD
+  and Data\SPRITES.LOD; the camera is MM6's own. The game still draws its
+  world on the CPU too (clicking on things uses it), but in the Full HD frame
+  the world part is replaced: the bridge script fills the enhancer's HD world
+  with a key colour right before it is shown (one line launch.exe adds to
+  MM6GE_57_FullHD.lua), and only the interface is laid over the 3D world.
+  Needs: the Full HD world (Force Full HD), Graphics output Direct3D 9 or RTX
+  Remix. The enhancer's OpenGL renderer and its effects (3D clouds, god rays,
+  fog, water reflections, grass, birds) are not part of this world; spell
+  particles are not drawn yet; menus show MM6's own picture as before.
+  Turn it off in Options if anything looks wrong, and send MM6_DX9.log.
+
+RTX REMIX FIXES (3.9)
+  Graphics output "RTX Remix (d3d9.dll)":
+  * One Direct3D 9 device for everything. Remix captures one device; the
+    Graphics Enhancer's Full HD frames used to go to a second device (or its
+    OpenGL window), so Remix kept showing one old picture. They are now drawn
+    into DxWrapper's own device, on the game thread (the enhancer's blitter
+    thread is turned off in this mode). The enhancer's OpenGL renderer stays
+    off with Remix (Remix cannot see OpenGL), so the card sky is off here.
+  * Fixed back buffer at your display's resolution (DxWrapper
+    DdrawUseNativeResolution=1, DdrawMaintainAspectRatio=1): no more 640x480
+    picture frozen in the middle of the screen.
+  * No switching while the game runs: a window / full screen switch (F4)
+    rebuilds the device and Remix stays on the old one. F4 is ignored in this
+    mode and MM6 DX9 does not switch or resize the window by itself. Choose
+    Options > Display mode; it is used from the next start (MM6's own
+    "startinwindow" registry setting is set before the game reads it).
+
+SKY (3.8)
+  The Graphics Enhancer's sky (3D clouds, storm clouds, sun disc, dawn / dusk
+  glow) is drawn on the graphics card. Graphics tab > "Sky":
+    3D clouds / 3D clouds + painted sky / Original painted sky / Clear sky.
+  Choosing a card sky turns on what it needs: Full HD world, New HUD and the
+  Graphics card renderer. The row says "(active)" while the card draws it,
+  or what is missing. "Max HD" now includes 3D clouds.
+  It needs Options > "Enhancer HD world: Graphics card" (the default since
+  3.6); with "Direct3D 9 only" (3.5's behaviour) only MM6's own sky can show.
+  The sky shows outdoors only (dungeons have none).
+
+IN-GAME MENUS WITHOUT BLACK BARS (3.7)
+  * Direct3D 9 output: after GrayFace showed one of its 4:3 menu pictures, the
+    enhancer clears the bars beside it; ddraw.dll then showed its own last
+    Direct3D 9 picture (the old HD frame, or black) over the menu. The bar clear
+    now only goes into that picture, which the enhancer's next HD frame shows.
+  * The Graphics Enhancer shows only some menus over the HD world (character
+    screen, chests, houses, save / load ...); the rest came out 4:3 with black
+    bars. launch.exe now adds the other in-game menus to its list (quests / map /
+    notes, rest, spellbook, inventory in shops and chests, map entrance,
+    messages, spell targets, key config, video options, quick reference):
+    they lie over the last HD world, darkened, across the whole window. The
+    menu itself stays where MM6 expects it, so clicks are unchanged.
+    One line in Scripts\Modules\MM6GE_57_FullHD.lua, backup *.lua.orig.
+  * Still 4:3 with bars: the main menu, loading screens and videos (MM6 has no
+    HD world to put behind them).
+
+SMOOTH AGAIN, FRAME RATE AND REFRESH RATE UNLOCKED (3.6)
+  * Pause menu > Options > "Enhancer HD world": Graphics card (default again) or
+    Direct3D 9 only. 3.5 turned the enhancer's graphics card renderer off; its
+    texture and edge smoothing went with it and its effects moved to the CPU,
+    which made moving stutter and look jagged. The card is back on by default.
+  * "Frame rate": Unlocked (default) or VSync. Unlocked stops every wait for the
+    display: DxWrapper (ForceVsyncMode=1, EnableVSync=0), the enhancer's OpenGL
+    renderer (set by the bridge script) and MM6 DX9's own Direct3D 9 output.
+  * "Refresh rate": Highest (default) - launch.exe switches the display to the
+    highest refresh rate it offers at the game's resolution (e.g. 144 Hz instead
+    of 60), also at your desktop resolution; Windows puts it back when the game
+    ends. A resolution picked with its own Hz keeps that Hz.
+  * The enhancer's Direct3D 9 frames: one present per frame (the black bars
+    no longer cause an extra present, which made frame pacing uneven).
+  * After a crash, launch.exe also turns "Highest refresh rate" off.
+
+DIRECT3D 9 DOES ALL THE DRAWING (3.5)
+  With Graphics output "Direct3D 9" (the default again) or "RTX Remix":
+    * GrayFace's DirectDraw output -> DxWrapper -> Direct3D 9 (as before)
+    * the Graphics Enhancer's Full HD frames: its DLL showed them with GDI
+      (StretchDIBits / SetDIBitsToDevice, PatBlt for the bars); ddraw.dll now
+      takes those calls over and shows the frames with Direct3D 9 instead
+    * the enhancer's OpenGL renderer ("Graphics card") is kept off, as is its
+      texture filter (it needs that renderer) - launch.exe sets Renderer=0 in
+      its ini and the Graphics tab shows "(off: Direct3D 9 draws)".
+  Only the pause menu overlay is a separate window. MM6_DX9.log names the
+  d3d9.dll used for the enhancer's frames. With "DirectDraw (Windows)" all of
+  this is off and everything works as before.
+
+RTX REMIX (3.4)
+  Options > Graphics output: "RTX Remix (d3d9.dll)" sends GrayFace's DirectDraw
+  output through DxWrapper into RTX Remix's d3d9.dll. Install Remix's runtime
+  next to MM6.exe (its d3d9.dll and the .trex folder), choose the option and
+  restart the game. MM6_DX9.log names the d3d9.dll in use. launch.exe sets
+  D3d9HookSystem32 = 0 in dxwrapper.ini, so Windows' own d3d9.dll is never
+  used instead. ddraw.dll no longer loads d3d9.dll at start, so Remix stays out
+  of the game in the other modes.
+  Limit: MM6 draws its 3D world on the CPU (GrayFace's patch and the Graphics
+  Enhancer too) - Remix receives finished 2D pictures, not 3D scenes, so it
+  cannot path-trace, replace textures or add lights in this game. For a
+  picture at all with the Graphics Enhancer, its Full HD and graphics card
+  renderer must be off (they show their frames in their own window).
+
+MEMORY LIMIT (new in 2.0)
+  MM6.exe is a 32-bit program without the "large address aware" switch, so
+  Windows gives it only 2 GB of memory - too little for HD textures and
+  sprites. launch.exe now turns that switch on (one bit in MM6.exe's header),
+  which gives the game 4 GB on 64-bit Windows. The untouched exe is kept as
+  MM6.exe.noLAA.bak. To turn it off: MM6_DX9.ini [General] LargeAddressAware=0
+  (launch.exe then clears the bit again).
+
+TWO MODES (chosen automatically)
+  Companion mode - when GrayFace's MM6 patch (MM6patch.dll) is in the game
+    folder, e.g. with MMExtension and the MM6 Graphics Enhancer. The patch and
+    the enhancer keep doing ALL the display work (borderless fullscreen,
+    scaling, mouse look, Full HD). ddraw.dll just passes DirectDraw through to
+    Windows and hooks nothing in the game. What this adds:
+      * controller support, sent to the game as real key/mouse input, so it
+        works with every mod. Buttons are translated through the patch's key
+        remapping in MM6.ini ([Controls]), so WASD setups just work.
+      * right stick = mouse: moves the cursor in menus and turns the view in
+        GrayFace's mouse look.
+      * the pause menu (Start / F10) and settings (Back) in an overlay above
+        the game; the game is paused while they're open.
+      * pause tiles for the patch's quick save, quick load and inventory keys.
+      * the Keyboard tab edits the patch's own bindings in MM6.ini (they apply
+        the next time the game starts).
+      * a Graphics tab for the MM6 Graphics Enhancer: quality preset,
+        anti-aliasing, supersampling, texture filtering, HD textures, Full HD,
+        renderer, New HUD, field of view, view distance, terrain detail, cloud
+        shadows, god rays, lens flare, particles, model shadows, ambient
+        occlusion, water reflections, waves, mist, grass, wildlife, true
+        perspective and night style. Changes are applied live through the
+        enhancer's own API by Scripts\General\MM6DX9Bridge.lua (launch.exe
+        installs it); with "Pause while in menus" on they apply the moment you
+        return to the game.
+      * Full HD resolution (Graphics tab): 1920x1080, 2560x1440 (2K) or
+        2816x1584 (2.8; the most the enhancer's Full HD DLL accepts: 4096
+        pixels per row, 1592 rows - 4K is not possible). The
+        enhancer's 3D world and all its effects (shadows, water, grass, god
+        rays, particles, edge smoothing...) are drawn at that size; at 2K the
+        interface is scaled by exactly 3. launch.exe adds two lines to
+        Scripts\Modules\MM6GE_57_FullHD.lua so it reads this choice
+        (original kept as MM6GE_57_FullHD.lua.orig). Restart the game after
+        changing it. 2K costs about 1.8x the work per frame. If Full HD does
+        not come on at 2K, set it back to 1920x1080 (or delete the
+        FullHDHeight line in MM6DX9Bridge.cfg).
+      * Force Full HD (Graphics tab, on by default): keeps the Full HD world
+        (1920x1080), the New HUD, HD textures and the graphics card renderer
+        on. Whatever switches them off (the enhancer's Defaults button, a
+        preset) is undone within 2 seconds in the game view. If Full HD
+        can't start on your PC it stops trying after 3 attempts. Saved in
+        MM6DX9Bridge.cfg.
+      * Quality preset "Max HD": Full HD plus every effect at its highest
+        (view distance, terrain, grass, water, shadows, ambient occlusion,
+        god rays...), edge smoothing Normal, texture filter off. Ultra uses
+        640x480 supersampling instead, which does nothing in Full HD.
+    Higher resolution in this mode: Graphics Enhancer menu > Graphics >
+    Full HD (needs its New HUD), and Graphics > Renderer: Graphics card.
+    GrayFace's own display options are in MM6.ini (BorderlessFullscreen,
+    StretchWidth, ...). F4 toggles window/fullscreen (the patch's key).
+
+  DX9 mode - plain installs without GrayFace's patch. Everything described
+    below under RESOLUTION AND IMAGE applies there.
+
+  Force a mode in MM6_DX9.ini: [General] Mode=0 automatic, 1 DX9, 2 companion.
+
+INTRO VIDEOS
+  Skipped by default (3DO logo, JVC logo, intro movie) - straight to the main
+  menu. Settings > Display > Intro videos turns them back on (next start).
+  In-game videos are not affected. Any key, click or controller button still
+  skips a video that is playing.
+
+MENUS
+  Pause menu  - Start on the controller, or F10.
+                Big tiles: Resume, Quests, Map, Spellbook, Rest, Auto notes,
+                Calendar, Quick reference, Turn-based mode, Always run,
+                Settings, and Game menu (MM6's own save / load / quit).
+                The game is truly paused while it is open: no monsters move
+                and no game time passes.
+  Settings    - Back/View on the controller, the Settings tile, or F11
+                (F11 only in DX9 mode - with GrayFace's patch F11 is quick save).
+                Tabs: Controller, Keyboard, Display.  Also pauses the game.
+  Button prompts at the bottom show controller buttons when a controller is
+  connected and keyboard keys otherwise. Mouse works too.
+
+RESOLUTION AND IMAGE
+  MM6 itself always draws its picture at 640x480 - its 3D view, interface and
+  text are laid out pixel by pixel for that size, so a true higher internal
+  resolution would mean rewriting the game's renderer. What this layer does
+  is present that picture at your chosen resolution as cleanly as possible:
+
+  Resolution    Monitor native (borderless, instant alt-tab), or any true
+                fullscreen mode your monitor offers. After choosing one you
+                have 12 seconds to press A / Enter to keep it, otherwise the
+                previous one comes back - so a mode your screen can't show
+                can never leave you stuck.
+  Picture shape Fill screen, Keep 4:3 (black bars), or Sharp 4:3
+                (whole-number scaling).
+  Image quality Crisp HD (default) - pixels scaled up evenly, no shimmer
+                Smooth HD - an edge upscaler (Scale2x/4x) that rounds off
+                  jagged edges on text, the interface and sprites
+                Sharp pixels / Soft - plain nearest / bilinear
+  Mouse cursor  MM6's own cursor drawn scaled with the picture, or the plain
+                Windows cursor.
+  Also: window mode with 1x-6x size, VSync, Alt+Enter toggles fullscreen.
+
+DEFAULT CONTROLLER LAYOUT
+  Left stick ........ move forward / back, turn left / right
+  Right stick ....... mouse cursor
+  RT / LT ........... left click / right click (hold for info)
+  A ................. interact / talk / open (Space)
+  B ................. cancel / MM6 game menu (Esc)
+  X ................. attack (A)          Y .......... quick cast (S)
+  LB ................ next character (Tab) RB ......... turn-based mode (Enter)
+  Start ............. pause menu           Back/View .. settings
+  L3 ................ jump (X)             R3 ......... center view (End)
+  D-pad up / down ... look up / down       D-pad left . spellbook   D-pad right . rest
+  Every input can be set to any game command, mouse click/wheel, pause menu,
+  settings, nothing, or any keyboard key (Controller tab).
+
+CURSOR SNAPPING (companion mode)
+  In menus - character pages, spellbook, rest, shops and houses, chests,
+  quests/map/notes, the game menu - the D-pad jumps the cursor to the next
+  clickable thing in that direction (hold to keep going). Press RT to click.
+  In the game view the D-pad keeps its bindings; hold LB + D-pad to jump
+  between the HUD icons (portraits, menu buttons). LB tapped alone still
+  selects the next character.
+  Cursor magnet: when you let go of the right stick, the cursor settles onto
+  a button right next to it.
+  The targets come from the screen itself: the Graphics Enhancer's own
+  layout where it redraws a screen, MM6's buttons elsewhere. Needs the
+  bridge script (installed by launch.exe). If GrayFace's mouse look is on in
+  the game view, turn it off (middle mouse / Caps Lock) to use the cursor.
+  Settings > Options: "D-pad snaps in menus", "Cursor magnet". The jump
+  actions can also be put on any button or combo ("Cursor: jump ...").
+  HD HUD (3.1): with the enhancer's New HUD in the Full HD world, the minimap
+  cluster, the pulldown menu and the buff medallions are shown at the screen
+  edges, outside the 4:3 box. Snapping knows where they are: the D-pad
+  (LB + D-pad in the game view) and the right-stick magnet go to the icons
+  where they are drawn, at any Full HD size and aspect ratio. No snapping
+  while GrayFace's mouse look hides the cursor (it would turn the view).
+
+TWO ACTIONS PER BUTTON AND COMBOS
+  Controller tab: every button has Action 1 and Action 2 - one press does
+    both (e.g. A = Interact + Left click). A / Enter switches between the two
+    fields, Left/Right changes the highlighted one, Space binds a keyboard key.
+  Combos tab: 8 slots of "Hold [button] + press [button] = action", e.g.
+    Hold LB + press Y = Quick save. A / Enter steps through the three fields,
+    Left/Right changes the highlighted one, X / Del clears a slot.
+    A button you hold for a combo still does its own action when you tap it
+    alone (it fires when you let go). Order matters: hold the first button,
+    then press the second.
+  Saved in MM6_DX9.ini ([ControllerBindings2], [ControllerCombos]).
+
+KEYBOARD REMAPPING
+  Keyboard tab: pick a game command, press your new key. A key already used by
+  another command swaps with it. Changed rows show in gold with the original
+  key. If typing a save name is awkward because a letter is remapped, turn
+  "Keyboard remapping" off in Display, type, then turn it back on.
+
+TROUBLESHOOTING
+  * Esc in the settings menu (3.2): Esc goes back (settings -> pause menu ->
+    game) and also cancels "press a key" when binding. If the keyboard ever
+    does nothing in the menu, close and reopen it (F10 / Start): the keyboard
+    hook is renewed every time the menu opens.
+  * Camera judders when turning with the right stick: fixed in 2.0.1 (the
+    stick is now read every 2 ms with a precise clock, so the game gets small
+    even steps every frame). If it still stutters, turn off Windows "Enhance
+    pointer precision" (Mouse settings), or set MouseSensitivityDirectMul=1
+    in MM6.ini so GrayFace reads raw mouse input.
+  * Picture soft/blurry: F10 > Graphics > Anti-aliasing "Off" or "Normal"
+    (High smooths the whole picture on the graphics card), and Texture
+    filter "Off" if you used MM6HDUpscaler (its textures are already smooth).
+  * "Out of memory" or crashes in big outdoor maps: start the game with
+    launch.exe once (it sets the 4 GB switch), or run MM6HDUpscaler.exe.
+  * Create an empty file named MM6_DX9.log.enable in the game folder to get
+    MM6_DX9.log with diagnostic messages (display modes, window sizes, errors).
+  * If the game ever ignores input, click its window or alt-tab back to it -
+    the layer re-confirms the window as active within a quarter second.
+  * Black screen or crash at start: remove any other ddraw.dll/wrapper and
+    install the DirectX End-User Runtime from Microsoft.
+  * Controller not detected: it must be XInput (Xbox 360/One/Series or
+    compatible). PlayStation/Switch pads: use Steam Input or DS4Windows.
+
+BUILDING FROM SOURCE
+  MinGW-w64, 32-bit (Linux: apt install g++-mingw-w64-i686; Windows: MSYS2 +
+  pacman -S mingw-w64-i686-gcc, MINGW32 shell). Run ./build.sh ->
+  bin/ddraw.dll and bin/launch.exe.
+    src/ddraw.cpp   DirectDraw v1 emulation and GDI frame capture
+    src/render.cpp  Direct3D 9 presenter, upscalers, resolution switching, cursor
+    src/main.cpp    window handling, input & clock hooks, pause loop, remapping
+    src/pad.cpp     XInput controller
+    src/menu.cpp    pause menu and settings overlay
+    src/config.cpp  defaults, command list, MM6_DX9.ini
+    src/companion.cpp  companion mode: pass-through, input, overlay, enhancer bridge
+    src/forward.cpp    pass-through of ddraw.dll's internal exports
+    lua/MM6DX9Bridge.lua  MMExtension script for the Graphics tab
+    launcher/       launch.exe (embeds bin/ddraw.dll and the bridge script)

@@ -1,0 +1,29 @@
+name: build
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+  release:
+    types: [published]
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install MinGW-w64, zlib and LuaJIT
+        run: sudo apt-get update && sudo apt-get install -y g++-mingw-w64-i686 g++-mingw-w64-x86-64 libz-mingw-w64-dev luajit zip
+      - name: Build
+        run: ./make_release.sh
+      - name: Test the Lua bridge
+        run: ./wrapper/run_tests.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MM6_DX9_release
+          path: release/*.zip
+      - name: Attach the zips to the GitHub release
+        if: github.event_name == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${{ github.event.release.tag_name }}" release/*.zip --clobber
