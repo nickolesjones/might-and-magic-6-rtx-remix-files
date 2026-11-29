@@ -747,6 +747,48 @@ static void MeasureLoadRect(const void* bits, const BITMAPINFO* bmi, int sx, int
     loadRectOk = ok;
 }
 bool GePresent_LoadRect(RECT& r) { if (!loadRectOk || GetTickCount() - loadRectAt > 1500) return false; r = loadRect; return true; }
+// 6.86: the main menu's Create Party (MM6 screen 21). The enhancer's frame showed it as a 4:3 picture in its 16:9
+//  frame with its own additions, not filling the screen, and the clicks did not do what was under them. In RTX mode
+//  it is now MM6's own 640x480 picture (its screen buffer, 0x971068), stretched over the whole window as the game
+//  view is; StretchProc (companion.cpp, LoadInset) moves the mouse from the whole window into the 4:3 box the mouse is
+//  taken for, so every click lands on what is drawn under it. [Display] CreatePartyFill = 0: the enhancer's frame.
+static int CpMode() {                    // 0 the enhancer's frame, 1 MM6's picture in the 4:3 box, 2 stretched over the window
+    static int v = -1; if (v < 0) v = std::max(0, std::min(2, (int)GetPrivateProfileIntA("Display", "CreatePartyFill", 1, (ExeDirPath() + "MM6_DX9.ini").c_str())));
+    return v;
+}
+static bool CpScreen() { return remixMode && CpMode() > 0 && MemOk(0x4BCDD8, 4) && MemOk(0x5F811C, 4) && *(volatile int32_t*)0x4BCDD8 == 21 && *(volatile int32_t*)0x5F811C != -1; }
+bool GePresent_CreatePartyFill() { return CpScreen() && CpMode() == 2; }   // (companion.cpp: the mouse moved from the window into the 4:3 box)
+static bool CreatePartyFrame(HWND wnd) {
+    if (!CpScreen()) return false;
+    const uint32_t SCR = 0x971068;
+    if (!MemOk(SCR, 0x40028)) return false;
+    int mw = *(int32_t*)(SCR + 4), mh = *(int32_t*)(SCR + 8), mp = *(int32_t*)(SCR + 0xC); uint32_t mbuf = *(uint32_t*)(SCR + 0x40024);
+    if (mp >= 1280) mp /= 2;
+    if (mw != 640 || mh != 480 || mp < 640 || mp > 4096 || !mbuf || !MemOk(mbuf, (size_t)mp * 2 * 480)) return false;
+    RECT c; if (!GetClientRect(wnd, &c) || c.right < 16 || c.bottom < 16) return false;
+    // mode 1: the 4:3 box in the middle (where the mouse is taken - every click lands on what is drawn), black beside it;
+    // mode 2: stretched over the whole window
+    int bw = c.right, bh = c.bottom, bx = 0, by = 0;
+    if (CpMode() == 1) { bw = std::min((int)c.right, (int)c.bottom * 4 / 3); bh = bw * 3 / 4; bx = (c.right - bw) / 2; by = (c.bottom - bh) / 2; }
+    static std::vector<uint32_t> pic; pic.resize(640 * 480);
+    for (int y = 0; y < 480; y++) {
+        const uint16_t* r = (const uint16_t*)(uintptr_t)mbuf + (size_t)y * mp;
+        uint32_t* d = pic.data() + (size_t)y * 640;
+        for (int x = 0; x < 640; x++) { uint16_t v = r[x]; uint32_t R = (v >> 11) & 31, G = (v >> 5) & 63, B = v & 31; d[x] = 0xFF000000u | (R << 19 | (R >> 2) << 16) | (G << 10 | (G >> 4) << 8) | (B << 3 | B >> 2); }
+    }
+    BITMAPINFO bmi = {};
+    bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER); bmi.bmiHeader.biWidth = 640; bmi.bmiHeader.biHeight = -480;
+    bmi.bmiHeader.biPlanes = 1; bmi.bmiHeader.biBitCount = 32; bmi.bmiHeader.biCompression = BI_RGB;
+    EnterCriticalSection(&cs);
+    movieFrame = true;                                                   // (plain: no world key, no menu see-through)
+    bool ok = BlitShared(pic.data(), &bmi, 0, 0, 640, 480, bx, by, bw, bh, wnd);
+    movieFrame = false;
+    if (ok) lastFrame = GetTickCount();
+    LeaveCriticalSection(&cs);
+    static bool said = false; if (!said && ok) { said = true; Diag("Create Party: MM6's own picture at %d,%d %dx%d of the %ldx%ld window (mode %d; the enhancer's frame not used there)", bx, by, bw, bh, c.right, c.bottom, CpMode()); }
+    if (ok) g_diag.shownRemix++;
+    return ok;
+}
 static int WINAPI Hk_SetDIBitsToDevice(HDC dc, int xd, int yd, DWORD w, DWORD h, int xs, int ys, UINT start, UINT lines,
                                        const VOID* bits, const BITMAPINFO* bmi, UINT use) {
     HWND wnd;
@@ -756,6 +798,7 @@ static int WINAPI Hk_SetDIBitsToDevice(HDC dc, int xd, int yd, DWORD w, DWORD h,
         // ys: the lower-left corner for bottom-up DIBs
         int H = abs(bmi->bmiHeader.biHeight), top = bmi->bmiHeader.biHeight > 0 ? H - ys - (int)h : ys;
         MeasureLoadRect(bits, bmi, xs, top, (int)w, (int)h, xd, yd, (int)w, (int)h);
+        if (CreatePartyFrame(wnd)) return (int)lines;
         if (remixMode) {
             EnterCriticalSection(&cs);
             bool ok = BlitShared(bits, bmi, xs, top, (int)w, (int)h, xd, yd, (int)w, (int)h, wnd);
@@ -781,6 +824,7 @@ static int WINAPI Hk_StretchDIBits(HDC dc, int xd, int yd, int wd, int hd, int x
     if (use == DIB_RGB_COLORS && rop == SRCCOPY && OurWindow(dc, wnd)) {
         int H = abs(bmi->bmiHeader.biHeight), top = bmi->bmiHeader.biHeight > 0 ? H - ys - hs : ys;
         MeasureLoadRect(bits, bmi, xs, top, ws, hs, xd, yd, wd, hd);
+        if (CreatePartyFrame(wnd)) return hs;
         if (remixMode) {
             EnterCriticalSection(&cs);
             bool ok = BlitShared(bits, bmi, xs, top, ws, hs, xd, yd, wd, hd, wnd);

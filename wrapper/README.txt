@@ -1,4 +1,4 @@
-MM6 DX9 v6.85 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v6.86 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,19 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+CREATE PARTY SHOWN AS MM6 DRAWS IT (6.86, RTX mode)
+  The Graphics Enhancer shows the main menu's pictures in 16:9 with its
+  own additions (extra pillars at the sides). Its Create Party had a
+  stray, misplaced ring over the portraits, and clicks did not always do
+  what was under them (they changed the chosen character instead). In
+  RTX mode Create Party is now MM6's own 640x480 picture, shown in the
+  4:3 middle of the screen, full height, exactly where the mouse is
+  taken for it. Every click lands on what is drawn under it, with MM6's
+  own cursor. On the controller, A is only a click there (not Space as
+  well). [Display] CreatePartyFill = 2 stretches it over the whole
+  screen instead (the mouse is moved to match);
+  0 = the enhancer's picture as before.
 
 TREES AND GRASS SWAY, LIGHT THROUGH THE CROWNS (6.85)
   Trees bend a little from their foot in the wind: a slow lean as gusts

@@ -1146,8 +1146,14 @@ static void SaveDel_Tick() {
     static bool lastPad = false; bool pad = Pad_InUse();
     if (pad != lastPad) { lastPad = pad; InvalidateRect(sdBtn, NULL, FALSE); if (sdAsk) InvalidateRect(sdAsk, NULL, FALSE); }
 }
-bool GePresent_LoadRect(RECT& r);
+bool GePresent_LoadRect(RECT& r); bool GePresent_CreatePartyFill();
 static bool LoadInset(RECT& d, RECT& b) {
+    if (g_hwnd && GePresent_CreatePartyFill()) {                       // 6.86: Create Party stretched over the window (mode 2)
+        RECT c; if (!GetClientRect(g_hwnd, &c) || c.right < 64) return false;
+        int w = c.right, h = c.bottom, fw = std::min(w, h * 4 / 3), fh = fw * 3 / 4;
+        b = RECT{(w - fw) / 2, (h - fh) / 2, (w - fw) / 2 + fw, (h - fh) / 2 + fh}; d = c;
+        return fw < w - 2;
+    }
     if (!g_hwnd || IsBadReadPtr((const void*)0x4BCDD8, 4) || *(volatile int32_t*)0x4BCDD8 != 12 || *(volatile int32_t*)0x5F811C == -1) return false;
     if (GePresent_FrameAge() >= 400) return false;
     RECT c; if (!GetClientRect(g_hwnd, &c)) return false;

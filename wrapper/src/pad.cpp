@@ -462,7 +462,7 @@ void Pad_Poll() {
         // 6.84: on MM6's own screens in the game (houses, dialogs, the "travel to ..." question at a map's edge...) A is
         //  only the click. With Space as well (A's game-view binding), MM6 took Space as "yes / the chosen topic": a
         //  click on Back / Leave / the cross went through as Space first and the party travelled instead.
-        if (i == PI_A && g_companion && inGame) {
+        if (i == PI_A && g_companion && (inGame || gmScr == 21)) {     // (6.86: Create Party too - Space there is not a click)
             static bool aHeld = false;
             int ms = MM6Screen();
             if (in[i] && !prevIn_tmp[i] && ms != 0 && ms > 0) {
