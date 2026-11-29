@@ -196,6 +196,7 @@ void Menu_CharWatch();
 bool Companion_CursorGame(int& gx, int& gy);
 int LoadGame_ButtonAt(int x, int y);             // 6.73: the main menu's Load Game: 164 tick / 166 cross at a 640x480 place, else -1
 void LoadGame_Request(int what, const char* who);
+bool Numpad_Active(); void Numpad_Pad(int what);   // 6.92: the number pad for MM6's number entry
 bool SaveDel_Active(); void SaveDel_Open(const char* who); bool SaveDel_Key(int vk);   // 6.77: deleting saved games // 1 load the chosen game, 2 back    // 6.68: the cursor in MM6's 640x480 picture
 bool Gfx_HudData(std::string& out, int& seq);
 bool Gfx_Weather(float& cloud, float& rain, float& storm, int& mode, bool& roof, bool& flash);   // 4.93

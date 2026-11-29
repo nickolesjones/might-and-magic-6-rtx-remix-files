@@ -332,6 +332,21 @@ void Pad_Poll() {
     // (Cancel), Start / Y the tick (Load), straight as MM6's own buttons; each press is kept until it is let go
     const bool mmLoad = g_companion && !inGame && gmScr == 12;   // (6.68: the main menu's screen 12 is only ever Load Game)
     for (int i = 0; i < PI_COUNT; i++) {
+        // 6.92: the number pad (MM6 waits for a number, e.g. at the bank): the D-pad / left stick move over it, A presses,
+        //  X deletes, Y is Enter; B goes on as Cancel
+        {
+            static bool npHeld[PI_COUNT]; static DWORD npNext[PI_COUNT];
+            if (Numpad_Active() && i != PI_B) {
+                int what = i == PI_DUP || i == PI_LSUP ? 0 : i == PI_DDOWN || i == PI_LSDOWN ? 1 : i == PI_DLEFT || i == PI_LSLEFT ? 2 : i == PI_DRIGHT || i == PI_LSRIGHT ? 3 : i == PI_A ? 4 : i == PI_X ? 5 : i == PI_Y ? 6 : -1;
+                if (what >= 0) {
+                    if (in[i] && !prevIn_tmp[i]) { Numpad_Pad(what); npHeld[i] = true; npNext[i] = now + 400; }
+                    else if (in[i] && npHeld[i] && what <= 3 && now >= npNext[i]) { Numpad_Pad(what); npNext[i] = now + 160; }
+                    if (!in[i]) npHeld[i] = false;
+                    continue;
+                }
+            }
+            if (npHeld[i]) { if (!in[i]) npHeld[i] = false; continue; }
+        }
         {
             static bool lgHeld[PI_COUNT];
             if (i == PI_A || i == PI_B || i == PI_Y || i == PI_START || i == PI_X) {

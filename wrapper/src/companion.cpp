@@ -289,7 +289,7 @@ static HHOOK kbHook = 0, msHook = 0;
 static bool swallowF10Up = false;
 static int keyQueue[64]; static int keyQHead = 0, keyQTail = 0;    // handled in the thread loop, not in the hook
 static bool openPauseRequested = false;
-static void ClickTrace(); static void StretchHook(); static void Snap_Tick(); static void LoadGame_Tick(); static void SaveDel_Tick(); static void CpRing_Tick();
+static void ClickTrace(); static void StretchHook(); static void Snap_Tick(); static void LoadGame_Tick(); static void SaveDel_Tick(); static void CpRing_Tick(); static void Numpad_Tick();
 static bool openGameRequested = false, openGfxRequested = false, swallowEscUp = false, swallowF9Up = false;
 static void QueueKey(int vk) { int n = (keyQTail + 1) % 64; if (n != keyQHead) { keyQueue[keyQTail] = vk; keyQTail = n; } }
 
@@ -566,6 +566,7 @@ static DWORD WINAPI CompanionThread(LPVOID) {
         LoadGame_Tick();
         SaveDel_Tick();
         CpRing_Tick();
+        Numpad_Tick();
         while (keyQHead != keyQTail) { int vk = keyQueue[keyQHead]; keyQHead = (keyQHead + 1) % 64; if (Menu_IsOpen()) Menu_Key(vk); }
         Pad_Poll();
         DisplayTick();
@@ -1207,6 +1208,103 @@ static void CpRing_Tick() {
             FlushInstructionCache(GetCurrentProcess(), (void*)(uintptr_t)IMM, 4);
         }
     }
+}
+// 6.92: a number pad for MM6's number entry (the bank's deposit / withdraw, any amount MM6 asks for). MM6's text entry
+//  (0x5F6E00: buffer +0x70, length byte +0x171, limit +0x6C, mode +0x174 - 2 = numbers only, set by 0x44C8A0) has no
+//  way in without a keyboard. While MM6 waits for a number, a pad of 0 - 9, a delete key and Enter is shown under the
+//  middle of the screen: clicked with the mouse, or on the controller the D-pad / left stick moves over it, A presses
+//  the key, X deletes, Y is Enter (B cancels as before). The digits go straight into MM6's entry.
+static HWND npWnd = 0; static int npSel = 10; static int npHot = -1; static DWORD npFlash = 0; static int npFlashKey = -1;
+static const char* const npLab[12] = {"7", "8", "9", "4", "5", "6", "1", "2", "3", "Del", "0", "Enter"};
+static bool NpEntryOn() {
+    if (!LgReadable(0x5F6E00, 0x180)) return false;
+    return *(volatile int32_t*)0x5F6F74 == 2 && LgI4(0x5F811C) == -1;
+}
+static void NpPress(int k) {
+    if (!NpEntryOn() || k < 0 || k > 11) return;
+    npFlash = NowMs(); npFlashKey = k; if (npWnd) InvalidateRect(npWnd, NULL, FALSE);
+    volatile uint8_t* len = (volatile uint8_t*)0x5F6F71; volatile char* buf = (volatile char*)0x5F6E70;
+    int lim = LgI4(0x5F6E6C); if (lim <= 0 || lim > 255) lim = 10;
+    if (k == 11) { Pad_TapKey(BC_RAWKEY | VK_RETURN); Diag("Number pad: Enter (\"%.*s\")", (int)*len, (const char*)buf); return; }
+    if (k == 9) { if (*len > 0) { (*len)--; buf[*len] = 0; } return; }
+    char ch = npLab[k][0];
+    if (*len < lim && *len < 250) { buf[*len] = ch; (*len)++; buf[*len] = 0; }
+}
+static RECT NpKey(int k, const RECT& c) {
+    int cols = 3, gap = 6, top = 46, kw = (c.right - gap * (cols + 1)) / cols, kh = (c.bottom - top - gap * 5) / 4;
+    int col = k % 3, row = k / 3;
+    return RECT{gap + col * (kw + gap), top + gap + row * (kh + gap), gap + col * (kw + gap) + kw, top + gap + row * (kh + gap) + kh};
+}
+static LRESULT CALLBACK NpProc(HWND h, UINT m, WPARAM w, LPARAM l) {
+    switch (m) {
+    case WM_MOUSEACTIVATE: return MA_NOACTIVATE;
+    case WM_SETCURSOR: SetCursor(LoadCursor(NULL, IDC_HAND)); return TRUE;
+    case WM_MOUSEMOVE: { RECT c; GetClientRect(h, &c); POINT p = {(short)LOWORD(l), (short)HIWORD(l)}; int hot = -1;
+        for (int k = 0; k < 12; k++) { RECT r = NpKey(k, c); if (PtInRect(&r, p)) hot = k; }
+        if (hot != npHot) { npHot = hot; InvalidateRect(h, NULL, FALSE); TRACKMOUSEEVENT t = {sizeof t, TME_LEAVE, h, 0}; TrackMouseEvent(&t); } return 0; }
+    case WM_MOUSELEAVE: npHot = -1; InvalidateRect(h, NULL, FALSE); return 0;
+    case WM_LBUTTONDOWN: { RECT c; GetClientRect(h, &c); POINT p = {(short)LOWORD(l), (short)HIWORD(l)};
+        for (int k = 0; k < 12; k++) { RECT r = NpKey(k, c); if (PtInRect(&r, p)) { npSel = k; NpPress(k); } } return 0; }
+    case WM_ERASEBKGND: return 1;
+    case WM_PAINT: {
+        PAINTSTRUCT ps; HDC dc = BeginPaint(h, &ps); RECT c; GetClientRect(h, &c);
+        HBRUSH bg = CreateSolidBrush(RGB(24, 18, 14)); FillRect(dc, &c, bg); DeleteObject(bg);
+        HBRUSH eb = CreateSolidBrush(RGB(201, 160, 72)); FrameRect(dc, &c, eb); RECT i2 = c; InflateRect(&i2, -2, -2); FrameRect(dc, &i2, eb); DeleteObject(eb);
+        SetBkMode(dc, TRANSPARENT);
+        // the amount typed so far
+        char amt[300] = ""; int n = LgReadable(0x5F6E70, 257) ? *(volatile uint8_t*)0x5F6F71 : 0; if (n > 250) n = 250;
+        for (int q = 0; q < n; q++) amt[q] = ((volatile char*)0x5F6E70)[q]; amt[n] = 0;
+        HFONT f1 = SdFont(24, true), f2 = SdFont(22, true), f3 = SdFont(16, true);
+        HGDIOBJ o = SelectObject(dc, f1); SetTextColor(dc, RGB(246, 230, 196));
+        RECT tr = {10, 8, c.right - 10, 42};
+        HBRUSH fb = CreateSolidBrush(RGB(10, 8, 6)); FillRect(dc, &tr, fb); DeleteObject(fb);
+        RECT tt = tr; tt.right -= 8; DrawTextA(dc, n ? amt : "0", -1, &tt, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+        bool pad = Pad_InUse();
+        for (int k = 0; k < 12; k++) {
+            RECT r = NpKey(k, c);
+            bool sel = pad ? (k == npSel) : (k == npHot);
+            bool flash = k == npFlashKey && NowMs() - npFlash < 150;
+            HBRUSH kb = CreateSolidBrush(flash ? RGB(150, 110, 40) : sel ? RGB(110, 40, 32) : k == 11 ? RGB(40, 70, 40) : RGB(64, 26, 22));
+            FillRect(dc, &r, kb); DeleteObject(kb);
+            HBRUSH rb = CreateSolidBrush(sel ? RGB(255, 220, 120) : RGB(201, 160, 72)); FrameRect(dc, &r, rb); DeleteObject(rb);
+            SelectObject(dc, k >= 9 && k != 10 ? f3 : f2); SetTextColor(dc, RGB(246, 230, 196));
+            const char* t = npLab[k]; char tmp[24];
+            if (pad && k == 9) { snprintf(tmp, sizeof tmp, "Del (X)"); t = tmp; }
+            if (pad && k == 11) { snprintf(tmp, sizeof tmp, "Enter (Y)"); t = tmp; }
+            DrawTextA(dc, t, -1, &r, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        }
+        SelectObject(dc, o); DeleteObject(f1); DeleteObject(f2); DeleteObject(f3);
+        EndPaint(h, &ps); return 0; }
+    }
+    return DefWindowProcA(h, m, w, l);
+}
+bool Numpad_Active() { return npWnd != 0; }
+// the controller on the pad: 0 up, 1 down, 2 left, 3 right, 4 press (A), 5 delete (X), 6 Enter (Y)
+void Numpad_Pad(int what) {
+    if (!npWnd) return;
+    int r = npSel / 3, c = npSel % 3;
+    if (what == 0) r = (r + 3) % 4; else if (what == 1) r = (r + 1) % 4; else if (what == 2) c = (c + 2) % 3; else if (what == 3) c = (c + 1) % 3;
+    if (what <= 3) { npSel = r * 3 + c; InvalidateRect(npWnd, NULL, FALSE); return; }
+    if (what == 4) NpPress(npSel); else if (what == 5) NpPress(9); else if (what == 6) NpPress(11);
+}
+static void Numpad_Tick() {
+    bool on = NpEntryOn() && g_hwnd && IsWindow(g_hwnd) && !IsIconic(g_hwnd) && !Menu_IsOpen() && Win_AppActive();
+    if (!on) { if (npWnd) { DestroyWindow(npWnd); npWnd = 0; } return; }
+    RECT c; if (!GetClientRect(g_hwnd, &c)) return;
+    int h = c.bottom, w = c.right, kh = std::max(34, h / 16), pw = kh * 3 * 2 + 24, ph = 46 + kh * 4 + 30;
+    POINT p = {w / 2 - pw / 2, h - ph - h / 5}; ClientToScreen(g_hwnd, &p);
+    static RECT last = {};
+    if (!npWnd) {
+        static bool reg = false;
+        if (!reg) { WNDCLASSA wc = {}; wc.lpfnWndProc = NpProc; wc.hInstance = GetModuleHandleA(NULL); wc.lpszClassName = "MM6DX9NumPad"; wc.hCursor = LoadCursor(NULL, IDC_HAND); RegisterClassA(&wc); reg = true; }
+        npWnd = CreateWindowExA(WS_EX_LAYERED | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST, "MM6DX9NumPad", "", WS_POPUP, p.x, p.y, pw, ph, NULL, NULL, GetModuleHandleA(NULL), NULL);
+        if (npWnd) { SetLayeredWindowAttributes(npWnd, 0, 240, LWA_ALPHA); ShowWindow(npWnd, SW_SHOWNOACTIVATE); last = RECT{p.x, p.y, pw, ph}; npSel = 10; Diag("Number pad: shown (MM6 asks for a number)"); }
+        return;
+    }
+    if (last.left != p.x || last.top != p.y || last.right != pw || last.bottom != ph) { SetWindowPos(npWnd, HWND_TOPMOST, p.x, p.y, pw, ph, SWP_NOACTIVATE); last = RECT{p.x, p.y, pw, ph}; }
+    static int lastLen = -1; int len = *(volatile uint8_t*)0x5F6F71;
+    static bool lastFlash = false; bool fl = NowMs() - npFlash < 150;
+    if (len != lastLen || fl != lastFlash) { lastLen = len; lastFlash = fl; InvalidateRect(npWnd, NULL, FALSE); }
 }
 bool GePresent_LoadRect(RECT& r); bool GePresent_CreatePartyFill();
 static bool LoadInset(RECT& d, RECT& b) {

@@ -1,4 +1,4 @@
-MM6 DX9 v6.91 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v6.92 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,16 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+NUMBER PAD FOR THE BANK (6.92)
+  When MM6 asks for an amount (deposit or withdraw at the bank, or any
+  other number), a number pad appears under the middle of the screen:
+  0 - 9, Del and Enter, with the amount typed so far at its top.
+  - Mouse: click the keys.
+  - Controller: D-pad or left stick to move, A to press the key, X to
+    delete, Y for Enter, B cancels as before.
+  - The keyboard works as always.
+  It goes away when MM6 stops asking.
 
 B AFTER A HOUSE OR DOOR NO LONGER OPENS THE GAME MENU (6.91, controller)
   B skips MM6's movies (6.64). It took a movie as playing whenever MM6's
