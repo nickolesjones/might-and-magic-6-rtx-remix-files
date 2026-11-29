@@ -331,6 +331,7 @@ struct Ctx {
     int m_texRefs = 0;                                                  // device references our textures hold
     IDirect3DVertexBuffer9* m_outVB = nullptr; std::vector<std::pair<int, std::pair<UINT, UINT>>> m_outRanges;   // tex, first vertex, count
     wl::Geo m_outGeo; uint32_t m_outSig = 0;
+    IDirect3DVertexBuffer9* m_inVB = nullptr; std::vector<std::pair<int, std::pair<UINT, UINT>>> m_inRanges; uint32_t m_inGen = 0;   // 6.66: the dungeon kept on the card
 };
 static Ctx ctxMain, ctxHD;
 static uint32_t bedTint = 0;                                          // 5.42: the map's shore ground colour (the bed's tint)
@@ -362,10 +363,12 @@ static void ReleaseAll() {
     GrassReleaseVB(); SkyCubeRelease(); BedReleaseVB();
     std::map<std::string, Tex> old; old.swap(texCache);
     IDirect3DVertexBuffer9* vb = outVB; outVB = nullptr;
+    IDirect3DVertexBuffer9* ivb = C->m_inVB; C->m_inVB = nullptr; C->m_inRanges.clear(); C->m_inGen = 0;
     bmpById.clear(); bmpName.clear(); texRefs = 0; outRanges.clear(); outSig = 0;
     for (auto& kv : old) { if (kv.second.t) GWREL(kv.second.t); if (kv.second.mesh) GWREL(kv.second.mesh);
                            if (kv.second.treeBark) GWREL(kv.second.treeBark); if (kv.second.treeLeaf) GWREL(kv.second.treeLeaf); if (kv.second.treeHang) GWREL(kv.second.treeHang); }
     if (vb) GWREL(vb);
+    if (ivb) GWREL(ivb);
 }
 // ---- 4.25: the world picture for the enhancer's menus (game menu's "Saved game" picture, talk / house pages): they
 // take it from MM6's own 640x480 frame, where the world is no longer drawn when the graphics card draws it (streaks,
@@ -430,7 +433,7 @@ void GpuWorld_PasteShot(int32_t buf, int32_t w, int32_t h, int32_t pitch) {
     ShotLock(false);
 }
 int BedVBRefs(IDirect3DDevice9* d);
-int GpuWorld_HeldRefs(IDirect3DDevice9* d) { return (d == ctxMain.m_texDev ? ctxMain.m_texRefs + (ctxMain.m_outVB ? 1 : 0) : 0) + ShotRefs(d) + (d ? BedVBRefs(d) : 0); }
+int GpuWorld_HeldRefs(IDirect3DDevice9* d) { return (d == ctxMain.m_texDev ? ctxMain.m_texRefs + (ctxMain.m_outVB ? 1 : 0) + (ctxMain.m_inVB ? 1 : 0) : 0) + ShotRefs(d) + (d ? BedVBRefs(d) : 0); }
 static void SkyCubeReleaseFor(IDirect3DDevice9* d);
 void GpuWorld_ReleaseFor(IDirect3DDevice9* d) {
     SkyCubeReleaseFor(d);
@@ -1849,7 +1852,7 @@ static std::vector<BedV> bedVerts; static uint32_t bedGen = 0;   // (5.21: bedGe
 // 5.37: the shore's foam and the water's skin over the wet edge kept on the card too (drawn from the game's memory
 // every frame they were millions of vertices on maps with long shores - the game crawled, "loading" for ever)
 struct KeptVB { IDirect3DVertexBuffer9* vb = nullptr; IDirect3DDevice9* dev = nullptr; uint32_t gen = 0; UINT n = 0; };
-static KeptVB foamVB, skinVB, lifeVB, waterVB, tintVB, rtxSeaVB, rtxCapsVB, rtxUnderVB; static float lastEx = 0, lastEy = 0;
+static KeptVB foamVB, skinVB, lifeVB, waterVB, tintVB, rtxSeaVB, rtxCapsVB, rtxUnderVB, islandVB, beachVB, reefVB; static float lastEx = 0, lastEy = 0;
 static std::vector<wl::Vtx> lifeVerts, life3dVerts; static KeptVB life3dVB;
 struct LifeItem { float x, y, z, a, b; int seed; uint8_t kind, upright; }; static std::vector<LifeItem> lifeItems;   // 5.48
 struct FishSchool { float x, y, z, r, sp, ph; int n; int kind = -1; }; static std::vector<FishSchool> fishSchools;   // 5.40: life on the bed, fish
@@ -2810,11 +2813,12 @@ static bool DoorUV(const uint8_t* f, const int16_t* V, const uint16_t* ids, cons
     if (logged < 8) { logged++; Log("GPU world: face %d texture refitted to its corners (moved by a door)", (int)(((uintptr_t)f - Rd<uint32_t>(mm::INDOOR + 636)) / 0x50)); }
     return true;
 }
+static uint32_t inGeoGen = 1;
 static void BuildIndoor(wl::Geo& g) {
     int nv = Rd<int32_t>(mm::INDOOR + 624), nf = Rd<int32_t>(mm::INDOOR + 632), nd = Rd<int32_t>(mm::INDOOR + 640);
     uint32_t vp = Rd<uint32_t>(mm::INDOOR + 628), fp = Rd<uint32_t>(mm::INDOOR + 636), dp = Rd<uint32_t>(mm::INDOOR + 644);
-    if (nv <= 0 || nf <= 0 || nv > 100000 || nf > 100000) { g.Clear(); return; }
-    if (!Readable((void*)(uintptr_t)vp, (size_t)nv * 6) || !Readable((void*)(uintptr_t)fp, (size_t)nf * 0x50)) { g.Clear(); return; }
+    if (nv <= 0 || nf <= 0 || nv > 100000 || nf > 100000) { if (g.count) inGeoGen++; g.Clear(); return; }
+    if (!Readable((void*)(uintptr_t)vp, (size_t)nv * 6) || !Readable((void*)(uintptr_t)fp, (size_t)nf * 0x50)) { if (g.count) inGeoGen++; g.Clear(); return; }
     // 4.82: the dungeon was built again every frame (twice in RTX mode: RTX Remix's picture and the Full HD pass) - now
     // only when something in it changed: a door moved (its corners), a face's picture (animated textures), its flags or
     // texture offsets. A quick fingerprint of exactly those decides.
@@ -2829,6 +2833,7 @@ static void BuildIndoor(wl::Geo& g) {
         if (h == lastSig && lastGeo == &g && g.count) return;   // unchanged: the built one is kept
         lastSig = h; lastGeo = &g;
     }
+    inGeoGen++;                                                        // (6.66: its vertex buffer made again)
     g.Clear();
     bool haveData = nd > 0 && Readable((void*)(uintptr_t)dp, (size_t)nd * 0x24);
     const int16_t* V = (const int16_t*)(uintptr_t)vp;
@@ -4521,9 +4526,9 @@ static void DrawSeaLife(IDirect3DDevice9* d, bool ghost = false) {
     if (ghost) { D3DMATRIX I = {}; I._11 = I._22 = I._33 = I._44 = 1; d->SetTransform(D3DTS_WORLD, &I); d->SetRenderState(D3DRS_ZWRITEENABLE, zwG); }
 }
 static IDirect3DVertexBuffer9* bedVB = nullptr; static IDirect3DDevice9* bedVBDev = nullptr; static uint32_t bedVBGen = 0; static size_t bedVBN = 0;
-static void BedReleaseVB() { if (bedVB && (bedVBDev == texDev || !texDev)) { GWREL(bedVB); } if (bedVBDev == texDev || !texDev) { bedVB = nullptr; bedVBDev = nullptr; } KeptRelease(foamVB); KeptRelease(skinVB); KeptRelease(lifeVB); KeptRelease(life3dVB); KeptRelease(waterVB); KeptRelease(tintVB); KeptRelease(rtxSeaVB); KeptRelease(rtxCapsVB); KeptRelease(rtxUnderVB); }
+static void BedReleaseVB() { if (bedVB && (bedVBDev == texDev || !texDev)) { GWREL(bedVB); } if (bedVBDev == texDev || !texDev) { bedVB = nullptr; bedVBDev = nullptr; } KeptRelease(foamVB); KeptRelease(skinVB); KeptRelease(lifeVB); KeptRelease(life3dVB); KeptRelease(waterVB); KeptRelease(tintVB); KeptRelease(rtxSeaVB); KeptRelease(rtxCapsVB); KeptRelease(rtxUnderVB); KeptRelease(islandVB); KeptRelease(beachVB); KeptRelease(reefVB); }
 IDirect3DDevice9* BedVBDev() { return bedVB ? bedVBDev : nullptr; }
-int BedVBRefs(IDirect3DDevice9* d) { return (bedVB && bedVBDev == d ? 1 : 0) + (foamVB.vb && foamVB.dev == d ? 1 : 0) + (skinVB.vb && skinVB.dev == d ? 1 : 0) + (lifeVB.vb && lifeVB.dev == d ? 1 : 0) + (life3dVB.vb && life3dVB.dev == d ? 1 : 0) + (waterVB.vb && waterVB.dev == d ? 1 : 0) + (tintVB.vb && tintVB.dev == d ? 1 : 0) + (rtxSeaVB.vb && rtxSeaVB.dev == d ? 1 : 0) + (rtxCapsVB.vb && rtxCapsVB.dev == d ? 1 : 0) + (rtxUnderVB.vb && rtxUnderVB.dev == d ? 1 : 0); }
+int BedVBRefs(IDirect3DDevice9* d) { return (bedVB && bedVBDev == d ? 1 : 0) + (foamVB.vb && foamVB.dev == d ? 1 : 0) + (skinVB.vb && skinVB.dev == d ? 1 : 0) + (lifeVB.vb && lifeVB.dev == d ? 1 : 0) + (life3dVB.vb && life3dVB.dev == d ? 1 : 0) + (waterVB.vb && waterVB.dev == d ? 1 : 0) + (tintVB.vb && tintVB.dev == d ? 1 : 0) + (rtxSeaVB.vb && rtxSeaVB.dev == d ? 1 : 0) + (rtxCapsVB.vb && rtxCapsVB.dev == d ? 1 : 0) + (rtxUnderVB.vb && rtxUnderVB.dev == d ? 1 : 0) + (islandVB.vb && islandVB.dev == d ? 1 : 0) + (beachVB.vb && beachVB.dev == d ? 1 : 0) + (reefVB.vb && reefVB.dev == d ? 1 : 0); }
 static void DrawWater(IDirect3DDevice9* d, float ex, float ey, const wl::Mat& V) {
     if (waterTris.empty() && seaTris.empty()) return;
     // (5.01: RTX Remix - the map's own (HD) water picture on the surface, not the painted green one laid over it)
@@ -4844,15 +4849,17 @@ static void DrawWater(IDirect3DDevice9* d, float ex, float ey, const wl::Mat& V)
             d->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_SELECTARG1); d->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_TEXTURE);
             d->SetFVF(D3DFVF_XYZ | D3DFVF_NORMAL | D3DFVF_TEX1); d->SetTexture(0, isl->t);
             d->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_WRAP); d->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_WRAP);
-            DrawTris(d, islandTris);
-            Tex* bch = BeachTex(); if (bch && !beachTris.empty()) { d->SetTexture(0, bch->t); DrawTris(d, beachTris); }
+            // (6.66: kept on the graphics card - the same every frame)
+            const DWORD fvfV = D3DFVF_XYZ | D3DFVF_NORMAL | D3DFVF_TEX1;
+            if (KeptReady(islandVB, d, islandTris, fvfV)) KeptDraw(d, islandVB, sizeof(wl::Vtx)); else DrawTris(d, islandTris);
+            Tex* bch = BeachTex(); if (bch && !beachTris.empty()) { d->SetTexture(0, bch->t); if (KeptReady(beachVB, d, beachTris, fvfV)) KeptDraw(d, beachVB, sizeof(wl::Vtx)); else DrawTris(d, beachTris); }
             Tex* rf = ReefTex();
             if (rf && !reefTris.empty()) {                              // (the reef's shallow water, over the sea)
                 d->SetRenderState(D3DRS_ZWRITEENABLE, FALSE); d->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE);
                 d->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA); d->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
                 d->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_SELECTARG1); d->SetTextureStageState(0, D3DTSS_ALPHAARG1, D3DTA_TEXTURE);
                 d->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP); d->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
-                d->SetTexture(0, rf->t); DrawTris(d, reefTris);
+                d->SetTexture(0, rf->t); if (KeptReady(reefVB, d, reefTris, fvfV)) KeptDraw(d, reefVB, sizeof(wl::Vtx)); else DrawTris(d, reefTris);
                 d->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_WRAP); d->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_WRAP);
                 d->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE);
             }
@@ -5450,7 +5457,27 @@ static bool DrawImpl(IDirect3DDevice9* d, int vx, int vy, int vw, int vh, int fw
         } else for (auto& kv : outGeo.tris) { bool rib = kv.first >= (1 << 20); Tex* t = BitmapTex(rib ? kv.first - (1 << 20) : kv.first); if (t) { d->SetTexture(0, t->t); d->SetRenderState(D3DRS_ALPHATESTENABLE, t->cut && !rib ? TRUE : FALSE); d->SetRenderState(D3DRS_ALPHAREF, 0x80); d->SetRenderState(D3DRS_ALPHAFUNC, D3DCMP_GREATEREQUAL); DrawTris(d, kv.second); } }
         d->SetRenderState(D3DRS_ALPHATESTENABLE, FALSE);
     } else { d->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_WRAP); d->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_WRAP);
-             for (auto& kv : inGeo.tris) { Tex* t = BitmapTex(kv.first); if (t) { d->SetTexture(0, t->t); DrawTris(d, kv.second); } } }
+             // 6.66: the dungeon kept on the graphics card (a vertex buffer, made again only when the dungeon changes - a
+             //  door moving, an animated texture) instead of sent from the game's memory every frame: the same picture
+             if (C->m_inGen != inGeoGen || !C->m_inVB) {
+                 if (C->m_inVB) { GWREL(C->m_inVB); C->m_inVB = nullptr; }
+                 C->m_inRanges.clear(); C->m_inGen = inGeoGen;
+                 size_t total = 0; for (auto& kv : inGeo.tris) total += kv.second.size();
+                 if (total && SUCCEEDED(d->CreateVertexBuffer((UINT)(total * sizeof(wl::Vtx)), D3DUSAGE_WRITEONLY, D3DFVF_XYZ | D3DFVF_NORMAL | D3DFVF_TEX1, D3DPOOL_MANAGED, &C->m_inVB, NULL))) {
+                     uint8_t* p;
+                     if (SUCCEEDED(C->m_inVB->Lock(0, 0, (void**)&p, 0))) {
+                         UINT first = 0;
+                         for (auto& kv : inGeo.tris) { memcpy(p + first * sizeof(wl::Vtx), kv.second.data(), kv.second.size() * sizeof(wl::Vtx)); C->m_inRanges.push_back({kv.first, {first, (UINT)kv.second.size()}}); first += (UINT)kv.second.size(); }
+                         C->m_inVB->Unlock();
+                     } else { C->m_inVB->Release(); C->m_inVB = nullptr; }
+                 } else C->m_inVB = nullptr;
+             }
+             if (C->m_inVB) {
+                 d->SetStreamSource(0, C->m_inVB, 0, sizeof(wl::Vtx));
+                 for (auto& r : C->m_inRanges) { Tex* t = BitmapTex(r.first); if (!t) continue; d->SetTexture(0, t->t);
+                     for (UINT k = 0; k < r.second.second; k += 3 * 20000) d->DrawPrimitive(D3DPT_TRIANGLELIST, r.second.first + k, std::min<UINT>(20000, (r.second.second - k) / 3)); }
+                 d->SetStreamSource(0, NULL, 0, 0);
+             } else for (auto& kv : inGeo.tris) { Tex* t = BitmapTex(kv.first); if (t) { d->SetTexture(0, t->t); DrawTris(d, kv.second); } } }
     // sprites: upright quads facing the eye, cut out by alpha
     if (!bills.empty()) {
         d->SetRenderState(D3DRS_ALPHATESTENABLE, TRUE); d->SetRenderState(D3DRS_ALPHAREF, 0x80); d->SetRenderState(D3DRS_ALPHAFUNC, D3DCMP_GREATEREQUAL);

@@ -1,4 +1,4 @@
-MM6 DX9 v6.65 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v6.66 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,24 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+MORE KEPT ON THE GRAPHICS CARD (6.66)
+  Faster in both modes, the same picture - nothing looks different, no
+  settings change, nothing of RTX Remix's is touched:
+    * Dungeons: all their walls, floors and ceilings are kept on the graphics
+      card (a vertex buffer, made again only when something in the dungeon
+      changes - a door moving, an animated texture). Until now the whole
+      dungeon was sent from the game's memory every frame - in RTX mode
+      through RTX Remix's bridge, the most costly way. Outdoor maps were
+      already kept like this.
+    * The distant islands, their beaches and reefs are kept on the card too
+      (they were sent every frame).
+  Already in place from before (unchanged): textures stored compressed on
+  the graphics card (DXT, a quarter to an eighth of the memory, with all
+  their smaller levels), a disk cache of the compressed textures (a map's
+  textures load from it instead of being compressed again), the game using
+  up to 4 GB instead of 2 GB, outdoor maps, the sea, the shore and the grass
+  kept on the card.
 
 REAL 3D REEDS (6.65)
   The reeds on the banks are real 3D geometry now instead of the enhancer's
