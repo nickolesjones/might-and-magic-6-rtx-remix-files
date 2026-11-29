@@ -838,6 +838,10 @@ static Tex* SpriteTex(int index, int pal = 0) {
     return t->ok ? t : nullptr;
 }
 
+static bool IndoorCamOn() {             // 6.81: [Display] IndoorCamera = 0 - the old (outdoor) camera values indoors
+    static int v = -1; if (v < 0) v = GetPrivateProfileIntA("Display", "IndoorCamera", 1, (ExeDirPath() + "MM6_DX9.ini").c_str()) ? 1 : 0;
+    return v == 1;
+}
 static void SetMat(IDirect3DDevice9* d, D3DTRANSFORMSTATETYPE t, const wl::Mat& m);
 static void DrawTris(IDirect3DDevice9* d, const std::vector<wl::Vtx>& v);
 // a bitmap by its name (the sky): HD when there is one
@@ -5367,6 +5371,33 @@ static bool DrawImpl(IDirect3DDevice9* d, int vx, int vy, int vw, int vh, int fw
     float cx = (cx640 > 0 && cx640 < 640) ? fw * 0.5f + (cx640 - 320) * S : fw * 0.5f;
     float cy = (cy640 > 0 && cy640 < 480) ? cy640 * S : fh * 0.5f;
     bool truePersp = Gfx_Ready() && Gfx_Get(22) == 1;                  // the enhancer's "True perspective"
+    // 6.81: indoors MM6 draws - and finds what the mouse is on - with a camera of its own (0x524720, set up at 0x434480
+    //  from 0x437107): the eye at the party's eye level (0x524728 x, y, z), a focal length from its 65 degree view and
+    //  the view's width (0x524750, 16.16), its own centre (0x524784 / 0x524788) and the look up / down always as a real
+    //  tilt. The outdoor camera's values (used here before) are stale indoors: the picture was a little off from where
+    //  MM6 has every face - most of all close up and looking down, as on a panel of puzzle buttons (the clicks hit the
+    //  next button). Indoors the picture now uses MM6's indoor camera itself.
+    if (where != 2 && IndoorCamOn()) {
+        const uint32_t IC = 0x524720;
+        if (Readable((const void*)(uintptr_t)IC, 0x80)) {
+            float ix = (float)Rd<int32_t>(IC + 8), iy = (float)Rd<int32_t>(IC + 0xC), iz = (float)Rd<int32_t>(IC + 0x10);
+            float ifoc = Rd<int32_t>(IC + 0x30) / 65536.0f;
+            int icx = Rd<int32_t>(IC + 0x64), icy = Rd<int32_t>(IC + 0x68);
+            bool sane = fabsf(ix - px) < 600 && fabsf(iy - py) < 600 && fabsf(iz - pz) < 600 && ifoc > 50 && ifoc < 5000 && icx > 0 && icx < 640 && icy > -480 && icy < 960;
+            if (sane) {
+                ex = ix; ey = iy; ez = iz;
+                f = ifoc * S;
+                cx = fw * 0.5f + (icx - 320) * S; cy = icy * S;
+                truePersp = true;                                     // (MM6 tilts the view indoors)
+            }
+            static DWORD said = 0;
+            if (C == &ctxMain && GetTickCount() - said > 15000) {
+                said = GetTickCount();
+                Diag("GPU world: indoor camera %s - eye %.0f %.0f %.0f (party %.0f %.0f %.0f), focal %.1f, centre %d,%d (outdoor values: focal %d, centre %d,%d)",
+                     sane ? "used" : "not sane, outdoor values kept", ix, iy, iz, px, py, pz, ifoc, icx, icy, mul, cx640, cy640);
+            }
+        }
+    }
     g_diag.camX = ex; g_diag.camY = ey; g_diag.camZ = ez; g_diag.yawDeg = yaw * 57.29578f; g_diag.pitchDeg = pitch * 57.29578f; g_diag.focal = f;
     wl::Mat V = wl::ViewMatrix(ex, ey, ez, yaw, truePersp ? pitch : 0.0f);
     // 4.98: any screen shape - the world drawn over the whole window, past the frame's own sides (the frame's 4:3 /

@@ -1,4 +1,4 @@
-MM6 DX9 v6.80 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v6.81 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,18 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+INDOORS: THE PICTURE LINES UP WITH WHAT YOU CLICK (6.81)
+  In dungeons and houses MM6 draws (and works out what the mouse is on)
+  with an indoor camera of its own: its own eye height, a 65 degree view,
+  its own picture centre, and looking up or down as a real tilt. MM6 DX9's
+  picture used the outdoor camera's values indoors, which are left over
+  from outside. Everything was drawn a little off from where MM6 has it,
+  most of all close up and looking down, as on the panel of puzzle buttons:
+  the button under the cursor was not the one MM6 pressed. Indoors the
+  picture now uses MM6's indoor camera itself. MM6_DX9_render.log shows it
+  ("indoor camera used ..."). [Display] IndoorCamera = 0 goes back to the
+  old way.
 
 PEOPLE AND MONSTERS THEIR RIGHT SIZE AGAIN (6.80)
   6.78's smoother sprites were drawn 2x or 4x too big: a sprite's size in
