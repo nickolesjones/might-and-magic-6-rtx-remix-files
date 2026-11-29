@@ -1290,9 +1290,12 @@ static Tex* DepthTintTex() {
 //  WaterReflections = 1 / WaterLife = 1 bring them back.
 static bool WaterReflOn() { static int v = -1; if (v < 0) v = GetPrivateProfileIntA("Display", "WaterReflections", 0, (ExeDirPath() + "MM6_DX9.ini").c_str()) ? 1 : 0; return v == 1; }
 static bool WaterLifeOn() { static int v = -1; if (v < 0) v = GetPrivateProfileIntA("Display", "WaterLife", 0, (ExeDirPath() + "MM6_DX9.ini").c_str()) ? 1 : 0; return v == 1; }
+// 7.02: all water alike - the clear teal of the rivers in the sea too (the sea went dark navy with depth: a dark band
+//  out from the shore). [Display] WaterDepthTint = 1: darker with depth as before.
+static bool WaterDepthTintOn() { static int v = -1; if (v < 0) v = GetPrivateProfileIntA("Display", "WaterDepthTint", 0, (ExeDirPath() + "MM6_DX9.ini").c_str()) ? 1 : 0; return v == 1; }
 static int Dx9WaterLook() { static int v = -1; if (v < 0) v = GetPrivateProfileIntA("Display", "Dx9WaterLook", 1, (ExeDirPath() + "MM6_DX9.ini").c_str()) ? 1 : 0; return v; }
 static Tex* WaterTexTurq() {
-    auto it = texCache.find(WaterReflOn() ? "w:turq1" : "w:turq1m");
+    auto it = texCache.find(WaterReflOn() ? "w:turq2" : "w:turq2m");
     if (it != texCache.end()) return it->second.ok ? &it->second : nullptr;
     const int N = 512; wl::Image im; im.w = im.h = N; im.px.resize((size_t)N * N);
     std::vector<float> hgt((size_t)N * N);
@@ -1312,11 +1315,11 @@ static Tex* WaterTexTurq() {
         float h = H(x, y), gx = H(x + 1, y) - H(x - 1, y), gy = H(x, y + 1) - H(x, y - 1);
         float shade = std::max(0.0f, std::min(1.0f, 0.5f + (gx * 0.7f - gy * 0.7f) * 38.0f));
         float crest = std::max(0.0f, h - 0.62f) * 3.0f; crest *= crest; if (!WaterReflOn()) crest *= 0.35f;   // (7.01: no bright glinting crests)
-        float r = 78 + 40 * shade + 120 * crest, g = 200 + 30 * shade + 40 * crest, b = 192 + 22 * shade + 40 * crest;
+        float r = 58 + 34 * shade + 120 * crest, g = 184 + 30 * shade + 40 * crest, b = 168 + 24 * shade + 40 * crest;   // (7.02: the rivers' teal)
         float al = std::min(235.0f, 132 + 40 * (1 - shade) + 90 * crest);   // (milky, the bed showing through)
         im.px[(size_t)y * N + x] = (uint32_t)al << 24 | (uint32_t)std::min(255.0f, r) << 16 | (uint32_t)std::min(255.0f, g) << 8 | (uint32_t)std::min(255.0f, b);
     }
-    return Upload(WaterReflOn() ? "w:turq1" : "w:turq1m", im);
+    return Upload(WaterReflOn() ? "w:turq2" : "w:turq2m", im);
 }
 static Tex* WaterTex() {
     if (!drawLit && Dx9WaterLook()) { Tex* t = WaterTexTurq(); if (t) return t; }
@@ -5019,7 +5022,7 @@ static void DrawWater(IDirect3DDevice9* d, float ex, float ey, const wl::Mat& V)
     auto colOf = [&](float dep) {
         float t = std::max(0.0f, std::min(1.0f, dep / (drawLit ? 900.0f : 300.0f)));   // (6.38: RTX - to 900 deep)
         int r = (int)(255 - 60 * t), g = (int)(255 - 40 * t), b = 255;
-        if (!drawLit && Dx9WaterLook()) { r = (int)(255 - 40 * t); g = (int)(255 - 12 * t); b = (int)(255 - 8 * t); }   // (7.00: turquoise to the depth, not blue)
+        if (!drawLit && Dx9WaterLook()) { if (!WaterDepthTintOn()) t = std::min(t, 0.13f); r = (int)(255 - 40 * t); g = (int)(255 - 12 * t); b = (int)(255 - 8 * t); }   // (7.00: turquoise to the depth, not blue; 7.02: the same everywhere)
         return D3DCOLOR_ARGB(255, r, g, b);
     };
     // 6.13: the water in three depths (shallow, middling, deep) - each with its own clearness and colour
@@ -5091,8 +5094,10 @@ static void DrawWater(IDirect3DDevice9* d, float ex, float ey, const wl::Mat& V)
                 float x = A.x * w0 + B.x * u + Cv.x * v, y = A.y * w0 + B.y * u + Cv.y * v, z = A.z * w0 + B.z * u + Cv.z * v;
                 float gx = 0.06f * sinf(x * 0.0113f + y * 0.0041f) + 0.035f * sinf(x * -0.0057f + y * 0.0149f) + 0.02f * sinf(x * 0.031f + y * 0.023f);
                 float gy = 0.06f * cosf(x * 0.0047f - y * 0.0121f) + 0.035f * cosf(x * 0.0163f + y * 0.0069f) + 0.02f * cosf(x * -0.027f + y * 0.035f);
+                if (!WaterReflOn()) { gx = 0; gy = 0; }                   // (7.01: flat to the light - no glints)
                 float nl = sqrtf(gx * gx + gy * gy + 1);
                 float dep = dA * w0 + dB * u + dC * v, t = std::max(0.004f, std::min(0.996f, dep / 900.0f));
+                if (!WaterDepthTintOn()) t = std::min(t, 0.13f);          // (7.02: every water as a river's: the same clear teal however deep)
                 return BedV{x, y, z + (caps ? 0.4f : 0.0f), -gx / nl, -gy / nl, 1 / nl, 0xFFFFFFFFu, caps ? x / 512.0f : 0.5f, caps ? -y / 512.0f : t};
             };
             for (int a = 0; a < n2; a++) for (int b = 0; a + b < n2; b++) {
@@ -5254,6 +5259,7 @@ static void DrawWater(IDirect3DDevice9* d, float ex, float ey, const wl::Mat& V)
                 WV q[3] = {src[i], src[i + 1], src[i + 2]}; float vmax = 0;
                 for (WV& v : q) {
                     float t = std::min(1.0f, (255.0f - ((v.c >> 16) & 255)) / 60.0f);   // (the depth, from colOf: 0 - 900)
+                    if (!WaterDepthTintOn()) t = std::min(t, 0.13f);                     // (7.02)
                     v.u = 0.5f; v.v = std::max(0.004f, std::min(0.996f, t)); vmax = std::max(vmax, v.v);
                 }
                 auto& dst = sv; (void)vmax;   // (6.37: never solid - in RTX Remix solid water casts a shadow on the bed under the clear water beside it)

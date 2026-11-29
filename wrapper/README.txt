@@ -1,4 +1,4 @@
-MM6 DX9 v7.01 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v7.02 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,19 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+ALL WATER LIKE THE RIVERS (7.02)
+  - RTX: the sea's colour went from the clear teal of the shallows to a
+    dark navy where it is deep, which showed as a dark band out from the
+    shore. Every water (sea, bays, lakes, rivers) now has the rivers'
+    clear teal and see-through, however deep. The water's textures are
+    not changed (only which of its shades is used), so ALT+X tags stay.
+    The sea's surface is also flat to the light now (7.01 missed this
+    part), so there are no glints.
+  - Direct3D 9: the same teal as the RTX rivers, the same everywhere.
+  - The edges are the shore tiles' own soft cut-out edge (sand rim, then
+    wet sand), the same for sea and river.
+  [Display] WaterDepthTint = 1 brings back the darker deep water.
 
 WATER WITHOUT REFLECTIONS OR THE EXTRA WATER LIFE (7.01)
   - No reflections on the water, in both modes. Direct3D 9: the sky's
