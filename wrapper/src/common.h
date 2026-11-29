@@ -193,6 +193,7 @@ bool GpuWorld_IconFile(const std::string& name, std::string& out);
 bool Gfx_CharData(std::string& out, int& seq, int& tab, int& player);
 void Gfx_CharWant(int on);
 void Menu_CharWatch();
+bool Companion_CursorGame(int& gx, int& gy);    // 6.68: the cursor in MM6's 640x480 picture
 bool Gfx_HudData(std::string& out, int& seq);
 bool Gfx_Weather(float& cloud, float& rain, float& storm, int& mode, bool& roof, bool& flash);   // 4.93
 void Gfx_HudWant(int on);

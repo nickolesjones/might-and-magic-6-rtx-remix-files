@@ -880,6 +880,7 @@ static bool CursorGame(float& gx, float& gy) {
     gy = (p.y - rr.top) * 480.0f / (rr.bottom - rr.top);
     return true;
 }
+bool Companion_CursorGame(int& gx, int& gy) { float x, y; if (!CursorGame(x, y)) return false; gx = (int)x; gy = (int)y; return true; }   // 6.68
 static bool Box43(RECT& r) {
     RECT c; if (!g_hwnd || !GetClientRect(g_hwnd, &c)) return false;
     int w = c.right, h = c.bottom, fw = std::min(w, h * 4 / 3), fh = fw * 3 / 4;
