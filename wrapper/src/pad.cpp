@@ -404,7 +404,10 @@ void Pad_Poll() {
         // 6.64: B instead of Start, and B does only that - it is held back until it is let go, so nothing else gets
         // it; Start does nothing while a movie plays
         {
-            const bool movie = *(volatile uint32_t*)(0x9DE330 + 0x34) != 0;
+            // 6.91: only a full-screen movie (MM6 screen 16, or one in the main menu). MM6's movie object stays set by a
+            //  house's talking picture after the house is left: B in the game view went through as Escape there and
+            //  opened the game menu. In a house B is the plain Cancel (closes one step).
+            const bool movie = *(volatile uint32_t*)(0x9DE330 + 0x34) != 0 && (MM6Screen() == 16 || (!IsBadReadPtr((const void*)0x5F811C, 4) && *(const int32_t*)0x5F811C != -1));
             static bool bSkip = false, startHeld = false;
             if (g_companion && i == PI_B) {
                 if (in[i] && !prevIn_tmp[i] && movie) {

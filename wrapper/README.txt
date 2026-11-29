@@ -1,4 +1,4 @@
-MM6 DX9 v6.90 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v6.91 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,15 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+B AFTER A HOUSE OR DOOR NO LONGER OPENS THE GAME MENU (6.91, controller)
+  B skips MM6's movies (6.64). It took a movie as playing whenever MM6's
+  movie object was set, and a house's talking picture leaves it set after
+  you leave the house. Back in the game view, B then went through as
+  Escape and opened the game menu. B now skips only full-screen movies
+  (MM6's movie screen, or one in the main menu). Everywhere else it is
+  the plain Cancel: it closes one step on a screen and does nothing in
+  the game view.
 
 CREATE PARTY AND LOAD GAME: CLICKS LAND WHERE THEY ARE DRAWN (6.90)
   The render log from 6.88 showed it exactly: with "Stretch to screen",
