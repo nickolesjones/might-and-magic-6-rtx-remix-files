@@ -362,16 +362,11 @@ void Pad_Poll() {
             if (in[i] && !prevIn_tmp[i] && MM6Screen() != 0) { Fire(BC_RCLICK, true); r3Held = true; continue; }
             if (r3Held) { if (!in[i]) { r3Held = false; Fire(BC_RCLICK, false); } continue; }
         }
-        // 5.89: a button while one of MM6's movies plays (the death movie, the intro ...): skips it (Escape)
-        // (6.60: B instead of Start; B is held back until it is let go, so nothing else gets it)
-        if (g_companion && i == PI_B) {
-            static bool bSkip = false;
-            if (in[i] && !prevIn_tmp[i] && *(volatile uint32_t*)(0x9DE330 + 0x34) != 0) {
-                Schedule(0, 0, VK_ESCAPE, true); Schedule(40, 0, VK_ESCAPE, false);
-                Log("controller: B - movie skipped");
-                bSkip = true; continue;
-            }
-            if (bSkip) { if (!in[i]) bSkip = false; continue; }
+        // 5.89: Start while one of MM6's movies plays (the death movie, the intro ...): skips it (Escape)
+        if (g_companion && i == PI_START && in[i] && !prevIn_tmp[i] && *(volatile uint32_t*)(0x9DE330 + 0x34) != 0) {
+            Schedule(0, 0, VK_ESCAPE, true); Schedule(40, 0, VK_ESCAPE, false);
+            Log("controller: Start - movie skipped");
+            continue;
         }
         // 5.74: Start only ever opens the game menu (the Graphics Enhancer's); Select switches the 3D world on the
         // graphics card on / off - whatever they are bound to otherwise

@@ -5707,14 +5707,6 @@ static bool RsTarget(IDirect3DSurface9*& rt, IDirect3DSurface9*& dsS, IDirect3DS
 }
 bool GpuWorld_SkyPrepare(int fw, int fh) {
     using namespace hdw;
-    // 6.60: the world check (a whole extra drawing of the world, read back) every second frame only - the one of the
-    //  last frame is kept in between (the sky's edge a frame behind while turning is not seen); RTX speed "fastest":
-    //  every third. [Display] RtxSkyEvery = 1 for every frame.
-    {
-        static int skip = 0;
-        static int every = -1; if (every < 0) every = std::max(1, std::min(4, (int)GetPrivateProfileIntA("Display", "RtxSkyEvery", g_cfg.rtxPerf >= 3 ? 3 : g_cfg.rtxPerf >= 1 ? 2 : 1, (ExeDirPath() + "MM6_DX9.ini").c_str())));
-        if (rsOk && every > 1 && GetTickCount() - rsMadeAt < 200 && rsW == std::max(32, fw / 2) && ++skip % every != 0) return true;
-    }
     rsOk = false;
     static DWORD whyAt = 0;
     auto why = [&](const char* m) { if (GetTickCount() - whyAt > 10000) { whyAt = GetTickCount(); Diag("RTX sky: not laid in - %s", m); } return false; };

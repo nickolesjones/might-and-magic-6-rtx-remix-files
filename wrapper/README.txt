@@ -1,4 +1,4 @@
-MM6 DX9 v6.61 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v6.62 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -90,53 +90,23 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
 
-THE WATER AS BEFORE 6.60, MAIN MENU LOAD GAME IN FULL HD (6.61)
-  * RTX: the sea looks as it did before 6.60 again. 6.60's "RTX speed" also
-    set RTX Remix's Low / Medium graphics preset, and that preset turns off
-    RTX Remix's stochastic alpha blending (how it draws the translucent sea),
-    its reflection reprojection and its post effects. RTX speed now changes
-    only DLSS's scaling (Fast = DLSS Performance, Balanced = DLSS Balanced,
-    Fastest = DLSS Ultra Performance). The preset line 6.60 wrote is taken
-    out of rtx.conf - and out of user.conf where it still holds 6.60's value -
-    on the next start with launch.exe, so RTX Remix's own preset is back. If
-    you had picked a preset yourself in ALT+X, pick it there again.
-  * The main menu's Load Game is MM6 DX9's own Full HD screen: every saved
-    game in one list (name and place), the chosen one's picture large, its
-    name, place, weekday, time and date; Load / Cancel.
-      Controller: up / down choose, LB / RB a page, A loads, B goes back.
-      Keyboard: arrows, Page Up / Down, Home / End, Enter, Esc.
-      Mouse: click chooses, a second click (or Load) loads, wheel scrolls,
-      right click goes back.
-    MM6's own Load Game window stays open under it and does the loading:
-    each choice clicks MM6's row for that game, Load clicks MM6's Load.
-    Off: game menu > MM6 DX9 > "Main menu Load Game: Classic", or
-    [Display] LoadScreenNew = 0.
-
-STATISTICS, FASTER RTX MODE, B SKIPS MOVIES (6.60)
-  Settings > Display (F11), and the game menu's MM6 DX9 page:
-    * Statistics: Off / FPS / Full. In the top left corner:
-        FPS now (and the time per frame), the average of the last 10 s and
-        since the start, the "1% low" (the slowest frames of the last 10 s);
-        CPU: the game and the whole PC; RAM: the game (it can use up to 4 GB)
-        and the PC; VRAM: used / the graphics card's memory; GPU: how busy
-        the graphics card is; and MM6 DX9's own time per frame (world, sky
-        check, picking pass, frame upload) - shows where the time goes.
-      Also in RTX mode (drawn as interface over RTX Remix's picture).
-      [Display] Statistics = 0 / 1 / 2 in MM6_DX9.ini.
-    * RTX speed: RTX Remix's own settings / Balanced / Fast (default) /
-      Fastest. launch.exe writes it into RTX Remix's rtx.conf (and into its
-      user.conf where the ALT+X menu saved its own choice) from the next start:
-        Fast     - DLSS Performance   (6.60 also: Low preset - undone in 6.61)
-        Balanced - DLSS Balanced      (6.60 also: Medium preset - undone)
-        Fastest  - DLSS Ultra Performance
-        RTX Remix's own - our lines are taken out again.
-      DLSS frame generation stays on (RTX 40 / 50 cards).
-  RTX mode does less of its own work per frame: the sky's world check (an
-  extra drawing of the world, read back from the graphics card) is made every
-  second frame (Fastest: every third; [Display] RtxSkyEvery = 1 for every
-  frame).
-  Controller: B skips MM6's movies (the death movie, the intro) instead of
-  Start.
+BACK TO 6.59 - 6.60 AND 6.61 UNDONE (6.62)
+  Everything of 6.60 and 6.61 is taken out again; MM6 DX9 is 6.59 as it was:
+    * no Statistics, no "RTX speed" setting, no every-other-frame sky check;
+    * Start skips the death movie and the intro again (as before 6.60);
+    * the main menu's Load Game is MM6's own window again.
+  RTX Remix's settings that 6.60 / 6.61 changed are put back on the next
+  start with launch.exe (once):
+    * rtx.conf: the rtx.graphicsPreset, rtx.dlssPreset and rtx.qualityDLSS
+      lines are taken out.
+    * user.conf (RTX Remix's ALT+X choices): a preset 6.60 had set to Low /
+      Medium is set to High (6.60 overwrote what was there before, so the
+      original value is not known - pick yours again in ALT+X if it was
+      Ultra); DLSS back to "on, automatic".
+  The Low / Medium preset 6.60 set is what turned off RTX Remix's
+  translucent blending - the sea that was no longer see-through.
+  Your controller layout (6.57) and the full release / GitHub setup (6.58,
+  6.59) stay.
 
 FULL RELEASE: UNZIP INTO THE GAME FOLDER AND PLAY (6.59)
   MM6_DX9_Full.zip has everything that may be shared, laid out like the game
@@ -774,7 +744,7 @@ RB ONLY OPENS REST, R3 = RIGHT CLICK, START SKIPS MOVIES, SAND STORM (5.89)
       - The right stick pressed in, on every screen other than the game
         view (menus, houses, chests, character pages): a right click, held
         as long as the stick is.
-      - B skips MM6's movies (the death movie, the intro) as Escape (Start until 6.59)
+      - Start skips MM6's movies (the death movie, the intro) as Escape
         does.
   * RTX mode: MM6's movies (the death movie, the intro, the ending) fill
     the whole screen now, stretched and smoothed - before they were shown

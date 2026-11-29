@@ -1008,17 +1008,13 @@ static void SyncIniFiles(const std::string& dir, bool companion) {
         { int sad = GetPrivateProfileIntA("Display", "RtxSkyAutoDetect", 1, ini.c_str()); sad = sad < 0 ? 0 : sad > 2 ? 2 : sad;
           setLine("rtx.skyAutoDetect", std::to_string(sad)); }
         setLine("rtx.skyForceAutoDetectedToReproject", "False");
-        // 6.60: RTX speed (MM6_DX9.ini [Display] RtxPerformance): DLSS's scaling only. 2 = fast (DLSS performance), 1 =
-        //  balanced (DLSS balanced), 3 = fastest (DLSS ultra performance), 0 = RTX Remix's own (our lines taken out).
-        //  Its user.conf (the ALT+X menu's saved choices) comes after rtx.conf, so the same lines are set there too when
-        //  it has them.
-        // 6.61: no longer RTX Remix's graphics preset - 6.60 set its Low / Medium preset, which turns off its stochastic
-        //  alpha blending, reflection reprojection and post effects: the translucent sea looked different. The preset
-        //  line 6.60 wrote is taken out of rtx.conf, and out of user.conf where it still holds 6.60's value.
-        {
-            int perf = GetPrivateProfileIntA("Display", "RtxPerformance", 2, ini.c_str());
-            static const char* keys[2] = {"rtx.dlssPreset", "rtx.qualityDLSS"};
-            const char* vals[4][2] = {{"", ""}, {"2", "2"}, {"2", "1"}, {"2", "0"}};
+        // 6.62: 6.60 / 6.61 undone. Their "RTX speed" wrote RTX Remix's graphics preset and DLSS lines into rtx.conf -
+        //  and changed them in user.conf (the ALT+X menu's saved choices): the preset turned off RTX Remix's translucent
+        //  blending (the sea no longer see-through). The lines are taken out of rtx.conf again; in user.conf what they
+        //  set is put back to RTX Remix's defaults (preset: High where 6.60 had set Low / Medium or 6.61 had taken it
+        //  out; DLSS: on, automatic). Done once ([Setup] Undo660 in MM6_DX9.ini).
+        if (!GetPrivateProfileIntA("Setup", "Undo660", 0, ini.c_str())) {
+            bool touched = GetPrivateProfileIntA("Setup", "RtxPerfWritten", 0, ini.c_str()) != 0 || GetPrivateProfileIntA("Setup", "RtxPresetUndone", 0, ini.c_str()) != 0;
             auto lineOf = [](const std::string& t, const std::string& key, size_t& p0, size_t& p1) {
                 size_t p = 0;
                 while ((p = t.find(key, p)) != std::string::npos) {
@@ -1031,39 +1027,38 @@ static void SyncIniFiles(const std::string& dir, bool companion) {
                 return false;
             };
             auto valueOf = [](const std::string& line) { size_t q = line.find('='); std::string v = q == std::string::npos ? "" : line.substr(q + 1); while (!v.empty() && (v[0] == ' ' || v[0] == '\t')) v.erase(0, 1); while (!v.empty() && (v.back() == '\r' || v.back() == '\n' || v.back() == ' ')) v.pop_back(); return v; };
-            bool wrote = GetPrivateProfileIntA("Setup", "RtxPerfWritten", 0, ini.c_str()) != 0;
-            if (wrote && !GetPrivateProfileIntA("Setup", "RtxPresetUndone", 0, ini.c_str())) {
+            for (const char* k : {"rtx.graphicsPreset", "rtx.dlssPreset", "rtx.qualityDLSS"}) {
                 size_t p0, p1;
-                if (lineOf(rt, "rtx.graphicsPreset", p0, p1)) { rt.erase(p0, p1 - p0); changed = true; g_syncLog += "rtx.conf: rtx.graphicsPreset taken out (6.61: RTX Remix's own preset again)\r\n"; }
-                std::string uf = dir + "user.conf", ut; std::vector<char> uc;
-                if (ReadFile(uf, uc)) {
-                    ut.assign(uc.begin(), uc.end());
-                    if (lineOf(ut, "rtx.graphicsPreset", p0, p1)) {
-                        std::string v = valueOf(ut.substr(p0, p1 - p0));
-                        if (v == "2" || v == "3") { ut.erase(p0, p1 - p0); SaveText(uf, ut); g_syncLog += "user.conf: rtx.graphicsPreset taken out (6.61: was 6.60's)\r\n"; }
-                    }
-                }
-                WritePrivateProfileStringA("Setup", "RtxPresetUndone", "1", ini.c_str());
+                while (lineOf(rt, k, p0, p1)) { rt.erase(p0, p1 - p0); changed = true; g_syncLog += std::string("rtx.conf: ") + k + " taken out (6.60 undone)\r\n"; }
             }
-            if (perf >= 1 && perf <= 3) for (int i = 0; i < 2; i++) setLine(keys[i], vals[perf][i]);
-            else if (perf == 0 && wrote) {
-                for (int i = 0; i < 2; i++) { size_t p0, p1; if (lineOf(rt, keys[i], p0, p1)) { rt.erase(p0, p1 - p0); changed = true; g_syncLog += std::string("rtx.conf: ") + keys[i] + " taken out (RTX speed: RTX Remix's own)\r\n"; } }
-                WritePrivateProfileStringA("Setup", "RtxPerfWritten", NULL, ini.c_str());
-            }
-            if (perf >= 1 && perf <= 3) {
-                WritePrivateProfileStringA("Setup", "RtxPerfWritten", "1", ini.c_str());
+            if (touched) {
                 std::string uf = dir + "user.conf", ut; std::vector<char> uc;
                 if (ReadFile(uf, uc)) {
                     ut.assign(uc.begin(), uc.end()); bool uch = false;
-                    for (int i = 0; i < 2; i++) {
-                        size_t p0, p1; if (!lineOf(ut, keys[i], p0, p1)) continue;      // (not there: rtx.conf's line counts)
-                        std::string line = ut.substr(p0, p1 - p0); while (!line.empty() && (line.back() == '\r' || line.back() == '\n')) line.pop_back();
-                        std::string want = std::string(keys[i]) + " = " + vals[perf][i];
-                        if (line != want) { ut.replace(p0, line.size(), want); uch = true; g_syncLog += "user.conf: " + want + "\r\n"; }
-                    }
+                    auto put = [&](const char* k, const char* v, bool onlyIf23) {
+                        size_t p0, p1;
+                        if (lineOf(ut, k, p0, p1)) {
+                            std::string line = ut.substr(p0, p1 - p0), cur = valueOf(line);
+                            if (onlyIf23 && cur != "2" && cur != "3") return;
+                            while (!line.empty() && (line.back() == '\r' || line.back() == '\n')) line.pop_back();
+                            std::string want = std::string(k) + " = " + v;
+                            if (line != want) { ut.replace(p0, line.size(), want); uch = true; g_syncLog += "user.conf: " + want + " (6.60 undone)\r\n"; }
+                        } else if (!strcmp(k, "rtx.graphicsPreset") && GetPrivateProfileIntA("Setup", "RtxPresetUndone", 0, ini.c_str())) {
+                            if (!ut.empty() && ut.back() != '\n') ut += "\r\n";
+                            ut += std::string(k) + " = " + v + "\r\n"; uch = true; g_syncLog += "user.conf: " + std::string(k) + " = " + v + " (6.60 undone)\r\n";
+                        }
+                    };
+                    put("rtx.graphicsPreset", "1", true);
+                    put("rtx.dlssPreset", "1", false);
+                    put("rtx.qualityDLSS", "4", false);
                     if (uch) SaveText(uf, ut);
                 }
             }
+            for (const char* k : {"RtxPerfWritten", "RtxPresetUndone"}) WritePrivateProfileStringA("Setup", k, NULL, ini.c_str());
+            WritePrivateProfileStringA("Display", "RtxPerformance", NULL, ini.c_str());
+            WritePrivateProfileStringA("Display", "Statistics", NULL, ini.c_str());
+            WritePrivateProfileStringA("Display", "LoadScreenNew", NULL, ini.c_str());
+            WritePrivateProfileStringA("Setup", "Undo660", "1", ini.c_str());
         }
         if (!add.empty()) {
             if (!rt.empty() && rt.back() != '\n') rt += "\r\n";

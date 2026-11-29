@@ -43,21 +43,6 @@ typedef HRESULT (STDMETHODCALLTYPE *Present_t)(IDirect3DDevice9*, const RECT*, c
 static Present_t realPresent; static bool ownPresent = false;
 static HRESULT STDMETHODCALLTYPE Hk_Present(IDirect3DDevice9* d, const RECT* a, const RECT* b, HWND w, const RGNDATA* r) {
     if (!ownPresent) g_diag.grayFace++;               // DxWrapper showing MM6's / GrayFace's own frame
-    if (!ownPresent && g_cfg.showStats) {             // 6.60: the statistics over GrayFace's own frames too
-        IDirect3DSurface9* bb = nullptr; IDirect3DStateBlock9* sb = nullptr;
-        if (SUCCEEDED(d->GetBackBuffer(0, 0, D3DBACKBUFFER_TYPE_MONO, &bb))) {
-            D3DSURFACE_DESC bd; bb->GetDesc(&bd);
-            d->CreateStateBlock(D3DSBT_ALL, &sb);
-            IDirect3DSurface9* oldRt = nullptr; d->GetRenderTarget(0, &oldRt); d->SetRenderTarget(0, bb);
-            D3DVIEWPORT9 vp = {0, 0, bd.Width, bd.Height, 0.0f, 1.0f}; d->SetViewport(&vp);
-            if (SUCCEEDED(d->BeginScene())) { Stats_Draw(d, (int)bd.Width, (int)bd.Height); d->EndScene(); }
-            d->SetTexture(0, NULL);
-            if (oldRt) { d->SetRenderTarget(0, oldRt); oldRt->Release(); }
-            if (sb) { sb->Apply(); sb->Release(); }
-            bb->Release();
-        }
-    }
-    Stats_Frame();
     HRESULT hr = realPresent(d, a, b, w, r);
     if (FAILED(hr)) Diag_Fail(DR_GDI, hr == D3DERR_DEVICELOST ? "RTX Remix device lost on Present" : "Present into RTX Remix failed");
     return hr;
@@ -105,7 +90,7 @@ static ULONG STDMETHODCALLTYPE Hk_DevRelease(IDirect3DDevice9* d) {
     static int depth = 0;                                 // (only the game thread draws into this device)
     if (depth) return realDevRelease(d);                // our own releases below come back through here: pass on
     bool ours = d == sharedDev;
-    int held = (ours && sharedTex ? 1 : 0) + (ours && prevTex ? 1 : 0) + (ours && skyTex ? 1 : 0) + (ours ? GpuWorld_HeldRefs(d) + Stats_Held(d) : 0);
+    int held = (ours && sharedTex ? 1 : 0) + (ours && prevTex ? 1 : 0) + (ours && skyTex ? 1 : 0) + (ours ? GpuWorld_HeldRefs(d) : 0);
     if (held) {
         depth++;                                          // our textures hold references: drop them first on the last release
         ULONG n = d->AddRef(); realDevRelease(d);        // n = references + 1
@@ -115,7 +100,6 @@ static ULONG STDMETHODCALLTYPE Hk_DevRelease(IDirect3DDevice9* d) {
                 Log("RTX Remix: the game is closing - our %d textures are left to Windows (not released into a device going away)", held);
                 g_gwForget = true; sharedTex = nullptr; shW = shH = 0; prevTex = nullptr; skyTex = nullptr;
                 for (auto& t : hudTex) t = nullptr;
-                Stats_Forget(d, false);
                 GpuWorld_ReleaseFor(d);
                 depth--;
                 return realDevRelease(d);
@@ -127,7 +111,6 @@ static ULONG STDMETHODCALLTYPE Hk_DevRelease(IDirect3DDevice9* d) {
                 Log("RTX Remix: DxWrapper lets go of its device - our %d textures are forgotten (not released into RTX Remix's bridge)", held);
                 g_gwForget = true; sharedTex = nullptr; shW = shH = 0; prevTex = nullptr; skyTex = nullptr; skyTW = skyTH = 0;
                 for (auto& t : hudTex) t = nullptr;
-                Stats_Forget(d, false);
                 GpuWorld_ReleaseFor(d);
                 g_gwForget = false;
                 depth--;
@@ -135,7 +118,7 @@ static ULONG STDMETHODCALLTYPE Hk_DevRelease(IDirect3DDevice9* d) {
             }
             Log("RTX Remix: DxWrapper lets go of its device - our %d textures go first", held);
             if (sharedTex) { IDirect3DTexture9* t = sharedTex; sharedTex = nullptr; shW = shH = 0; t->Release(); }
-            ReleasePrev(); ReleaseSkyTex(); Stats_Forget(d, true);
+            ReleasePrev(); ReleaseSkyTex();
             GpuWorld_ReleaseFor(d);
         }
         depth--;
@@ -295,10 +278,7 @@ static bool BlitShared(const void* bits, const BITMAPINFO* bmi, int sx, int sy, 
     const bool unkeyBlack = !keyed && !movieFrame && (fmt == D3DFMT_R5G6B5 || fmt == D3DFMT_X8R8G8B8) && MemOk(0x5F811C, 4) && *(const int32_t*)(uintptr_t)0x5F811C == -1;
     static std::vector<uint32_t> rowBuf;
     if (keyed && (int)rowBuf.size() < sw) rowBuf.resize(sw);
-    double tSky0 = Stats_Now();
-    const bool skyOver = keyed && sx == 0 && sw == W && (GpuWorld_SkyPrepare(sw, sh) || true);
-    Stats_Time(1, Stats_Now() - tSky0);
-    double tUp0 = Stats_Now();   // 5.95 / 5.97 (6.01: menus too; the last one kept a moment)
+    const bool skyOver = keyed && sx == 0 && sw == W && (GpuWorld_SkyPrepare(sw, sh) || true);   // 5.95 / 5.97 (6.01: menus too; the last one kept a moment)
     // 4.26: the interface as solid rectangles (runs of solid pixels, joined over rows while they stay the same): RTX
     // Remix showed neither an alpha-blended nor an alpha-tested frame over its world - the New HUD's party portraits,
     // minimap and clock float over the world, so they were missing. Solid geometry it shows.
@@ -331,7 +311,6 @@ static bool BlitShared(const void* bits, const BITMAPINFO* bmi, int sx, int sy, 
         else memcpy((uint8_t*)lr.pBits + (size_t)y * lr.Pitch, src, (size_t)sw * bpp);
     }
     sharedTex->UnlockRect(0);
-    Stats_Time(3, Stats_Now() - tUp0);
     // 4.28: one picture of what the interface layer holds (see-through = magenta), 15 s into the world, for checking
     // what the enhancer gives (MM6_DX9_hud.bmp next to MM6.exe)
     static DWORD firstKeyed = 0; static bool dumped = false;
@@ -379,7 +358,7 @@ static bool BlitShared(const void* bits, const BITMAPINFO* bmi, int sx, int sy, 
     if (keyed && sx == 0 && sy == 0 && sw == W && sh == H && dw > 0 && dh > 0) {
         float fpx = (float)W / (dw * kx), fpy = (float)H / (dh * ky);           // frame pixels per back buffer pixel
         GpuWorld_SetExtend(dx * kx * fpx, dy * ky * fpy, ((float)bd.Width - (dx + dw) * kx) * fpx, ((float)bd.Height - (dy + dh) * ky) * fpy);
-        { double t0 = Stats_Now(); worldDrawn = GpuWorld_Draw(d, 0, 0, (int)bd.Width, (int)bd.Height, W, H); Stats_Time(0, Stats_Now() - t0); }
+        worldDrawn = GpuWorld_Draw(d, 0, 0, (int)bd.Width, (int)bd.Height, W, H);
         GpuWorld_SetExtend(0, 0, 0, 0);
         if (!worldDrawn) keyed = false;
     } else if (keyed && !GpuWorld_Draw(d, (int)(dx * kx), (int)(dy * ky), (int)(dw * kx), (int)(dh * ky), W, H)) keyed = false;
@@ -482,7 +461,6 @@ static bool BlitShared(const void* bits, const BITMAPINFO* bmi, int sx, int sy, 
             d->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_SELECTARG1); d->SetTextureStageState(0, D3DTSS_ALPHAARG1, D3DTA_TEXTURE);
         } else ReleasePrev();
     }
-    Stats_Draw(d, (int)bd.Width, (int)bd.Height);             // 6.60
     if (inScene) d->EndScene();
     d->SetTexture(0, NULL);
     if (oldRt) { d->SetRenderTarget(0, oldRt); oldRt->Release(); }
@@ -526,7 +504,7 @@ static bool Ensure(HWND w) {
         Log("enhancer frames -> Direct3D 9 (%s)", p);
     }
     if (dev && (devWnd != w || c.right != bbW || c.bottom != bbH)) {
-        if (devWnd != w) { ReleaseDefault(); Stats_Forget(dev, true); dev->Release(); dev = nullptr; }
+        if (devWnd != w) { ReleaseDefault(); dev->Release(); dev = nullptr; }
         else {
             ReleaseDefault(); bbW = c.right; bbH = c.bottom; pp.BackBufferWidth = bbW; pp.BackBufferHeight = bbH;
             if (FAILED(dev->Reset(&pp)) || !CreateDefault()) { ReleaseDefault(); dev->Release(); dev = nullptr; }
@@ -561,15 +539,7 @@ static void Show() {
     canvas->GetSurfaceLevel(0, &src);
     if (SUCCEEDED(dev->GetBackBuffer(0, 0, D3DBACKBUFFER_TYPE_MONO, &bb))) {
         dev->StretchRect(src, NULL, bb, NULL, D3DTEXF_NONE);
-        if (g_cfg.showStats) {                                    // 6.60
-            IDirect3DSurface9* oldRt = nullptr; dev->GetRenderTarget(0, &oldRt); dev->SetRenderTarget(0, bb);
-            D3DVIEWPORT9 vp = {0, 0, (DWORD)bbW, (DWORD)bbH, 0.0f, 1.0f}; dev->SetViewport(&vp);
-            if (SUCCEEDED(dev->BeginScene())) { Stats_Draw(dev, bbW, bbH); dev->EndScene(); }
-            dev->SetTexture(0, NULL);
-            if (oldRt) { dev->SetRenderTarget(0, oldRt); oldRt->Release(); }
-        }
         bb->Release();
-        Stats_Frame();
         dev->Present(NULL, NULL, NULL, NULL);
     }
     src->Release();

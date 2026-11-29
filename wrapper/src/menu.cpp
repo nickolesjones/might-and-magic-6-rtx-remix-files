@@ -7,7 +7,7 @@
 #include <climits>
 
 static void CharClosing();
-enum Screen { SCR_NONE, SCR_PAUSE, SCR_SETTINGS, SCR_GAME, SCR_GE, SCR_CHAR, SCR_LOAD };
+enum Screen { SCR_NONE, SCR_PAUSE, SCR_SETTINGS, SCR_GAME, SCR_GE, SCR_CHAR };
 enum { TAB_PAD, TAB_KEYS, TAB_DISPLAY, TAB_GFX, TAB_COMBO };
 // visual order: companion mode has a Graphics tab for the MM6 Graphics Enhancer
 static int TabCountN() { return g_companion ? 5 : 4; }
@@ -113,13 +113,13 @@ static void BuildGfxVis() {
     if (gw && rtx) for (int k = 0; k < RTX_N; k++) gfxVis.push_back(-1 - k);
 }
 static int GfxCount() { BuildGfxVis(); return (int)gfxVis.size(); }
-enum { D_MODE, D_MONITOR, D_RES, D_WINSIZE, D_WASPECT, D_STRETCH, D_SCALE, D_ASPECT, D_FILTER, D_CURSOR, D_VSYNC, D_PAD, D_SPEED, D_DEADZONE, D_REMAP, D_INTRO, D_PAUSEOPT, D_SNAPDPAD, D_SNAPMAG, D_DX9, D_GPUDRAW, D_HIHZ, D_GPUWORLD, D_RESTART, D_RENDERRES, D_HDGPU, D_RESET, D_CLOSE, D_ESCMENU, D_CHARNEW, D_HUDNEW, D_STATS, D_RTXPERF, D_COUNT };
+enum { D_MODE, D_MONITOR, D_RES, D_WINSIZE, D_WASPECT, D_STRETCH, D_SCALE, D_ASPECT, D_FILTER, D_CURSOR, D_VSYNC, D_PAD, D_SPEED, D_DEADZONE, D_REMAP, D_INTRO, D_PAUSEOPT, D_SNAPDPAD, D_SNAPMAG, D_DX9, D_GPUDRAW, D_HIHZ, D_GPUWORLD, D_RESTART, D_RENDERRES, D_HDGPU, D_RESET, D_CLOSE, D_ESCMENU, D_CHARNEW, D_HUDNEW, D_COUNT };
 // rows shown on the Display tab, per mode
 static std::vector<int> dRows;
 static void BuildDisplayRows() {
     dRows.clear();
-    if (g_companion) { int r[] = {D_DX9, D_RTXPERF, D_STATS, D_MODE, D_MONITOR, D_RES, D_WASPECT, D_HIHZ, D_VSYNC, D_GPUWORLD, D_HDGPU, D_RESTART, D_PAD, D_SPEED, D_DEADZONE, D_SNAPDPAD, D_SNAPMAG, D_PAUSEOPT, D_INTRO, D_RESET, D_CLOSE}; dRows.assign(r, r + 21); }
-    else { int r[] = {D_MODE, D_MONITOR, D_RES, D_SCALE, D_ASPECT, D_FILTER, D_CURSOR, D_VSYNC, D_STATS, D_PAD, D_SPEED, D_DEADZONE, D_REMAP, D_INTRO, D_RESET, D_CLOSE}; dRows.assign(r, r + 16); }
+    if (g_companion) { int r[] = {D_DX9, D_MODE, D_MONITOR, D_RES, D_WASPECT, D_HIHZ, D_VSYNC, D_GPUWORLD, D_HDGPU, D_RESTART, D_PAD, D_SPEED, D_DEADZONE, D_SNAPDPAD, D_SNAPMAG, D_PAUSEOPT, D_INTRO, D_RESET, D_CLOSE}; dRows.assign(r, r + 19); }
+    else { int r[] = {D_MODE, D_MONITOR, D_RES, D_SCALE, D_ASPECT, D_FILTER, D_CURSOR, D_VSYNC, D_PAD, D_SPEED, D_DEADZONE, D_REMAP, D_INTRO, D_RESET, D_CLOSE}; dRows.assign(r, r + 15); }
 }
 static int DRow(int i) { if (dRows.empty()) BuildDisplayRows(); return i >= 0 && i < (int)dRows.size() ? dRows[i] : D_CLOSE; }
 
@@ -242,11 +242,9 @@ static void RevertResolution(const char* why) {
 void Menu_Open() { settingsFromPause = false; OpenScreen(SCR_SETTINGS); }
 void Menu_OpenPause() { pauseSel = 0; OpenScreen(SCR_PAUSE); }
 
-static void LoadClosing();
 void Menu_Close() {
     if (!Menu_IsOpen()) return;
     if (screen == SCR_CHAR) CharClosing();
-    if (screen == SCR_LOAD) LoadClosing();
     if (screen == SCR_SETTINGS) ApplyLive();
     RevertResolution("Resolution restored.");
     screen = SCR_NONE; listening = false;
@@ -267,11 +265,9 @@ static void SettingsBack() {
     else Menu_Close();
 }
 
-static void CharTick(); static void LoadTick(); static void LoadClosing();
+static void CharTick();
 void Menu_Tick() {
-    Menu_LoadWatch();
     if (screen == SCR_CHAR) CharTick();
-    if (screen == SCR_LOAD) LoadTick();
     if ((screen == SCR_SETTINGS && tab == TAB_GFX) || screen == SCR_GE) {     // show values the enhancer changes by itself
         static DWORD last = 0, lastSig = 0; DWORD t = NowMs();
         if (t - last > 250) {
@@ -543,8 +539,6 @@ static void AdjustDisplay(int row, int dir) {
     case D_ESCMENU: c.escNewMenu = !c.escNewMenu; break;
     case D_CHARNEW: c.charNew = !c.charNew; break;
     case D_HUDNEW: c.hudNew = !c.hudNew; break;
-    case D_STATS: c.showStats = ((c.showStats + dir) % 3 + 3) % 3; break;
-    case D_RTXPERF: c.rtxPerf = ((c.rtxPerf + dir) % 4 + 4) % 4; status = "RTX Remix uses it from the next start with launch.exe."; break;
     case D_DX9: c.dx9Output = c.dx9Output == 2 ? 1 : 2; break;          // Normal (Direct3D 9) or RTX (RTX Remix)
     case D_RESTART:
         if (RestartPending()) RestartNow();
@@ -669,12 +663,10 @@ static void SettingsKey(int vk) {
 
 static void GameKey(int vk); static void GeKey(int vk); static void GamePad(int a); static void GePad(int a);
 static void CharKey(int vk); static void CharPad(int a); static void CharMouse(UINT msg, int x, int y, int wheel); static void CharClosing();
-static void LoadKey(int vk); static void LoadPad(int a); static void LoadMouse(UINT msg, int x, int y, int wheel); static void LoadClosing(); static void LoadTick(); static void DrawLoad();
 static void GameMouse(UINT msg, int x, int y, int wheel); static void GeMouse(UINT msg, int x, int y, int wheel);
 void Menu_Key(int vk) {
     if (screen == SCR_GAME) { GameKey(vk); return; }
     if (screen == SCR_CHAR) { CharKey(vk); return; }
-    if (screen == SCR_LOAD) { LoadKey(vk); return; }
     if (screen == SCR_GE) { GeKey(vk); return; }
     if (screen == SCR_SETTINGS) { SettingsKey(vk); return; }
     switch (vk) {
@@ -690,7 +682,6 @@ void Menu_Key(int vk) {
 void Menu_PadNav(int a) {
     if (screen == SCR_GAME) { GamePad(a); return; }
     if (screen == SCR_CHAR) { CharPad(a); return; }
-    if (screen == SCR_LOAD) { LoadPad(a); return; }
     if (screen == SCR_GE) { GePad(a); return; }
     if (screen == SCR_PAUSE) { PauseNav(a); return; }
     if (listening) { if (a == MN_BACK) SettingsBack(); return; }
@@ -712,7 +703,6 @@ void Menu_PadNav(int a) {
 void Menu_Mouse(UINT msg, int x, int y, int wheel) {
     if (screen == SCR_GAME) { GameMouse(msg, x, y, wheel); return; }
     if (screen == SCR_CHAR) { CharMouse(msg, x, y, wheel); return; }
-    if (screen == SCR_LOAD) { LoadMouse(msg, x, y, wheel); return; }
     if (screen == SCR_GE) { GeMouse(msg, x, y, wheel); return; }
     if (screen == SCR_PAUSE) {
         int hit = -1;
@@ -906,7 +896,7 @@ static void DrawPause() {
 static std::string DisplayLabel(int row) {
     static const char* n[D_COUNT] = {"Display mode", "Display", "Resolution", "Window size", "Aspect ratio", "Stretch to fill", "Window size", "Picture shape", "Image quality",
                                      "Mouse cursor", "VSync", "Controller", "Controller cursor speed", "Stick deadzone",
-                                     "Keyboard remapping", "Intro videos", "Pause while in menus", "D-pad snaps in menus", "Cursor magnet", "Graphics output", "Enhancer HD world", "Refresh rate", "3D world on graphics card", "Restart to apply", "Render resolution", "Enhancer Full HD on graphics card", "Reset all bindings", "Back", "Esc key in the game", "Character screen", "HUD (party bar, minimap)", "Statistics", "RTX speed"};
+                                     "Keyboard remapping", "Intro videos", "Pause while in menus", "D-pad snaps in menus", "Cursor magnet", "Graphics output", "Enhancer HD world", "Refresh rate", "3D world on graphics card", "Restart to apply", "Render resolution", "Enhancer Full HD on graphics card", "Reset all bindings", "Back", "Esc key in the game", "Character screen", "HUD (party bar, minimap)"};
     if (g_companion && row == D_VSYNC) return "Frame rate";
     if (g_companion && row == D_DX9) return "Mode";
     return n[row];
@@ -1001,8 +991,6 @@ static std::string DisplayValue(int row) {
     case D_ESCMENU: return c.escNewMenu ? "MM6 DX9 game menu" : "Classic menu";
     case D_CHARNEW: return c.charNew ? "MM6 DX9" : "Classic";
     case D_HUDNEW: return c.hudNew ? "MM6 DX9" : "Graphics Enhancer's";
-    case D_STATS: { static const char* o[3] = {"Off", "FPS", "Full - FPS, CPU, RAM, VRAM"}; return o[c.showStats % 3]; }
-    case D_RTXPERF: { static const char* o[4] = {"RTX Remix's own settings", "Balanced", "Fast - DLSS Performance", "Fastest"}; return std::string(o[c.rtxPerf & 3]) + (c.dx9Output == 2 ? "" : "  (RTX mode only)"); }
     case D_DX9: {
         static const char* o[3] = {"Normal - Direct3D 9", "Normal - Direct3D 9", "RTX - RTX Remix (d3d9.dll)"};
         std::string v = o[c.dx9Output % 3];
@@ -1057,8 +1045,6 @@ static std::string DisplayHelp(int row) {
     case D_RESTART: return "Never needed: display and resolution changes are used at once (Normal mode). Mode, aspect ratio, frame rate and RTX picture size are used from the next start - this restarts now (unsaved progress is lost).";
     case D_SNAPDPAD: return "In menus (character screen, spellbook, shops ...) the D-pad jumps the cursor between buttons. Game view: hold LB + D-pad.";
     case D_SNAPMAG: return "When you let go of the right stick, the cursor settles onto a button right next to it.";
-    case D_STATS: return "Statistics in the top left corner. FPS: frames per second now and the average. Full: also the average of the last 10 s and since the start, the slowest 1 %, CPU, RAM (the game and the PC), VRAM and the graphics card's load, and MM6 DX9's own time per frame.";
-    case D_RTXPERF: return "How sharp RTX Remix's DLSS draws (written into its settings, used from the next start): Fast = DLSS Performance, Balanced = DLSS Balanced, Fastest = DLSS Ultra Performance. RTX Remix's own graphics preset (lighting, translucent water, reflections) is never changed. RTX Remix's own: nothing changed (its ALT+X menu decides).";
     case D_PAD: return g_companion ? "Display, resolution and Full HD are handled by GrayFace's patch and the Graphics Enhancer." : "";
     }
     return "";
@@ -1576,293 +1562,6 @@ static void CharClosing() {
     if (chEscOnClose) Pad_TapKey(BC_RAWKEY | VK_ESCAPE);     // closes MM6's character screen too
 }
 static void CharClassic() { chEscOnClose = false; Menu_Close(); }
-
-// ---- 6.61: the main menu's Load Game as MM6 DX9's own screen (Full HD, controller friendly). MM6's Load Game window
-// stays open under it and does the loading: its list (0x5FB9B4 count, 0x5FB9B8 the saved games' 100-byte headers,
-// 0x6A5F68 its first shown row, 0x6A5F6C the chosen one - the addresses the Graphics Enhancer's own load menu uses)
-// is shown here; choosing a game clicks MM6's row for it, Load / Cancel click MM6's buttons (controls 165 / 164 / 166
-// of its window). The picture comes from the saved game itself (image.pcx in the .mm6 file).
-static const uint32_t LS_COUNT = 0x5FB9B4, LS_HEADERS = 0x5FB9B8, LS_TOP = 0x6A5F68, LS_SEL = 0x6A5F6C, LS_FILES = 0x5F883C;
-static int lsSel = 0, lsTop = 0, lsWantLoad = -1; static DWORD lsWantAt = 0, lsLastClick = 0; static int lsLastClickRow = -1;
-static bool lsSuppressed = false, lsCancelOnClose = true; static std::string lsStatus;
-static const int LS_L = 60, LS_T = 40, LS_R = 1220, LS_B = 920;
-static const int LSL_X0 = 96, LSL_X1 = 560, LSL_Y0 = 170, LSL_RH = 46, LSL_ROWS = 13;
-static const int LSP_X0 = 610, LSP_X1 = 1184, LSP_Y0 = 170;
-static bool LsReadable(uint32_t a, size_t n) {
-    MEMORY_BASIC_INFORMATION mi;
-    if (!VirtualQuery((void*)(uintptr_t)a, &mi, sizeof mi) || mi.State != MEM_COMMIT || (mi.Protect & (PAGE_NOACCESS | PAGE_GUARD))) return false;
-    return (uintptr_t)mi.BaseAddress + mi.RegionSize >= a + n;
-}
-static int LsI4(uint32_t a) { return LsReadable(a, 4) ? *(volatile int32_t*)(uintptr_t)a : 0; }
-static int LsCount() { return std::max(0, std::min(40, LsI4(LS_COUNT))); }
-static std::string LsStr(uint32_t a, int n) {
-    if (!LsReadable(a, n)) return "";
-    std::string s; for (int i = 0; i < n; i++) { char c = *(const char*)(uintptr_t)(a + i); if (!c) break; s += c; }
-    return s;
-}
-// MM6's dialog with the save / load list (the one whose controls have the Load action 164 and the rows 165)
-static bool LsControl(int action, int param, int& cx, int& cy) {
-    for (int i = 0; i < 7; i++) {
-        uint32_t d = 0x4D48F8 + i * 0x54;
-        if (!LsReadable(d, 0x54)) continue;
-        uint32_t ptr = (uint32_t)LsI4(d + 0x4C); int n = 0;
-        bool hasLoad = false; int fx = 0, fy = 0; bool found = false;
-        while (ptr && n < 64 && LsReadable(ptr, 0x34)) {
-            n++;
-            int act = LsI4(ptr + 0x20), par = LsI4(ptr + 0x24), w = LsI4(ptr + 8), h = LsI4(ptr + 12);
-            if (act == 164) hasLoad = true;
-            if (act == action && (param < 0 || par == param) && w > 0 && !found) { fx = LsI4(ptr) + w / 2; fy = LsI4(ptr + 4) + h / 2; found = true; }
-            ptr = (uint32_t)LsI4(ptr + 0x30);
-        }
-        if (hasLoad && found) { cx = fx; cy = fy; return true; }
-    }
-    return false;
-}
-static bool LsMainMenuLoad() { return LsI4(0x5F811C) != -1 && LsI4(0x4BCDD8) == 12; }
-// one saved game: name, place, time, picture (cached by file and its time)
-struct LsInfo { std::string file, name, mapFile, mapName, when; std::vector<uint32_t> pic; int pw = 0, ph = 0; FILETIME ft = {}; };
-static std::map<std::string, LsInfo> lsCache;
-static std::map<std::string, std::string> lsMapNames;
-static std::string LsMapName(const std::string& file) {
-    if (lsMapNames.empty()) {
-        std::string t;
-        if (GpuWorld_IconFile("MapStats.txt", t)) {
-            size_t p = 0; int line = 0;
-            while (p < t.size()) {
-                size_t e = t.find('\n', p); if (e == std::string::npos) e = t.size();
-                std::string l = t.substr(p, e - p); p = e + 1;
-                if (++line <= 3) continue;
-                std::vector<std::string> c; size_t q = 0;
-                while (true) { size_t z = l.find('\t', q); c.push_back(l.substr(q, z == std::string::npos ? std::string::npos : z - q)); if (z == std::string::npos) break; q = z + 1; }
-                if (c.size() > 2 && !c[2].empty()) { std::string k = c[2]; for (char& ch : k) ch = (char)tolower((unsigned char)ch); while (!k.empty() && (k.back() == '\r' || k.back() == ' ')) k.pop_back(); lsMapNames[k] = c[1]; }
-            }
-        }
-        if (lsMapNames.empty()) lsMapNames["-"] = "-";
-    }
-    std::string k = file; for (char& ch : k) ch = (char)tolower((unsigned char)ch);
-    auto it = lsMapNames.find(k);
-    return it != lsMapNames.end() ? it->second : file;
-}
-static std::string LsWhen(long long ticks) {
-    if (ticks <= 0) return "";
-    long long mins = ticks / 256;
-    int day = (int)(mins / 1440), m = (int)(mins % 1440), hh = m / 60, mm = m % 60;
-    static const char* wd[7] = {"Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"};
-    static const char* mo[12] = {"January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"};
-    char b[96]; int h12 = hh % 12 == 0 ? 12 : hh % 12;
-    snprintf(b, sizeof b, "%s %d:%02d%s,  %d %s %d", wd[day % 7], h12, mm, hh < 12 ? "am" : "pm", day % 28 + 1, mo[(day / 28) % 12], 1165 + day / 336);
-    return b;
-}
-// image.pcx out of the saved game (a LOD archive): 8-bit run-length PCX with its palette at the end, or 24-bit
-static bool LsPicture(const std::string& path, std::vector<uint32_t>& px, int& w, int& h) {
-    FILE* f = fopen(path.c_str(), "rb"); if (!f) return false;
-    std::vector<uint8_t> d; fseek(f, 0, SEEK_END); long n = ftell(f); fseek(f, 0, SEEK_SET);
-    if (n < 0x120 || n > (64 << 20)) { fclose(f); return false; }
-    d.resize(n); bool ok = fread(d.data(), 1, n, f) == (size_t)n; fclose(f);
-    if (!ok || memcmp(d.data(), "LOD", 3)) return false;
-    uint32_t base = *(uint32_t*)&d[0x110], cnt = *(uint32_t*)&d[0x11C];
-    const uint8_t* img = nullptr; uint32_t isz = 0;
-    for (uint32_t i = 0; i < cnt && base + i * 32 + 32 <= d.size(); i++) {
-        const uint8_t* e = &d[base + i * 32];
-        char nm[17] = {}; memcpy(nm, e, 16);
-        if (!_stricmp(nm, "image.pcx")) { uint32_t off = *(uint32_t*)(e + 16), sz = *(uint32_t*)(e + 20); if (base + off + sz <= d.size()) { img = &d[base + off]; isz = sz; } break; }
-    }
-    if (!img || isz < 128 || img[0] != 0x0A || img[2] != 1) return false;
-    int bpp = img[3], planes = img[65], bpl = *(uint16_t*)(img + 66);
-    w = *(uint16_t*)(img + 8) - *(uint16_t*)(img + 4) + 1; h = *(uint16_t*)(img + 10) - *(uint16_t*)(img + 6) + 1;
-    if (w <= 0 || h <= 0 || w > 1024 || h > 1024 || bpp != 8 || (planes != 1 && planes != 3)) return false;
-    std::vector<uint8_t> raw((size_t)bpl * planes * h); size_t o = 0, p = 128;
-    while (o < raw.size() && p < isz) { uint8_t c = img[p++]; if ((c & 0xC0) == 0xC0 && p < isz) { int k = c & 0x3F; uint8_t v = img[p++]; while (k-- && o < raw.size()) raw[o++] = v; } else raw[o++] = c; }
-    px.resize((size_t)w * h);
-    if (planes == 1) {
-        if (isz < 769 || img[isz - 769] != 12) return false;
-        const uint8_t* pal = img + isz - 768;
-        for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) { uint8_t i2 = raw[(size_t)y * bpl + x]; px[(size_t)y * w + x] = 0xFF000000u | pal[i2 * 3] << 16 | pal[i2 * 3 + 1] << 8 | pal[i2 * 3 + 2]; }
-        for (auto& c : px) if (!(c & 0xFFFFFF)) c |= 0x010101;
-    } else {
-        for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) { const uint8_t* r = &raw[(size_t)y * bpl * 3]; px[(size_t)y * w + x] = 0xFF000000u | r[x] << 16 | r[bpl + x] << 8 | r[2 * bpl + x]; }
-    }
-    return true;
-}
-static const LsInfo* LsGet(int i) {
-    if (i < 0 || i >= LsCount()) return nullptr;
-    std::string file = LsStr(LS_FILES + i * 280, 279);
-    uint32_t hd = LS_HEADERS + i * 100;
-    std::string key = std::to_string(i) + "|" + file;
-    std::string path = file;
-    if (path.find(':') == std::string::npos) path = ExeDirPath() + path;
-    if (GetFileAttributesA(path.c_str()) == INVALID_FILE_ATTRIBUTES) path = ExeDirPath() + "Saves\\" + file;
-    WIN32_FILE_ATTRIBUTE_DATA fa = {}; GetFileAttributesExA(path.c_str(), GetFileExInfoStandard, &fa);
-    LsInfo& L = lsCache[key];
-    if (L.file == path && !memcmp(&L.ft, &fa.ftLastWriteTime, sizeof fa.ftLastWriteTime) && !L.name.empty()) return &L;
-    L = LsInfo(); L.file = path; L.ft = fa.ftLastWriteTime;
-    L.name = LsStr(hd, 20); L.mapFile = LsStr(hd + 20, 20);
-    long long t = LsReadable(hd + 40, 8) ? *(volatile long long*)(uintptr_t)(hd + 40) : 0;
-    L.mapName = L.mapFile.empty() ? "" : LsMapName(L.mapFile); L.when = LsWhen(t);
-    if (L.name.empty()) L.name = "(no name)";
-    LsPicture(path, L.pic, L.pw, L.ph);
-    return &L;
-}
-static void LsEnsureVisible() {
-    int n = LsCount();
-    lsSel = std::max(0, std::min(lsSel, n - 1));
-    if (lsSel < lsTop) lsTop = lsSel;
-    if (lsSel >= lsTop + LSL_ROWS) lsTop = lsSel - LSL_ROWS + 1;
-    lsTop = std::max(0, std::min(lsTop, std::max(0, n - LSL_ROWS)));
-}
-// MM6's own row for saved game i chosen (its list scrolled so the row is shown)
-static bool LsChooseInMM6(int i) {
-    int n = LsCount(); if (i < 0 || i >= n) return false;
-    int top = LsI4(LS_TOP);
-    if (i < top || i > top + 6) { top = std::max(0, std::min(std::max(0, n - 7), i - 3)); if (LsReadable(LS_TOP, 4)) *(volatile int32_t*)(uintptr_t)LS_TOP = top; }
-    int cx, cy;
-    if (!LsControl(165, i - top, cx, cy)) return false;
-    return Companion_ClickGame(cx, cy);
-}
-static void LsSelect(int i) {
-    int n = LsCount(); if (n <= 0) return;
-    lsSel = std::max(0, std::min(i, n - 1)); LsEnsureVisible(); lsStatus.clear();
-    LsChooseInMM6(lsSel);
-    Changed();
-}
-static void LsLoad() {
-    if (LsCount() <= 0) return;
-    lsWantLoad = lsSel; lsWantAt = NowMs();
-    if (LsI4(LS_SEL) != lsSel) LsChooseInMM6(lsSel);
-    lsStatus = "Loading..."; Changed();
-}
-static void LsCancel() {
-    int cx, cy;
-    lsCancelOnClose = false;
-    if (LsControl(166, -1, cx, cy)) Companion_ClickGame(cx, cy); else Pad_TapKey(BC_RAWKEY | VK_ESCAPE);
-    Menu_Close();
-}
-static void LoadClosing() { lsSuppressed = true; if (lsCancelOnClose) { int cx, cy; if (LsControl(166, -1, cx, cy)) Companion_ClickGame(cx, cy); } }
-void Menu_LoadWatch() {
-    if (!LsMainMenuLoad()) { lsSuppressed = false; return; }
-    if (!g_companion || !g_cfg.loadNew || Menu_IsOpen() || lsSuppressed) return;
-    int cx, cy; if (!LsControl(164, -1, cx, cy)) return;      // (MM6's window not up yet)
-    lsSel = std::max(0, LsI4(LS_SEL)); lsTop = 0; LsEnsureVisible(); lsWantLoad = -1; lsStatus.clear(); lsCancelOnClose = true;
-    g_menuNoPause = true; OpenScreen(SCR_LOAD); g_menuNoPause = false;
-}
-static void LoadTick() {
-    { static DWORD away = 0; if (!LsMainMenuLoad()) { if (!away) away = NowMs(); else if (NowMs() - away > 300) { away = 0; lsCancelOnClose = false; Menu_Close(); return; } } else away = 0; }
-    if (lsWantLoad >= 0) {
-        if (LsI4(LS_SEL) == lsWantLoad) {
-            int cx, cy;
-            if (LsControl(164, -1, cx, cy)) { Companion_ClickGame(cx, cy); lsWantLoad = -1; lsCancelOnClose = false; }
-        } else if (NowMs() - lsWantAt > 400 && NowMs() - lsWantAt < 450) LsChooseInMM6(lsWantLoad);
-        if (lsWantLoad >= 0 && NowMs() - lsWantAt > 2000) { lsWantLoad = -1; lsStatus = "MM6 did not take the choice - click Load again, or Esc for MM6's own window."; Changed(); }
-    }
-    static int lastN = -1; int n = LsCount(); if (n != lastN) { lastN = n; Changed(); }
-}
-static void LoadNav(int a) {
-    switch (a) {
-    case MN_UP: LsSelect(lsSel - 1); break;
-    case MN_DOWN: LsSelect(lsSel + 1); break;
-    case MN_LEFT: case MN_TABPREV: LsSelect(lsSel - LSL_ROWS); break;
-    case MN_RIGHT: case MN_TABNEXT: LsSelect(lsSel + LSL_ROWS); break;
-    case MN_ACCEPT: LsLoad(); break;
-    case MN_BACK: LsCancel(); break;
-    }
-}
-static void LoadKey(int vk) {
-    switch (vk) {
-    case VK_UP: LoadNav(MN_UP); break;
-    case VK_DOWN: LoadNav(MN_DOWN); break;
-    case VK_PRIOR: LoadNav(MN_LEFT); break;
-    case VK_NEXT: LoadNav(MN_RIGHT); break;
-    case VK_HOME: LsSelect(0); break;
-    case VK_END: LsSelect(LsCount() - 1); break;
-    case VK_RETURN: case VK_SPACE: LsLoad(); break;
-    case VK_ESCAPE: case VK_BACK: LsCancel(); break;
-    }
-}
-static void LoadPad(int a) { LoadNav(a); }
-static int LsBtnLoadL() { return LSP_X0; }
-static const int LSB_Y0 = 800, LSB_Y1 = 860, LSB_W = 270;
-static void LoadMouse(UINT msg, int x, int y, int wheel) {
-    if (msg == WM_MOUSEWHEEL) { lsTop = std::max(0, std::min(lsTop + (wheel > 0 ? -3 : 3), std::max(0, LsCount() - LSL_ROWS))); Changed(); return; }
-    if (msg == WM_RBUTTONDOWN) { LsCancel(); return; }
-    if (msg != WM_LBUTTONDOWN) return;
-    if (x >= LSL_X0 && x < LSL_X1 && y >= LSL_Y0 && y < LSL_Y0 + LSL_ROWS * LSL_RH) {
-        int i = lsTop + (y - LSL_Y0) / LSL_RH;
-        if (i < LsCount()) {
-            bool dbl = i == lsLastClickRow && NowMs() - lsLastClick < 450;
-            lsLastClickRow = i; lsLastClick = NowMs();
-            if (i == lsSel && dbl) LsLoad(); else LsSelect(i);
-        }
-        return;
-    }
-    if (x >= LSL_X1 + 6 && x < LSL_X1 + 34) {                    // the arrows beside the list
-        if (y >= LSL_Y0 && y < LSL_Y0 + 40) { lsTop = std::max(0, lsTop - 1); Changed(); return; }
-        if (y >= LSL_Y0 + LSL_ROWS * LSL_RH - 40 && y < LSL_Y0 + LSL_ROWS * LSL_RH) { lsTop = std::max(0, std::min(lsTop + 1, std::max(0, LsCount() - LSL_ROWS))); Changed(); return; }
-    }
-    if (y >= LSB_Y0 && y < LSB_Y1) {
-        if (x >= LSP_X0 && x < LSP_X0 + LSB_W) { LsLoad(); return; }
-        if (x >= LSP_X1 - LSB_W && x < LSP_X1) { LsCancel(); return; }
-    }
-}
-static void LsPic(const LsInfo* L, int l, int t, int r, int b) {
-    if (!L || L->pic.empty() || L->pw <= 0) { RRect(l, t, r, b, 0, RGB(14, 12, 10), G_GOLD_DIM); Text((l + r) / 2, (t + b) / 2 - 12, "No picture", fSmall, G_DIM, DT_CENTER, r - l); return; }
-    BITMAPINFO bi = {}; bi.bmiHeader.biSize = sizeof bi.bmiHeader; bi.bmiHeader.biWidth = L->pw; bi.bmiHeader.biHeight = -L->ph; bi.bmiHeader.biPlanes = 1; bi.bmiHeader.biBitCount = 32;
-    int old = SetStretchBltMode(mdc, HALFTONE); SetBrushOrgEx(mdc, 0, 0, NULL);
-    StretchDIBits(mdc, l, t, r - l, b - t, 0, 0, L->pw, L->ph, L->pic.data(), &bi, DIB_RGB_COLORS, SRCCOPY);
-    SetStretchBltMode(mdc, old);
-    // (pure black is the menu's see-through marker: the picture's black kept solid)
-    HPEN pen = CreatePen(PS_SOLID, 2, G_GOLD); HGDIOBJ op = SelectObject(mdc, pen), ob = SelectObject(mdc, GetStockObject(NULL_BRUSH));
-    Rectangle(mdc, l - 2, t - 2, r + 2, b + 2); SelectObject(mdc, op); SelectObject(mdc, ob); DeleteObject(pen);
-}
-static void DrawLoad() {
-    Blank();
-    GlassPanel(LS_L, LS_T, LS_R, LS_B);
-    Text((LS_L + LS_R) / 2, LS_T + 30, "Might and Magic VI", fSmall, G_DIM, DT_CENTER, 600);
-    Text((LS_L + LS_R) / 2, LS_T + 54, "Load Game", fTitle, G_GOLD, DT_CENTER, 600);
-    RRect(LS_L + 40, LSL_Y0 - 22, LS_R - 40, LSL_Y0 - 20, 2, G_GOLD_DIM);
-    int n = LsCount();
-    // the list
-    RRect(LSL_X0 - 6, LSL_Y0 - 6, LSL_X1 + 6, LSL_Y0 + LSL_ROWS * LSL_RH + 6, 0, G_GLASS2, RGB(70, 58, 38));
-    if (n == 0) Text((LSL_X0 + LSL_X1) / 2, LSL_Y0 + 40, "No saved games", fRow, G_DIM, DT_CENTER, LSL_X1 - LSL_X0);
-    for (int k = 0; k < LSL_ROWS; k++) {
-        int i = lsTop + k; if (i >= n) break;
-        int y = LSL_Y0 + k * LSL_RH; bool s = i == lsSel;
-        const LsInfo* L = LsGet(i);
-        if (s) { RRect(LSL_X0, y + 2, LSL_X1, y + LSL_RH - 2, 12, G_SEL, G_GOLD, 2); RRect(LSL_X0 + 6, y + 12, LSL_X0 + 11, y + LSL_RH - 12, 3, G_GOLD); }
-        Text(LSL_X0 + 22, y + 9, L ? L->name : "", fRow, s ? RGB(255, 248, 230) : G_TEXT, DT_LEFT, 270);
-        Text(LSL_X1 - 12, y + 12, L ? L->mapName : "", fSmall, s ? G_GOLD : G_DIM, DT_RIGHT, 170);
-    }
-    // scroll bar
-    if (n > LSL_ROWS) {
-        int x = LSL_X1 + 14, t = LSL_Y0 + 44, b = LSL_Y0 + LSL_ROWS * LSL_RH - 44;
-        RRect(x, t, x + 10, b, 4, RGB(30, 26, 20), RGB(70, 58, 38));
-        int th = std::max(30, (b - t) * LSL_ROWS / n), ty = t + (b - t - th) * lsTop / std::max(1, n - LSL_ROWS);
-        RRect(x, ty, x + 10, ty + th, 4, G_GOLD_DIM, G_GOLD);
-        Text(x + 5, LSL_Y0 + 6, "^", fRow, lsTop > 0 ? G_GOLD : G_DIM, DT_CENTER, 30);
-        Text(x + 5, LSL_Y0 + LSL_ROWS * LSL_RH - 34, "v", fRow, lsTop + LSL_ROWS < n ? G_GOLD : G_DIM, DT_CENTER, 30);
-    }
-    // the chosen game: picture, place, time
-    const LsInfo* L = LsGet(lsSel);
-    int pw = LSP_X1 - LSP_X0, ph = pw * 112 / 150;
-    LsPic(L, LSP_X0, LSP_Y0, LSP_X1, LSP_Y0 + ph);
-    int ty = LSP_Y0 + ph + 18;
-    if (L) {
-        Text(LSP_X0, ty, L->name, fTab, RGB(255, 248, 230), DT_LEFT, pw); ty += 38;
-        Text(LSP_X0, ty, L->mapName, fRow, G_GOLD, DT_LEFT, pw); ty += 34;
-        Text(LSP_X0, ty, L->when, fSmall, G_TEXT, DT_LEFT, pw);
-    }
-    // buttons
-    RRect(LSP_X0, LSB_Y0, LSP_X0 + LSB_W, LSB_Y1, 14, RGB(70, 60, 40), G_GOLD, 2);
-    Text(LSP_X0 + LSB_W / 2, LSB_Y0 + 14, "Load", fTab, RGB(255, 248, 230), DT_CENTER, LSB_W);
-    RRect(LSP_X1 - LSB_W, LSB_Y0, LSP_X1, LSB_Y1, 14, G_GLASS2, G_GOLD_DIM, 1);
-    Text(LSP_X1 - LSB_W / 2, LSB_Y0 + 14, "Cancel", fTab, G_TEXT, DT_CENTER, LSB_W);
-    if (!lsStatus.empty()) Text((LS_L + LS_R) / 2, LS_B - 96, lsStatus, fSmall, G_GOLD, DT_CENTER, 1000);
-    int x = LS_L + 40, y = LS_B - 56;
-    x = Prompt(x, y, Pad_InUse() ? "A" : "Enter", "Load");
-    x = Prompt(x, y, Pad_InUse() ? "B" : "Esc", "Back");
-    x = Prompt(x, y, Pad_InUse() ? "LB" : "PgUp", "Page");
-    if (n) Text(LS_R - 46, y + 4, std::to_string(lsSel + 1) + " of " + std::to_string(n), fSmall, G_DIM, DT_RIGHT, 300);
-    ApplyAlpha(LS_L, LS_T, LS_R, LS_B, 242, 170);
-}
 static void CharHero(int d) { chHero = (chHero + d + 4) % 4; chScroll = 0; chStatus.clear(); Changed(); }
 static void CharTab(int d) { chTab = (chTab + d + CH_NTAB) % CH_NTAB; chScroll = 0; chStatus.clear(); Changed(); }
 static void CharMove(int dx, int dy) {
@@ -2335,7 +2034,7 @@ static void DrawChar() {
 const uint32_t* Menu_Pixels(bool* dirty) {
     if (redraw || !px) {
         InitGdi();
-        if (screen == SCR_PAUSE) DrawPause(); else if (screen == SCR_GAME) DrawGame(); else if (screen == SCR_GE) DrawGe(); else if (screen == SCR_CHAR) DrawChar(); else if (screen == SCR_LOAD) DrawLoad(); else DrawSettings();
+        if (screen == SCR_PAUSE) DrawPause(); else if (screen == SCR_GAME) DrawGame(); else if (screen == SCR_GE) DrawGe(); else if (screen == SCR_CHAR) DrawChar(); else DrawSettings();
         GdiFlush();
         redraw = false;
         if (dirty) *dirty = true;
@@ -2359,7 +2058,7 @@ std::string Menu_SettingsList() {
     };
     const Config& c = g_cfg;
     head("display", "MM6 DX9");
-    for (int d : {D_DX9, D_RTXPERF, D_STATS, D_MODE, D_MONITOR, D_RES, D_WASPECT, D_HIHZ, D_VSYNC, D_GPUWORLD, D_HDGPU, D_RESTART})
+    for (int d : {D_DX9, D_MODE, D_MONITOR, D_RES, D_WASPECT, D_HIHZ, D_VSYNC, D_GPUWORLD, D_HDGPU, D_RESTART})
         row("display", d, DisplayLabel(d), DisplayValue(d), DisplayHelp(d));
     if (c.dx9Output == 2 && c.gpuWorld) {
         head("effects", "RTX Remix (from the next start)");
@@ -2370,7 +2069,6 @@ std::string Menu_SettingsList() {
     row("world", 501, "3D creatures & items", c.sprites3DAll ? "On" : "Off", "Monsters, people, items and spells as solid 3D bodies made from their pictures - every animation frame, facing you. Needs 3D decorations on.");
     head("mods", "MM6 DX9");
     for (int d : {D_PAUSEOPT, D_INTRO}) row("mods", d, DisplayLabel(d), DisplayValue(d), DisplayHelp(d));
-    row("mods", 502, "Main menu Load Game", c.loadNew ? "MM6 DX9 (Full HD)" : "Classic", "MM6 DX9: the main menu's Load Game as a Full HD screen - every saved game in one list with its picture, place and date; mouse, keyboard and controller (A loads, B goes back). MM6's own window does the loading underneath.");
     for (int d : {D_PAD, D_SPEED, D_DEADZONE, D_SNAPDPAD, D_SNAPMAG}) row("pad", d, DisplayLabel(d), DisplayValue(d), DisplayHelp(d));
     head("pad", "Buttons");
     for (int i = 0; i < PI_COUNT; i++) {
@@ -2403,7 +2101,6 @@ void Menu_SettingsStep(int id, int dir) {
     else if (id >= 400 && id < 400 + NUM_COMBOS) CycleCode(g_cfg.combos[id - 400].code, dir);
     else if (id == 500) g_cfg.sprites3D = !g_cfg.sprites3D;
     else if (id == 501) g_cfg.sprites3DAll = !g_cfg.sprites3DAll;
-    else if (id == 502) g_cfg.loadNew = !g_cfg.loadNew;
     else return;
     ApplyLive();
     Cfg_RebuildKeymap(); Cfg_Save();
