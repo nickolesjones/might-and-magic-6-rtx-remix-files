@@ -534,8 +534,40 @@ static void DisplayTick() {
 }
 
 static void NativeMenuTick(); static void (*volatile nativeMenuKeep)() = NativeMenuTick;
+// 6.94: the most out of the computer for the game - asked of Windows once at start, each in the render log:
+//  - graphics card: Windows' per-program choice (Settings > Display > Graphics) set to "High performance" for MM6.exe
+//    when it has none yet (HKCU\Software\Microsoft\DirectX\UserGpuPreferences: GpuPreference=2) - on a computer with two
+//    graphics chips (laptops) the game runs on the strong one; takes effect from the next start
+//  - no power throttling (Windows 10/11's "EcoQoS" - lower clocks for programs it thinks are in the background)
+//  - the game's process above normal priority, the computer kept awake (no sleep / display off while playing)
+//  [General] PerformanceBoost = 0 turns all of it off.
+static void PerfBoost() {
+    if (!GetPrivateProfileIntA("General", "PerformanceBoost", 1, (ExeDirPath() + "MM6_DX9.ini").c_str())) { Diag("Performance boost: off ([General] PerformanceBoost=0)"); return; }
+    char exe[MAX_PATH] = ""; GetModuleFileNameA(NULL, exe, MAX_PATH);
+    const char* gpu = "unchanged";
+    HKEY k;
+    if (RegCreateKeyExA(HKEY_CURRENT_USER, "Software\\Microsoft\\DirectX\\UserGpuPreferences", 0, NULL, 0, KEY_QUERY_VALUE | KEY_SET_VALUE, NULL, &k, NULL) == ERROR_SUCCESS) {
+        char cur[128] = ""; DWORD n = sizeof cur, type = 0;
+        if (RegQueryValueExA(k, exe, NULL, &type, (BYTE*)cur, &n) != ERROR_SUCCESS) {
+            const char* v = "GpuPreference=2;";
+            gpu = RegSetValueExA(k, exe, 0, REG_SZ, (const BYTE*)v, (DWORD)strlen(v) + 1) == ERROR_SUCCESS ? "set to High performance (from the next start)" : "could not be set";
+        } else gpu = strstr(cur, "GpuPreference=2") ? "High performance (already)" : "left as you set it";
+        RegCloseKey(k);
+    }
+    // power throttling off (ProcessPowerThrottling = 4, PROCESS_POWER_THROTTLING_STATE {Version 1, ControlMask EXECUTION_SPEED 1, StateMask 0})
+    const char* thr = "not available (Windows before 10)";
+    typedef BOOL (WINAPI *SPI)(HANDLE, int, LPVOID, DWORD);
+    if (SPI spi = (SPI)GetProcAddress(GetModuleHandleA("kernel32.dll"), "SetProcessInformation")) {
+        struct { ULONG Version, ControlMask, StateMask; } st = {1, 1, 0};
+        thr = spi(GetCurrentProcess(), 4, &st, sizeof st) ? "off" : "could not be turned off";
+    }
+    BOOL pr = SetPriorityClass(GetCurrentProcess(), ABOVE_NORMAL_PRIORITY_CLASS);
+    SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED);
+    Diag("Performance boost: graphics card choice for MM6.exe %s; power throttling %s; priority %s; kept awake", gpu, thr, pr ? "above normal" : "unchanged");
+}
 static DWORD WINAPI CompanionThread(LPVOID) {
     companionTid = GetCurrentThreadId();
+    PerfBoost();
     kbHook = SetWindowsHookExA(WH_KEYBOARD_LL, LLKeyboard, GetModuleHandleA(NULL), 0);
     msHook = SetWindowsHookExA(WH_MOUSE_LL, LLMouse, GetModuleHandleA(NULL), 0);
     Log("companion thread started, keyboard hook %s, mouse hook %s", kbHook ? "ok" : "failed", msHook ? "ok" : "failed");

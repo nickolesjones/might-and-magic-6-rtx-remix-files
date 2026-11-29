@@ -1,4 +1,4 @@
-MM6 DX9 v6.93 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v6.94 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,21 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+THE MOST OUT OF THE GRAPHICS CARD AND PROCESSOR (6.94)
+  Asked of Windows once when the game starts (each step is in
+  MM6_DX9_render.log under "Performance boost"):
+  - Graphics card: Windows' own per-program choice (Settings > Display >
+    Graphics) is set to "High performance" for MM6.exe, if you have not
+    chosen one. On a computer with two graphics chips (most laptops) the
+    game then runs on the strong one. It takes effect from the next start.
+  - No power throttling: Windows 10 / 11 lower the clocks for programs
+    they think are in the background ("efficiency mode"). Off for MM6.
+  - The game's process runs above normal priority, and the computer is
+    kept awake while playing (no sleep, no display off).
+  [General] PerformanceBoost = 0 turns all of it off.
+  How much of the graphics card RTX Remix uses is RTX Remix's own (its
+  quality and DLSS settings, Alt+X). MM6 DX9 does not change those.
 
 MORE CORES AND MORE GRAPHICS MEMORY (6.93)
   MM6 itself (its game logic and its own drawing) is one 32-bit thread
