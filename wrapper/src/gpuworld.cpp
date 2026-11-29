@@ -5378,27 +5378,43 @@ static bool DrawImpl(IDirect3DDevice9* d, int vx, int vy, int vw, int vh, int fw
     //  MM6 has every face - most of all close up and looking down, as on a panel of puzzle buttons (the clicks hit the
     //  next button). Indoors the picture now uses MM6's indoor camera itself.
     if (where != 2 && IndoorCamOn()) {
+        // 6.82: the indoor view's own values, as MM6 works them out each frame (0x437107 -> 0x434480), not the camera
+        //  block's (the enhancer's Full HD draws the indoor view in bands and leaves that block holding its last HD
+        //  band - 6.81 saw those, found them not sane and kept the outdoor values). From MM6's 640x480 view block
+        //  0x9DE398 (x1 y1 x2 y2) and its horizon fraction 0x9DE3C8: centre (x1 + x2) / 2, y2 - h * frac; focal length
+        //  (w / 2) / tan(32 degrees) (its 65 degree view, halved as an integer). The eye: the camera block's when it is
+        //  by the party, else the party at MM6's eye level (0x908C78) moved back along the view (0x908C84).
+        int x1 = Rd<int32_t>(0x9DE398), y1 = Rd<int32_t>(0x9DE39C), x2 = Rd<int32_t>(0x9DE3A0), y2 = Rd<int32_t>(0x9DE3A4);
+        int frac = Rd<int32_t>(0x9DE3C8);
+        bool vOk = x1 >= 0 && y1 >= 0 && x2 > x1 + 100 && y2 > y1 + 100 && x2 < 640 && y2 < 480;
+        float ifoc = 0; int icx = 0, icy = 0;
+        if (vOk) {
+            int vwid = x2 - x1 + 1, vhgt = y2 - y1 + 1;
+            ifoc = floorf(vwid * 0.5f / tanf(32.0f * 3.14159265f / 180.0f) + 0.5f);
+            icx = (x1 + x2) / 2;
+            icy = y2 - (int)(((long long)vhgt * frac) >> 16);
+            if (icy < y1 - 480 || icy > y2 + 480) icy = (y1 + y2) / 2;
+        }
         const uint32_t IC = 0x524720;
-        if (Readable((const void*)(uintptr_t)IC, 0x80)) {
-            float ix = (float)Rd<int32_t>(IC + 8), iy = (float)Rd<int32_t>(IC + 0xC), iz = (float)Rd<int32_t>(IC + 0x10);
-            float ifoc = Rd<int32_t>(IC + 0x30) / 65536.0f;
-            int icx = Rd<int32_t>(IC + 0x64), icy = Rd<int32_t>(IC + 0x68);
-            bool sane = fabsf(ix - px) < 600 && fabsf(iy - py) < 600 && fabsf(iz - pz) < 600 && ifoc > 50 && ifoc < 5000 && icx > 0 && icx < 640 && icy > -480 && icy < 960;
-            if (sane) {
-                ex = ix; ey = iy; ez = iz;
-                f = ifoc * S;
-                cx = fw * 0.5f + (icx - 320) * S; cy = icy * S;
-                truePersp = true;                                     // (MM6 tilts the view indoors)
-            }
-            static DWORD said = 0;
-            if (C == &ctxMain && GetTickCount() - said > 15000) {
-                said = GetTickCount();
-                Diag("GPU world: indoor camera %s - eye %.0f %.0f %.0f (party %.0f %.0f %.0f), focal %.1f, centre %d,%d (outdoor values: focal %d, centre %d,%d)",
-                     sane ? "used" : "not sane, outdoor values kept", ix, iy, iz, px, py, pz, ifoc, icx, icy, mul, cx640, cy640);
-            }
+        float ix = (float)Rd<int32_t>(IC + 8), iy = (float)Rd<int32_t>(IC + 0xC), iz = (float)Rd<int32_t>(IC + 0x10);
+        bool eyeOk = fabsf(ix - px) < 400 && fabsf(iy - py) < 400 && iz - pz > 0 && iz - pz < 400;
+        if (!eyeOk) {
+            float back = (float)Rd<int32_t>(0x908C84), lvl = (float)Rd<int32_t>(0x908C78);
+            if (back < 0 || back > 400) back = 0;
+            if (lvl <= 0 || lvl > 400) lvl = 160;
+            float yw = Rd<int32_t>(mm::PARTY_DIR) * 3.14159265f / 1024;
+            ix = px - cosf(yw) * back; iy = py - sinf(yw) * back; iz = pz + lvl;
+        }
+        ex = ix; ey = iy; ez = iz;
+        if (vOk) { f = ifoc * S; cx = fw * 0.5f + (icx - 320) * S; cy = icy * S; }
+        truePersp = true;                                             // (MM6 tilts the view indoors - the enhancer's shear is outdoors only)
+        static DWORD said = 0;
+        if (C == &ctxMain && GetTickCount() - said > 15000) {
+            said = GetTickCount();
+            Diag("GPU world: indoor camera - view %d,%d-%d,%d frac %d -> focal %.0f centre %d,%d%s; eye %.0f %.0f %.0f (%s; party %.0f %.0f %.0f); frame %dx%d scale %.3f (outdoor values: focal %d, centre %d,%d)",
+                 x1, y1, x2, y2, frac, ifoc, icx, icy, vOk ? "" : " - VIEW NOT SANE, outdoor focal kept", ex, ey, ez, eyeOk ? "camera block" : "from the party", px, py, pz, fw, fh, S, mul, cx640, cy640);
         }
     }
-    g_diag.camX = ex; g_diag.camY = ey; g_diag.camZ = ez; g_diag.yawDeg = yaw * 57.29578f; g_diag.pitchDeg = pitch * 57.29578f; g_diag.focal = f;
     wl::Mat V = wl::ViewMatrix(ex, ey, ez, yaw, truePersp ? pitch : 0.0f);
     // 4.98: any screen shape - the world drawn over the whole window, past the frame's own sides (the frame's 4:3 /
     // 16:9 picture stays where the enhancer puts it, the view simply goes on beyond it: no black bars)

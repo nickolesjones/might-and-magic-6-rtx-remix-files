@@ -1,4 +1,4 @@
-MM6 DX9 v6.81 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v6.82 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,21 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+INDOOR CLICKS LINE UP IN RTX MODE, PROPERLY THIS TIME (6.82)
+  6.81 read MM6's indoor camera from a place that the Graphics Enhancer's
+  Full HD leaves holding its own last drawing band. 6.81 found those
+  values off and quietly kept the outdoor ones, so nothing changed. The
+  outdoor focal length is also the one the enhancer's wide view setting
+  widens, so the indoor picture in RTX mode was drawn wider than the view
+  MM6 picks from. 6.82 works the indoor view out the way MM6.exe does
+  each frame: from its 640x480 view box (0x9DE398) and horizon (0x9DE3C8),
+  a 65 degree view (focal (width / 2) / tan 32 degrees, 512 for the full
+  screen), the eye at the party's eye level, and looking up or down as a
+  real tilt. With the Full HD view this is exactly the middle 4:3 of the
+  16:9 picture, the part MM6 picks from. The render log has a line every
+  15 s ("GPU world: indoor camera - ...") with the values.
+  [Display] IndoorCamera = 0 goes back to the old way.
 
 INDOORS: THE PICTURE LINES UP WITH WHAT YOU CLICK (6.81)
   In dungeons and houses MM6 draws (and works out what the mouse is on)
