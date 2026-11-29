@@ -227,6 +227,9 @@ static inline bool CrownLeafTex(const Image& im, float crownBot, Image& out) {
         float r = sqrtf(u * u + v * v), ang = atan2f(v, u);
         float edge = 0.44f + 0.05f * sinf(ang * 7 + 1.3f) + 0.03f * sinf(ang * 13 + 0.4f);   // (a ragged round clump)
         if (a < 128 || r > edge) continue;
+        // (6.85: small gaps between the leaves - sunlight comes through the crown in specks)
+        { uint32_t hh = (uint32_t)(x / 5) * 73856093u ^ (uint32_t)(y / 5) * 19349663u; hh ^= hh >> 13; hh *= 0x5bd1e995u; hh ^= hh >> 15;
+          if ((hh & 255) < 46 && r > edge * 0.25f) continue; }
         float sh = 1.12f - 0.18f * (r / edge);                           // (a touch darker inside the clump)
         out.px[(size_t)y * N + x] = Rgb(ch(16) * sh, ch(8) * sh, ch(0) * sh); solid++;
     }
@@ -397,7 +400,7 @@ static inline void Broadleaf(const Shape& sh, uint32_t seed, Mesh& m) {
     std::vector<float> lobes = ends;
     for (int l = 0; l < 6; l++) { float a = rg.f() * 6.2831853f, rr = R * rg.r(0.1f, 0.55f); lobes.insert(lobes.end(), {cosf(a) * rr, sinf(a) * rr, cz + Rz * rg.r(-0.4f, 0.7f)}); }
     int nLobes = (int)(lobes.size() / 3);
-    int total = 300;
+    int total = 240;                                                     // (6.85: 300 -> 240: more gaps for the light to come through)
     for (int c = 0; c < total; c++) {
         int L = (int)(rg.f() * nLobes) * 3;
         float lx = lobes[L], ly = lobes[L + 1], lz = lobes[L + 2], lr = std::max(R, Rz) * rg.r(0.38f, 0.55f);

@@ -1,4 +1,4 @@
-MM6 DX9 v6.84 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v6.85 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,22 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+TREES AND GRASS SWAY, LIGHT THROUGH THE CROWNS (6.85)
+  Trees bend a little from their foot in the wind: a slow lean as gusts
+  run over the land and a quicker small rock of their own, each tree at
+  its own pace. The trunk stays planted. [Display] TreeSway = 0 ... 200
+  (percent, 100; 0 = still).
+  The 3D tree crowns have fewer leaf clusters (240 instead of 300), and
+  their leaf textures have small gaps between the leaves, so sunlight
+  comes through the crowns in specks and the shade beneath is less solid.
+  Grass: in RTX mode the meadow had to stand still (made once and kept on
+  the graphics card). Now the grass near you (within 1400 units) sways
+  with the wind again; it is made anew each frame, a small part of the
+  meadow. The rest stays kept on the card as before. Close by, the
+  clumps are fuller (14 blades instead of 8), the blades finer, and each
+  blade moves a little on its own as well as with the gusts.
+  [Display] RtxGrassSway = 0 keeps all the grass still.
 
 BACK / LEAVE NO LONGER TRAVELS (6.84, controller)
   In the game view, A is Space plus a left click (Space works doors,

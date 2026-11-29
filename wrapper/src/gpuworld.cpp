@@ -3491,6 +3491,18 @@ static void TreeWorld(IDirect3DDevice9* d, const Bill& b) {
     float a = (h & 1023) / 1024.0f * 6.2831853f, ca = cosf(a), sa = sinf(a), s = b.h * (0.92f + ((h >> 10) & 15) / 100.0f);
     D3DMATRIX W = {};
     W._11 = s * ca; W._12 = s * sa; W._21 = -s * sa; W._22 = s * ca; W._33 = s; W._41 = b.x; W._42 = b.y; W._43 = b.z; W._44 = 1;
+    // 6.85: trees sway in the wind - the whole tree bends a little from its foot with the wind (a slow lean in the gusts,
+    //  a quicker small rock of its own), the gusts running over the land. [Display] TreeSway = 0 ... 200 (percent, 100)
+    static int swayPct = -1; if (swayPct < 0) swayPct = std::max(0, std::min(200, (int)GetPrivateProfileIntA("Display", "TreeSway", 100, (ExeDirPath() + "MM6_DX9.ini").c_str())));
+    if (swayPct > 0) {
+        float t = (float)((double)(GetTickCount() % 3600000) / 1000.0), ph = ((h >> 14) & 1023) / 1023.0f * 6.2831853f;
+        const float wxd = 0.92f, wyd = 0.38f;
+        float gust = 0.5f + 0.5f * sinf(t * 0.35f + (b.x * wxd + b.y * wyd) * 0.0006f);
+        float lean = (0.010f + 0.020f * gust) + 0.008f * sinf(t * 1.7f + ph);
+        float side = 0.004f * sinf(t * 1.3f + ph * 1.7f);
+        float k = s * swayPct / 100.0f;
+        W._31 = (wxd * lean - wyd * side) * k; W._32 = (wyd * lean + wxd * side) * k;
+    }
     d->SetTransform(D3DTS_WORLD, &W);
 }
 static void DrawTrees(IDirect3DDevice9* d, const std::vector<Bill>& bl) {
@@ -3959,15 +3971,23 @@ static void DrawGrass(IDirect3DDevice9* d, float ex, float ey, float yaw) {
     const bool useCache = real && drawLit && g_cfg.rtxStillGrass && C == &ctxMain;
     static int ckX = INT_MIN, ckY = 0; static uint32_t ckSig = 0; static size_t ckDecs = 0, ckCount = 0; static int ckRange = 0;
     int ix = (int)floorf(ex / 128.0f), iy = (int)floorf(ey / 128.0f);
-    if (useCache && ix == ckX && iy == ckY && ckSig == mapSig && ckDecs == decs.size() && ckRange == range && GrassVBReady(d)) { GrassDraw(d, true, ckCount); return; }
+    // 6.85: RTX - the grass near the eye (within 1400) sways in the wind again: made anew each frame (a small part of the
+    //  meadow), the rest stays still and kept on the card as before. [Display] RtxGrassSway = 0: all still.
+    static int swayCfg = -1; if (swayCfg < 0) swayCfg = GetPrivateProfileIntA("Display", "RtxGrassSway", 1, (ExeDirPath() + "MM6_DX9.ini").c_str()) ? 1 : 0;
+    const bool swayNear = useCache && swayCfg == 1;
+    const float swayR = 1400.0f, swayR2 = swayR * swayR;
+    int swayMode = 0;                                             // 1: the still, kept part (beyond swayR), 2: the swaying part
+    static float swayAX = 0, swayAY = 0;
+    bool rtxStill = (drawLit || skyPassMode == 1) && g_cfg.rtxStillGrass;   // RTX Remix's picture (drawLit): still, crossed tufts (6.02: the sky check too - the same grass)
+    std::vector<std::vector<wl::Vtx>> byPic(pics.size());
+    int cx = (int)floorf(ex / 512.0f) + 64, cy = 64 - (int)ceilf(ey / 512.0f);
+    float r2 = (float)range * range;
+    size_t count = 0;
+    auto gen = [&]() {
     for (auto& v : gBlades) v.clear();
     for (auto& v : gFlowers) v.clear();
     for (auto& v : gTufts) v.clear();
-    const bool rtxStill = (drawLit || skyPassMode == 1) && g_cfg.rtxStillGrass;   // RTX Remix's picture (drawLit): still, crossed tufts (6.02: the sky check too - the same grass)
-    std::vector<std::vector<wl::Vtx>> byPic(pics.size());
-    int cx = (int)floorf(ex / 512.0f) + 64, cy = 64 - (int)ceilf(ey / 512.0f);
-    int rc = range / 512 + 1; float r2 = (float)range * range;
-    size_t count = 0;
+    int rc = (swayMode == 2 ? (int)swayR + 256 : range) / 512 + 1;
     for (int y = std::max(0, cy - rc); y <= std::min(126, cy + rc); y++)
         for (int x = std::max(0, cx - rc); x <= std::min(126, cx + rc); x++) {
             int idx = wl::TileIndex(tl[y * 128 + x], offs);
@@ -3986,6 +4006,8 @@ static void DrawGrass(IDirect3DDevice9* d, float ex, float ey, float yaw) {
                 float wx = wx0 + fx * 512, wy = wy0 - fy * 512;
                 float dx = wx - ex, dy = wy - ey;
                 if (dx * dx + dy * dy > r2) continue;
+                if (swayMode) { float ax2 = wx - swayAX, ay2 = wy - swayAY, a2 = ax2 * ax2 + ay2 * ay2;   // (around where the kept part was made: no gap, no overlap)
+                    if (swayMode == 1 ? a2 < swayR2 : a2 >= swayR2) continue; }
                 bool blocked = false;
                 for (size_t m = 0; m + 3 < boxes.size() && !blocked; m += 4) blocked = wx > boxes[m] && wx < boxes[m + 2] && wy > boxes[m + 1] && wy < boxes[m + 3];
                 for (size_t m = 0; m + 2 < decs.size() && !blocked; m += 3) { float ddx = wx - decs[m], ddy = wy - decs[m + 1]; blocked = ddx * ddx + ddy * ddy < decs[m + 2] * decs[m + 2]; }
@@ -3995,7 +4017,7 @@ static void DrawGrass(IDirect3DDevice9* d, float ex, float ey, float yaw) {
                     // 4.89 / 4.90: real grass - a knee-high meadow: clumps of thin, tapering, bending blades (geometry,
                     // not pictures), now and then a seed plume, lupine spikes, campions, dandelions and daisies
                     float d2 = dx * dx + dy * dy;
-                    int nb = d2 < r2 * 0.25f ? 8 : d2 < r2 * 0.55f ? 3 : 0;     // (4.92: most of the grass is in the tufts below)
+                    int nb = d2 < 700.0f * 700.0f ? 14 : d2 < r2 * 0.25f ? 8 : d2 < r2 * 0.55f ? 3 : 0;     // (4.92: most of the grass is in the tufts below; 6.85: a fuller clump close by)
                     float sway = rtxStill ? 0.0f : sinf(tsec * 1.3f + wx * 0.004f + wy * 0.003f) * 0.6f + sinf(tsec * 2.9f + wx * 0.011f) * 0.25f;
                     float clumpH = 40.0f + ((h >> 26) & 15) * 2.0f;      // knee high (MM6's eye is about 160 above the ground)
                     int shade = (int)((h >> 6) % 5u); if (shade == 4 && ((h >> 3) & 3)) shade = (int)((h >> 9) & 3);   // (dry blades: fewer)
@@ -4021,7 +4043,9 @@ static void DrawGrass(IDirect3DDevice9* d, float ex, float ey, float yaw) {
                         float hgt = clumpH * (0.45f + ((g >> 16) & 63) / 100.0f);
                         float bend = hgt * (0.10f + ((g >> 28) & 15) / 45.0f);
                         int sh = bl % 4 == 3 ? (int)((g >> 24) % 5u) : shade;
-                        blade(gBlades[sh], wx + cosf(ra) * rr, wy + sinf(ra) * rr, hgt, std::max(1.4f, hgt * 0.045f), ((g >> 22) & 255) / 256.0f * 3.14159265f, ra, bend);
+                        // (6.85: each blade swaying a little on its own as well, finer)
+                        float own = (sway != 0.0f) ? sinf(tsec * (2.2f + ((g >> 4) & 7) * 0.25f) + (g & 63) * 0.1f) * 0.12f : 0.0f;
+                        blade(gBlades[sh], wx + cosf(ra) * rr, wy + sinf(ra) * rr, hgt, std::max(1.1f, hgt * 0.036f), ((g >> 22) & 255) / 256.0f * 3.14159265f, ra + own, bend * (1.0f + own));
                     }
                     // 4.92: Skyrim-like tufts - each clump three crossed cards of a painted tuft (70 thin blades fanning out
                     // from the root, dark below, light and partly dry at the tips): thick, soft, swaying grass
@@ -4117,12 +4141,23 @@ static void DrawGrass(IDirect3DDevice9* d, float ex, float ey, float yaw) {
                 count++;
             }
         }
-    if (!count) return;
+    };
+    auto drawNear = [&]() {
+        if (!swayNear) return;
+        swayMode = 2; rtxStill = false; count = 0;
+        gen();
+        if (count) GrassDraw(d, false, count);
+        for (auto& v : gBlades) v.clear(); for (auto& v : gFlowers) v.clear(); for (auto& v : gTufts) v.clear();
+    };
+    if (useCache && ix == ckX && iy == ckY && ckSig == mapSig && ckDecs == decs.size() && ckRange == range && GrassVBReady(d)) { GrassDraw(d, true, ckCount); drawNear(); return; }
+    if (swayNear) { swayMode = 1; swayAX = ex; swayAY = ey; }
+    gen();
+    if (!count && !swayNear) return;
     if (real) {
         if (useCache) {
             GrassUpload(d); ckX = ix; ckY = iy; ckSig = mapSig; ckDecs = decs.size(); ckRange = range; ckCount = count;
             for (auto& v : gBlades) std::vector<wl::Vtx>().swap(v); for (auto& v : gFlowers) std::vector<wl::Vtx>().swap(v); for (auto& v : gTufts) std::vector<wl::Vtx>().swap(v);   // (5.09: on the card now - not twice in memory)
-            GrassDraw(d, true, count); return;
+            GrassDraw(d, true, count); drawNear(); return;
         }
         GrassDraw(d, useCache, count);
         return;
