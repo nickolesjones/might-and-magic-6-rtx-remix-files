@@ -1,4 +1,4 @@
-MM6 DX9 v6.73 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v6.74 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,18 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+SHADE NOT SO DARK IN RTX MODE (6.74)
+  RTX Remix gets no light from MM6's sky, so everything the sun did not reach
+  - the shade under trees, the far side of a house, a forest floor - was
+  nearly black. Outdoors MM6 DX9 now gives it the sky's own light as well:
+  five soft lights from the open sky all round (four from high up round the
+  compass, one from straight above), sky-blue by day, faint at night, dimmer
+  under clouds. Shade is lit softly from the sky as it is outdoors; the sun's
+  shadows stay, just not black. They stand still (no shimmering).
+  [Display] RtxSkyFill = 100 in MM6_DX9.ini (percent, 0 ... 200; 0 = off,
+  as before). Dungeons (the party's torch) are not changed. Nothing else
+  changed.
 
 LOAD GAME: THE TICK AND THE CROSS MADE SURE OF (6.73)
   In the main menu's Load Game, a press of the tick or the cross - by mouse

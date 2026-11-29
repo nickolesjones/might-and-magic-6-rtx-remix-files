@@ -5317,6 +5317,23 @@ static bool DrawImpl(IDirect3DDevice9* d, int vx, int vy, int vw, int vh, int fw
             float f = 3.0f * wx::flashK; F.Diffuse = {0.8f * f, 0.85f * f, 1.0f * f, 1}; F.Specular = F.Diffuse;
             d->SetLight(1, &F); d->LightEnable(1, TRUE);
         } else d->LightEnable(1, FALSE);
+        // 6.74: the sky's own light - RTX Remix gets no light from MM6's sky, so everything the sun does not reach
+        //  (shade under trees, the far side of a house) was nearly black. Five soft lights from the sky all round
+        //  (four from high up round the compass, one from straight above), sky-blue by day, faint at night, dimmer
+        //  under clouds: shade is lit from the open sky as outdoors. They stand still (no shimmering).
+        //  [Display] RtxSkyFill = 0 ... 200 (percent, 100; 0 = off)
+        {
+            static int fillPct = -1; if (fillPct < 0) fillPct = std::max(0, std::min(200, (int)GetPrivateProfileIntA("Display", "RtxSkyFill", 100, (ExeDirPath() + "MM6_DX9.ini").c_str())));
+            float f = where == 2 ? (day ? 0.16f : 0.035f) * (1.0f - 0.35f * wx::cur.cloud) * fillPct / 100.0f : 0.0f;
+            f = floorf(f * 40 + 0.5f) / 40;                               // (in steps: no new lights every frame)
+            static const float dirs[5][3] = {{0.5f, 0.0f, -0.866f}, {-0.5f, 0.0f, -0.866f}, {0.0f, 0.5f, -0.866f}, {0.0f, -0.5f, -0.866f}, {0.0f, 0.0f, -1.0f}};
+            for (int i = 0; i < 5; i++) {
+                if (f <= 0.001f) { d->LightEnable(2 + i, FALSE); continue; }
+                D3DLIGHT9 S = {}; S.Type = D3DLIGHT_DIRECTIONAL; S.Direction = {dirs[i][0], dirs[i][1], dirs[i][2]};
+                S.Diffuse = {0.80f * f, 0.90f * f, 1.10f * f, 1}; S.Specular = {0, 0, 0, 1};
+                d->SetLight(2 + i, &S); d->LightEnable(2 + i, TRUE);
+            }
+        }
         D3DMATERIAL9 m = {}; m.Diffuse = {1, 1, 1, 1}; m.Ambient = {1, 1, 1, 1};
         d->SetMaterial(&m);
         d->SetRenderState(D3DRS_LIGHTING, TRUE); d->SetRenderState(D3DRS_AMBIENT, 0xFFFFFFFF);
@@ -5335,7 +5352,7 @@ static bool DrawImpl(IDirect3DDevice9* d, int vx, int vy, int vw, int vh, int fw
             float k = std::min(1.0f, 1.0f - 0.38f * c - 0.12f * wx::cur.storm + 0.9f * fl);
             int g = (int)(255 * k);
             D3DMATERIAL9 m = {}; m.Diffuse = {1, 1, 1, 1}; m.Ambient = {1, 1, 1, 1}; d->SetMaterial(&m);
-            for (int i = 0; i < 2; i++) d->LightEnable(i, FALSE);
+            for (int i = 0; i < 7; i++) d->LightEnable(i, FALSE);
             d->SetRenderState(D3DRS_LIGHTING, TRUE); d->SetRenderState(D3DRS_AMBIENT, D3DCOLOR_XRGB(g, g, std::min(255, g + 6)));
         }
         float dens = 0.04f + 0.25f * c + 0.55f * wx::cur.rain + 0.8f * wx::cur.storm;
@@ -5539,7 +5556,7 @@ static bool DrawImpl(IDirect3DDevice9* d, int vx, int vy, int vw, int vh, int fw
     if (fogOn) d->SetRenderState(D3DRS_FOGENABLE, FALSE);
     if (inScene) d->EndScene();
     d->SetTexture(0, NULL);
-    if (lit) { d->LightEnable(0, FALSE); d->SetRenderState(D3DRS_LIGHTING, FALSE); }
+    if (lit) { for (int i = 0; i < 7; i++) d->LightEnable(i, FALSE); d->SetRenderState(D3DRS_LIGHTING, FALSE); }
     return true;
 }
 
