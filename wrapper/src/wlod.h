@@ -292,6 +292,23 @@ static inline void SolidSprite(const std::vector<uint8_t>& mask, int mw_, int mh
         float r = std::min(std::sqrt(c * dmax), c * 1.3f);
         dep[(size_t)y * (mw + 1) + x] = std::min(r, cap) * mcu;            // cells -> widths
     }
+    // 6.78: sprites that face the eye (monsters, people): their body's depth softened (three passes, the outline kept at
+    //  none) - no faceted steps and hard creases in the light over a monster any more, a smooth rounded body
+    if (slices == 1) {
+        const int W1 = mw + 1;
+        for (int pass = 0; pass < 3; pass++) {
+            std::vector<float> t = dep;
+            for (int y = 1; y < mh; y++) for (int x = 1; x < mw; x++) {
+                size_t i = (size_t)y * W1 + x;
+                if (dep[i] <= 0) continue;
+                float s = dep[i] * 4, wsum = 4;
+                const int ox[8] = {-1, 1, 0, 0, -1, 1, -1, 1}, oy[8] = {0, 0, -1, 1, -1, -1, 1, 1};
+                for (int k = 0; k < 8; k++) { float wk = k < 4 ? 2.0f : 1.0f; s += dep[(size_t)(y + oy[k]) * W1 + x + ox[k]] * wk; wsum += wk; }
+                t[i] = s / wsum;
+            }
+            dep.swap(t);
+        }
+    }
     auto Dp = [&](int x, int y) { x = std::max(0, std::min(mw, x)); y = std::max(0, std::min(mh, y)); return dep[(size_t)y * (mw + 1) + x]; };
     float sx = mcu, sz = mcv;                                          // a cell in widths / heights
         static const float angs[3] = {0.0f, 1.0471976f, 2.0943951f};

@@ -1,4 +1,4 @@
-MM6 DX9 v6.77 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v6.78 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,21 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+SMOOTHER MONSTERS AND PEOPLE (6.78)
+  MM6's monsters, people, items and spells are small palette pictures; up
+  close every pixel showed as a block, with stairs along every edge. Each
+  sprite is now enlarged 2x or 4x (to at most 512) when it is loaded, with
+  an edge-following filter that keeps diagonal lines smooth instead of
+  blocky. Its colours are softened across what is left of the steps
+  (only among the sprite's own pixels, so the background does not bleed
+  in), and its outline gets a soft, rounded edge. In RTX mode the body each
+  monster frame gets (5.82) is also rounded off, so there are no more
+  faceted creases in the light across a goblin. Every animation frame and
+  view direction is done, so they still move as before. [Display]
+  SmoothSprites = 0 turns the enlarging off. Notes: the first time a
+  monster is seen takes a little longer (later visits come from the
+  texture cache), and the sprites use more video memory.
 
 DELETE SAVED GAMES (6.77)
   The main menu's Load Game can now delete saved games. Choose one in the

@@ -615,6 +615,62 @@ static bool UploadDXT(Tex& t, const wl::Image& im) {
     if (nw - lastD > 10000) { lastD = nw; Diag("GPU world: compressed textures - %d from the disk cache, %d made (DXT1 / DXT5, 4 - 8x less memory)", nDisk, nMade); }
     return true;
 }
+// 6.78: monsters, people and every other sprite smoother - MM6's sprites are small palette pictures, enlarged on screen
+//  they showed every pixel as a block with stairs along every edge. Before going to the card each one is enlarged 2x or
+//  4x (to at most 512) by Scale2x (it follows the picture's diagonal edges instead of making blocks: exact colours, as
+//  in a palette picture), its colours then softened across the remaining steps (only among solid texels, so the
+//  background does not bleed in) and its outline smoothed from the enlarged see-through (soft, round edges in place of
+//  steps). Everything measured from the picture (its solid shape, a tree's colours) is still taken from the original.
+//  [Display] SmoothSprites = 0 turns it off.
+static void Scale2x(wl::Image& im) {
+    int w = im.w, h = im.h; wl::Image o; o.w = w * 2; o.h = h * 2; o.px.resize((size_t)o.w * o.h);
+    auto P = [&](int x, int y) { x = std::max(0, std::min(w - 1, x)); y = std::max(0, std::min(h - 1, y)); return im.px[(size_t)y * w + x]; };
+    for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
+        uint32_t E = P(x, y), B = P(x, y - 1), D = P(x - 1, y), F = P(x + 1, y), H = P(x, y + 1);
+        uint32_t e0 = E, e1 = E, e2 = E, e3 = E;
+        if (B != H && D != F) { if (D == B) e0 = D; if (B == F) e1 = F; if (D == H) e2 = D; if (H == F) e3 = F; }
+        size_t i = (size_t)(y * 2) * o.w + x * 2;
+        o.px[i] = e0; o.px[i + 1] = e1; o.px[i + o.w] = e2; o.px[i + o.w + 1] = e3;
+    }
+    im = std::move(o);
+}
+static bool SmoothSpritesOn() {
+    static int v = -1; if (v < 0) v = GetPrivateProfileIntA("Display", "SmoothSprites", 1, (ExeDirPath() + "MM6_DX9.ini").c_str()) ? 1 : 0;
+    return v == 1;
+}
+static bool SmoothSprite(const wl::Image& src, wl::Image& im) {
+    int big = std::max(src.w, src.h);
+    if (big < 8 || big > 300) return false;                              // (already large: the enhancer's HD pictures)
+    int f = big * 4 <= 512 ? 4 : big * 2 <= 512 ? 2 : 1;
+    if (f < 2) return false;
+    im = src;
+    for (auto& c : im.px) if ((c >> 24) < 0x80) c = 0; else c |= 0xFF000000u;   // (clean see-through for exact matches)
+    Scale2x(im); if (f == 4) Scale2x(im);
+    const int w = im.w, h = im.h; const size_t N = (size_t)w * h;
+    std::vector<float> a(N), r(N), g(N), b(N);
+    for (size_t i = 0; i < N; i++) { uint32_t c = im.px[i]; a[i] = c >> 24 ? 1.0f : 0.0f; r[i] = ((c >> 16) & 255) * a[i]; g[i] = ((c >> 8) & 255) * a[i]; b[i] = (c & 255) * a[i]; }
+    auto Blur = [&](std::vector<float>& v) {                                // [1 2 1] across, then down
+        std::vector<float> t(N);
+        for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) { size_t i = (size_t)y * w + x; t[i] = (v[i] * 2 + v[i - (x > 0)] + v[i + (x < w - 1)]) * 0.25f; }
+        for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) { size_t i = (size_t)y * w + x; v[i] = (t[i] * 2 + t[i - (y > 0 ? w : 0)] + t[i + (y < h - 1 ? w : 0)]) * 0.25f; }
+    };
+    std::vector<float> ba = a, br = r, bg = g, bb = b;
+    int passes = f == 4 ? 2 : 1;
+    for (int k = 0; k < passes; k++) { Blur(ba); Blur(br); Blur(bg); Blur(bb); }
+    for (size_t i = 0; i < N; i++) {
+        float al = ba[i];
+        // the outline: the softened see-through made into a smooth, narrow edge
+        float e = std::max(0.0f, std::min(1.0f, (al - 0.30f) / 0.40f)); e = e * e * (3 - 2 * e);
+        float cr, cg, cb;
+        if (al > 0.02f) { cr = br[i] / al; cg = bg[i] / al; cb = bb[i] / al; } else { cr = cg = cb = 0; }
+        if (a[i] > 0) {                                                     // (a solid texel keeps some of its own detail)
+            cr = cr * 0.6f + r[i] * 0.4f; cg = cg * 0.6f + g[i] * 0.4f; cb = cb * 0.6f + b[i] * 0.4f;
+        }
+        uint32_t A = (uint32_t)(e * 255 + 0.5f);
+        im.px[i] = A << 24 | (uint32_t)std::min(255.0f, cr + 0.5f) << 16 | (uint32_t)std::min(255.0f, cg + 0.5f) << 8 | (uint32_t)std::min(255.0f, cb + 0.5f);
+    }
+    return true;
+}
 static Tex* Upload(const std::string& key, const wl::Image& srcIn) {
     Tex& t = texCache[key];
     if (srcIn.w <= 0 || srcIn.h <= 0) return &t;
@@ -660,36 +716,42 @@ static Tex* Upload(const std::string& key, const wl::Image& srcIn) {
         t.name = key.substr(2); t.shape = pt::Measure(im); t.shapeOk = true;
         { pt::Kind tk = pt::KindOf(t.name); if (tk == pt::BROADLEAF || tk == pt::CHERRY) { if (!pt::CrownLeafTex(im, t.shape.crownBot, t.crown)) t.crown = wl::Image(); } }   // (6.69)
     }
+    wl::Image smooth;
+    if (!priv && key.compare(0, 2, "s:") == 0 && SmoothSpritesOn() && SmoothSprite(im, smooth)) {
+        pim = &smooth;
+        static int nSm = 0; if (++nSm == 1 || nSm % 500 == 0) Diag("GPU world: sprites smoothed - %d (e.g. %s %dx%d -> %dx%d)", nSm, key.c_str() + 2, im.w, im.h, smooth.w, smooth.h);
+    }
+    const wl::Image& imU = *pim;
     if (priv) {
         // the private device: on the card only (default pool, through a system-memory copy that is let go): no second
         // copy of every texture in the 32-bit game's memory
         IDirect3DTexture9* stg = nullptr;
-        if (FAILED(texDev->CreateTexture(im.w, im.h, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_SYSTEMMEM, &stg, NULL))) return &t;
+        if (FAILED(texDev->CreateTexture(imU.w, imU.h, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_SYSTEMMEM, &stg, NULL))) return &t;
         D3DLOCKED_RECT lr;
         if (SUCCEEDED(stg->LockRect(0, &lr, NULL, 0))) {
-            for (int y = 0; y < im.h; y++) memcpy((uint8_t*)lr.pBits + (size_t)y * lr.Pitch, &im.px[(size_t)y * im.w], (size_t)im.w * 4);
+            for (int y = 0; y < imU.h; y++) memcpy((uint8_t*)lr.pBits + (size_t)y * lr.Pitch, &imU.px[(size_t)y * imU.w], (size_t)imU.w * 4);
             stg->UnlockRect(0);
         }
-        if (FAILED(texDev->CreateTexture(im.w, im.h, 0, D3DUSAGE_AUTOGENMIPMAP, D3DFMT_A8R8G8B8, D3DPOOL_DEFAULT, &t.t, NULL))
-            && FAILED(texDev->CreateTexture(im.w, im.h, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_DEFAULT, &t.t, NULL))) { t.t = nullptr; stg->Release(); return &t; }
+        if (FAILED(texDev->CreateTexture(imU.w, imU.h, 0, D3DUSAGE_AUTOGENMIPMAP, D3DFMT_A8R8G8B8, D3DPOOL_DEFAULT, &t.t, NULL))
+            && FAILED(texDev->CreateTexture(imU.w, imU.h, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_DEFAULT, &t.t, NULL))) { t.t = nullptr; stg->Release(); return &t; }
         if (FAILED(texDev->UpdateTexture(stg, t.t))) { t.t->Release(); t.t = nullptr; stg->Release(); return &t; }
         stg->Release();
-        t.w = im.w; t.h = im.h; t.uw = im.w; t.uh = im.h; t.ok = true; texRefs++;
+        t.w = imU.w; t.h = imU.h; t.uw = imU.w; t.uh = imU.h; t.ok = true; texRefs++;
         return &t;
     }
-    if (g_cfg.texCompress && (key.compare(0, 2, "b:") == 0 || key.compare(0, 2, "s:") == 0 || false) && im.w >= 32 && im.h >= 32 && UploadDXT(t, im)) {
-        t.w = im.w; t.h = im.h; t.uw = im.w; t.uh = im.h; t.ok = true; texRefs++;
+    if (g_cfg.texCompress && (key.compare(0, 2, "b:") == 0 || key.compare(0, 2, "s:") == 0 || false) && imU.w >= 32 && imU.h >= 32 && UploadDXT(t, imU)) {
+        t.w = imU.w; t.h = imU.h; t.uw = imU.w; t.uh = imU.h; t.ok = true; texRefs++;
         return &t;
     }
-    if (C == &ctxMain) texBytesMain += (size_t)im.w * im.h * 16 / 3;    // (5.09: the managed copy and its levels, roughly)
-    if (FAILED(texDev->CreateTexture(im.w, im.h, 0, D3DUSAGE_AUTOGENMIPMAP, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &t.t, NULL))
-        && FAILED(texDev->CreateTexture(im.w, im.h, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &t.t, NULL))) { t.t = nullptr; return &t; }
+    if (C == &ctxMain) texBytesMain += (size_t)imU.w * imU.h * 16 / 3;    // (5.09: the managed copy and its levels, roughly)
+    if (FAILED(texDev->CreateTexture(imU.w, imU.h, 0, D3DUSAGE_AUTOGENMIPMAP, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &t.t, NULL))
+        && FAILED(texDev->CreateTexture(imU.w, imU.h, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &t.t, NULL))) { t.t = nullptr; return &t; }
     D3DLOCKED_RECT lr;
     if (SUCCEEDED(t.t->LockRect(0, &lr, NULL, 0))) {
-        for (int y = 0; y < im.h; y++) memcpy((uint8_t*)lr.pBits + (size_t)y * lr.Pitch, &im.px[(size_t)y * im.w], (size_t)im.w * 4);
+        for (int y = 0; y < imU.h; y++) memcpy((uint8_t*)lr.pBits + (size_t)y * lr.Pitch, &imU.px[(size_t)y * imU.w], (size_t)imU.w * 4);
         t.t->UnlockRect(0);
     }
-    t.w = im.w; t.h = im.h; t.uw = im.w; t.uh = im.h; t.ok = true; texRefs++;
+    t.w = imU.w; t.h = imU.h; t.uw = imU.w; t.uh = imU.h; t.ok = true; texRefs++;
     return &t;
 }
 // a bitmap of the game (BitmapsLod.Bitmaps[id]) as a texture; nullptr if it can't be had
