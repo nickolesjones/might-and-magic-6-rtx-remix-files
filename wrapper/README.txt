@@ -1,4 +1,4 @@
-MM6 DX9 v6.87 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v6.88 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,17 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+CREATE PARTY: THE SELECTION RING WRAPS THE PORTRAIT AGAIN (6.88)
+  MM6 marks the chosen character with an animated gold ring (sprite
+  "aframe") around the portrait, at its own place for each of the four
+  (from MM6.exe: x 45 / 204 / 362 / 521, foot at y 119). It was drawn 2 to
+  4 times too big (MM6 doubles sprites marked as half resolution, and HD
+  sprite pictures are larger), so it sat off to the top left and was cut
+  off. While Create Party is up, MM6 DX9 now sets the size MM6 draws it at
+  to match the original 69-pixel ring. It wraps the chosen portrait, in
+  RTX and Direct3D 9 alike. The render log says what it found
+  ("Create Party ring: ...").
 
 CREATE PARTY BACK AS IT WAS; CLICKS LOGGED IN FULL (6.87)
   6.86's own picture of Create Party is off again by default: the

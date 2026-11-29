@@ -289,7 +289,7 @@ static HHOOK kbHook = 0, msHook = 0;
 static bool swallowF10Up = false;
 static int keyQueue[64]; static int keyQHead = 0, keyQTail = 0;    // handled in the thread loop, not in the hook
 static bool openPauseRequested = false;
-static void ClickTrace(); static void StretchHook(); static void Snap_Tick(); static void LoadGame_Tick(); static void SaveDel_Tick();
+static void ClickTrace(); static void StretchHook(); static void Snap_Tick(); static void LoadGame_Tick(); static void SaveDel_Tick(); static void CpRing_Tick();
 static bool openGameRequested = false, openGfxRequested = false, swallowEscUp = false, swallowF9Up = false;
 static void QueueKey(int vk) { int n = (keyQTail + 1) % 64; if (n != keyQHead) { keyQueue[keyQTail] = vk; keyQTail = n; } }
 
@@ -565,6 +565,7 @@ static DWORD WINAPI CompanionThread(LPVOID) {
         Hud_Tick();
         LoadGame_Tick();
         SaveDel_Tick();
+        CpRing_Tick();
         while (keyQHead != keyQTail) { int vk = keyQueue[keyQHead]; keyQHead = (keyQHead + 1) % 64; if (Menu_IsOpen()) Menu_Key(vk); }
         Pad_Poll();
         DisplayTick();
@@ -1165,6 +1166,45 @@ static void SaveDel_Tick() {
     }
     static bool lastPad = false; bool pad = Pad_InUse();
     if (pad != lastPad) { lastPad = pad; InvalidateRect(sdBtn, NULL, FALSE); if (sdAsk) InvalidateRect(sdAsk, NULL, FALSE); }
+}
+// 6.88: Create Party's selection ring. MM6 draws it (0x451037: sprite group "aframe1", the gold ring around the chosen
+//  character's portrait - 0x6A5F50 0..3 -> x 45 / 204 / 362 / 521, foot at y 119) with its sprite drawer at scale 1.0
+//  (0x451026: mov [esp+0x58], 0x10000). With a larger picture of the ring (HD sprites) or MM6's doubling of
+//  half-resolution sprites (0x6107E0) it came out 2 - 4 times too big, off to the side of the portrait and cut off. While Create Party is up, that 1.0 is set to original size / loaded size (69 pixels wide originally),
+//  so the ring wraps the portrait again; anything else is left alone.
+static void CpRing_Tick() {
+    static DWORD last = 0; DWORD now = NowMs(); if (now - last < 150) return; last = now;
+    const uint32_t IMM = 0x45102A;
+    static bool checked = false, ok = false;
+    if (!checked) {
+        checked = true;
+        const uint8_t want[8] = {0xC7, 0x44, 0x24, 0x58, 0x00, 0x00, 0x01, 0x00};
+        ok = LgReadable(IMM - 4, 8) && !memcmp((const void*)(uintptr_t)(IMM - 4), want, 8);
+        Diag("Create Party ring: MM6's code at 0x451026 %s", ok ? "as expected - its size will be matched" : "not as expected - left alone");
+    }
+    if (!ok) return;
+    int32_t want = 0x10000;
+    if (LgI4(0x4BCDD8) == 21 && LgI4(0x5F811C) != -1) {
+        int group = LgI4(0x4D59B4), nFrames = LgI4(0x55DD88); uint32_t frames = (uint32_t)LgI4(0x55DD88 + 0xC);
+        if (group > 0 && group < nFrames && frames && LgReadable(frames + group * 56, 56)) {
+            int si = *(const volatile int16_t*)(uintptr_t)(frames + group * 56 + 0x18);
+            uint32_t spr = 0x61AC4C + (uint32_t)si * 40;
+            if (si >= 0 && si < 8000 && LgReadable(spr, 40)) {
+                int w = *(const volatile int16_t*)(uintptr_t)(spr + 0x10);
+                // (MM6 doubles a sprite marked as half resolution (+0x16) when 0x6107E0 is set - the size it ends up at)
+                bool dbl = LgReadable(0x6107E0, 1) && *(const volatile uint8_t*)0x6107E0 && *(const volatile int16_t*)(uintptr_t)(spr + 0x16);
+                int ew = dbl ? w * 2 : w;
+                if (ew > 90 && ew < 4000) want = (int32_t)(0x10000LL * 69 / ew);
+                static int saidW = -1; if (ew != saidW) { saidW = ew; Diag("Create Party ring: its picture is %d pixels wide%s (69 originally) - drawn at %.2f", w, dbl ? ", doubled by MM6" : "", want / 65536.0); }
+            }
+        }
+    }
+    if (*(volatile int32_t*)(uintptr_t)IMM != want) {
+        DWORD old; if (VirtualProtect((void*)(uintptr_t)IMM, 4, PAGE_EXECUTE_READWRITE, &old)) {
+            *(volatile int32_t*)(uintptr_t)IMM = want; VirtualProtect((void*)(uintptr_t)IMM, 4, old, &old);
+            FlushInstructionCache(GetCurrentProcess(), (void*)(uintptr_t)IMM, 4);
+        }
+    }
 }
 bool GePresent_LoadRect(RECT& r); bool GePresent_CreatePartyFill();
 static bool LoadInset(RECT& d, RECT& b) {
