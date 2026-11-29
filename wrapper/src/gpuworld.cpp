@@ -799,6 +799,18 @@ static inline float VNoise(float x, float y, int s) {
     float a = H2(xi, yi, s), b = H2(xi + 1, yi, s), c = H2(xi, yi + 1, s), d = H2(xi + 1, yi + 1, s);
     return a + (b - a) * fx + (c - a) * fy + (a - b - c + d) * fx * fy;
 }
+// 6.63: cellular (Worley) noise - 1 at a cell's point, falling off round it: round puffs (cumulus heads)
+static inline float Puffs(float x, float y, int s) {
+    // (soft round blobs round random points, added up - overlapping heaps without creases between them)
+    int xi = (int)floorf(x), yi = (int)floorf(y); float v = 0;
+    for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
+        float px = xi + i + H2(xi + i, yi + j, s), py = yi + j + H2(xi + i, yi + j, s + 31);
+        float r = 0.55f + 0.35f * H2(xi + i, yi + j, s + 57);
+        float dx = px - x, dy = py - y, d = (dx * dx + dy * dy) / (r * r);
+        if (d < 4) v += expf(-d * 2.2f);
+    }
+    return 1.0f - expf(-v * 1.4f);                                         // (a soft top, no crease where heaps meet)
+}
 static inline float Fbm(float x, float y, int oct, int s) { float v = 0, a = 0.5f, n = 0; for (int i = 0; i < oct; i++) { v += VNoise(x, y, s + i) * a; n += a; x = x * 2.03f + 17.1f; y = y * 2.01f - 9.3f; a *= 0.5f; } return v / n; }
 struct Pal { float zen[3], hor[3], top[3], bot[3], cover, stars; };
 static const Pal pals[4] = {
@@ -857,32 +869,37 @@ static void Make(int p, wl::Image& im, float over = 0, bool clouds = true) {
                 float k = 1.0f / (sel + 0.06f), px = dx * k * 2.2f, py = dy * k * 2.2f;
                 float wx = (Fbm(px * 0.35f, py * 0.35f, 3, 11) - 0.5f) * 1.4f, wy = (Fbm(px * 0.35f + 5.2f, py * 0.35f + 1.3f, 3, 23) - 0.5f) * 1.4f;
                 float cover = P.cover + 0.08f;
+                // 6.63: fluffy - cumulus heads as heaps of round puffs (cellular noise, three sizes) on the big
+                //  masses, soft edges that thin out (no hard rim), and their light from how much cloud lies towards
+                //  the sun (a short march): bright rounded tops, soft grey hollows between the puffs
                 auto field = [&](float qx, float qy) {
-                    float big = Fbm(qx * 0.45f, qy * 0.45f, 4, 51);                   // the heaps
-                    float bil = Fbm(qx * 1.5f, qy * 1.5f, 5, 37);
-                    bil = 1.0f - fabsf(bil * 2.0f - 1.0f);                            // (billows: rounded lumps)
-                    float bil2 = Fbm(qx * 4.0f, qy * 4.0f, 3, 43); bil2 = 1.0f - fabsf(bil2 * 2.0f - 1.0f);
-                    return big * 0.62f + bil * 0.31f + bil2 * 0.07f;
+                    float big = Fbm(qx * 0.42f, qy * 0.42f, 4, 51);                   // the masses
+                    float p1 = Puffs(qx * 1.3f, qy * 1.3f, 37), p2 = Puffs(qx * 3.1f + 3.7f, qy * 3.1f - 1.9f, 43), p3 = Puffs(qx * 7.0f, qy * 7.0f, 47);
+                    float wisp = Fbm(qx * 9.0f, qy * 9.0f, 2, 53);
+                    return big * 0.58f + p1 * 0.22f + p2 * 0.13f + p3 * 0.05f + wisp * 0.02f;
                 };
                 float qx = px + wx, qy = py + wy;
                 float n0 = field(qx, qy);
-                float d0 = std::max(0.0f, std::min(1.0f, (n0 - cover) / 0.11f));
+                float d0 = std::max(0.0f, std::min(1.0f, (n0 - cover) / 0.17f));
+                d0 = d0 * d0 * (3 - 2 * d0);                                           // (soft, rounded edges)
                 if (d0 > 0) {
-                    // the cloud as a heaped surface: its slope towards the light lit, away from it shaded; thick heaps
-                    // darker underneath (their bellies), thin edges glowing
-                    const float e = 0.04f;
+                    const float Lx = 0.62f, Ly = 0.36f;
+                    float tau = 0;                                                     // cloud towards the light
+                    for (int k2 = 1; k2 <= 4; k2++) { float sx = qx + Lx * 0.07f * k2, sy = qy + Ly * 0.07f * k2; tau += std::max(0.0f, field(sx, sy) - cover); }
+                    float trans = expf(-tau * 3.2f);                                   // light that gets through
+                    float powder = 1.0f - expf(-std::max(0.0f, n0 - cover) * 14.0f);    // (thin edges not black)
+                    // each puff a little dome: its side towards the sun bright, the far side and the gaps between soft grey
+                    const float e = 0.025f;
                     float gx = (field(qx + e, qy) - n0) / e, gy = (field(qx, qy + e) - n0) / e;
-                    float nxv = -gx * 0.30f, nyv = -gy * 0.30f, nzv = 1.0f, nl = sqrtf(nxv * nxv + nyv * nyv + nzv * nzv);
-                    const float Lx = 0.62f, Ly = 0.36f, Lz = 0.70f;
-                    float ndl = (nxv * Lx + nyv * Ly + nzv * Lz) / nl;
-                    float thick = std::max(0.0f, n0 - cover) / 0.22f;
-                    float lit = 0.18f + 0.95f * std::max(0.0f, ndl) - 0.62f * std::min(1.0f, thick);
-                    float edge = std::max(0.0f, 1.0f - d0 * 1.8f) * 0.45f;              // (thin edges glow - the silver lining)
+                    float nxv = -gx * 0.55f, nyv = -gy * 0.55f, nl = sqrtf(nxv * nxv + nyv * nyv + 1.0f);
+                    float ndl = std::max(0.0f, (nxv * 0.62f + nyv * 0.36f + 0.70f) / nl);
+                    float lit = 0.22f + 0.48f * ndl + 0.42f * trans * (0.6f + 0.4f * powder);
+                    float edge = std::max(0.0f, 1.0f - d0 * 1.5f) * 0.35f * trans;     // (the silver lining round the puffs)
                     lit = std::max(0.0f, std::min(1.0f, lit + edge));
                     float fade = std::min(1.0f, sel * 9.0f + 0.15f);                    // (into the haze at the horizon)
-                    cloudA = std::min(1.0f, d0 * 1.6f) * fade;
+                    cloudA = std::min(1.0f, d0 * 1.25f) * fade;
                     for (int q = 0; q < 3; q++) {
-                        float shadow = P.bot[q] * 0.85f, light = P.top[q];
+                        float shadow = P.bot[q] * 0.9f + P.zen[q] * 0.1f, light = P.top[q];   // (shadows with a touch of the sky's blue)
                         float cc = shadow + (light - shadow) * lit;
                         cc = cc + (P.hor[q] - cc) * g * 0.45f;                             // (far clouds hazier)
                         c[q] = c[q] + (cc - c[q]) * cloudA;
@@ -3963,20 +3980,20 @@ static Tex* CloudSheetTex(int q, int var, int layer) {
     const int N = 256; wl::Image im; im.w = im.h = N; im.px.resize((size_t)N * N);
     float base = (q >= 3 ? 0.55f : q == 2 ? 0.74f : q == 1 ? 0.88f : 0.97f) * (0.80f + 0.10f * layer);
     int sd = 300 + var * 17 + layer * 5;
-    auto field = [&](float u, float v) {
+    auto field = [&](float u, float v) {                                    // (6.63: round puffs - fluffy)
         float big = sky::Fbm(u * 2.2f, v * 2.2f, 4, sd);
-        float bil = sky::Fbm(u * 6.0f, v * 6.0f, 5, sd + 7); bil = 1.0f - fabsf(bil * 2.0f - 1.0f);
-        return big * 0.6f + bil * 0.4f;
+        float p1 = sky::Puffs(u * 5.0f, v * 5.0f, sd + 7), p2 = sky::Puffs(u * 11.0f + 2.3f, v * 11.0f, sd + 9), p3 = sky::Puffs(u * 23.0f, v * 23.0f, sd + 11);
+        return big * 0.52f + p1 * 0.27f + p2 * 0.15f + p3 * 0.06f;
     };
     for (int y = 0; y < N; y++) for (int x = 0; x < N; x++) {
         float u = (x + 0.5f) / N, v = (y + 0.5f) / N, dx = u - 0.5f, dy = v - 0.5f;
         float r = sqrtf(dx * dx * 1.0f + dy * dy * 1.8f) * 2.0f;                       // (a longish patch)
         float n0 = field(u, v), shape = n0 - r * (0.55f + 0.1f * layer) + 0.18f;
-        float a = std::max(0.0f, std::min(1.0f, (shape - 0.30f) / 0.12f));
-        float e = 1.0f / N, gx = (field(u + e, v) - n0) / e, gy = (field(u, v + e) - n0) / e;
-        float nx = -gx * 0.02f, ny = -gy * 0.02f, nl = sqrtf(nx * nx + ny * ny + 1);
-        float ndl = (nx * 0.55f + ny * 0.3f + 0.78f) / nl;
-        float lit = std::max(0.0f, std::min(1.0f, 0.45f + 0.6f * ndl - 0.35f * std::max(0.0f, shape - 0.45f)));
+        float a = std::max(0.0f, std::min(1.0f, (shape - 0.28f) / 0.20f)); a = a * a * (3 - 2 * a);   // (6.63: soft edges)
+        float tau = 0;                                                          // (6.63: cloud towards the light: lit tops, soft grey hollows)
+        for (int k = 1; k <= 3; k++) { float su = u + 0.012f * k, sv = v + 0.007f * k, dx2 = su - 0.5f, dy2 = sv - 0.5f;
+            tau += std::max(0.0f, field(su, sv) - sqrtf(dx2 * dx2 + dy2 * dy2 * 1.8f) * 2.0f * (0.55f + 0.1f * layer) + 0.18f - 0.30f); }
+        float lit = std::max(0.0f, std::min(1.0f, 0.38f + 0.70f * expf(-tau * 5.0f) + 0.15f * (1.0f - a)));
         // (6.11: their light of their own, like the dome's: by day white, warm at dawn and dusk, faint at night)
         const float day = pal == 2 ? 0.62f : pal == 0 ? 0.10f : 0.42f;
         const float tr = pal == 1 || pal == 3 ? 1.0f : 0.97f, tg = pal == 1 || pal == 3 ? 0.80f : 0.98f, tb = pal == 1 || pal == 3 ? 0.66f : 1.0f;

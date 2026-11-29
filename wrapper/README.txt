@@ -1,4 +1,4 @@
-MM6 DX9 v6.62 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v6.63 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,15 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+FLUFFIER CLOUDS (6.63)
+  The painted sky dome's clouds and RTX mode's 3D cloud sheets are fluffy
+  cumulus now: heaps of soft round puffs on the big cloud masses (no more
+  ridged, streaky billows), edges that thin out softly instead of a hard rim,
+  and lit like real cloud - each puff's side towards the sun bright, the far
+  side and the hollows between puffs a soft grey with a touch of the sky's
+  blue, thin edges glowing (a silver lining). Dawn, dusk, night and overcast
+  keep their colours. Nothing else changed.
 
 BACK TO 6.59 - 6.60 AND 6.61 UNDONE (6.62)
   Everything of 6.60 and 6.61 is taken out again; MM6 DX9 is 6.59 as it was:
