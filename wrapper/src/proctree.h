@@ -237,7 +237,9 @@ static inline bool CrownLeafTex(const Image& im, float crownBot, Image& out) {
 static inline Image DeepBarkTex(uint32_t col) {
     Image im; im.w = 128; im.h = 256; im.px.resize(128 * 256);
     float R = (col >> 16) & 255, G = (col >> 8) & 255, B = col & 255;
-    float l = (R + G + B) / 3; if (l < 50) { R += 34; G += 28; B += 22; }
+    float l = (R + G + B) / 3; if (l < 24) { R += 20; G += 16; B += 12; }
+    // (6.70: the plates are the original tree's trunk colour itself - the furrows darker than it, the lit edges lighter)
+    R /= 0.86f; G /= 0.86f; B /= 0.86f;
     const int NF = 9;                                                    // fissures across (the texture wraps around the trunk)
     float fx[NF], ph[NF]; for (int i = 0; i < NF; i++) { fx[i] = (i + 0.5f + (float)((Hs(i * 77 + 5) & 255) / 255.0 - 0.5) * 0.5f) / NF; ph[i] = (Hs(i * 31 + 9) & 1023) / 1023.0f * 6.28f; }
     for (int y = 0; y < 256; y++) for (int x = 0; x < 128; x++) {
@@ -254,7 +256,7 @@ static inline Image DeepBarkTex(uint32_t col) {
         float cross = sinf(v * 6.2831853f * 9 + floorf(u * NF) * 2.1f); if (cross > 0.93f) depth *= 0.6f;   // (splits across the plates)
         float grain = 0.88f + 0.12f * sinf(v * 6.2831853f * 40 + sinf(u * 30) * 2) * sinf(u * 6.2831853f * 11);
         float k = depth * lit * grain;
-        im.px[(size_t)y * 128 + x] = Rgb(R * k, G * k * 0.97f, B * k * 0.92f);
+        im.px[(size_t)y * 128 + x] = Rgb(R * k, G * k, B * k);
     }
     return im;
 }

@@ -25,7 +25,7 @@ static void Draw(const std::vector<Vtx>& v, const Image& tex, int ox, float ang,
 int main(int c,char**a){ auto fs=RA(MM6_DATA "/SPRITES.LOD"), fb=RA(MM6_DATA "/BITMAPS.LOD"); Lod S,B; S.Open(fs.data(),fs.size()); B.Open(fb.data(),fb.size());
   int n=c-1; OW=R*n; out.assign(OW*R,0x9AB4D0); zb.assign(OW*R,1e9);
   for(int k=1;k<c;k++){ const uint8_t* r; uint32_t sz; if(!S.Find(a[k],r,sz)) {printf("miss %s\n",a[k]); continue;} Image im; DecodeSprite(r,sz,B,im);
-    pt::Kind kd=pt::KindOf(a[k]); pt::Shape ms=pt::Measure(im); pt::Shape sh=pt::NiceShape(kd,(uint32_t)std::hash<std::string>()(a[k])); sh.leaf=ms.leaf; sh.leaf2=ms.leaf2; Image crown; bool hc=pt::CrownLeafTex(im,ms.crownBot,crown); pt::Mesh m; pt::Build(kd,sh,(uint32_t)std::hash<std::string>()(a[k]),m);
+    pt::Kind kd=pt::KindOf(a[k]); pt::Shape ms=pt::Measure(im); pt::Shape sh=pt::NiceShape(kd,(uint32_t)std::hash<std::string>()(a[k])); sh.leaf=ms.leaf; sh.leaf2=ms.leaf2; sh.bark=ms.bark; Image crown; bool hc=pt::CrownLeafTex(im,ms.crownBot,crown); pt::Mesh m; pt::Build(kd,sh,(uint32_t)std::hash<std::string>()(a[k]),m);
     printf("%s kind %d crownBot %.2f crownW %.2f trunk %.3f leaf %06x bark %06x tris %zu+%zu\n",a[k],kd,sh.crownBot,sh.crownW,sh.trunkW,sh.leaf,sh.bark,m.bark.size()/3,m.foliage.size()/3);
     Image bt=pt::DeepBarkTex(sh.bark), ft= hc? crown : kd==pt::CONIFER? pt::NeedleTex(sh.leaf,sh.leaf2): kd==pt::CHERRY? pt::BlossomTex(sh.leaf,sh.leaf2): pt::LeafTex(sh.leaf,sh.leaf2);
     Draw(m.bark,bt,(k-1)*R,0.6f,R*0.9f,false,true); Draw(m.foliage,ft,(k-1)*R,0.6f,R*0.9f,true,false); if(!m.hang.empty()){ Image ht=pt::HangTex(sh.leaf,sh.leaf2); Draw(m.hang,ht,(k-1)*R,0.6f,R*0.9f,true,false);} }

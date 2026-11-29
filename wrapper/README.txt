@@ -1,4 +1,4 @@
-MM6 DX9 v6.69 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v6.70 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,16 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+FLUFFIER STILL, TRUNKS IN THE ORIGINAL TREES' COLOUR (6.70)
+  * The sky dome's clouds: heaps of round cotton-ball puffs - more of them,
+    smaller ones round the edges, each with a soft but round outline and a
+    rounder lit top (6.63's were soft but smeared).
+  * RTX mode's 3D cloud sheets: the same - puffier, rounder outlines.
+  * Trees: the trunk, roots and branches are the colour of the original
+    tree's own trunk (its picture) exactly - the bark's plates that colour,
+    its furrows darker, its lit edges lighter. (6.69 kept it to a wood brown.)
+  Nothing else changed.
 
 TREES LIKE THE ORIGINAL ONES, WITH REAL BARK AND ROOTS (6.69)
   The 3D trees (RTX mode and the 3D world on the graphics card):

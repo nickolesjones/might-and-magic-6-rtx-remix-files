@@ -881,11 +881,11 @@ static void Make(int p, wl::Image& im, float over = 0, bool clouds = true) {
                     float big = Fbm(qx * 0.42f, qy * 0.42f, 4, 51);                   // the masses
                     float p1 = Puffs(qx * 1.3f, qy * 1.3f, 37), p2 = Puffs(qx * 3.1f + 3.7f, qy * 3.1f - 1.9f, 43), p3 = Puffs(qx * 7.0f, qy * 7.0f, 47);
                     float wisp = Fbm(qx * 9.0f, qy * 9.0f, 2, 53);
-                    return big * 0.58f + p1 * 0.22f + p2 * 0.13f + p3 * 0.05f + wisp * 0.02f;
+                    return big * 0.42f + p1 * 0.26f + p2 * 0.19f + p3 * 0.11f + wisp * 0.02f;   // (6.70: more, rounder puffs, small ones round the edges)
                 };
                 float qx = px + wx, qy = py + wy;
                 float n0 = field(qx, qy);
-                float d0 = std::max(0.0f, std::min(1.0f, (n0 - cover) / 0.17f));
+                float d0 = std::max(0.0f, std::min(1.0f, (n0 - cover) / 0.13f));   // (6.70: a soft but defined edge - each puff's outline round)
                 d0 = d0 * d0 * (3 - 2 * d0);                                           // (soft, rounded edges)
                 if (d0 > 0) {
                     const float Lx = 0.62f, Ly = 0.36f;
@@ -896,10 +896,10 @@ static void Make(int p, wl::Image& im, float over = 0, bool clouds = true) {
                     // each puff a little dome: its side towards the sun bright, the far side and the gaps between soft grey
                     const float e = 0.025f;
                     float gx = (field(qx + e, qy) - n0) / e, gy = (field(qx, qy + e) - n0) / e;
-                    float nxv = -gx * 0.55f, nyv = -gy * 0.55f, nl = sqrtf(nxv * nxv + nyv * nyv + 1.0f);
+                    float nxv = -gx * 0.85f, nyv = -gy * 0.85f, nl = sqrtf(nxv * nxv + nyv * nyv + 1.0f);   // (6.70: rounder domes)
                     float ndl = std::max(0.0f, (nxv * 0.62f + nyv * 0.36f + 0.70f) / nl);
                     float lit = 0.22f + 0.48f * ndl + 0.42f * trans * (0.6f + 0.4f * powder);
-                    float edge = std::max(0.0f, 1.0f - d0 * 1.5f) * 0.35f * trans;     // (the silver lining round the puffs)
+                    float edge = std::max(0.0f, 1.0f - d0 * 1.4f) * 0.45f * trans;     // (the silver lining round the puffs)
                     lit = std::max(0.0f, std::min(1.0f, lit + edge));
                     float fade = std::min(1.0f, sel * 9.0f + 0.15f);                    // (into the haze at the horizon)
                     cloudA = std::min(1.0f, d0 * 1.25f) * fade;
@@ -3274,8 +3274,8 @@ static bool TreeMesh(IDirect3DDevice9* d, Tex* t) {
         const pt::Shape& ms = t->shape;
         sh.leaf = ms.leaf; sh.leaf2 = ms.leaf2;
         float br = (ms.bark >> 16) & 255, bg = (ms.bark >> 8) & 255, bb = ms.bark & 255, nr = (sh.bark >> 16) & 255, ng = (sh.bark >> 8) & 255, nb = sh.bark & 255;
-        float lum = (br + bg + bb) / 3; bool woody = br >= bg && bg >= bb * 0.8f && lum > 30 && lum < 150;
-        float k2 = woody ? 0.65f : 0.2f;
+        float lum = (br + bg + bb) / 3;
+        float k2 = lum > 12 ? 1.0f : 0.0f;                               // (6.70: the original tree's own trunk colour, as it is)
         sh.bark = (uint32_t)(nr + (br - nr) * k2) << 16 | (uint32_t)(ng + (bg - ng) * k2) << 8 | (uint32_t)(nb + (bb - nb) * k2);
     }
     wl::Image crownLeaves = t->crown; t->crown = wl::Image();
@@ -4114,13 +4114,13 @@ static Tex* CloudSheetTex(int q, int var, int layer) {
     auto field = [&](float u, float v) {                                    // (6.63: round puffs - fluffy)
         float big = sky::Fbm(u * 2.2f, v * 2.2f, 4, sd);
         float p1 = sky::Puffs(u * 5.0f, v * 5.0f, sd + 7), p2 = sky::Puffs(u * 11.0f + 2.3f, v * 11.0f, sd + 9), p3 = sky::Puffs(u * 23.0f, v * 23.0f, sd + 11);
-        return big * 0.52f + p1 * 0.27f + p2 * 0.15f + p3 * 0.06f;
+        return big * 0.42f + p1 * 0.26f + p2 * 0.19f + p3 * 0.11f;   // (6.70: puffier - rounder, more small puffs round the edges)
     };
     for (int y = 0; y < N; y++) for (int x = 0; x < N; x++) {
         float u = (x + 0.5f) / N, v = (y + 0.5f) / N, dx = u - 0.5f, dy = v - 0.5f;
         float r = sqrtf(dx * dx * 1.0f + dy * dy * 1.8f) * 2.0f;                       // (a longish patch)
         float n0 = field(u, v), shape = n0 - r * (0.55f + 0.1f * layer) + 0.18f;
-        float a = std::max(0.0f, std::min(1.0f, (shape - 0.28f) / 0.20f)); a = a * a * (3 - 2 * a);   // (6.63: soft edges)
+        float a = std::max(0.0f, std::min(1.0f, (shape - 0.28f) / 0.14f)); a = a * a * (3 - 2 * a);   // (6.63: soft edges; 6.70: each puff's outline round)
         float tau = 0;                                                          // (6.63: cloud towards the light: lit tops, soft grey hollows)
         for (int k = 1; k <= 3; k++) { float su = u + 0.012f * k, sv = v + 0.007f * k, dx2 = su - 0.5f, dy2 = sv - 0.5f;
             tau += std::max(0.0f, field(su, sv) - sqrtf(dx2 * dx2 + dy2 * dy2 * 1.8f) * 2.0f * (0.55f + 0.1f * layer) + 0.18f - 0.30f); }
