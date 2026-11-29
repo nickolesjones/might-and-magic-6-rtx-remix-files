@@ -1,4 +1,4 @@
-MM6 DX9 v6.95 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v6.96 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,19 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+NOT EVERY SURFACE A MIRROR (6.96, RTX mode)
+  RTX Remix gives every one of MM6's textures its default material:
+  roughness 0.7 and a touch of metal (0.1). Every wall, floor and road
+  came out glossy, reflecting the world. launch.exe now sets RTX Remix's
+  default to rough (0.88) and not metal (0): stone, wood, earth and cloth
+  are matte. The water keeps its translucency (nothing about blending is
+  touched, and RTX Remix's graphics preset is not touched either). Its
+  surface is less of a mirror too, as RTX Remix has no separate
+  roughness for water.
+  MM6_DX9.ini [Display] RtxRoughness = 0 ... 100 (percent, 88): lower is
+  shinier. Takes effect when the game is started with launch.exe. A value
+  you set yourself in rtx.conf (without MM6 DX9's note) is kept.
 
 NEWER PROCESSORS' INSTRUCTIONS (6.95)
   MM6 DX9's heavy picture work (texture compression for every new

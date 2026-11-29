@@ -1008,6 +1008,21 @@ static void SyncIniFiles(const std::string& dir, bool companion) {
         { int sad = GetPrivateProfileIntA("Display", "RtxSkyAutoDetect", 1, ini.c_str()); sad = sad < 0 ? 0 : sad > 2 ? 2 : sad;
           setLine("rtx.skyAutoDetect", std::to_string(sad)); }
         setLine("rtx.skyForceAutoDetectedToReproject", "False");
+        // 6.96: not every surface a mirror. MM6's own textures (stone, wood, earth, cloth...) are RTX Remix "legacy
+        //  materials" with its default roughness 0.7 and metallic 0.1 - every wall and floor came out glossy, reflecting
+        //  the world. Rough and not metal now: matte stone and wood. The water is a translucent material of its own
+        //  (rtx.translucentMaterial) and keeps its reflections and see-through. MM6_DX9.ini [Display] RtxRoughness =
+        //  0 ... 100 (percent, 88); the lines are only written by MM6 DX9 (a line you set yourself without the marker stays).
+        {
+            int rp = GetPrivateProfileIntA("Display", "RtxRoughness", 88, ini.c_str()); rp = rp < 0 ? 0 : rp > 100 ? 100 : rp;
+            char rv[16]; snprintf(rv, sizeof rv, "%.2f", rp / 100.0);
+            bool mine = rt.find("# MM6 DX9 6.96: surfaces") != std::string::npos;
+            if (mine || rt.find("rtx.legacyMaterial.roughnessConstant") == std::string::npos) {
+                if (!mine) add += "# MM6 DX9 6.96: surfaces rough and not metal (MM6_DX9.ini [Display] RtxRoughness)\r\n";
+                setLine("rtx.legacyMaterial.roughnessConstant", rv);
+                setLine("rtx.legacyMaterial.metallicConstant", "0.0");
+            }
+        }
         // 6.62: 6.60 / 6.61 undone. Their "RTX speed" wrote RTX Remix's graphics preset and DLSS lines into rtx.conf -
         //  and changed them in user.conf (the ALT+X menu's saved choices): the preset turned off RTX Remix's translucent
         //  blending (the sea no longer see-through). The lines are taken out of rtx.conf again; in user.conf what they
