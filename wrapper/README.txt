@@ -1,4 +1,4 @@
-MM6 DX9 v6.89 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v6.90 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,24 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+CREATE PARTY AND LOAD GAME: CLICKS LAND WHERE THEY ARE DRAWN (6.90)
+  The render log from 6.88 showed it exactly: with "Stretch to screen",
+  GrayFace takes the mouse over the whole window (on a 2560-wide window
+  MM6's x was the window's x / 4), while the Graphics Enhancer shows
+  Create Party and Load Game in the 4:3 middle of the screen. Every
+  click landed further out from the middle than where it was drawn.
+  The class list, the skills, the left arrows and the left character
+  could not be hit, and clicks picked the wrong things. On those two
+  screens the mouse is now moved from where the screen is drawn to
+  where GrayFace takes it, so every click hits what is under the cursor.
+  (The same applies to Load Game's tick and cross.)
+  The gold selection ring: MM6's own came out cut off and too big with
+  the enhanced sprites (the log: its picture 138 pixels wide instead of
+  69). MM6's is switched off on Create Party and MM6 DX9 draws a gold
+  oval ring exactly round the chosen character's portrait oval, with a
+  slow glint running round it. [Display] CreatePartyRing = 0 brings
+  back MM6's own.
 
 B ONLY CLOSES OR CANCELS, NEVER THE GAME MENU (6.89, controller)
   B decided whether there was something to close from the bridge

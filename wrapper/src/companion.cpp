@@ -1184,7 +1184,9 @@ static void CpRing_Tick() {
     }
     if (!ok) return;
     int32_t want = 0x10000;
-    if (LgI4(0x4BCDD8) == 21 && LgI4(0x5F811C) != -1) {
+    bool GePresent_CpRingOwn();
+    if (LgI4(0x4BCDD8) == 21 && LgI4(0x5F811C) != -1 && GePresent_CpRingOwn()) want = 0;   // (6.90: MM6 DX9 draws the ring itself - MM6's is off: size 0 draws nothing)
+    else if (LgI4(0x4BCDD8) == 21 && LgI4(0x5F811C) != -1) {
         int group = LgI4(0x4D59B4), nFrames = LgI4(0x55DD88); uint32_t frames = (uint32_t)LgI4(0x55DD88 + 0xC);
         if (group > 0 && group < nFrames && frames && LgReadable(frames + group * 56, 56)) {
             int si = *(const volatile int16_t*)(uintptr_t)(frames + group * 56 + 0x18);
@@ -1208,25 +1210,30 @@ static void CpRing_Tick() {
 }
 bool GePresent_LoadRect(RECT& r); bool GePresent_CreatePartyFill();
 static bool LoadInset(RECT& d, RECT& b) {
-    if (g_hwnd && GePresent_CreatePartyFill()) {                       // 6.86: Create Party stretched over the window (mode 2)
-        RECT c; if (!GetClientRect(g_hwnd, &c) || c.right < 64) return false;
-        int w = c.right, h = c.bottom, fw = std::min(w, h * 4 / 3), fh = fw * 3 / 4;
-        b = RECT{(w - fw) / 2, (h - fh) / 2, (w - fw) / 2 + fw, (h - fh) / 2 + fh}; d = c;
-        return fw < w - 2;
-    }
-    if (!g_hwnd || IsBadReadPtr((const void*)0x4BCDD8, 4) || *(volatile int32_t*)0x4BCDD8 != 12 || *(volatile int32_t*)0x5F811C == -1) return false;
+    // 6.91: the main menu's Load Game (12) and Create Party (21): d where the picture of MM6's 640x480 is shown, b where
+    //  the mouse is taken for it. The render log of 6.88 settled the second: with "stretch to screen" GrayFace takes the
+    //  mouse over the WHOLE window (MM6's x = window x / 4 on a 2560-wide window, y as the 4:3 box) while the enhancer
+    //  shows these screens in the 4:3 middle - every click landed further out than drawn, nothing on the left half of
+    //  Create Party could be hit. The mouse is moved from d to b (StretchProc) so it lands where it is drawn.
+    if (!g_hwnd || IsBadReadPtr((const void*)0x4BCDD8, 4) || IsBadReadPtr((const void*)0x5F811C, 4)) return false;
+    int scr = *(volatile int32_t*)0x4BCDD8;
+    if (*(volatile int32_t*)0x5F811C == -1 || (scr != 12 && scr != 21)) return false;
     if (GePresent_FrameAge() >= 400) return false;
-    RECT c; if (!GetClientRect(g_hwnd, &c)) return false;
-    int w = c.right, h = c.bottom;
-    static int pct = -1; if (pct < 0) pct = std::max(50, std::min(100, (int)GetPrivateProfileIntA("Display", "LoadScreenScale", 75, (ExeDirPath() + "MM6_DX9.ini").c_str())));
-    if (pct >= 100) return false;
-    int fw = std::min(w, h * 4 / 3), fh = fw * 3 / 4;
-    b = RECT{(w - fw) / 2, (h - fh) / 2, (w - fw) / 2 + fw, (h - fh) / 2 + fh};
-    if (GePresent_LoadRect(d)) {
-        if (abs(d.left - b.left) <= 2 && abs(d.top - b.top) <= 2 && abs(d.right - b.right) <= 2 && abs(d.bottom - b.bottom) <= 2) return false;   // (shown as the mouse is taken: nothing to do)
-        return d.right - d.left > 64 && d.bottom - d.top > 48;
+    RECT c; if (!GetClientRect(g_hwnd, &c) || c.right < 64 || c.bottom < 48) return false;
+    int w = c.right, h = c.bottom, fw = std::min(w, h * 4 / 3), fh = fw * 3 / 4;
+    RECT box = {(w - fw) / 2, (h - fh) / 2, (w - fw) / 2 + fw, (h - fh) / 2 + fh};
+    b = g_cfg.stretch ? c : box;
+    auto same = [](const RECT& x, const RECT& y) { return abs(x.left - y.left) <= 2 && abs(x.top - y.top) <= 2 && abs(x.right - y.right) <= 2 && abs(x.bottom - y.bottom) <= 2; };
+    if (scr == 21) {
+        d = GePresent_CreatePartyFill() ? c : box;                       // (6.86's mode 2: shown over the whole window)
+        return !same(d, b);
     }
-    if (w * 9 <= h * 15) return false;
+    static int pct = -1; if (pct < 0) pct = std::max(50, std::min(100, (int)GetPrivateProfileIntA("Display", "LoadScreenScale", 75, (ExeDirPath() + "MM6_DX9.ini").c_str())));
+    if (GePresent_LoadRect(d)) {
+        if (d.right - d.left <= 64 || d.bottom - d.top <= 48) return false;
+        return !same(d, b);
+    }
+    if (pct >= 100 || w * 9 <= h * 15) { d = box; return !same(d, b); }
     int iw = fw * pct / 100, ih = fh * pct / 100;
     d = RECT{(w - iw) / 2, (h - ih) / 2, (w - iw) / 2 + iw, (h - ih) / 2 + ih};
     return true;

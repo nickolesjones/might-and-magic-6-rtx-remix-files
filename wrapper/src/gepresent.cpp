@@ -6,6 +6,7 @@
 // partial updates add up like on a window) and presented with Direct3D 9 - the d3d9.dll next to MM6.exe when there
 // is one (RTX Remix), else Windows' own. Anything not understood is passed on to GDI unchanged.
 #include "common.h"
+#include <math.h>
 #include <algorithm>
 
 typedef BOOL (WINAPI *PatBlt_t)(HDC, int, int, int, int, DWORD);
@@ -752,6 +753,7 @@ bool GePresent_LoadRect(RECT& r) { if (!loadRectOk || GetTickCount() - loadRectA
 //  it is now MM6's own 640x480 picture (its screen buffer, 0x971068), stretched over the whole window as the game
 //  view is; StretchProc (companion.cpp, LoadInset) moves the mouse from the whole window into the 4:3 box the mouse is
 //  taken for, so every click lands on what is drawn under it. [Display] CreatePartyFill = 0: the enhancer's frame.
+static bool CpRingScreen(); static void CpRingDraw(uint8_t* px, int W, int H, size_t pitch, bool bottomUp, int bpp, float ox, float oy, float k);
 static int CpMode() {                    // 0 the enhancer's frame, 1 MM6's picture in the 4:3 box, 2 stretched over the window
     static int v = -1; if (v < 0) v = std::max(0, std::min(2, (int)GetPrivateProfileIntA("Display", "CreatePartyFill", 0, (ExeDirPath() + "MM6_DX9.ini").c_str())));
     return v;
@@ -776,6 +778,7 @@ static bool CreatePartyFrame(HWND wnd) {
         uint32_t* d = pic.data() + (size_t)y * 640;
         for (int x = 0; x < 640; x++) { uint16_t v = r[x]; uint32_t R = (v >> 11) & 31, G = (v >> 5) & 63, B = v & 31; d[x] = 0xFF000000u | (R << 19 | (R >> 2) << 16) | (G << 10 | (G >> 4) << 8) | (B << 3 | B >> 2); }
     }
+    if (CpRingScreen()) CpRingDraw((uint8_t*)pic.data(), 640, 480, 640 * 4, false, 4, 0, 0, 1.0f);
     BITMAPINFO bmi = {};
     bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER); bmi.bmiHeader.biWidth = 640; bmi.bmiHeader.biHeight = -480;
     bmi.bmiHeader.biPlanes = 1; bmi.bmiHeader.biBitCount = 32; bmi.bmiHeader.biCompression = BI_RGB;
@@ -789,6 +792,74 @@ static bool CreatePartyFrame(HWND wnd) {
     if (ok) g_diag.shownRemix++;
     return ok;
 }
+// 6.90: Create Party's selection ring drawn by MM6 DX9 itself. MM6's own ring (sprite "aframe", drawn by MM6 at
+//  0x451037) came out far too big and cut off with the enhanced sprites, whatever size it was given (6.88): MM6's is
+//  switched off there now (companion.cpp sets its draw size to 0) and a gold oval ring is drawn into the frame round
+//  the chosen character's portrait oval: portrait centres x 46.7 / 205 / 363 / 521, y 73.3 and radii 37 x 47 of
+//  MM6's 640x480 screen (the chosen one: 0x6A5F50), placed where the frame shows MM6's screen (its full height, in the
+//  middle). [Display] CreatePartyRing = 0: MM6's own ring as it comes.
+bool GePresent_CpRingOwn() {
+    static int v = -1; if (v < 0) v = GetPrivateProfileIntA("Display", "CreatePartyRing", 1, (ExeDirPath() + "MM6_DX9.ini").c_str()) ? 1 : 0;
+    return v == 1;
+}
+static bool CpRingScreen() {
+    return GePresent_CpRingOwn() && MemOk(0x4BCDD8, 4) && MemOk(0x5F811C, 4) && *(volatile int32_t*)0x4BCDD8 == 21 && *(volatile int32_t*)0x5F811C != -1;
+}
+// draws the ring into a 32-bit top-down or bottom-up picture (W x H, pitch bytes), MM6's 640x480 at ox, oy scaled k
+static void CpRingDraw(uint8_t* px, int W, int H, size_t pitch, bool bottomUp, int bpp, float ox, float oy, float k) {
+    if (!MemOk(0x6A5F50, 4)) return;
+    int sel = *(volatile int32_t*)0x6A5F50;
+    if (sel < 0 || sel > 3) return;
+    static const float cxs[4] = {46.7f, 205.0f, 363.0f, 521.0f};
+    float cx = ox + cxs[sel] * k, cy = oy + 73.3f * k, rx = 37.0f * k, ry = 47.0f * k;
+    float band = std::max(2.0f, 2.6f * k), rim = std::max(1.0f, 0.7f * k);
+    float t = (GetTickCount() % 4000) / 4000.0f * 6.2831853f;        // (a slow glint running round it)
+    int x0 = std::max(0, (int)(cx - rx - band * 2)), x1 = std::min(W - 1, (int)(cx + rx + band * 2));
+    int y0 = std::max(0, (int)(cy - ry - band * 2)), y1 = std::min(H - 1, (int)(cy + ry + band * 2));
+    float rm = std::min(rx, ry);
+    for (int y = y0; y <= y1; y++) {
+        uint8_t* row = px + (size_t)(bottomUp ? H - 1 - y : y) * pitch;
+        for (int x = x0; x <= x1; x++) {
+            float dx = (x + 0.5f - cx) / rx, dy = (y + 0.5f - cy) / ry, d = sqrtf(dx * dx + dy * dy);
+            float e = (d - 1.0f) * rm;                                       // (pixels from the ring's middle line)
+            float ae = fabsf(e);
+            if (ae > band * 0.5f + rim + 1) continue;
+            float a = std::max(0.0f, std::min(1.0f, band * 0.5f + 0.5f - ae));            // gold
+            float ar = std::max(0.0f, std::min(1.0f, band * 0.5f + rim + 0.5f - ae)) - a; // dark rim either side
+            float ang = atan2f(dy, dx);
+            float lit = 0.55f + 0.45f * cosf(ang + 2.3f) + 0.35f * std::max(0.0f, cosf(ang - t) * 3.0f - 2.0f);
+            float m = 1.0f - std::min(1.0f, ae / std::max(1.0f, band * 0.5f));          // (rounder: brighter in its middle)
+            float R = std::min(255.0f, (170 + 70 * m) * lit + 30), G = std::min(255.0f, (128 + 70 * m) * lit + 18), B = std::min(255.0f, (40 + 50 * m) * lit);
+            if (bpp == 4) {
+                uint32_t& c = ((uint32_t*)row)[x];
+                float r0 = (c >> 16) & 255, g0 = (c >> 8) & 255, b0 = c & 255;
+                r0 = r0 * (1 - ar * 0.7f); g0 = g0 * (1 - ar * 0.7f); b0 = b0 * (1 - ar * 0.7f);
+                r0 += (R - r0) * a; g0 += (G - g0) * a; b0 += (B - b0) * a;
+                c = (c & 0xFF000000u) | (uint32_t)r0 << 16 | (uint32_t)g0 << 8 | (uint32_t)b0;
+            } else {
+                uint16_t& c = ((uint16_t*)row)[x];
+                float r0 = ((c >> 11) & 31) * 8.2258f, g0 = ((c >> 5) & 63) * 4.0476f, b0 = (c & 31) * 8.2258f;
+                r0 = r0 * (1 - ar * 0.7f); g0 = g0 * (1 - ar * 0.7f); b0 = b0 * (1 - ar * 0.7f);
+                r0 += (R - r0) * a; g0 += (G - g0) * a; b0 += (B - b0) * a;
+                c = (uint16_t)(((int)r0 >> 3) << 11 | ((int)g0 >> 2) << 5 | ((int)b0 >> 3));
+            }
+        }
+    }
+}
+// the frame with the ring in it (a copy), or the frame itself when there is nothing to draw
+static const void* CpRingFrame(const void* bits, const BITMAPINFO* bmi, int sx, int sy, int sw, int sh) {
+    if (!CpRingScreen() || !bmi) return bits;
+    const BITMAPINFOHEADER& h = bmi->bmiHeader;
+    int W = h.biWidth, H = abs(h.biHeight), bpp = h.biBitCount / 8;
+    if ((bpp != 4 && bpp != 2) || W < 640 || H < 400) return bits;
+    size_t pitch = ((size_t)W * h.biBitCount + 31) / 32 * 4;
+    static std::vector<uint8_t> cp; cp.assign((const uint8_t*)bits, (const uint8_t*)bits + pitch * H);
+    // MM6's 640x480 in the frame's shown part: its full height, in the middle (as the enhancer shows the main menu)
+    float k = sh / 480.0f, ox = sx + (sw - 640.0f * k) * 0.5f, oy = (float)sy;
+    CpRingDraw(cp.data(), W, H, pitch, h.biHeight > 0, bpp, ox, oy, k);
+    static bool said = false; if (!said) { said = true; Diag("Create Party ring: MM6 DX9's own ring round the chosen portrait (frame %dx%d, MM6's screen at %.0f,%.0f x %.2f)", W, H, ox, oy, k); }
+    return cp.data();
+}
 static int WINAPI Hk_SetDIBitsToDevice(HDC dc, int xd, int yd, DWORD w, DWORD h, int xs, int ys, UINT start, UINT lines,
                                        const VOID* bits, const BITMAPINFO* bmi, UINT use) {
     HWND wnd;
@@ -799,6 +870,7 @@ static int WINAPI Hk_SetDIBitsToDevice(HDC dc, int xd, int yd, DWORD w, DWORD h,
         int H = abs(bmi->bmiHeader.biHeight), top = bmi->bmiHeader.biHeight > 0 ? H - ys - (int)h : ys;
         MeasureLoadRect(bits, bmi, xs, top, (int)w, (int)h, xd, yd, (int)w, (int)h);
         if (CreatePartyFrame(wnd)) return (int)lines;
+        bits = CpRingFrame(bits, bmi, xs, top, (int)w, (int)h);
         if (remixMode) {
             EnterCriticalSection(&cs);
             bool ok = BlitShared(bits, bmi, xs, top, (int)w, (int)h, xd, yd, (int)w, (int)h, wnd);
@@ -825,6 +897,7 @@ static int WINAPI Hk_StretchDIBits(HDC dc, int xd, int yd, int wd, int hd, int x
         int H = abs(bmi->bmiHeader.biHeight), top = bmi->bmiHeader.biHeight > 0 ? H - ys - hs : ys;
         MeasureLoadRect(bits, bmi, xs, top, ws, hs, xd, yd, wd, hd);
         if (CreatePartyFrame(wnd)) return hs;
+        bits = CpRingFrame(bits, bmi, xs, top, ws, hs);
         if (remixMode) {
             EnterCriticalSection(&cs);
             bool ok = BlitShared(bits, bmi, xs, top, ws, hs, xd, yd, wd, hd, wnd);
