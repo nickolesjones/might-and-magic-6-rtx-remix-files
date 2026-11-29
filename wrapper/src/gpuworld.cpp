@@ -2868,6 +2868,30 @@ static void BuildIndoor(wl::Geo& g) {
             if (bits & wl::FB_FLIPV) v = -v;
             p[k] = wl::Vtx((float)V[vi * 3], (float)V[vi * 3 + 1], (float)V[vi * 3 + 2], u, v);
         }
+        // 6.75: a door moving as a whole (all its corners shifted alike since it was last at rest) keeps the texture it
+        //  had at rest, stuck to it - the picture on a sliding door moves with the door. MM6's own texture positions
+        //  and offsets for it change while it moves, and taken as they were the picture rolled over the door.
+        if (n <= 16) {
+            struct FC { uint32_t fp = 0; int n = 0; int16_t pos[16 * 3]; float u[16], v[16]; };
+            static std::vector<FC> fcache; static uint32_t fcFp = 0;
+            uint32_t fpp = (uint32_t)(uintptr_t)fp;
+            if (fcFp != fpp || (int)fcache.size() != nf) { fcache.assign(nf, FC()); fcFp = fpp; }
+            FC& c = fcache[i];
+            bool same = c.n == n && c.fp == fpp, rigid = same, still = same;
+            int dx0 = 0, dy0 = 0, dz0 = 0;
+            for (int k = 0; k < n && same; k++) {
+                const int16_t* q = V + ids[k] * 3;
+                int dx = q[0] - c.pos[k * 3], dy = q[1] - c.pos[k * 3 + 1], dz = q[2] - c.pos[k * 3 + 2];
+                if (k == 0) { dx0 = dx; dy0 = dy; dz0 = dz; }
+                if (dx || dy || dz) still = false;
+                if (abs(dx - dx0) > 1 || abs(dy - dy0) > 1 || abs(dz - dz0) > 1) rigid = false;
+            }
+            if (same && rigid && !still) { for (int k = 0; k < n; k++) { p[k].u = c.u[k]; p[k].v = c.v[k]; } }
+            else {
+                c.fp = fpp; c.n = n;
+                for (int k = 0; k < n; k++) { const int16_t* q = V + ids[k] * 3; c.pos[k * 3] = q[0]; c.pos[k * 3 + 1] = q[1]; c.pos[k * 3 + 2] = q[2]; c.u[k] = p[k].u; c.v[k] = p[k].v; }
+            }
+        }
         float nrm[3] = {Get<int32_t>(f) / 65536.0f, Get<int32_t>(f + 4) / 65536.0f, Get<int32_t>(f + 8) / 65536.0f};
         if (ok) g.Poly(tex, p, n, (nrm[0] || nrm[1] || nrm[2]) ? nrm : nullptr);
     }

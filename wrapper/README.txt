@@ -1,4 +1,4 @@
-MM6 DX9 v6.74 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v6.75 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,15 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+DOORS: THE PICTURE MOVES WITH THE DOOR (6.75)
+  Opening a door in a dungeon, the picture on it rolled across the door
+  while it slid. MM6 changes a moving door's texture positions and offsets
+  as it moves (for its own way of drawing), and taken as they were the
+  picture slid over the door. Now a door that moves as a whole keeps the
+  picture it had at rest, stuck to it: the relief on it slides away with the
+  door. Faces that stretch with a door (the 4.62 fix) are handled as before.
+  Nothing else changed.
 
 SHADE NOT SO DARK IN RTX MODE (6.74)
   RTX Remix gets no light from MM6's sky, so everything the sun did not reach
