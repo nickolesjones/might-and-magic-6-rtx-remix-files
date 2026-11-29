@@ -1,4 +1,4 @@
-MM6 DX9 v6.75 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v6.77 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,30 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+DELETE SAVED GAMES (6.77)
+  The main menu's Load Game can now delete saved games. Choose one in the
+  list, then press X on the controller, the Delete key, or the "Delete save"
+  button under the window. A small window asks first: Delete (A / Enter)
+  or Keep (B / Esc). A deleted saved game goes to the Windows Recycle Bin,
+  so it can still be brought back from there. The list closes up at once.
+  Every step is written to MM6_DX9_render.log ("Delete save: ...").
+
+SHADE EVEN LESS DARK IN RTX MODE (6.77)
+  The sky's light from 6.74 is about twice as strong by day (0.30) and three
+  times at night (0.10), with a smooth twilight in between instead of a jump
+  to night at sunset. Four of its five lights now come in lower (35 degrees
+  above the horizon instead of 60), so they reach in under the trees'
+  crowns from the side, where the forest floor was nearly black. RTX
+  Remix's graphics quality settings are not touched. [Display] RtxSkyFill
+  (percent, 100) still sets its strength: 150 or 200 for brighter shade,
+  0 for none.
+
+3D PUZZLE BUTTONS THAT LIGHT UP (6.76, RTX mode)
+  The wall buttons of dungeon puzzles (flat square panels you press) are
+  modelled in 3D: a raised button with bevelled sides on its plate. A
+  pressed (lit) button sits lower and gives off a warm glow that RTX Remix
+  takes as light. [Display] Buttons3D = 0 turns it off.
 
 DOORS: THE PICTURE MOVES WITH THE DOOR (6.75)
   Opening a door in a dungeon, the picture on it rolled across the door

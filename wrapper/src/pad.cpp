@@ -327,6 +327,13 @@ void Pad_Poll() {
         {
             static bool lgHeld[PI_COUNT];
             if (i == PI_A || i == PI_B || i == PI_Y || i == PI_START || i == PI_X) {
+                if (mmLoad && in[i] && !prevIn_tmp[i] && (i == PI_X || SaveDel_Active())) {
+                    // 6.77: X asks to delete the chosen saved game; while asked, A deletes, B keeps
+                    if (i == PI_X) SaveDel_Open("controller");
+                    else if (i == PI_A) SaveDel_Key(VK_RETURN);
+                    else if (i == PI_B) SaveDel_Key(VK_ESCAPE);
+                    lgHeld[i] = true; continue;
+                }
                 if (mmLoad && in[i] && !prevIn_tmp[i]) {
                     // (6.68, from MM6.exe's own dialog code at 0x42FB21: 164 / 166 only show the tick / cross pressed
                     //  in - the loading itself is action 82 (0x52: "load the chosen game", which MM6 queues after the

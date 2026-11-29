@@ -8,6 +8,7 @@
 //   * keyboard for the menus via a low-level keyboard hook
 #include "common.h"
 #include <algorithm>
+#include <shellapi.h>
 #include <math.h>
 #include <stddef.h>
 #include "snap_logic.h"
@@ -288,7 +289,7 @@ static HHOOK kbHook = 0, msHook = 0;
 static bool swallowF10Up = false;
 static int keyQueue[64]; static int keyQHead = 0, keyQTail = 0;    // handled in the thread loop, not in the hook
 static bool openPauseRequested = false;
-static void ClickTrace(); static void StretchHook(); static void Snap_Tick(); static void LoadGame_Tick();
+static void ClickTrace(); static void StretchHook(); static void Snap_Tick(); static void LoadGame_Tick(); static void SaveDel_Tick();
 static bool openGameRequested = false, openGfxRequested = false, swallowEscUp = false, swallowF9Up = false;
 static void QueueKey(int vk) { int n = (keyQTail + 1) % 64; if (n != keyQHead) { keyQueue[keyQTail] = vk; keyQTail = n; } }
 
@@ -302,6 +303,11 @@ static LRESULT CALLBACK LLKeyboard(int code, WPARAM w, LPARAM l) {
             if (vk == VK_LSHIFT || vk == VK_RSHIFT) vk = VK_SHIFT;
             if (vk == VK_LCONTROL || vk == VK_RCONTROL) vk = VK_CONTROL;
             if (vk == VK_LMENU || vk == VK_RMENU) vk = VK_MENU;
+            if (!Menu_IsOpen() && Win_AppActive() && (SaveDel_Active() || vk == VK_DELETE) && (vk == VK_DELETE || vk == VK_RETURN || vk == VK_SPACE || vk == VK_ESCAPE || vk == VK_BACK)) {
+                static bool sdSwallowUp[256];                   // 6.77: Delete / Enter / Esc for the delete question
+                if (down) { if (SaveDel_Key(vk)) { sdSwallowUp[vk & 255] = true; return 1; } }
+                else if (sdSwallowUp[vk & 255]) { sdSwallowUp[vk & 255] = false; return 1; }
+            }
             if (Menu_IsOpen()) {
                 if (down) { QueueKey(vk); return 1; }          // key-ups pass, so nothing sticks in the game
             } else if (vk == VK_F4 && g_cfg.dx9Output == 2 && Win_AppActive()) {
@@ -558,6 +564,7 @@ static DWORD WINAPI CompanionThread(LPVOID) {
         Crash_Tick();
         Hud_Tick();
         LoadGame_Tick();
+        SaveDel_Tick();
         while (keyQHead != keyQTail) { int vk = keyQueue[keyQHead]; keyQHead = (keyQHead + 1) % 64; if (Menu_IsOpen()) Menu_Key(vk); }
         Pad_Poll();
         DisplayTick();
@@ -930,13 +937,13 @@ int LoadGame_ButtonAt(int x, int y) {
     }
     return -1;
 }
-static bool LgQueue(int action) {
+static bool LgQueue(int action, int param = 0) {
     const uint32_t CNT = 0x4D5F48, ITEMS = 0x4D5F4C;
     if (!LgReadable(CNT, 4 + 40 * 12)) return false;
     int n = *(volatile int32_t*)(uintptr_t)CNT;
     if (n < 0 || n >= 40) return false;
     volatile int32_t* it = (volatile int32_t*)(uintptr_t)(ITEMS + n * 12);
-    it[0] = action; it[1] = 0; it[2] = 0;
+    it[0] = action; it[1] = param; it[2] = 0;
     *(volatile int32_t*)(uintptr_t)CNT = n + 1;
     return true;
 }
@@ -965,6 +972,179 @@ static void LoadGame_Tick() {
         Pad_TapKey(BC_RAWKEY | VK_ESCAPE);
         Diag("Load Game: MM6 did not act on the cross - Esc sent");
     }
+}
+// 6.77: deleting saved games on the main menu's Load Game. MM6 has no way to do it; X on the controller, the Delete
+//  key or the "Delete save" button under the window asks first (a small window: Delete - A / Enter, Keep - B / Esc),
+//  then the chosen saved game goes to the Recycle Bin (it can be brought back from there) and MM6's own list in
+//  memory is closed up (names 0x5F883C, 280 each; headers 0x5FB9B8, 100 each; good flags 0x610444; count 0x5FB9B4;
+//  top / chosen 0x6A5F68 / 0x6A5F6C), then the row is chosen again (action 165) so the picture and details follow.
+static HWND sdBtn = 0, sdAsk = 0; static int sdSel = -1; static char sdName[64] = "", sdFile[300] = "";
+static bool sdHot = false;
+static bool LoadInset(RECT& d, RECT& b);
+static std::string SdPath(const char* f) {
+    if (!f[0]) return "";
+    if (strchr(f, ':') || f[0] == '\\') return f;
+    std::string a = ExeDirPath() + f;
+    if (GetFileAttributesA(a.c_str()) != INVALID_FILE_ATTRIBUTES) return a;
+    std::string b = ExeDirPath() + "Saves\\" + f;
+    if (GetFileAttributesA(b.c_str()) != INVALID_FILE_ATTRIBUTES) return b;
+    return a;
+}
+static bool SdArea(RECT& v) {           // where MM6's Load Game window is in the game window (client coordinates)
+    RECT d, b;
+    if (LoadInset(d, b)) { v = d; return true; }
+    return RenderRect(v);
+}
+static void SdPaintBox(HDC dc, RECT r, const char* t, bool hot, COLORREF edge) {
+    HBRUSH br = CreateSolidBrush(hot ? RGB(120, 40, 34) : RGB(64, 26, 22)); FillRect(dc, &r, br); DeleteObject(br);
+    HBRUSH eb = CreateSolidBrush(edge); FrameRect(dc, &r, eb); InflateRect(&r, -1, -1); FrameRect(dc, &r, eb); DeleteObject(eb);
+    SetBkMode(dc, TRANSPARENT); SetTextColor(dc, RGB(246, 230, 196));
+    DrawTextA(dc, t, -1, &r, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+}
+static HFONT SdFont(int h, bool bold) {
+    return CreateFontA(-h, 0, 0, 0, bold ? FW_BOLD : FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, "Georgia");
+}
+static void SaveDel_Close(const char* why) {
+    if (sdAsk) { DestroyWindow(sdAsk); sdAsk = 0; }
+    if (why) Diag("Delete save: %s", why);
+}
+static RECT SdAskBtn(int i) { RECT c; GetClientRect(sdAsk, &c); int w = (c.right - 60) / 2; return RECT{20 + i * (w + 20), c.bottom - 58, 20 + i * (w + 20) + w, c.bottom - 18}; }
+static void SaveDel_Do() {
+    int n = LgI4(0x5FB9B4), sel = sdSel;
+    SaveDel_Close(nullptr);
+    if (!LgOnLoad() || sel < 0 || sel >= n || n <= 0 || n > 1000) { Diag("Delete save: nothing done (chosen %d of %d)", sel, n); return; }
+    const char* f = (const char*)(uintptr_t)(0x5F883C + sel * 280);
+    if (!LgReadable(0x5F883C + sel * 280, 280) || strncmp(f, sdFile, 279)) { Diag("Delete save: the list changed meanwhile - nothing done"); return; }
+    std::string path = SdPath(sdFile);
+    bool gone = false;
+    if (GetFileAttributesA(path.c_str()) != INVALID_FILE_ATTRIBUTES) {
+        std::string from = path; from.push_back('\0');              // (double zero end)
+        SHFILEOPSTRUCTA op = {}; op.hwnd = NULL; op.wFunc = FO_DELETE; op.pFrom = from.c_str();
+        op.fFlags = FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI;
+        int r = SHFileOperationA(&op);
+        gone = r == 0 && !op.fAnyOperationsAborted && GetFileAttributesA(path.c_str()) == INVALID_FILE_ATTRIBUTES;
+        if (!gone && DeleteFileA(path.c_str())) gone = true;        // (no Recycle Bin on that drive)
+        Diag("Delete save: %s \"%s\" -> %s", path.c_str(), sdName, gone ? "to the Recycle Bin" : "could not be deleted");
+    } else Diag("Delete save: file %s not found", path.c_str());
+    if (!gone) { MessageBeep(MB_ICONHAND); return; }
+    // close up MM6's list
+    if (!LgReadable(0x5F883C, 280 * n) || !LgReadable(0x5FB9B8, 100 * n) || !LgReadable(0x610444, 4 * n)) return;
+    for (int i = sel; i < n - 1; i++) {
+        memmove((void*)(uintptr_t)(0x5F883C + i * 280), (void*)(uintptr_t)(0x5F883C + (i + 1) * 280), 280);
+        memmove((void*)(uintptr_t)(0x5FB9B8 + i * 100), (void*)(uintptr_t)(0x5FB9B8 + (i + 1) * 100), 100);
+        *(volatile int32_t*)(uintptr_t)(0x610444 + i * 4) = *(volatile int32_t*)(uintptr_t)(0x610444 + (i + 1) * 4);
+    }
+    memset((void*)(uintptr_t)(0x5F883C + (n - 1) * 280), 0, 280);
+    memset((void*)(uintptr_t)(0x5FB9B8 + (n - 1) * 100), 0, 100);
+    *(volatile int32_t*)(uintptr_t)(0x610444 + (n - 1) * 4) = 0;
+    n--; *(volatile int32_t*)0x5FB9B4 = n;
+    int top = LgI4(0x6A5F68);
+    int ns = std::max(0, std::min(sel, n - 1));
+    if (top > ns) top = ns;
+    if (top > std::max(0, n - 1)) top = std::max(0, n - 1);
+    if (top < 0) top = 0;
+    *(volatile int32_t*)0x6A5F68 = top; *(volatile int32_t*)0x6A5F6C = ns; *(volatile int32_t*)0x5F8118 = -1;
+    if (n > 0) LgQueue(165, ns - top);
+    Diag("Delete save: list now %d, chosen %d (top %d)", n, ns, top);
+}
+static LRESULT CALLBACK SdProc(HWND h, UINT m, WPARAM w, LPARAM l) {
+    switch (m) {
+    case WM_MOUSEACTIVATE: return MA_NOACTIVATE;
+    case WM_SETCURSOR: SetCursor(LoadCursor(NULL, IDC_HAND)); return TRUE;
+    case WM_MOUSEMOVE:
+        if (h == sdBtn && !sdHot) { sdHot = true; InvalidateRect(h, NULL, FALSE); TRACKMOUSEEVENT t = {sizeof t, TME_LEAVE, h, 0}; TrackMouseEvent(&t); }
+        return 0;
+    case WM_MOUSELEAVE: if (h == sdBtn) { sdHot = false; InvalidateRect(h, NULL, FALSE); } return 0;
+    case WM_LBUTTONUP: {
+        if (h == sdBtn) { SaveDel_Open("mouse"); return 0; }
+        POINT p = {(short)LOWORD(l), (short)HIWORD(l)};
+        RECT a = SdAskBtn(0), k = SdAskBtn(1);
+        if (PtInRect(&a, p)) SaveDel_Do(); else if (PtInRect(&k, p)) SaveDel_Close("kept");
+        return 0; }
+    case WM_ERASEBKGND: return 1;
+    case WM_PAINT: {
+        PAINTSTRUCT ps; HDC dc = BeginPaint(h, &ps); RECT c; GetClientRect(h, &c);
+        HBRUSH bg = CreateSolidBrush(RGB(24, 18, 14)); FillRect(dc, &c, bg); DeleteObject(bg);
+        if (h == sdBtn) {
+            HFONT f = SdFont(c.bottom * 45 / 100, true); HGDIOBJ o = SelectObject(dc, f);
+            SdPaintBox(dc, c, Pad_InUse() ? "Delete save  (X)" : "Delete save  (Del)", sdHot, RGB(201, 160, 72));
+            SelectObject(dc, o); DeleteObject(f);
+        } else {
+            HBRUSH eb = CreateSolidBrush(RGB(201, 160, 72)); FrameRect(dc, &c, eb); RECT i = c; InflateRect(&i, -3, -3); FrameRect(dc, &i, eb); DeleteObject(eb);
+            HFONT f1 = SdFont(24, true), f2 = SdFont(19, false), f3 = SdFont(18, true);
+            SetBkMode(dc, TRANSPARENT);
+            HGDIOBJ o = SelectObject(dc, f1); SetTextColor(dc, RGB(246, 230, 196));
+            RECT t = {16, 16, c.right - 16, 50}; DrawTextA(dc, "Delete this saved game?", -1, &t, DT_CENTER | DT_SINGLELINE);
+            SelectObject(dc, f2); SetTextColor(dc, RGB(230, 200, 140));
+            char line[120]; snprintf(line, sizeof line, "\"%s\"", sdName[0] ? sdName : sdFile);
+            t = RECT{16, 54, c.right - 16, 80}; DrawTextA(dc, line, -1, &t, DT_CENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+            SetTextColor(dc, RGB(170, 150, 120));
+            t = RECT{16, 82, c.right - 16, 104}; DrawTextA(dc, "It goes to the Recycle Bin.", -1, &t, DT_CENTER | DT_SINGLELINE);
+            SelectObject(dc, f3);
+            bool pad = Pad_InUse();
+            SdPaintBox(dc, SdAskBtn(0), pad ? "Delete  (A)" : "Delete  (Enter)", true, RGB(220, 110, 90));
+            SdPaintBox(dc, SdAskBtn(1), pad ? "Keep  (B)" : "Keep  (Esc)", false, RGB(201, 160, 72));
+            SelectObject(dc, o); DeleteObject(f1); DeleteObject(f2); DeleteObject(f3);
+        }
+        EndPaint(h, &ps); return 0; }
+    }
+    return DefWindowProcA(h, m, w, l);
+}
+static HWND SdMake(int x, int y, int w, int hh, BYTE alpha) {
+    static bool reg = false;
+    if (!reg) {
+        WNDCLASSA wc = {}; wc.lpfnWndProc = SdProc; wc.hInstance = GetModuleHandleA(NULL);
+        wc.lpszClassName = "MM6DX9SaveDel"; wc.hCursor = LoadCursor(NULL, IDC_HAND);
+        RegisterClassA(&wc); reg = true;
+    }
+    HWND h = CreateWindowExA(WS_EX_LAYERED | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST, "MM6DX9SaveDel", "", WS_POPUP,
+                             x, y, w, hh, NULL, NULL, GetModuleHandleA(NULL), NULL);
+    if (h) { SetLayeredWindowAttributes(h, 0, alpha, LWA_ALPHA); ShowWindow(h, SW_SHOWNOACTIVATE); }
+    return h;
+}
+bool SaveDel_Active() { return sdAsk != 0; }
+void SaveDel_Open(const char* who) {
+    if (sdAsk || !LgOnLoad() || Menu_IsOpen()) return;
+    int n = LgI4(0x5FB9B4), sel = LgI4(0x6A5F6C);
+    if (n <= 0 || sel < 0 || sel >= n || !LgReadable(0x5F883C + sel * 280, 280) || !LgReadable(0x5FB9B8 + sel * 100, 100)) {
+        Diag("Delete save (%s): no saved game chosen (%d of %d)", who, sel, n); MessageBeep(MB_ICONHAND); return;
+    }
+    sdSel = sel;
+    memcpy(sdFile, (const void*)(uintptr_t)(0x5F883C + sel * 280), 279); sdFile[279] = 0;
+    memcpy(sdName, (const void*)(uintptr_t)(0x5FB9B8 + sel * 100), 20); sdName[20] = 0;
+    RECT v; if (!SdArea(v)) GetClientRect(g_hwnd, &v);
+    POINT p = {(v.left + v.right) / 2, (v.top + v.bottom) / 2}; ClientToScreen(g_hwnd, &p);
+    int w = 440, hh = 180;
+    sdAsk = SdMake(p.x - w / 2, p.y - hh / 2, w, hh, 242);
+    Diag("Delete save (%s): asking about %d \"%s\" (%s)", who, sel, sdName, sdFile);
+}
+// keys while asking: Enter / A delete, Esc / B keep. true: taken
+bool SaveDel_Key(int vk) {
+    if (!sdAsk) {
+        if (vk == VK_DELETE && LgOnLoad() && Win_AppActive() && !Menu_IsOpen()) { SaveDel_Open("Delete key"); return true; }
+        return false;
+    }
+    if (vk == VK_RETURN || vk == VK_SPACE) SaveDel_Do();
+    else if (vk == VK_ESCAPE || vk == VK_BACK) SaveDel_Close("kept");
+    return true;
+}
+static void SaveDel_Tick() {
+    bool on = LgOnLoad() && g_hwnd && IsWindow(g_hwnd) && !IsIconic(g_hwnd) && !Menu_IsOpen() && Win_AppActive();
+    if (!on) { if (sdAsk) SaveDel_Close("Load Game closed"); if (sdBtn) { DestroyWindow(sdBtn); sdBtn = 0; } return; }
+    if (LgI4(0x5FB9B4) <= 0) { if (sdBtn) { DestroyWindow(sdBtn); sdBtn = 0; } return; }
+    RECT v; if (!SdArea(v)) return;
+    RECT c; GetClientRect(g_hwnd, &c);
+    int hgt = std::max(26, (int)(v.bottom - v.top) / 18), w = hgt * 7;
+    POINT p = {(v.left + v.right) / 2 - w / 2, v.bottom + hgt / 3};
+    if (p.y + hgt > c.bottom - 2) p.y = v.bottom - hgt - 4;           // (no room under it: inside its bottom edge)
+    ClientToScreen(g_hwnd, &p);
+    static RECT last = {};
+    if (!sdBtn) { sdBtn = SdMake(p.x, p.y, w, hgt, 230); last = RECT{p.x, p.y, w, hgt}; }
+    else if (last.left != p.x || last.top != p.y || last.right != w || last.bottom != hgt) {
+        SetWindowPos(sdBtn, HWND_TOPMOST, p.x, p.y, w, hgt, SWP_NOACTIVATE); last = RECT{p.x, p.y, w, hgt}; InvalidateRect(sdBtn, NULL, FALSE);
+    }
+    static bool lastPad = false; bool pad = Pad_InUse();
+    if (pad != lastPad) { lastPad = pad; InvalidateRect(sdBtn, NULL, FALSE); if (sdAsk) InvalidateRect(sdAsk, NULL, FALSE); }
 }
 bool GePresent_LoadRect(RECT& r);
 static bool LoadInset(RECT& d, RECT& b) {

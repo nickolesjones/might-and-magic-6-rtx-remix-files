@@ -620,6 +620,8 @@ static Tex* Upload(const std::string& key, const wl::Image& srcIn) {
     if (srcIn.w <= 0 || srcIn.h <= 0) return &t;
     wl::Image keyed; const wl::Image* psrc = &srcIn; bool cut = false;
     if (key.compare(0, 2, "b:") == 0) {
+        { double r = 0, g = 0, b = 0, n = 0; for (size_t i = 0; i < srcIn.px.size(); i += 7) { uint32_t c = srcIn.px[i]; r += (c >> 16) & 255; g += (c >> 8) & 255; b += c & 255; n++; }   // (6.76: every picture's average colour)
+          if (n > 0) t.avgCol = (uint32_t)(r / n) << 16 | (uint32_t)(g / n) << 8 | (uint32_t)(b / n); }
         size_t n = 0; for (uint32_t c : srcIn.px) if (IsKeyCyan(c)) n++;
         if (n * 50 >= srcIn.px.size() && n * 10 < srcIn.px.size() * 9) {     // 2% .. 90% cyan: a shore tile
             // (4.44: see-through texels blue like the water under them, not black - filtering at the shore's edge blended
@@ -2816,6 +2818,13 @@ static bool DoorUV(const uint8_t* f, const int16_t* V, const uint16_t* ids, cons
     return true;
 }
 static uint32_t inGeoGen = 1;
+// 6.76: buttons in dungeons - small square faces that do something when clicked (an event on them) are built as real
+// 3D buttons standing out of their wall; the ones pressed / lit (a puzzle's lit squares: the brighter picture among
+// alike buttons on the same face) sit pressed in and glow. [Display] Buttons3D = 0: flat as before.
+struct BtnFace { int tex; wl::Vtx p[4]; float nrm[3]; float plane; };
+static std::vector<wl::Vtx> buttonGlow;                                  // the glow over lit buttons (added on)
+static bool Buttons3DOn() { static int on = -1; if (on < 0) on = GetPrivateProfileIntA("Display", "Buttons3D", 1, (ExeDirPath() + "MM6_DX9.ini").c_str()) != 0; return on; }
+static void EmitButtons(wl::Geo& g, std::vector<BtnFace>& bf);
 static void BuildIndoor(wl::Geo& g) {
     int nv = Rd<int32_t>(mm::INDOOR + 624), nf = Rd<int32_t>(mm::INDOOR + 632), nd = Rd<int32_t>(mm::INDOOR + 640);
     uint32_t vp = Rd<uint32_t>(mm::INDOOR + 628), fp = Rd<uint32_t>(mm::INDOOR + 636), dp = Rd<uint32_t>(mm::INDOOR + 644);
@@ -2837,6 +2846,7 @@ static void BuildIndoor(wl::Geo& g) {
     }
     inGeoGen++;                                                        // (6.66: its vertex buffer made again)
     g.Clear();
+    std::vector<BtnFace> btns;
     bool haveData = nd > 0 && Readable((void*)(uintptr_t)dp, (size_t)nd * 0x24);
     const int16_t* V = (const int16_t*)(uintptr_t)vp;
     for (int i = 0; i < nf; i++) {
@@ -2893,8 +2903,91 @@ static void BuildIndoor(wl::Geo& g) {
             }
         }
         float nrm[3] = {Get<int32_t>(f) / 65536.0f, Get<int32_t>(f + 4) / 65536.0f, Get<int32_t>(f + 8) / 65536.0f};
+        // (6.76: a button - a small square clickable face: built in 3D after all faces are known)
+        if (ok && n == 4 && Buttons3DOn() && haveData && di < nd && (nrm[0] || nrm[1] || nrm[2]) && Get<int16_t>((const uint8_t*)(uintptr_t)dp + di * 0x24 + 0x1A) != 0) {
+            float e[4];
+            for (int k = 0; k < 4; k++) { float dx = p[(k + 1) % 4].x - p[k].x, dy = p[(k + 1) % 4].y - p[k].y, dz = p[(k + 1) % 4].z - p[k].z; e[k] = sqrtf(dx * dx + dy * dy + dz * dz); }
+            float mn = std::min({e[0], e[1], e[2], e[3]}), mx = std::max({e[0], e[1], e[2], e[3]});
+            if (mn >= 24 && mx <= 300 && mx <= mn * 2.2f) {
+                BtnFace b; b.tex = tex; for (int k = 0; k < 4; k++) b.p[k] = p[k];
+                b.nrm[0] = nrm[0]; b.nrm[1] = nrm[1]; b.nrm[2] = nrm[2]; b.plane = p[0].x * nrm[0] + p[0].y * nrm[1] + p[0].z * nrm[2];
+                btns.push_back(b);
+                continue;
+            }
+        }
         if (ok) g.Poly(tex, p, n, (nrm[0] || nrm[1] || nrm[2]) ? nrm : nullptr);
     }
+    EmitButtons(g, btns);
+}
+static void EmitButtons(wl::Geo& g, std::vector<BtnFace>& bf) {
+    buttonGlow.clear();
+    if (bf.empty()) return;
+    // groups of alike buttons: the same face (normal and plane); the picture most of them show is "off"
+    std::vector<int> grp(bf.size(), -1); int ng = 0;
+    for (size_t i = 0; i < bf.size(); i++) {
+        if (grp[i] >= 0) continue; grp[i] = ng;
+        for (size_t j = i + 1; j < bf.size(); j++)
+            if (grp[j] < 0 && fabsf(bf[i].nrm[0] - bf[j].nrm[0]) + fabsf(bf[i].nrm[1] - bf[j].nrm[1]) + fabsf(bf[i].nrm[2] - bf[j].nrm[2]) < 0.05f && fabsf(bf[i].plane - bf[j].plane) < 8) grp[j] = ng;
+        ng++;
+    }
+    auto lum = [&](int tex) { Tex* t = BitmapTex(tex); if (!t || !t->avgCol) return -1.0f; uint32_t c = t->avgCol; return ((c >> 16) & 255) * 0.3f + ((c >> 8) & 255) * 0.59f + (c & 255) * 0.11f; };
+    for (int gi = 0; gi < ng; gi++) {
+        std::map<int, int> cnt; int members = 0;
+        for (size_t i = 0; i < bf.size(); i++) if (grp[i] == gi) { cnt[bf[i].tex]++; members++; }
+        int major = -1, best = -1; for (auto& kv : cnt) if (kv.second > best) { best = kv.second; major = kv.first; }
+        float lmaj = lum(major);
+        for (size_t i = 0; i < bf.size(); i++) {
+            if (grp[i] != gi) continue;
+            BtnFace& b = bf[i];
+            bool lit = members >= 2 && b.tex != major && lum(b.tex) > lmaj + 6;
+            float N[3] = {b.nrm[0], b.nrm[1], b.nrm[2]};
+            float cx = 0, cy = 0, cz = 0, cu = 0, cv = 0;
+            for (int k = 0; k < 4; k++) { cx += b.p[k].x / 4; cy += b.p[k].y / 4; cz += b.p[k].z / 4; cu += b.p[k].u / 4; cv += b.p[k].v / 4; }
+            float e0 = sqrtf(powf(b.p[1].x - b.p[0].x, 2) + powf(b.p[1].y - b.p[0].y, 2) + powf(b.p[1].z - b.p[0].z, 2));
+            float e1 = sqrtf(powf(b.p[2].x - b.p[1].x, 2) + powf(b.p[2].y - b.p[1].y, 2) + powf(b.p[2].z - b.p[1].z, 2));
+            float H = std::min(e0, e1) * (lit ? 0.05f : 0.13f);              // (lit: pressed in)
+            // the plate the button sits in: the face as it was, pushed back a little - its rim shows round the button
+            g.Poly(b.tex, b.p, 4, N);
+            wl::Vtx top[4], base[4];
+            for (int k = 0; k < 4; k++) {
+                const wl::Vtx& q = b.p[k];
+                float in = 0.07f, inB = 0.03f;
+                base[k] = wl::Vtx(q.x + (cx - q.x) * inB + N[0] * 0.5f, q.y + (cy - q.y) * inB + N[1] * 0.5f, q.z + (cz - q.z) * inB + N[2] * 0.5f, q.u, q.v);
+                top[k] = wl::Vtx(q.x + (cx - q.x) * in + N[0] * H, q.y + (cy - q.y) * in + N[1] * H, q.z + (cz - q.z) * in + N[2] * H, q.u + (cu - q.u) * 0.02f, q.v + (cv - q.v) * 0.02f);
+            }
+            g.Poly(b.tex, top, 4, N);
+            for (int k = 0; k < 4; k++) {                                     // the four sides (a slight bevel)
+                int k1 = (k + 1) % 4;
+                float mx = (b.p[k].x + b.p[k1].x) * 0.5f - cx, my = (b.p[k].y + b.p[k1].y) * 0.5f - cy, mz = (b.p[k].z + b.p[k1].z) * 0.5f - cz;
+                float ml = sqrtf(mx * mx + my * my + mz * mz) + 1e-4f, sn[3] = {mx / ml * 0.8f + N[0] * 0.2f, my / ml * 0.8f + N[1] * 0.2f, mz / ml * 0.8f + N[2] * 0.2f};
+                wl::Vtx sq[4] = {base[k], base[k1], top[k1], top[k]};
+                sq[2].u = base[k1].u + (cu - base[k1].u) * 0.12f; sq[2].v = base[k1].v + (cv - base[k1].v) * 0.12f;
+                sq[3].u = base[k].u + (cu - base[k].u) * 0.12f; sq[3].v = base[k].v + (cv - base[k].v) * 0.12f;
+                g.Poly(b.tex, sq, 4, sn);
+            }
+            if (lit) {                                                        // its glow: a soft light over it
+                wl::Vtx gq[4];
+                for (int k = 0; k < 4; k++) {
+                    const wl::Vtx& q = b.p[k];
+                    gq[k] = wl::Vtx(cx + (q.x - cx) * 1.25f + N[0] * (H + 1.5f), cy + (q.y - cy) * 1.25f + N[1] * (H + 1.5f), cz + (q.z - cz) * 1.25f + N[2] * (H + 1.5f), (k == 1 || k == 2) ? 1.0f : 0.0f, (k >= 2) ? 1.0f : 0.0f);
+                    gq[k].nx = N[0]; gq[k].ny = N[1]; gq[k].nz = N[2];
+                }
+                buttonGlow.push_back(gq[0]); buttonGlow.push_back(gq[1]); buttonGlow.push_back(gq[2]);
+                buttonGlow.push_back(gq[0]); buttonGlow.push_back(gq[2]); buttonGlow.push_back(gq[3]);
+            }
+        }
+    }
+    static size_t lastN = (size_t)-1; if (bf.size() != lastN) { lastN = bf.size(); Diag("GPU world: %u buttons in this dungeon built in 3D (%u lit)", (unsigned)bf.size(), (unsigned)(buttonGlow.size() / 6)); }
+}
+static Tex* GlowTex() {
+    auto it = texCache.find("btn:glow"); if (it != texCache.end()) return it->second.ok ? &it->second : nullptr;
+    wl::Image im; im.w = im.h = 64; im.px.resize(64 * 64);
+    for (int y = 0; y < 64; y++) for (int x = 0; x < 64; x++) {
+        float dx = (x + 0.5f) / 32 - 1, dy = (y + 0.5f) / 32 - 1, r = std::max(fabsf(dx), fabsf(dy)) * 0.6f + sqrtf(dx * dx + dy * dy) * 0.4f;
+        float k = std::max(0.0f, 1.0f - r); k = k * k * 0.85f;
+        im.px[(size_t)y * 64 + x] = 0xFF000000u | (uint32_t)(255 * k) << 16 | (uint32_t)(210 * k) << 8 | (uint32_t)(90 * k);
+    }
+    return Upload("btn:glow", im);
 }
 
 // ---------------------------------------------------------------- sprites
@@ -5348,9 +5441,12 @@ static bool DrawImpl(IDirect3DDevice9* d, int vx, int vy, int vw, int vh, int fw
         //  [Display] RtxSkyFill = 0 ... 200 (percent, 100; 0 = off)
         {
             static int fillPct = -1; if (fillPct < 0) fillPct = std::max(0, std::min(200, (int)GetPrivateProfileIntA("Display", "RtxSkyFill", 100, (ExeDirPath() + "MM6_DX9.ini").c_str())));
-            float f = where == 2 ? (day ? 0.16f : 0.035f) * (1.0f - 0.35f * wx::cur.cloud) * fillPct / 100.0f : 0.0f;
+            // 6.77: brighter (0.30 by day, 0.10 at night, a smooth twilight in between) and the four round the compass
+            //  come in lower (35 degrees up) so they reach in under the trees' crowns from the side
+            float tw = std::max(0.0f, std::min(1.0f, (sinf(a) + 0.15f) / 0.35f));
+            float f = where == 2 ? (0.10f + 0.20f * tw) * (1.0f - 0.30f * wx::cur.cloud) * fillPct / 100.0f : 0.0f;
             f = floorf(f * 40 + 0.5f) / 40;                               // (in steps: no new lights every frame)
-            static const float dirs[5][3] = {{0.5f, 0.0f, -0.866f}, {-0.5f, 0.0f, -0.866f}, {0.0f, 0.5f, -0.866f}, {0.0f, -0.5f, -0.866f}, {0.0f, 0.0f, -1.0f}};
+            static const float dirs[5][3] = {{0.819f, 0.0f, -0.574f}, {-0.819f, 0.0f, -0.574f}, {0.0f, 0.819f, -0.574f}, {0.0f, -0.819f, -0.574f}, {0.0f, 0.0f, -1.0f}};
             for (int i = 0; i < 5; i++) {
                 if (f <= 0.001f) { d->LightEnable(2 + i, FALSE); continue; }
                 D3DLIGHT9 S = {}; S.Type = D3DLIGHT_DIRECTIONAL; S.Direction = {dirs[i][0], dirs[i][1], dirs[i][2]};
@@ -5532,7 +5628,18 @@ static bool DrawImpl(IDirect3DDevice9* d, int vx, int vy, int vw, int vh, int fw
                  for (auto& r : C->m_inRanges) { Tex* t = BitmapTex(r.first); if (!t) continue; d->SetTexture(0, t->t);
                      for (UINT k = 0; k < r.second.second; k += 3 * 20000) d->DrawPrimitive(D3DPT_TRIANGLELIST, r.second.first + k, std::min<UINT>(20000, (r.second.second - k) / 3)); }
                  d->SetStreamSource(0, NULL, 0, 0);
-             } else for (auto& kv : inGeo.tris) { Tex* t = BitmapTex(kv.first); if (t) { d->SetTexture(0, t->t); DrawTris(d, kv.second); } } }
+             } else for (auto& kv : inGeo.tris) { Tex* t = BitmapTex(kv.first); if (t) { d->SetTexture(0, t->t); DrawTris(d, kv.second); } }
+             // (6.76: the lit buttons' glow, added on)
+             if (!buttonGlow.empty()) if (Tex* gt = GlowTex()) {
+                 DWORD ab, sb, db, zw, lt; d->GetRenderState(D3DRS_ALPHABLENDENABLE, &ab); d->GetRenderState(D3DRS_SRCBLEND, &sb); d->GetRenderState(D3DRS_DESTBLEND, &db); d->GetRenderState(D3DRS_ZWRITEENABLE, &zw); d->GetRenderState(D3DRS_LIGHTING, &lt);
+                 d->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE); d->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_ONE); d->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_ONE);
+                 d->SetRenderState(D3DRS_ZWRITEENABLE, FALSE); d->SetRenderState(D3DRS_LIGHTING, FALSE);
+                 d->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_SELECTARG1); d->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_TEXTURE);
+                 d->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP); d->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
+                 d->SetTexture(0, gt->t); DrawTris(d, buttonGlow);
+                 d->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_WRAP); d->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_WRAP);
+                 d->SetRenderState(D3DRS_ALPHABLENDENABLE, ab); d->SetRenderState(D3DRS_SRCBLEND, sb); d->SetRenderState(D3DRS_DESTBLEND, db); d->SetRenderState(D3DRS_ZWRITEENABLE, zw); d->SetRenderState(D3DRS_LIGHTING, lt);
+             } }
     // sprites: upright quads facing the eye, cut out by alpha
     if (!bills.empty()) {
         d->SetRenderState(D3DRS_ALPHATESTENABLE, TRUE); d->SetRenderState(D3DRS_ALPHAREF, 0x80); d->SetRenderState(D3DRS_ALPHAFUNC, D3DCMP_GREATEREQUAL);
