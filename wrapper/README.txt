@@ -1,4 +1,4 @@
-MM6 DX9 v6.68 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v6.69 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,21 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+TREES LIKE THE ORIGINAL ONES, WITH REAL BARK AND ROOTS (6.69)
+  The 3D trees (RTX mode and the 3D world on the graphics card):
+    * Leaves: every leaf clump of a tree's crown now shows that tree's own
+      foliage, cut from its original picture - its colour (the red, orange
+      and pink trees are red, orange and pink again, not painted blossom or
+      generic green) and its real leaf pattern, with the picture's own gaps.
+    * Bark: deep, dark furrows winding up the trunk between raised plates of
+      wood, the plates' edges catching the light, split across here and
+      there - real, deep wood instead of a flat, faintly lined trunk. Its
+      colour follows the original tree's trunk (kept to a wood brown).
+    * The foot of the tree: the trunk flares out at the ground with thick
+      roots reaching into it.
+  Pines keep their needles (in the original tree's green). Nothing else
+  changed.
 
 MAIN MENU LOAD GAME: THE TICK AND THE CROSS REALLY WORK (6.68)
   6.67 sent MM6 the tick's own button code (164) - but in MM6 that only shows

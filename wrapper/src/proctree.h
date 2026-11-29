@@ -204,6 +204,60 @@ static inline Image TuftTex(int variant) {
     return im;
 }
 
+// 6.69: the original tree's own leaves - a round patch cut out of the crown of MM6's (the enhancer's) picture,
+// with the picture's own see-through gaps and a ragged round edge: every leaf card of the 3D crown shows the tree's
+// real foliage (its colour - red, orange, green - and its leaf pattern) instead of generic painted leaves
+static inline bool CrownLeafTex(const Image& im, float crownBot, Image& out) {
+    if (im.w < 8 || im.h < 8) return false;
+    int y1 = (int)(im.h * (1.0f - crownBot)), x0 = im.w, x1 = -1, ya = im.h, yb = -1;
+    for (int y = 0; y < y1; y++) for (int x = 0; x < im.w; x++) if ((im.px[(size_t)y * im.w + x] >> 24) >= 0x80) { x0 = std::min(x0, x); x1 = std::max(x1, x); ya = std::min(ya, y); yb = std::max(yb, y); }
+    if (x1 < x0 || yb < ya) return false;
+    float cx = (x0 + x1) * 0.5f, cy = ya + (yb - ya) * 0.45f, side = std::max(6.0f, std::min(x1 - x0, yb - ya) * 0.42f);
+    const int N = 128; out.w = out.h = N; out.px.assign((size_t)N * N, 0);
+    int solid = 0;
+    for (int y = 0; y < N; y++) for (int x = 0; x < N; x++) {
+        float u = (x + 0.5f) / N - 0.5f, v = (y + 0.5f) / N - 0.5f;
+        float sx = cx + u * side * 2, sy = cy + v * side * 2;
+        int ix = (int)floorf(sx), iy = (int)floorf(sy); float fx = sx - ix, fy = sy - iy;
+        auto P = [&](int xx, int yy) { xx = std::max(0, std::min(im.w - 1, xx)); yy = std::max(0, std::min(im.h - 1, yy)); return im.px[(size_t)yy * im.w + xx]; };
+        uint32_t c00 = P(ix, iy), c10 = P(ix + 1, iy), c01 = P(ix, iy + 1), c11 = P(ix + 1, iy + 1);
+        float w00 = (1 - fx) * (1 - fy), w10 = fx * (1 - fy), w01 = (1 - fx) * fy, w11 = fx * fy;
+        float a = ((c00 >> 24) * w00 + (c10 >> 24) * w10 + (c01 >> 24) * w01 + (c11 >> 24) * w11);
+        auto ch = [&](int sh2) { return ((c00 >> sh2) & 255) * w00 + ((c10 >> sh2) & 255) * w10 + ((c01 >> sh2) & 255) * w01 + ((c11 >> sh2) & 255) * w11; };
+        float r = sqrtf(u * u + v * v), ang = atan2f(v, u);
+        float edge = 0.44f + 0.05f * sinf(ang * 7 + 1.3f) + 0.03f * sinf(ang * 13 + 0.4f);   // (a ragged round clump)
+        if (a < 128 || r > edge) continue;
+        float sh = 1.12f - 0.18f * (r / edge);                           // (a touch darker inside the clump)
+        out.px[(size_t)y * N + x] = Rgb(ch(16) * sh, ch(8) * sh, ch(0) * sh); solid++;
+    }
+    return solid > N * N / 6;
+}
+// 6.69: bark with depth - deep dark fissures wandering up the trunk between raised plates of wood, the plates
+// lit on their edges, split across now and then, the wood's colour varying along them
+static inline Image DeepBarkTex(uint32_t col) {
+    Image im; im.w = 128; im.h = 256; im.px.resize(128 * 256);
+    float R = (col >> 16) & 255, G = (col >> 8) & 255, B = col & 255;
+    float l = (R + G + B) / 3; if (l < 50) { R += 34; G += 28; B += 22; }
+    const int NF = 9;                                                    // fissures across (the texture wraps around the trunk)
+    float fx[NF], ph[NF]; for (int i = 0; i < NF; i++) { fx[i] = (i + 0.5f + (float)((Hs(i * 77 + 5) & 255) / 255.0 - 0.5) * 0.5f) / NF; ph[i] = (Hs(i * 31 + 9) & 1023) / 1023.0f * 6.28f; }
+    for (int y = 0; y < 256; y++) for (int x = 0; x < 128; x++) {
+        float u = x / 128.0f, v = y / 256.0f;
+        float best = 1, second = 1;
+        for (int i = 0; i < NF; i++) {
+            float c = fx[i] + 0.035f * sinf(v * 6.2831853f * 2 + ph[i]) + 0.018f * sinf(v * 6.2831853f * 5 + ph[i] * 2);
+            float d = fabsf(u - c); d = std::min(d, 1 - d);
+            if (d < best) { second = best; best = d; } else if (d < second) second = d;
+        }
+        float plateW = (best + second), t = best / std::max(1e-3f, plateW * 0.5f);   // 0 in the fissure .. 1 mid-plate
+        float depth = t < 0.32f ? 0.16f + 0.56f * powf(t / 0.32f, 1.6f) : 0.72f + 0.28f * std::min(1.0f, (t - 0.32f) / 0.45f);   // (wide, deep, dark furrows)
+        float lit = (t > 0.32f && t < 0.5f) ? 1.15f : 1.0f;              // (the plate's lit edge)
+        float cross = sinf(v * 6.2831853f * 9 + floorf(u * NF) * 2.1f); if (cross > 0.93f) depth *= 0.6f;   // (splits across the plates)
+        float grain = 0.88f + 0.12f * sinf(v * 6.2831853f * 40 + sinf(u * 30) * 2) * sinf(u * 6.2831853f * 11);
+        float k = depth * lit * grain;
+        im.px[(size_t)y * 128 + x] = Rgb(R * k, G * k * 0.97f, B * k * 0.92f);
+    }
+    return im;
+}
 // ---- meshes (local units: the tree 1 high, standing on 0,0,0; x y across, z up)
 struct Mesh { std::vector<Vtx> bark, foliage, hang; };   // (4.94 hang: a spruce's hanging needle curtains, their own texture)
 static inline void Quad(std::vector<Vtx>& o, const float* a, const float* b, const float* c, const float* d, const float* n, float u0, float v0, float u1, float v1) {
@@ -231,6 +285,18 @@ static inline void Tube(std::vector<Vtx>& o, const float* p0, const float* p1, f
         o.push_back(A); o.push_back(B); o.push_back(C); o.push_back(A); o.push_back(C); o.push_back(D);
     }
 }
+// 6.69: the foot of a tree - the trunk flaring out at the ground and roots reaching into it
+static inline void RootFlare(std::vector<Vtx>& o, float r0, uint32_t seed) {
+    Rng rg(seed ^ 0x5EED);
+    float a0[3] = {0, 0, -0.03f}, a1[3] = {0, 0, 0.07f};
+    Tube(o, a0, a1, r0 * 1.9f, r0 * 1.15f, 10, 3.0f);
+    int n = 5 + (int)(rg.f() * 2);
+    for (int i = 0; i < n; i++) {
+        float a = 6.2831853f * i / n + rg.r(-0.3f, 0.3f), len = r0 * rg.r(1.9f, 2.6f);
+        float s[3] = {cosf(a) * r0 * 0.5f, sinf(a) * r0 * 0.5f, 0.09f}, e[3] = {cosf(a) * len, sinf(a) * len, -0.04f};
+        Tube(o, s, e, r0 * 0.75f, r0 * 0.22f, 7, 3.0f);
+    }
+}
 // 4.94: a tall northern spruce (as in Skyrim's forests): a long straight trunk bare below (a few dead stubs), the
 // crown in the upper half - narrow, layers of branches reaching out and drooping at their tips, curtains of needle
 // sprays hanging from them
@@ -239,6 +305,7 @@ static inline void Conifer(const Shape& sh, uint32_t seed, Mesh& m) {
     float R = std::max(0.10f, sh.crownW * 0.5f), r0 = std::max(0.012f, sh.trunkW * 0.5f), bot = std::min(0.6f, sh.crownBot);
     float lean[2] = {rg.r(-0.012f, 0.012f), rg.r(-0.012f, 0.012f)};
     // the trunk in four pieces (a slight curve), tapering to the tip
+    RootFlare(m.bark, r0, seed);                                     // (6.69)
     float prev[3] = {0, 0, -0.02f}; float pr = r0;
     for (int k = 1; k <= 4; k++) {
         float t = k / 4.0f, p[3] = {lean[0] * t * t * 4, lean[1] * t * t * 4, t * 1.0f}, rr = r0 * (1 - t * 0.9f);
@@ -305,7 +372,8 @@ static inline void Broadleaf(const Shape& sh, uint32_t seed, Mesh& m) {
     float fork = bot + (cz - bot) * 0.25f;
     float lean[2] = {rg.r(-0.03f, 0.03f), rg.r(-0.03f, 0.03f)};
     float p0[3] = {0, 0, -0.02f}, p1[3] = {lean[0], lean[1], fork};
-    Tube(m.bark, p0, p1, r0 * 1.15f, r0 * 0.8f, 9, 3.0f);
+    RootFlare(m.bark, r0, seed);                                     // (6.69)
+    Tube(m.bark, p0, p1, r0 * 1.15f, r0 * 0.8f, 12, 3.0f);
     // main limbs: up and out into the crown, each with a few side branches
     int nl = 4 + (int)(rg.f() * 3);
     std::vector<float> ends;
@@ -358,6 +426,7 @@ static inline void Bare(const Shape& sh, uint32_t seed, Mesh& m) {
     Rng rg(seed);
     float R = std::max(0.12f, sh.crownW * 0.5f), r0 = std::max(0.02f, sh.trunkW * 0.5f);
     float p0[3] = {0, 0, -0.02f}, top[3] = {rg.r(-0.04f, 0.04f), rg.r(-0.04f, 0.04f), 1.0f};
+    RootFlare(m.bark, r0, seed);                                     // (6.69)
     Tube(m.bark, p0, top, r0, r0 * 0.12f, 8, 3.0f);
     for (int b = 0; b < 16; b++) {
         float t = rg.r(0.25f, 0.92f), a = rg.f() * 6.2831853f;

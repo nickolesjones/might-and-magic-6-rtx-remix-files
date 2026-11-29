@@ -320,6 +320,7 @@ struct Tex { IDirect3DTexture9* t = nullptr; int w = 0, h = 0; int uw = 0, uh = 
              IDirect3DVertexBuffer9 *treeBark = nullptr, *treeLeaf = nullptr; UINT barkTris = 0, leafTris = 0;   // 4.92: a real tree in its place
              struct Tex *barkTex = nullptr, *leafTex = nullptr; bool treeTried = false;
              IDirect3DVertexBuffer9* treeHang = nullptr; UINT hangTris = 0; struct Tex* hangTex = nullptr;   // 4.94: a spruce's hanging curtains
+             wl::Image crown;                                                               // 6.69 (tree sprites): leaves cut from the picture's crown
              struct Tex* foam = nullptr; std::vector<uint8_t> cutMask; uint32_t avgCol = 0; };   // 5.18 (shore tiles): solid land, 32 x 32; 5.42: its land's average colour                                                   // 4.92 (shore tiles): the surf along its shore   // 4.88: its solid shape   // cut: see-through parts (alpha test)   // uw / uh: size in MM6 (repeats, sprite size)
 // 4.29: everything held on a device is kept per device - the presenting one (our own / RTX Remix's) and the private
 // one that draws the enhancer's Full HD world (hdworld below)
@@ -655,6 +656,7 @@ static Tex* Upload(const std::string& key, const wl::Image& srcIn) {
             t.mask[(size_t)cy * mw + cx] = tot && n * 8 >= tot;
         }
         t.name = key.substr(2); t.shape = pt::Measure(im); t.shapeOk = true;
+        { pt::Kind tk = pt::KindOf(t.name); if (tk == pt::BROADLEAF || tk == pt::CHERRY) { if (!pt::CrownLeafTex(im, t.shape.crownBot, t.crown)) t.crown = wl::Image(); } }   // (6.69)
     }
     if (priv) {
         // the private device: on the card only (default pool, through a system-memory copy that is let go): no second
@@ -3266,14 +3268,26 @@ static bool TreeMesh(IDirect3DDevice9* d, Tex* t) {
     if (k == pt::NONE) return false;
     uint32_t seed = (uint32_t)std::hash<std::string>()(t->name);
     pt::Shape sh = pt::NiceShape(k, seed);                                   // (4.93: MM6's picture gives the height only)
+    // 6.69: the colours of the original tree (its picture): its leaves' colour (red, orange, green...) and its bark,
+    //  the bark kept to a wood brown (the picture's foot can hold ground and shadow)
+    {
+        const pt::Shape& ms = t->shape;
+        sh.leaf = ms.leaf; sh.leaf2 = ms.leaf2;
+        float br = (ms.bark >> 16) & 255, bg = (ms.bark >> 8) & 255, bb = ms.bark & 255, nr = (sh.bark >> 16) & 255, ng = (sh.bark >> 8) & 255, nb = sh.bark & 255;
+        float lum = (br + bg + bb) / 3; bool woody = br >= bg && bg >= bb * 0.8f && lum > 30 && lum < 150;
+        float k2 = woody ? 0.65f : 0.2f;
+        sh.bark = (uint32_t)(nr + (br - nr) * k2) << 16 | (uint32_t)(ng + (bg - ng) * k2) << 8 | (uint32_t)(nb + (bb - nb) * k2);
+    }
+    wl::Image crownLeaves = t->crown; t->crown = wl::Image();
     t->shape = sh;
     pt::Mesh m; pt::Build(k, sh, seed, m);
     char key[40];
-    snprintf(key, sizeof key, "tb:%06x", t->shape.bark); std::string kb = key;
+    snprintf(key, sizeof key, "tb2:%06x", t->shape.bark); std::string kb = key;
     snprintf(key, sizeof key, "%s:%06x%06x", k == pt::CONIFER ? "tn" : k == pt::CHERRY ? "tc" : "tl", t->shape.leaf, t->shape.leaf2); std::string kl = key;
-    Tex* bt = nullptr; { auto it = texCache.find(kb); bt = it != texCache.end() ? &it->second : Upload(kb, pt::BarkTex(t->shape.bark)); }
+    if (!crownLeaves.px.empty() && k != pt::CONIFER) kl = "tcr:" + t->name;      // (6.69: the tree's own leaves)
+    Tex* bt = nullptr; { auto it = texCache.find(kb); bt = it != texCache.end() ? &it->second : Upload(kb, pt::DeepBarkTex(t->shape.bark)); }
     Tex* lt = nullptr;
-    if (!m.foliage.empty()) { auto it = texCache.find(kl); lt = it != texCache.end() ? &it->second : Upload(kl, k == pt::CONIFER ? pt::NeedleTex(t->shape.leaf, t->shape.leaf2) : k == pt::CHERRY ? pt::BlossomTex(t->shape.leaf, t->shape.leaf2) : pt::LeafTex(t->shape.leaf, t->shape.leaf2)); }
+    if (!m.foliage.empty()) { auto it = texCache.find(kl); lt = it != texCache.end() ? &it->second : Upload(kl, kl.compare(0, 4, "tcr:") == 0 ? crownLeaves : k == pt::CONIFER ? pt::NeedleTex(t->shape.leaf, t->shape.leaf2) : k == pt::CHERRY ? pt::BlossomTex(t->shape.leaf, t->shape.leaf2) : pt::LeafTex(t->shape.leaf, t->shape.leaf2)); }
     t->barkTex = bt && bt->ok ? bt : nullptr; t->leafTex = lt && lt->ok ? lt : nullptr;
     if (t->barkTex) { t->treeBark = MakeVB(d, m.bark); t->barkTris = (UINT)(m.bark.size() / 3); }
     if (t->leafTex) { t->treeLeaf = MakeVB(d, m.foliage); t->leafTris = (UINT)(m.foliage.size() / 3); }
