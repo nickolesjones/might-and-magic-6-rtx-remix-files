@@ -113,13 +113,13 @@ static void BuildGfxVis() {
     if (gw && rtx) for (int k = 0; k < RTX_N; k++) gfxVis.push_back(-1 - k);
 }
 static int GfxCount() { BuildGfxVis(); return (int)gfxVis.size(); }
-enum { D_MODE, D_MONITOR, D_RES, D_WINSIZE, D_WASPECT, D_STRETCH, D_SCALE, D_ASPECT, D_FILTER, D_CURSOR, D_VSYNC, D_PAD, D_SPEED, D_DEADZONE, D_REMAP, D_INTRO, D_PAUSEOPT, D_SNAPDPAD, D_SNAPMAG, D_DX9, D_GPUDRAW, D_HIHZ, D_GPUWORLD, D_RESTART, D_RENDERRES, D_HDGPU, D_RESET, D_CLOSE, D_ESCMENU, D_CHARNEW, D_HUDNEW, D_COUNT };
+enum { D_MODE, D_MONITOR, D_RES, D_WINSIZE, D_WASPECT, D_STRETCH, D_SCALE, D_ASPECT, D_FILTER, D_CURSOR, D_VSYNC, D_PAD, D_SPEED, D_DEADZONE, D_REMAP, D_INTRO, D_PAUSEOPT, D_SNAPDPAD, D_SNAPMAG, D_DX9, D_GPUDRAW, D_HIHZ, D_GPUWORLD, D_RESTART, D_RENDERRES, D_HDGPU, D_RESET, D_CLOSE, D_ESCMENU, D_CHARNEW, D_HUDNEW, D_STATS, D_RTXPERF, D_COUNT };
 // rows shown on the Display tab, per mode
 static std::vector<int> dRows;
 static void BuildDisplayRows() {
     dRows.clear();
-    if (g_companion) { int r[] = {D_DX9, D_MODE, D_MONITOR, D_RES, D_WASPECT, D_HIHZ, D_VSYNC, D_GPUWORLD, D_HDGPU, D_RESTART, D_PAD, D_SPEED, D_DEADZONE, D_SNAPDPAD, D_SNAPMAG, D_PAUSEOPT, D_INTRO, D_RESET, D_CLOSE}; dRows.assign(r, r + 19); }
-    else { int r[] = {D_MODE, D_MONITOR, D_RES, D_SCALE, D_ASPECT, D_FILTER, D_CURSOR, D_VSYNC, D_PAD, D_SPEED, D_DEADZONE, D_REMAP, D_INTRO, D_RESET, D_CLOSE}; dRows.assign(r, r + 15); }
+    if (g_companion) { int r[] = {D_DX9, D_RTXPERF, D_STATS, D_MODE, D_MONITOR, D_RES, D_WASPECT, D_HIHZ, D_VSYNC, D_GPUWORLD, D_HDGPU, D_RESTART, D_PAD, D_SPEED, D_DEADZONE, D_SNAPDPAD, D_SNAPMAG, D_PAUSEOPT, D_INTRO, D_RESET, D_CLOSE}; dRows.assign(r, r + 21); }
+    else { int r[] = {D_MODE, D_MONITOR, D_RES, D_SCALE, D_ASPECT, D_FILTER, D_CURSOR, D_VSYNC, D_STATS, D_PAD, D_SPEED, D_DEADZONE, D_REMAP, D_INTRO, D_RESET, D_CLOSE}; dRows.assign(r, r + 16); }
 }
 static int DRow(int i) { if (dRows.empty()) BuildDisplayRows(); return i >= 0 && i < (int)dRows.size() ? dRows[i] : D_CLOSE; }
 
@@ -539,6 +539,8 @@ static void AdjustDisplay(int row, int dir) {
     case D_ESCMENU: c.escNewMenu = !c.escNewMenu; break;
     case D_CHARNEW: c.charNew = !c.charNew; break;
     case D_HUDNEW: c.hudNew = !c.hudNew; break;
+    case D_STATS: c.showStats = ((c.showStats + dir) % 3 + 3) % 3; break;
+    case D_RTXPERF: c.rtxPerf = ((c.rtxPerf + dir) % 4 + 4) % 4; status = "RTX Remix uses it from the next start with launch.exe."; break;
     case D_DX9: c.dx9Output = c.dx9Output == 2 ? 1 : 2; break;          // Normal (Direct3D 9) or RTX (RTX Remix)
     case D_RESTART:
         if (RestartPending()) RestartNow();
@@ -896,7 +898,7 @@ static void DrawPause() {
 static std::string DisplayLabel(int row) {
     static const char* n[D_COUNT] = {"Display mode", "Display", "Resolution", "Window size", "Aspect ratio", "Stretch to fill", "Window size", "Picture shape", "Image quality",
                                      "Mouse cursor", "VSync", "Controller", "Controller cursor speed", "Stick deadzone",
-                                     "Keyboard remapping", "Intro videos", "Pause while in menus", "D-pad snaps in menus", "Cursor magnet", "Graphics output", "Enhancer HD world", "Refresh rate", "3D world on graphics card", "Restart to apply", "Render resolution", "Enhancer Full HD on graphics card", "Reset all bindings", "Back", "Esc key in the game", "Character screen", "HUD (party bar, minimap)"};
+                                     "Keyboard remapping", "Intro videos", "Pause while in menus", "D-pad snaps in menus", "Cursor magnet", "Graphics output", "Enhancer HD world", "Refresh rate", "3D world on graphics card", "Restart to apply", "Render resolution", "Enhancer Full HD on graphics card", "Reset all bindings", "Back", "Esc key in the game", "Character screen", "HUD (party bar, minimap)", "Statistics", "RTX speed"};
     if (g_companion && row == D_VSYNC) return "Frame rate";
     if (g_companion && row == D_DX9) return "Mode";
     return n[row];
@@ -991,6 +993,8 @@ static std::string DisplayValue(int row) {
     case D_ESCMENU: return c.escNewMenu ? "MM6 DX9 game menu" : "Classic menu";
     case D_CHARNEW: return c.charNew ? "MM6 DX9" : "Classic";
     case D_HUDNEW: return c.hudNew ? "MM6 DX9" : "Graphics Enhancer's";
+    case D_STATS: { static const char* o[3] = {"Off", "FPS", "Full - FPS, CPU, RAM, VRAM"}; return o[c.showStats % 3]; }
+    case D_RTXPERF: { static const char* o[4] = {"RTX Remix's own settings", "Balanced", "Fast - about 60 fps", "Fastest"}; return std::string(o[c.rtxPerf & 3]) + (c.dx9Output == 2 ? "" : "  (RTX mode only)"); }
     case D_DX9: {
         static const char* o[3] = {"Normal - Direct3D 9", "Normal - Direct3D 9", "RTX - RTX Remix (d3d9.dll)"};
         std::string v = o[c.dx9Output % 3];
@@ -1045,6 +1049,8 @@ static std::string DisplayHelp(int row) {
     case D_RESTART: return "Never needed: display and resolution changes are used at once (Normal mode). Mode, aspect ratio, frame rate and RTX picture size are used from the next start - this restarts now (unsaved progress is lost).";
     case D_SNAPDPAD: return "In menus (character screen, spellbook, shops ...) the D-pad jumps the cursor between buttons. Game view: hold LB + D-pad.";
     case D_SNAPMAG: return "When you let go of the right stick, the cursor settles onto a button right next to it.";
+    case D_STATS: return "Statistics in the top left corner. FPS: frames per second now and the average. Full: also the average of the last 10 s and since the start, the slowest 1 %, CPU, RAM (the game and the PC), VRAM and the graphics card's load, and MM6 DX9's own time per frame.";
+    case D_RTXPERF: return "How RTX Remix trades picture quality for speed (written into its settings, used from the next start). Fast: DLSS performance and RTX Remix's low preset - about 60 fps on most RTX cards. Fastest: DLSS ultra performance. RTX Remix's own: nothing changed (its ALT+X menu decides).";
     case D_PAD: return g_companion ? "Display, resolution and Full HD are handled by GrayFace's patch and the Graphics Enhancer." : "";
     }
     return "";
@@ -2058,7 +2064,7 @@ std::string Menu_SettingsList() {
     };
     const Config& c = g_cfg;
     head("display", "MM6 DX9");
-    for (int d : {D_DX9, D_MODE, D_MONITOR, D_RES, D_WASPECT, D_HIHZ, D_VSYNC, D_GPUWORLD, D_HDGPU, D_RESTART})
+    for (int d : {D_DX9, D_RTXPERF, D_STATS, D_MODE, D_MONITOR, D_RES, D_WASPECT, D_HIHZ, D_VSYNC, D_GPUWORLD, D_HDGPU, D_RESTART})
         row("display", d, DisplayLabel(d), DisplayValue(d), DisplayHelp(d));
     if (c.dx9Output == 2 && c.gpuWorld) {
         head("effects", "RTX Remix (from the next start)");

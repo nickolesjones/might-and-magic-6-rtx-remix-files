@@ -407,8 +407,11 @@ bool R_Present(const PresentSource& s) {
             Quad(gr, (float)MENU_W / 2048, (float)MENU_H / 1024);
         }
         dev->SetTexture(0, NULL);
+        D3DSURFACE_DESC sd; IDirect3DSurface9* sb = nullptr;
+        if (g_cfg.showStats && SUCCEEDED(dev->GetBackBuffer(0, 0, D3DBACKBUFFER_TYPE_MONO, &sb))) { sb->GetDesc(&sd); sb->Release(); Stats_Draw(dev, (int)sd.Width, (int)sd.Height); dev->SetTexture(0, NULL); }   // (6.60)
         dev->EndScene();
     }
+    Stats_Frame();
     HRESULT pr = dev->Present(NULL, NULL, NULL, NULL);
     if (pr == D3DERR_DEVICELOST) Log("device lost");
     return true;

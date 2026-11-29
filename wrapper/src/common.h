@@ -63,6 +63,8 @@ struct Config {
     int rtxStillGrass;            // 4.83: RTX - grass as still crossed tufts (no turning with the camera, no wind poses)
     int lookSmooth;               // 4.82: RTX - looking around eased over this many ms (0 off)
     int rtxPickEvery;             // 4.81: RTX - MM6's picking buffer made every n-th frame (3)
+    int showStats;                // 6.60: statistics overlay: 0 off, 1 FPS, 2 full (FPS, CPU, RAM, VRAM, GPU, frame times)
+    int rtxPerf;                  // 6.60: RTX speed: 0 RTX Remix's own settings, 1 balanced, 2 fast (60 fps), 3 fastest
     int smoothMenus;              // 4.79: RTX - the last picture fades out when the game view / a menu changes
     int hudStyle;                 // 4.65: the enhancer's Kodex screens in MM6 DX9's style (blue glass behind menus in RTX)
     int rtxMenuWorld;             // RTX Remix output: 1 = the path-traced world stays visible behind the enhancer's menus
@@ -82,6 +84,14 @@ void Cfg_Defaults();
 void Cfg_Load();
 void Cfg_Save();
 void Cfg_ExportControls();
+// 6.60: statistics overlay (stats.cpp)
+struct IDirect3DDevice9;
+void Stats_Frame();
+void Stats_Time(int part, double ms);      // 0 world, 1 sky check, 2 pick pass, 3 frame upload
+double Stats_Now();
+void Stats_Draw(IDirect3DDevice9* d, int bbW, int bbH);
+void Stats_Forget(IDirect3DDevice9* d, bool release);
+int Stats_Held(IDirect3DDevice9* d);
 void Cfg_RebuildKeymap();
 extern uint8_t g_keymap[256];                  // physical -> logical (0 = swallow)
 extern std::vector<uint8_t> g_keyrev[256];     // logical -> physicals

@@ -1008,6 +1008,48 @@ static void SyncIniFiles(const std::string& dir, bool companion) {
         { int sad = GetPrivateProfileIntA("Display", "RtxSkyAutoDetect", 1, ini.c_str()); sad = sad < 0 ? 0 : sad > 2 ? 2 : sad;
           setLine("rtx.skyAutoDetect", std::to_string(sad)); }
         setLine("rtx.skyForceAutoDetectedToReproject", "False");
+        // 6.60: RTX speed (MM6_DX9.ini [Display] RtxPerformance): RTX Remix's graphics preset and DLSS scaling. 2 = fast
+        //  (low preset, DLSS performance: about 60 fps), 1 = balanced (medium, DLSS balanced), 3 = fastest (low, DLSS
+        //  ultra performance), 0 = RTX Remix's own (our lines taken out again). Its user.conf (the ALT+X menu's saved
+        //  choices) comes after rtx.conf, so the same lines are set there too when it has them.
+        {
+            int perf = GetPrivateProfileIntA("Display", "RtxPerformance", 2, ini.c_str());
+            static const char* keys[3] = {"rtx.graphicsPreset", "rtx.dlssPreset", "rtx.qualityDLSS"};
+            const char* vals[4][3] = {{"", "", ""}, {"2", "2", "2"}, {"3", "2", "1"}, {"3", "2", "0"}};
+            auto dropLine = [&](std::string& t, const std::string& key) {
+                bool did = false; size_t p = 0;
+                while ((p = t.find(key, p)) != std::string::npos) {
+                    if (p > 0 && t[p - 1] != '\n') { p += key.size(); continue; }
+                    size_t e = t.find('\n', p); e = e == std::string::npos ? t.size() : e + 1;
+                    std::string k2 = t.substr(p, t.find_first_of(" =", p) - p);
+                    if (k2 != key) { p += key.size(); continue; }
+                    t.erase(p, e - p); did = true;
+                }
+                return did;
+            };
+            if (perf >= 1 && perf <= 3) for (int i = 0; i < 3; i++) setLine(keys[i], vals[perf][i]);
+            else if (perf == 0 && GetPrivateProfileIntA("Setup", "RtxPerfWritten", 0, ini.c_str())) {
+                for (int i = 0; i < 3; i++) if (dropLine(rt, keys[i])) { changed = true; g_syncLog += std::string("rtx.conf: ") + keys[i] + " taken out (RTX speed: RTX Remix's own)\r\n"; }
+                WritePrivateProfileStringA("Setup", "RtxPerfWritten", NULL, ini.c_str());
+            }
+            if (perf >= 1 && perf <= 3) {
+                WritePrivateProfileStringA("Setup", "RtxPerfWritten", "1", ini.c_str());
+                std::string uf = dir + "user.conf", ut; std::vector<char> uc;
+                if (ReadFile(uf, uc)) {
+                    ut.assign(uc.begin(), uc.end()); bool uch = false;
+                    for (int i = 0; i < 3; i++) {
+                        size_t p = ut.find(keys[i]);
+                        while (p != std::string::npos && p > 0 && ut[p - 1] != '\n') p = ut.find(keys[i], p + 1);
+                        if (p == std::string::npos) continue;                        // (not there: rtx.conf's line counts)
+                        size_t e = ut.find('\n', p); if (e == std::string::npos) e = ut.size();
+                        std::string line = ut.substr(p, e - p); while (!line.empty() && line.back() == '\r') line.pop_back();
+                        std::string want = std::string(keys[i]) + " = " + vals[perf][i];
+                        if (line != want) { ut.replace(p, line.size(), want); uch = true; g_syncLog += "user.conf: " + want + "\r\n"; }
+                    }
+                    if (uch) SaveText(uf, ut);
+                }
+            }
+        }
         if (!add.empty()) {
             if (!rt.empty() && rt.back() != '\n') rt += "\r\n";
             rt += "# MM6 DX9 (launch.exe): the HUD is a screen-space draw (interface); a fallback light while MM6 gives none\r\n" + add;

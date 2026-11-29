@@ -1,4 +1,4 @@
-MM6 DX9 v6.59 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v6.60 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,32 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+STATISTICS, FASTER RTX MODE, B SKIPS MOVIES (6.60)
+  Settings > Display (F11), and the game menu's MM6 DX9 page:
+    * Statistics: Off / FPS / Full. In the top left corner:
+        FPS now (and the time per frame), the average of the last 10 s and
+        since the start, the "1% low" (the slowest frames of the last 10 s);
+        CPU: the game and the whole PC; RAM: the game (it can use up to 4 GB)
+        and the PC; VRAM: used / the graphics card's memory; GPU: how busy
+        the graphics card is; and MM6 DX9's own time per frame (world, sky
+        check, picking pass, frame upload) - shows where the time goes.
+      Also in RTX mode (drawn as interface over RTX Remix's picture).
+      [Display] Statistics = 0 / 1 / 2 in MM6_DX9.ini.
+    * RTX speed: RTX Remix's own settings / Balanced / Fast (default) /
+      Fastest. launch.exe writes it into RTX Remix's rtx.conf (and into its
+      user.conf where the ALT+X menu saved its own choice) from the next start:
+        Fast     - RTX Remix's Low preset, DLSS Performance: about 60 fps
+        Balanced - Medium preset, DLSS Balanced
+        Fastest  - Low preset, DLSS Ultra Performance
+        RTX Remix's own - our lines are taken out again.
+      DLSS frame generation stays on (RTX 40 / 50 cards).
+  RTX mode does less of its own work per frame: the sky's world check (an
+  extra drawing of the world, read back from the graphics card) is made every
+  second frame (Fastest: every third; [Display] RtxSkyEvery = 1 for every
+  frame).
+  Controller: B skips MM6's movies (the death movie, the intro) instead of
+  Start.
 
 FULL RELEASE: UNZIP INTO THE GAME FOLDER AND PLAY (6.59)
   MM6_DX9_Full.zip has everything that may be shared, laid out like the game
@@ -726,7 +752,7 @@ RB ONLY OPENS REST, R3 = RIGHT CLICK, START SKIPS MOVIES, SAND STORM (5.89)
       - The right stick pressed in, on every screen other than the game
         view (menus, houses, chests, character pages): a right click, held
         as long as the stick is.
-      - Start skips MM6's movies (the death movie, the intro) as Escape
+      - B skips MM6's movies (the death movie, the intro) as Escape (Start until 6.59)
         does.
   * RTX mode: MM6's movies (the death movie, the intro, the ending) fill
     the whole screen now, stretched and smoothed - before they were shown

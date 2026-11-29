@@ -811,7 +811,7 @@ extern "C" void* WINAPI MM6DX9_Shared() { return (void*)&g_sh; }
 // 1 = the enhancer's HD world drawn on the card; 2 = not, but the GPU world is what is shown (its CPU effects are not
 // needed); 0 = the enhancer as before
 extern "C" int WINAPI MM6DX9_HDWorld() {
-    if (GpuWorld_HDWorld(g_sh.hdW, g_sh.hdH, g_sh.hdPitch, (uint32_t)g_sh.hdCol, (uint32_t)g_sh.hdRef)) return 1;
+    { double t0 = Stats_Now(); bool ok = GpuWorld_HDWorld(g_sh.hdW, g_sh.hdH, g_sh.hdPitch, (uint32_t)g_sh.hdCol, (uint32_t)g_sh.hdRef); Stats_Time(2, Stats_Now() - t0); if (ok) return 1; }
     return GpuWorld_Enabled() ? 2 : 0;
 }
 // 4.46: one decoded frame of MM6's full-screen movie (RTX mode): 1 = shown, 0 = MM6 should draw it
