@@ -3564,8 +3564,120 @@ static Tex* ReedTex(int pose, float& aw, float& ah, float& ax, float& ay) {
     aw = dims[pose][0] * k; ah = dims[pose][1] * k; ax = dims[pose][2] * k; ay = dims[pose][3] * k;
     return &it->second;
 }
+// 6.65: real 3D reeds instead of the enhancer's flat pictures - every clump a tuft of stems built as geometry: each
+// stem a long tapering blade with a folded (V-shaped) cross-section, curving out and over under its own weight, some
+// of them carrying a cattail head (a brown, eight-sided spike on a thin tip), a few broad leaves arching out low; the
+// whole clump sways with gusts running over the bank. Seen from any side, lit and shadowed as real geometry in RTX.
+// [Display] Reeds3D = 0: the enhancer's pictures as in 6.55.
+static Tex* Reed3DTex(int which) {                                       // 0 blade, 1 cattail head
+    const char* key = which ? "rd3:head" : "rd3:blade";
+    auto it = texCache.find(key); if (it != texCache.end()) return it->second.ok ? &it->second : nullptr;
+    wl::Image im; im.w = 64; im.h = 256; im.px.resize((size_t)im.w * im.h);
+    for (int y = 0; y < im.h; y++) for (int x = 0; x < im.w; x++) {
+        float u = (x + 0.5f) / im.w, v = (y + 0.5f) / im.h;                 // v: 0 tip .. 1 foot
+        float r, g, b;
+        if (!which) {
+            // green, yellower and lighter towards the tip, darker and bluer at the foot; a pale midrib, fine veins
+            float t = v;
+            r = 96 - 40 * t; g = 128 - 34 * t; b = 46 - 6 * t;
+            float tipDry = std::max(0.0f, 0.18f - v) / 0.18f; r += 70 * tipDry; g += 40 * tipDry; b += 12 * tipDry;
+            float mid = expf(-powf((u - 0.5f) * 14.0f, 2)); r += 22 * mid; g += 26 * mid; b += 10 * mid;
+            float vein = 0.5f + 0.5f * sinf(u * 70.0f); r *= 0.92f + 0.08f * vein; g *= 0.92f + 0.08f * vein;
+            float n = sky::Fbm(u * 6, v * 40, 3, 71); r *= 0.85f + 0.3f * n; g *= 0.88f + 0.24f * n; b *= 0.9f + 0.2f * n;
+        } else {
+            float n = sky::Fbm(u * 10, v * 30, 4, 73);                     // a velvety brown spike
+            r = 92 + 40 * n; g = 58 + 26 * n; b = 30 + 14 * n;
+            float sh = 0.75f + 0.25f * sinf(u * 6.2831853f); r *= sh; g *= sh; b *= sh;
+        }
+        im.px[(size_t)y * im.w + x] = 0xFF000000u | (uint32_t)std::min(255.0f, std::max(0.0f, r)) << 16 | (uint32_t)std::min(255.0f, std::max(0.0f, g)) << 8 | (uint32_t)std::min(255.0f, std::max(0.0f, b));
+    }
+    return Upload(key, im);
+}
+static void DrawReeds3D(IDirect3DDevice9* d, float ex, float ey) {
+    Tex* tb = Reed3DTex(0); Tex* th = Reed3DTex(1); if (!tb || !th) return;
+    float tsec = (float)((double)(GetTickCount() % 3600000) / 1000.0);
+    static std::vector<wl::Vtx> vb, vh; vb.clear(); vh.clear();
+    const float RANGE = 9000.0f, NEAR_ = 2600.0f, SIZE = 300.0f;
+    auto H1 = [](uint32_t h) { h ^= h >> 16; h *= 0x7feb352dU; h ^= h >> 15; h *= 0x846ca68bU; h ^= h >> 16; return (h & 0xFFFFFF) / 16777216.0f; };
+    for (const ReedC& r : reeds) {
+        float dx = r.x - ex, dy = r.y - ey, dd = dx * dx + dy * dy; if (dd > RANGE * RANGE) continue;
+        bool nearC = dd < NEAR_ * NEAR_;
+        // the gust over this clump: a slow wave across the map along the wind, and a quicker flutter
+        float gust = sinf(tsec * 1.1f - (r.x * 30 + r.y * 12) * 0.00009f + r.ph * 0.3f) * 0.5f + 0.5f;
+        gust = gust * 0.75f + 0.25f * (sinf(tsec * 2.7f + r.ph) * 0.5f + 0.5f);
+        const float windX = 0.92f, windY = 0.38f;
+        uint32_t seed = (uint32_t)(r.x * 13 + r.y * 7) ^ 0xA5EEDu;
+        int stems = nearC ? 13 : 5, segs = nearC ? 4 : 2;
+        float S = SIZE * r.s;
+        for (int k = 0; k < stems; k++) {
+            float a = r.rot + 6.2831853f * H1(seed + k * 11), rad = S * 0.10f * sqrtf(H1(seed + k * 11 + 1));
+            float bx = r.x + cosf(a) * rad, by = r.y + sinf(a) * rad;
+            bool leaf = k % 5 == 4;                                          // (broad, low, arching leaves)
+            float len = S * (leaf ? 0.55f + 0.25f * H1(seed + k * 11 + 2) : 0.75f + 0.45f * H1(seed + k * 11 + 2));
+            float lean = (leaf ? 0.55f : 0.12f + 0.20f * H1(seed + k * 11 + 3));   // how far it leans out from the clump
+            float wid = S * (leaf ? 0.050f : 0.024f + 0.010f * H1(seed + k * 11 + 4));
+            float sway = (0.10f + 0.22f * gust) * (0.7f + 0.6f * H1(seed + k * 11 + 5));
+            float ox = cosf(a), oy = sinf(a);                                 // outwards
+            // the stem's line: up, bending out and with the wind, more towards the tip
+            auto at = [&](float t, float& px, float& py, float& pz) {
+                float bend = t * t;
+                px = bx + (ox * lean + windX * sway) * len * bend; py = by + (oy * lean + windY * sway) * len * bend;
+                pz = r.z + len * (t - 0.5f * (lean + sway) * bend * 0.8f);
+            };
+            // the blade: a folded ribbon (two strips meeting at the midrib), tapering to a point
+            float sideX = -oy, sideY = ox;                                    // across the blade
+            for (int sg = 0; sg < segs; sg++) {
+                float t0 = (float)sg / segs, t1 = (float)(sg + 1) / segs;
+                float x0, y0, z0, x1, y1, z1; at(t0, x0, y0, z0); at(t1, x1, y1, z1);
+                float w0 = wid * (1.0f - t0 * 0.92f), w1 = wid * (1.0f - t1 * 0.92f);
+                if (sg == segs - 1) w1 = 0;
+                const float fold = 0.35f;                                     // (the V: the edges set back from the midrib)
+                for (int side = -1; side <= 1; side += 2) {
+                    wl::Vtx m0(x0, y0, z0, 0.5f, 1 - t0), m1(x1, y1, z1, 0.5f, 1 - t1);
+                    wl::Vtx e0(x0 + sideX * w0 * side - ox * w0 * fold, y0 + sideY * w0 * side - oy * w0 * fold, z0, side < 0 ? 0.0f : 1.0f, 1 - t0);
+                    wl::Vtx e1(x1 + sideX * w1 * side - ox * w1 * fold, y1 + sideY * w1 * side - oy * w1 * fold, z1, side < 0 ? 0.0f : 1.0f, 1 - t1);
+                    float nx = ox + sideX * side * 0.35f, ny = oy + sideY * side * 0.35f, nz = 0.45f, nl = sqrtf(nx * nx + ny * ny + nz * nz);
+                    for (wl::Vtx* v : {&m0, &m1, &e0, &e1}) { v->nx = nx / nl; v->ny = ny / nl; v->nz = nz / nl; }
+                    vb.push_back(m0); vb.push_back(e0); vb.push_back(m1);
+                    if (w1 > 0) { vb.push_back(e0); vb.push_back(e1); vb.push_back(m1); }
+                }
+            }
+            // a cattail head on some of the upright stems: an eight-sided brown spike below the tip
+            if (!leaf && nearC && H1(seed + k * 11 + 6) < 0.35f) {
+                float hx0, hy0, hz0, hx1, hy1, hz1; at(0.70f, hx0, hy0, hz0); at(0.88f, hx1, hy1, hz1);
+                float hr = S * 0.026f;
+                for (int q = 0; q < 8; q++) {
+                    float a0 = q * 0.785398f, a1 = (q + 1) * 0.785398f;
+                    float c0 = cosf(a0), s0 = sinf(a0), c1 = cosf(a1), s1 = sinf(a1);
+                    wl::Vtx p00(hx0 + c0 * hr, hy0 + s0 * hr, hz0, q / 8.0f, 1), p01(hx0 + c1 * hr, hy0 + s1 * hr, hz0, (q + 1) / 8.0f, 1);
+                    wl::Vtx p10(hx1 + c0 * hr, hy1 + s0 * hr, hz1, q / 8.0f, 0), p11(hx1 + c1 * hr, hy1 + s1 * hr, hz1, (q + 1) / 8.0f, 0);
+                    p00.nx = p10.nx = c0; p00.ny = p10.ny = s0; p01.nx = p11.nx = c1; p01.ny = p11.ny = s1;
+                    p00.nz = p01.nz = p10.nz = p11.nz = 0;
+                    vh.push_back(p00); vh.push_back(p01); vh.push_back(p11); vh.push_back(p00); vh.push_back(p11); vh.push_back(p10);
+                }
+            }
+        }
+    }
+    if (vb.empty()) return;
+    DWORD at, ab, cm, lt; d->GetRenderState(D3DRS_ALPHATESTENABLE, &at); d->GetRenderState(D3DRS_ALPHABLENDENABLE, &ab); d->GetRenderState(D3DRS_CULLMODE, &cm); d->GetRenderState(D3DRS_LIGHTING, &lt);
+    d->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE); d->SetRenderState(D3DRS_ALPHATESTENABLE, FALSE);
+    d->SetRenderState(D3DRS_CULLMODE, D3DCULL_NONE); d->SetRenderState(D3DRS_LIGHTING, FALSE);
+    d->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_SELECTARG1); d->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_TEXTURE);
+    d->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_SELECTARG1); d->SetTextureStageState(0, D3DTSS_ALPHAARG1, D3DTA_TEXTURE);
+    d->SetTextureStageState(0, D3DTSS_TEXTURETRANSFORMFLAGS, D3DTTFF_DISABLE);
+    d->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP); d->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
+    d->SetFVF(D3DFVF_XYZ | D3DFVF_NORMAL | D3DFVF_TEX1);
+    D3DMATRIX I = {}; I._11 = I._22 = I._33 = I._44 = 1; d->SetTransform(D3DTS_WORLD, &I);
+    d->SetTexture(0, tb->t); DrawTris(d, vb);
+    if (!vh.empty()) { d->SetTexture(0, th->t); DrawTris(d, vh); }
+    d->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_WRAP); d->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_WRAP);
+    d->SetRenderState(D3DRS_ALPHATESTENABLE, at); d->SetRenderState(D3DRS_ALPHABLENDENABLE, ab); d->SetRenderState(D3DRS_CULLMODE, cm); d->SetRenderState(D3DRS_LIGHTING, lt);
+    static DWORD lastD = 0; if (GetTickCount() - lastD > 15000) { lastD = GetTickCount(); Diag("GPU world: 3D reeds - %u blade and %u head triangles", (unsigned)(vb.size() / 3), (unsigned)(vh.size() / 3)); }
+}
 static void DrawReeds(IDirect3DDevice9* d, float ex, float ey) {
     if (reeds.empty()) return;
+    { static int r3 = -1; if (r3 < 0) r3 = GetPrivateProfileIntA("Display", "Reeds3D", 1, (ExeDirPath() + "MM6_DX9.ini").c_str()) != 0;
+      if (r3) { DrawReeds3D(d, ex, ey); return; } }
     float aw, ah, ax, ay; if (!ReedTex(0, aw, ah, ax, ay)) return;
     float tsec = (float)((double)(GetTickCount() % 3600000) / 1000.0);
     static std::vector<wl::Vtx> pv[8];

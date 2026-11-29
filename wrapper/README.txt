@@ -1,4 +1,4 @@
-MM6 DX9 v6.64 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v6.65 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,17 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+REAL 3D REEDS (6.65)
+  The reeds on the banks are real 3D geometry now instead of the enhancer's
+  two crossed flat pictures: every clump a tuft of stems - each a long blade
+  tapering to a point, folded along its midrib (a V cross-section), curving
+  out and over under its own weight; some carry a brown cattail head; a few
+  broad leaves arch out low. Gusts run over the bank and bend them. Seen
+  from any side, and lit and shadowed like the rest of the world in RTX
+  mode. Near the party full detail, further off fewer stems.
+  [Display] Reeds3D = 0 in MM6_DX9.ini: the enhancer's pictures as before.
+  Nothing else changed.
 
 B SKIPS CUT SCENES (6.64)
   Controller: B skips MM6's movies and cut scenes (the death movie, the
