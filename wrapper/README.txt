@@ -1,4 +1,4 @@
-MM6 DX9 v6.88 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v6.89 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,15 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+B ONLY CLOSES OR CANCELS, NEVER THE GAME MENU (6.89, controller)
+  B decided whether there was something to close from the bridge
+  script's copy of the screen, which can be a moment old. In the plain
+  game view it then went through as Escape and opened the game (pause)
+  menu. It now reads MM6's own screen at the moment of the press. In the
+  game view B does nothing, except cancel a spell being aimed. On every
+  other screen (houses, people, chests, the character screen, menus...)
+  it closes or cancels as before. Start still opens the game menu.
 
 CREATE PARTY: THE SELECTION RING WRAPS THE PORTRAIT AGAIN (6.88)
   MM6 marks the chosen character with an animated gold ring (sprite

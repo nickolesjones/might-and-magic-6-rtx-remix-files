@@ -150,7 +150,15 @@ static void Fire(uint16_t code, bool down) {
                 menuWantAt = menuSentAt = GetTickCount(); menuTries = 0;
             }
             if (code == BC_CANCEL) {
-                if (g_companion && sc == 0 && !Gfx_TargetMode()) return;
+                // 6.89: MM6's own screen, read now (the bridge's copy can be old: B in the plain game view went through
+                //  as Escape and opened the game menu). In the game view (screen 0) B does nothing unless a spell is
+                //  being aimed; it only ever closes or cancels.
+                if (g_companion) {
+                    bool inGame = !IsBadReadPtr((const void*)0x5F811C, 4) && *(const int32_t*)0x5F811C == -1;
+                    int live = MM6Screen();
+                    if (inGame && live == 0 && !Gfx_TargetMode()) return;
+                    if (sc == 0 && live == 0 && !Gfx_TargetMode()) return;
+                }
                 if (GetTickCount() - lastCancel < 400) return;
                 lastCancel = GetTickCount();
             }
