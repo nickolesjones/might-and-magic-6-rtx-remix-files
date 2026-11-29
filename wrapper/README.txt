@@ -1,4 +1,4 @@
-MM6 DX9 v6.82 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v6.83 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,16 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+INDOOR CAMERA: NO FALLBACK TO THE OUTDOOR VIEW (6.83)
+  A render log from 6.81 at the puzzle panel showed the mismatch exactly.
+  Indoors the picture was drawn with focal length 1251 (the outdoor
+  fallback, a 75 degree view), while MM6 picks with 1152 (its 65 degree
+  indoor view, 512 at 640x480, times 2.25 for 1080 rows). The eye was also
+  24 units in front of MM6's indoor eye. 6.82 already takes both from MM6's
+  own indoor values. 6.83 also never falls back to the outdoor view
+  indoors: if MM6's view box cannot be read, it uses the whole 640x480
+  view (as with the New HUD).
 
 INDOOR CLICKS LINE UP IN RTX MODE, PROPERLY THIS TIME (6.82)
   6.81 read MM6's indoor camera from a place that the Graphics Enhancer's

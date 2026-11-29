@@ -5387,6 +5387,8 @@ static bool DrawImpl(IDirect3DDevice9* d, int vx, int vy, int vw, int vh, int fw
         int x1 = Rd<int32_t>(0x9DE398), y1 = Rd<int32_t>(0x9DE39C), x2 = Rd<int32_t>(0x9DE3A0), y2 = Rd<int32_t>(0x9DE3A4);
         int frac = Rd<int32_t>(0x9DE3C8);
         bool vOk = x1 >= 0 && y1 >= 0 && x2 > x1 + 100 && y2 > y1 + 100 && x2 < 640 && y2 < 480;
+        if (!vOk) { x1 = 0; y1 = 0; x2 = 639; y2 = 479; vOk = true; }   // (6.83: the whole 640x480 view, as with the New HUD - never the outdoor focal indoors)
+        if (frac <= 0 || frac >= 65536) frac = 32768;
         float ifoc = 0; int icx = 0, icy = 0;
         if (vOk) {
             int vwid = x2 - x1 + 1, vhgt = y2 - y1 + 1;
