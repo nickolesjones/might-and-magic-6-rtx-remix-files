@@ -708,8 +708,21 @@ bool Gfx_Weather(float& cloud, float& rain, float& storm, int& mode, bool& roof,
 // 4:3 middle becomes the point of the whole window that GrayFace's stretched picture has there, so the click reaches
 // what is drawn under the cursor. The game view (the enhancer moves its own HUD clicks there) is left as it is.
 static WNDPROC stretchPrev = nullptr; static HWND stretchWnd = 0;
+static bool LoadInset(RECT& d, RECT& b);
 static LRESULT CALLBACK StretchProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     if (Hud_Mouse(h, m, l)) return 0;                     // 4.87: MM6 DX9's HUD takes its clicks itself
+    // 6.71: the main menu's Load Game shown smaller in the enhancer's 16:9 picture: a point on it becomes the point of
+    //  the 4:3 box GrayFace maps MM6's 640x480 to, so a click lands on the button drawn under the cursor
+    if (m >= WM_MOUSEMOVE && m <= WM_MBUTTONDBLCLK && m != WM_MOUSEWHEEL) {
+        RECT d, b;
+        if (LoadInset(d, b)) {
+            int x = (short)LOWORD(l), y = (short)HIWORD(l);
+            int nx = b.left + (int)((x - d.left) * (long long)(b.right - b.left) / std::max(1L, d.right - d.left));
+            int ny = b.top + (int)((y - d.top) * (long long)(b.bottom - b.top) / std::max(1L, d.bottom - d.top));
+            nx = std::max(b.left, std::min(b.right - 1, (LONG)nx)); ny = std::max(b.top, std::min(b.bottom - 1, (LONG)ny));
+            return CallWindowProcA(stretchPrev, h, m, w, MAKELPARAM(nx, ny));
+        }
+    }
     if (g_cfg.stretch && m >= WM_MOUSEMOVE && m <= WM_MBUTTONDBLCLK && m != WM_MOUSEWHEEL) {
         int scr = Gfx_Screen();
         RECT c;
@@ -871,7 +884,26 @@ static bool RenderRect(RECT& r) {
     if (g_cfg.stretch && (Gfx_Screen() == 0 || GePresent_FrameAge() >= 400)) { r = c; return c.right > 0 && c.bottom > 0; }   // (4.61: GrayFace's own screens fill it too)
     int w = c.right, h = c.bottom, fw = std::min(w, h * 4 / 3), fh = fw * 3 / 4;
     r = RECT{(w - fw) / 2, (h - fh) / 2, (w - fw) / 2 + fw, (h - fh) / 2 + fh};
+    // 6.71: the main menu's Load Game: where it is shown (see LoadInset) - the controller's cursor and its jumps
+    RECT d, b; if (LoadInset(d, b)) r = d;
     return fw > 0;
+}
+// 6.71: the main menu's Load Game with the Graphics Enhancer's 16:9 picture: the enhancer shows MM6's 640x480 window
+// smaller, framed in the middle of its picture (3/4 of the 4:3 box's height - measured on the user's 2560x1440 screen:
+// 1440 x 1080 at 560, 180), while the mouse was taken for the whole 4:3 box: clicks and the controller's cursor missed
+// the tick and the cross. d: where it is shown, b: the 4:3 box. [Display] LoadScreenScale (percent, 75; 100 = off).
+static bool LoadInset(RECT& d, RECT& b) {
+    if (!g_hwnd || IsBadReadPtr((const void*)0x4BCDD8, 4) || *(volatile int32_t*)0x4BCDD8 != 12 || *(volatile int32_t*)0x5F811C == -1) return false;
+    if (GePresent_FrameAge() >= 400) return false;
+    RECT c; if (!GetClientRect(g_hwnd, &c)) return false;
+    int w = c.right, h = c.bottom; if (w * 9 <= h * 15) return false;          // (16:9-ish windows: the enhancer's wide picture)
+    static int pct = -1; if (pct < 0) pct = std::max(50, std::min(100, (int)GetPrivateProfileIntA("Display", "LoadScreenScale", 75, (ExeDirPath() + "MM6_DX9.ini").c_str())));
+    if (pct >= 100) return false;
+    int fw = std::min(w, h * 4 / 3), fh = fw * 3 / 4;
+    b = RECT{(w - fw) / 2, (h - fh) / 2, (w - fw) / 2 + fw, (h - fh) / 2 + fh};
+    int iw = fw * pct / 100, ih = fh * pct / 100;
+    d = RECT{(w - iw) / 2, (h - ih) / 2, (w - iw) / 2 + iw, (h - ih) / 2 + ih};
+    return true;
 }
 static bool CursorGame(float& gx, float& gy) {
     RECT rr; POINT p;

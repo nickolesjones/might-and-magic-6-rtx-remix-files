@@ -1,4 +1,4 @@
-MM6 DX9 v6.70 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v6.71 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,17 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+MAIN MENU LOAD GAME: CLICKS WHERE THE BUTTONS ARE DRAWN (6.71)
+  With the Graphics Enhancer's 16:9 menu picture, the main menu's Load Game
+  window is shown smaller, framed in the middle (3/4 of the screen's height),
+  but the mouse was taken as if it filled the whole 4:3 middle of the
+  screen: the tick, the cross and the list were hit somewhere else than
+  drawn. Now the mouse, the controller's cursor, its jumps from button to
+  button and its clicks all go to where the buttons are drawn.
+  [Display] LoadScreenScale = 75 (percent) in MM6_DX9.ini - set it to match if
+  your screen shows that window at another size; 100 turns this off.
+  Nothing else changed.
 
 FLUFFIER STILL, TRUNKS IN THE ORIGINAL TREES' COLOUR (6.70)
   * The sky dome's clouds: heaps of round cotton-ball puffs - more of them,
