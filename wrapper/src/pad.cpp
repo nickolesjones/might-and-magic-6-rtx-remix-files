@@ -121,40 +121,7 @@ static void PageTick() {
 
 static DWORD menuWantAt = 0, menuSentAt = 0; static int menuTries = 0;
 static int MM6Screen() { return *(volatile int32_t*)0x4BCDD8; }
-// 6.67: MM6's own windows - whether the open one has a button doing this action (its dialogs at 0x4D48F8, 0x54 bytes
-// each, controls listed from +0x4C: action at +0x20, the next at +0x30), and pressing one through MM6's action queue
-// (0x4D5F48 count, 0x4D5F4C its 40 entries of action, param, param2 - as a click on the button does)
-static bool Mm6Readable(uint32_t a, size_t n) {
-    MEMORY_BASIC_INFORMATION mi;
-    if (!VirtualQuery((void*)(uintptr_t)a, &mi, sizeof mi) || mi.State != MEM_COMMIT || (mi.Protect & (PAGE_NOACCESS | PAGE_GUARD))) return false;
-    return (uintptr_t)mi.BaseAddress + mi.RegionSize >= a + n;
-}
-// the action of the open window's button at a place of MM6's 640x480 picture (-1: none)
-static int Mm6ButtonAt(int x, int y) {
-    for (int i = -1; i < 7; i++) {
-        // (the open window itself - MM6 keeps it at 0x4D50CC - then the list of windows)
-        uint32_t d = i < 0 ? (Mm6Readable(0x4D50CC, 4) ? *(volatile uint32_t*)0x4D50CC : 0) : 0x4D48F8 + i * 0x54;
-        if (!d) continue;
-        if (!Mm6Readable(d, 0x54)) continue;
-        uint32_t ptr = *(volatile uint32_t*)(uintptr_t)(d + 0x4C); int n = 0;
-        while (ptr && n++ < 64 && Mm6Readable(ptr, 0x34)) {
-            const volatile int32_t* c = (const volatile int32_t*)(uintptr_t)ptr;
-            if (c[2] > 0 && c[3] > 0 && x >= c[0] && x < c[0] + c[2] && y >= c[1] && y < c[1] + c[3] && (c[8] == 164 || c[8] == 166)) return c[8];
-            ptr = *(volatile uint32_t*)(uintptr_t)(ptr + 0x30);
-        }
-    }
-    return -1;
-}
-static bool Mm6Action(int action, int param = 0) {
-    const uint32_t CNT = 0x4D5F48, ITEMS = 0x4D5F4C;
-    if (!Mm6Readable(CNT, 4 + 40 * 12)) return false;
-    int n = *(volatile int32_t*)(uintptr_t)CNT;
-    if (n < 0 || n >= 40) return false;
-    volatile int32_t* it = (volatile int32_t*)(uintptr_t)(ITEMS + n * 12);
-    it[0] = action; it[1] = param; it[2] = 0;
-    *(volatile int32_t*)(uintptr_t)CNT = n + 1;
-    return true;
-}
+// 6.73: MM6's own window's buttons and its action queue - companion.cpp (LoadGame_*)
 static void Fire(uint16_t code, bool down) {
     if (code == BC_NONE) return;
     int& hc = holdCount[code < 0x300 ? code : 0];
@@ -366,10 +333,10 @@ void Pad_Poll() {
                     //  tick's press) and closing the window action 113 (0x71, what Esc does). 6.67 queued 164 alone:
                     //  the tick went down and nothing happened.)
                     int ga = -1, gx = 0, gy = 0;
-                    if (i == PI_A && Companion_CursorGame(gx, gy)) ga = Mm6ButtonAt(gx, gy);
+                    if (i == PI_A && Companion_CursorGame(gx, gy)) ga = LoadGame_ButtonAt(gx, gy);
                     if (i == PI_A && ga != 164 && ga != 166) { Fire(BC_LCLICK, true); Schedule(60, 1, BC_LCLICK, false); }
-                    else if (i == PI_B || ga == 166) { if (!Mm6Action(113)) { Schedule(0, 0, VK_ESCAPE, true); Schedule(40, 0, VK_ESCAPE, false); } Log("controller: Load Game - cancel"); }
-                    else if (i != PI_X) { Mm6Action(164); Mm6Action(82); Log("controller: Load Game - load"); }
+                    else if (i == PI_B || ga == 166) LoadGame_Request(2, "controller");
+                    else if (i != PI_X) LoadGame_Request(1, "controller");
                     lgHeld[i] = true; continue;
                 }
                 if (lgHeld[i]) { if (!in[i]) lgHeld[i] = false; continue; }

@@ -288,7 +288,7 @@ static HHOOK kbHook = 0, msHook = 0;
 static bool swallowF10Up = false;
 static int keyQueue[64]; static int keyQHead = 0, keyQTail = 0;    // handled in the thread loop, not in the hook
 static bool openPauseRequested = false;
-static void ClickTrace(); static void StretchHook(); static void Snap_Tick();
+static void ClickTrace(); static void StretchHook(); static void Snap_Tick(); static void LoadGame_Tick();
 static bool openGameRequested = false, openGfxRequested = false, swallowEscUp = false, swallowF9Up = false;
 static void QueueKey(int vk) { int n = (keyQTail + 1) % 64; if (n != keyQHead) { keyQueue[keyQTail] = vk; keyQTail = n; } }
 
@@ -557,6 +557,7 @@ static DWORD WINAPI CompanionThread(LPVOID) {
         Snap_Tick();
         Crash_Tick();
         Hud_Tick();
+        LoadGame_Tick();
         while (keyQHead != keyQTail) { int vk = keyQueue[keyQHead]; keyQHead = (keyQHead + 1) % 64; if (Menu_IsOpen()) Menu_Key(vk); }
         Pad_Poll();
         DisplayTick();
@@ -708,14 +709,26 @@ bool Gfx_Weather(float& cloud, float& rain, float& storm, int& mode, bool& roof,
 // 4:3 middle becomes the point of the whole window that GrayFace's stretched picture has there, so the click reaches
 // what is drawn under the cursor. The game view (the enhancer moves its own HUD clicks there) is left as it is.
 static WNDPROC stretchPrev = nullptr; static HWND stretchWnd = 0;
-static bool LoadInset(RECT& d, RECT& b);
+static bool LoadInset(RECT& d, RECT& b); static bool LgOnLoad(); static bool RenderRect(RECT& r);
 static LRESULT CALLBACK StretchProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     if (Hud_Mouse(h, m, l)) return 0;                     // 4.87: MM6 DX9's HUD takes its clicks itself
     // 6.71: the main menu's Load Game shown smaller in the enhancer's 16:9 picture: a point on it becomes the point of
     //  the 4:3 box GrayFace maps MM6's 640x480 to, so a click lands on the button drawn under the cursor
     if (m >= WM_MOUSEMOVE && m <= WM_MBUTTONDBLCLK && m != WM_MOUSEWHEEL) {
         RECT d, b;
-        if (LoadInset(d, b)) {
+        bool inset = LoadInset(d, b);
+        if (m == WM_LBUTTONUP && LgOnLoad()) {                // 6.73: a click on the tick / cross: made sure of (LoadGame_Request)
+            RECT v = d; if (!inset) RenderRect(v);
+            int x = (short)LOWORD(l), y = (short)HIWORD(l);
+            if (v.right > v.left && v.bottom > v.top) {
+                int gx = (int)((x - v.left) * 640LL / (v.right - v.left)), gy = (int)((y - v.top) * 480LL / (v.bottom - v.top));
+                int a = LoadGame_ButtonAt(gx, gy);
+                static int clicks = 0;
+                if (++clicks <= 40) Diag("Load Game: click at %d,%d of the window -> %d,%d of MM6's window%s", x, y, gx, gy, a == 164 ? " - the tick" : a == 166 ? " - the cross" : "");
+                if (a == 164) LoadGame_Request(1, "mouse"); else if (a == 166) LoadGame_Request(2, "mouse");
+            }
+        }
+        if (inset) {
             int x = (short)LOWORD(l), y = (short)HIWORD(l);
             int nx = b.left + (int)((x - d.left) * (long long)(b.right - b.left) / std::max(1L, d.right - d.left));
             int ny = b.top + (int)((y - d.top) * (long long)(b.bottom - b.top) / std::max(1L, d.bottom - d.top));
@@ -893,6 +906,66 @@ static bool RenderRect(RECT& r) {
 // and the cross. d: where it is shown, b: the 4:3 box. 6.72: d is measured on the enhancer's frames themselves (the
 // scale and place where they match MM6's own picture), so it fits any resolution, window size and shape; until it is
 // measured, 3/4 of the box in a wide window (6.71). [Display] LoadScreenScale = 100 turns it off.
+// 6.73: the main menu's Load Game - its tick and cross. From MM6.exe's own dialog code (0x42FB21): the tick's button
+// action 164 only shows it pressed in, loading is action 82 (which, when the chosen saved game is good -
+// 0x610444[chosen] - sets MainMenuCode 0x5F811C to 9: load it) and closing the window action 113 (as Esc). A press is
+// put into MM6's action queue (0x4D5F48 count, 0x4D5F4C its entries); if MM6 has not acted on it a moment later, the
+// same is done directly: MainMenuCode 9 for loading, Esc for back. Every step goes to the render log.
+static bool LgReadable(uint32_t a, size_t n) {
+    MEMORY_BASIC_INFORMATION mi;
+    if (!VirtualQuery((void*)(uintptr_t)a, &mi, sizeof mi) || mi.State != MEM_COMMIT || (mi.Protect & (PAGE_NOACCESS | PAGE_GUARD))) return false;
+    return (uintptr_t)mi.BaseAddress + mi.RegionSize >= a + n;
+}
+static int LgI4(uint32_t a) { return LgReadable(a, 4) ? *(volatile int32_t*)(uintptr_t)a : 0; }
+int LoadGame_ButtonAt(int x, int y) {
+    for (int i = -1; i < 7; i++) {
+        uint32_t d = i < 0 ? (uint32_t)LgI4(0x4D50CC) : 0x4D48F8 + i * 0x54;
+        if (!d || !LgReadable(d, 0x54)) continue;
+        uint32_t ptr = (uint32_t)LgI4(d + 0x4C); int n = 0;
+        while (ptr && n++ < 64 && LgReadable(ptr, 0x34)) {
+            const volatile int32_t* c = (const volatile int32_t*)(uintptr_t)ptr;
+            if (c[2] > 0 && c[3] > 0 && (c[8] == 164 || c[8] == 166) && x >= c[0] - 4 && x < c[0] + c[2] + 4 && y >= c[1] - 4 && y < c[1] + c[3] + 4) return c[8];
+            ptr = (uint32_t)LgI4(ptr + 0x30);
+        }
+    }
+    return -1;
+}
+static bool LgQueue(int action) {
+    const uint32_t CNT = 0x4D5F48, ITEMS = 0x4D5F4C;
+    if (!LgReadable(CNT, 4 + 40 * 12)) return false;
+    int n = *(volatile int32_t*)(uintptr_t)CNT;
+    if (n < 0 || n >= 40) return false;
+    volatile int32_t* it = (volatile int32_t*)(uintptr_t)(ITEMS + n * 12);
+    it[0] = action; it[1] = 0; it[2] = 0;
+    *(volatile int32_t*)(uintptr_t)CNT = n + 1;
+    return true;
+}
+static int lgWant = 0; static DWORD lgAt = 0; static int lgCode0 = 0;
+static bool LgOnLoad() { return LgI4(0x4BCDD8) == 12 && LgI4(0x5F811C) != -1; }
+void LoadGame_Request(int what, const char* who) {
+    if (!LgOnLoad()) return;
+    int sel = LgI4(0x6A5F6C), good = (sel >= 0 && sel < 40) ? LgI4(0x610444 + sel * 4) : 0;
+    lgCode0 = LgI4(0x5F811C);
+    bool q = what == 1 ? (LgQueue(164), LgQueue(82)) : LgQueue(113);
+    Diag("Load Game (%s): %s - chosen %d (good %d), queue %s, MainMenuCode %d", who, what == 1 ? "load" : "back", sel, good, q ? "taken" : "full", lgCode0);
+    lgWant = what; lgAt = NowMs();
+}
+static void LoadGame_Tick() {
+    if (!lgWant) return;
+    if (NowMs() - lgAt < 350) return;
+    int what = lgWant; lgWant = 0;
+    if (!LgOnLoad()) { Diag("Load Game: MM6 acted on it (screen %d, MainMenuCode %d)", LgI4(0x4BCDD8), LgI4(0x5F811C)); return; }
+    int code = LgI4(0x5F811C);
+    if (what == 1) {
+        int sel = LgI4(0x6A5F6C), good = (sel >= 0 && sel < 40) ? LgI4(0x610444 + sel * 4) : 0;
+        if (code == 9) { Diag("Load Game: loading (MainMenuCode 9)"); return; }
+        if (good && LgReadable(0x5F811C, 4)) { *(volatile int32_t*)0x5F811C = 9; Diag("Load Game: MM6 did not act on the tick - loading set directly (MainMenuCode 9, saved game %d)", sel); }
+        else Diag("Load Game: the chosen saved game %d is not one MM6 can load (its flag at 0x610444 is 0) - nothing done", sel);
+    } else {
+        Pad_TapKey(BC_RAWKEY | VK_ESCAPE);
+        Diag("Load Game: MM6 did not act on the cross - Esc sent");
+    }
+}
 bool GePresent_LoadRect(RECT& r);
 static bool LoadInset(RECT& d, RECT& b) {
     if (!g_hwnd || IsBadReadPtr((const void*)0x4BCDD8, 4) || *(volatile int32_t*)0x4BCDD8 != 12 || *(volatile int32_t*)0x5F811C == -1) return false;

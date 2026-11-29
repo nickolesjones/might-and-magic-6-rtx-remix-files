@@ -1,4 +1,4 @@
-MM6 DX9 v6.72 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v6.73 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,20 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+LOAD GAME: THE TICK AND THE CROSS MADE SURE OF (6.73)
+  In the main menu's Load Game, a press of the tick or the cross - by mouse
+  (a click on them), the controller's A on them, Start / Y (tick) or B
+  (cross) - is now made sure of:
+    1. it goes into MM6's own action queue, as MM6's buttons do (loading:
+       MM6's action 82, back: 113 - what MM6.exe's own dialog code uses);
+    2. if MM6 has not acted on it a third of a second later, MM6 DX9 does
+       it directly: loading the chosen saved game (MM6's "load" state, only
+       when MM6 marks that saved game as loadable), or Esc for back.
+  Every step is written to MM6_DX9_render.log ("Load Game: ..."): where a
+  click landed in MM6's window, which button that was, what was done. If the
+  tick or the cross still do nothing, that log shows why.
+  Nothing else changed.
 
 LOAD GAME CLICKS FIT ANY RESOLUTION AND SHAPE (6.72)
   6.71 took the main menu's Load Game window as 3/4 of the screen's height
