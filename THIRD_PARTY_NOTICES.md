@@ -46,9 +46,17 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
+## MMExtension (GrayFace)
+`MM6_DX9_Full.zip` contains MMExtension's stand-alone build (`ExeMods`, `Scripts`), made from
+https://github.com/GrayFace/MMExtension by `tools/package/mmext_standalone.py` with the same file list as GrayFace's
+own `Build()` command. GrayFace's README describes this stand-alone version as the one to distribute with a mod.
+It contains flat assembler's `FASM.DLL` (license: `ExeMods/MMExtension/FASM License.TXT`) and Lua 5.1 (`lua51.dll`, MIT
+license, Copyright (C) 1994-2012 Lua.org, PUC-Rio). MMExtension is not part of this repository's source.
+
 ## Not included (install them yourself)
-Might and Magic VI (game files), GrayFace's MM6 patch, GrayFace's MMExtension, DharmaCore's MM6 Graphics Enhancer
-and NVIDIA RTX Remix are not part of this repository or its downloads. MM6 DX9 reads your installed copies at runtime.
+Might and Magic VI (game files), GrayFace's MM6 patch, DharmaCore's MM6 Graphics Enhancer and NVIDIA RTX Remix are
+not part of this repository or its downloads (launch.exe offers to download GrayFace's patch from his official GitHub
+release on the first start). MM6 DX9 reads your installed copies at runtime.
 launch.exe can change a few lines in the Graphics Enhancer's Lua files on your PC (only on an exact text match; the
 original is kept as `*.lua.orig`); the lines it looks for are in `wrapper/launcher/kodex_style.inc` and `launch.cpp`.
 

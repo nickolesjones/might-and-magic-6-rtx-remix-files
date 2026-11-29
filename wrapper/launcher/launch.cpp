@@ -4,6 +4,8 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <shellapi.h>
+#include <urlmon.h>
+#include <wininet.h>
 #include <string>
 #include <math.h>
 #include "laa.h"
@@ -1220,6 +1222,59 @@ static void CrashGuard(const std::string& dir, DWORD code, FILETIME logBefore, b
                 TITLE, MB_ICONWARNING);
 }
 
+// 6.59: first-start setup for the full release. MMExtension (GrayFace's stand-alone build, which he lets mods ship)
+// comes in the zip; GrayFace's patch is downloaded from his official GitHub release and its installer run, when the
+// player says yes; the Graphics Enhancer (DharmaCore) is not ours to ship - one notice says where it fits in.
+static const char* GF_PATCH_URL = "https://github.com/GrayFace/Misc/releases/download/MM6Patch-2.5.7/MM6.Patch.v2.5.7.exe";
+static bool EnhancerPresent(const std::string& dir) {
+    WIN32_FIND_DATAA fd; HANDLE h = FindFirstFileA((dir + "Scripts\\Modules\\MM6GE_*.lua").c_str(), &fd);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    FindClose(h); return true;
+}
+static void FirstRunSetup(const std::string& dir) {
+    std::string ini = dir + "MM6_DX9.ini";
+    if (!Exists(dir + "MM6patch.dll") && !GetPrivateProfileIntA("Setup", "SkipPatchOffer", 0, ini.c_str())) {
+        int a = MessageBoxA(NULL,
+            "GrayFace's MM6 patch is not installed in this folder. MM6 DX9 and MMExtension need it.\n\n"
+            "Download it now from GrayFace's official GitHub page and run its installer?\n"
+            "(github.com/GrayFace/Misc - MM6 Patch v2.5.7, about 7 MB)\n\n"
+            "Yes = download and install    No = start without it    Cancel = don't ask again",
+            TITLE, MB_YESNOCANCEL | MB_ICONQUESTION);
+        if (a == IDCANCEL) WritePrivateProfileStringA("Setup", "SkipPatchOffer", "1", ini.c_str());
+        if (a == IDYES) {
+            char tmp[MAX_PATH]; GetTempPathA(MAX_PATH, tmp);
+            std::string f = std::string(tmp) + "MM6.Patch.v2.5.7.exe";
+            DeleteUrlCacheEntryA(GF_PATCH_URL);
+            if (URLDownloadToFileA(NULL, GF_PATCH_URL, f.c_str(), 0, NULL) != S_OK || !Exists(f)) {
+                MessageBoxA(NULL, "The download did not work (no internet, or GitHub could not be reached).\n\n"
+                                  "Get \"MM6.Patch.v2.5.7.exe\" yourself from github.com/GrayFace/Misc/releases (or grayface.github.io/mm), "
+                                  "install it into this folder, then start launch.exe again.", TITLE, MB_ICONWARNING);
+            } else {
+                MessageBoxA(NULL, ("GrayFace's patch installer opens now. If it asks for the game folder, choose:\n\n" + dir).c_str(),
+                            TITLE, MB_ICONINFORMATION);
+                SHELLEXECUTEINFOA si = {sizeof si};
+                si.fMask = SEE_MASK_NOCLOSEPROCESS; si.lpVerb = "open"; si.lpFile = f.c_str(); si.lpDirectory = dir.c_str(); si.nShow = SW_SHOWNORMAL;
+                if (ShellExecuteExA(&si) && si.hProcess) { WaitForSingleObject(si.hProcess, INFINITE); CloseHandle(si.hProcess); }
+                if (!Exists(dir + "MM6patch.dll"))
+                    MessageBoxA(NULL, ("GrayFace's patch is still not in the game folder:\n" + dir + "\n\nRun the installer again and choose that folder.").c_str(),
+                                TITLE, MB_ICONWARNING);
+            }
+        }
+    }
+    if (Exists(dir + "MM6patch.dll") && !Exists(dir + "ExeMods\\MMExtension.dll") && !GetPrivateProfileIntA("Setup", "MMExtNotice", 0, ini.c_str())) {
+        MessageBoxA(NULL, "MMExtension is not in the game folder.\n\nCopy the \"ExeMods\" and \"Scripts\" folders from MM6_DX9_Full.zip next to MM6.exe "
+                          "(let them merge), then start launch.exe again.", TITLE, MB_ICONINFORMATION);
+        WritePrivateProfileStringA("Setup", "MMExtNotice", "1", ini.c_str());
+    }
+    if (Exists(dir + "ExeMods\\MMExtension.dll") && !EnhancerPresent(dir) && !GetPrivateProfileIntA("Setup", "EnhancerNotice", 0, ini.c_str())) {
+        MessageBoxA(NULL, "Optional: DharmaCore's MM6 Graphics Enhancer is not installed.\n\n"
+                          "The game runs without it. With it you also get its Full HD world, HD textures, 3D ships and barrels, its new "
+                          "HUD and the HD Upscaler. Install it from its own page, then start launch.exe again.\n\n(This message is shown once.)",
+                    TITLE, MB_ICONINFORMATION);
+        WritePrivateProfileStringA("Setup", "EnhancerNotice", "1", ini.c_str());
+    }
+}
+
 int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmdIn, int) {
     // 4.21: real pixels, like the game (MM6 DX9's ddraw.dll makes it system DPI aware): at 125% / 150% display scaling
     // the work area and window frame are then measured in the same units the game window uses
@@ -1266,6 +1321,8 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmdIn, int) {
         MessageBoxA(NULL, err.c_str(), TITLE, MB_ICONERROR);
         return 1;
     }
+
+    if (rp == std::string::npos) FirstRunSetup(dir);    // (6.59; not again when the settings restart the game)
 
     // pass through any arguments given to launch.exe; add MM6's own intro-skip switch
     std::string cl = "\"" + exe + "\"";

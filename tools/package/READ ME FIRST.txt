@@ -1,0 +1,40 @@
+MM6 DX9 - full release
+======================
+
+YOU NEED
+  Your own Might and Magic VI (GOG or Steam), installed. The game itself is
+  not included.
+
+INSTALL
+  1. Copy EVERYTHING in this folder into your Might and Magic VI folder (the
+     one with MM6.exe) and let the folders merge / replace.
+     (GOG: C:\Program Files (x86)\GOG Galaxy\Games\Might and Magic 6)
+  2. Start launch.exe. Make a desktop shortcut to it if you like.
+
+FIRST START
+  launch.exe checks what is still missing:
+    * GrayFace's MM6 patch - it offers to download it from GrayFace's official
+      GitHub release and runs its installer. Say Yes. If the installer asks
+      for a folder, choose the game folder.
+    * DharmaCore's MM6 Graphics Enhancer - optional (Full HD world, HD
+      textures, 3D ships...). Not ours to share: install it from its own page
+      if you want it. The game runs without it.
+  Then the game starts with Direct3D 9, controller support and the new menus.
+  F11 opens MM6 DX9's settings. RTX mode needs NVIDIA's RTX Remix runtime.
+
+OPTIONAL
+  _Optional\MM6HDUpscaler.exe - with the Graphics Enhancer: AI-sharpened HD
+  textures and sprites. Copy it next to MM6.exe, run it once as
+  administrator (see _Optional\HD_Upscaler_README.txt).
+
+WHAT IS IN HERE
+  launch.exe        MM6 DX9 (carries ddraw.dll, its Lua bridge and DxWrapper)
+  ExeMods, Scripts  MMExtension by GrayFace (his stand-alone build for mods)
+  data\MM6GraphicsEnhancer.ini   Graphics Enhancer settings (anti-aliasing,
+                    texture filtering, Full HD); only used if you have it
+  README.txt        the full manual
+  Licenses          THIRD_PARTY_NOTICES.md, dxwrapper / xxhash / FASM licenses
+
+UNINSTALL
+  Delete ddraw.dll and MM6_DX9.ini. Remove MMExtension by deleting ExeMods
+  and the Scripts folder (only if no other mod uses them).

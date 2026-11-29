@@ -1,4 +1,4 @@
-MM6 DX9 v6.58 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v6.59 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,24 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+FULL RELEASE: UNZIP INTO THE GAME FOLDER AND PLAY (6.59)
+  MM6_DX9_Full.zip has everything that may be shared, laid out like the game
+  folder: launch.exe, MMExtension (GrayFace's stand-alone build, which he lets
+  mods ship) and the Graphics Enhancer settings file.
+  1. Copy everything in it into your Might and Magic VI folder (next to
+     MM6.exe) and let the folders merge.
+  2. Start launch.exe.
+  On the first start launch.exe checks what is still missing:
+    * GrayFace's MM6 patch: it offers to download the patch from GrayFace's
+      official GitHub release (MM6 Patch v2.5.7) and runs its installer. If it
+      asks for the folder, choose the game folder. "Cancel" stops the question.
+    * MMExtension: if the ExeMods / Scripts folders were not copied, it says so.
+    * DharmaCore's Graphics Enhancer (optional): one notice that the game runs
+      without it, and what it adds. It is not ours to share - install it from
+      its own page.
+  The game itself is never included: you need your own copy (GOG or Steam).
+  Answers are kept in MM6_DX9.ini [Setup].
 
 READY TO SHARE (6.58)
   * launch.exe has its own icon now (a blue shield with "6 DX9") instead of

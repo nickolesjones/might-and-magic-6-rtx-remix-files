@@ -19,38 +19,39 @@ One `launch.exe` contains everything: the `ddraw.dll` layer, the Lua bridge to t
 
 The full manual and change history is in [`wrapper/README.txt`](wrapper/README.txt).
 
-## What you need first
-None of these are part of this repository. Install them into your Might and Magic VI folder:
+## Install (players): unzip and play
+You need your own copy of Might and Magic VI (GOG or Steam). The game itself is never included.
 
-| Needed | Where to get it |
+1. Download **MM6_DX9_Full.zip** from the [Releases](../../releases) page.
+2. Copy everything in it into your Might and Magic VI folder (next to `MM6.exe`), and let the folders merge.
+3. Start `launch.exe`.
+
+On the first start, `launch.exe` checks what is still missing:
+- **GrayFace's MM6 patch:** launch.exe offers to download it from [GrayFace's official GitHub release](https://github.com/GrayFace/Misc/releases) and runs its installer. If the installer asks for a folder, choose the game folder.
+- **DharmaCore's MM6 Graphics Enhancer** *(optional)*: it adds the Full HD world, HD textures and 3D ships. It isn't ours to share, so install it from its own page. The game runs without it.
+- **NVIDIA RTX Remix** *(optional, for RTX mode)*: https://github.com/NVIDIAGameWorks/rtx-remix
+
+The full zip already contains MMExtension: [GrayFace's](https://github.com/GrayFace/MMExtension) stand-alone build, which his README says to ship with mods.
+
+| Other downloads | |
 |---|---|
-| Might and Magic VI (GOG or Steam) | your store |
-| GrayFace's MM6 patch | https://grayface.github.io/mm/ (releases: https://github.com/GrayFace/Misc/releases) |
-| MMExtension | https://github.com/GrayFace/MMExtension |
-| DharmaCore's MM6 Graphics Enhancer (Full HD) | its own release page |
-| *Optional:* NVIDIA RTX Remix runtime, for RTX mode | https://github.com/NVIDIAGameWorks/rtx-remix |
+| MM6_DX9.zip | only `launch.exe` and the manual, for updating |
+| MM6_HD_Upscaler.zip | the HD upscaler (needs the Graphics Enhancer) and the older texture smoother |
+| MM6_Extras.zip | Graphics Enhancer settings, the default controller layout |
 
-If MMExtension shows `unexpected symbol near '|'`, part of it is an older version. Install the whole current MMExtension release over it.
-
-## Install (players)
-Download the zips from the [Releases](../../releases) page.
-
-1. **MM6_DX9.zip:** copy `launch.exe` next to `MM6.exe` and start the game with `launch.exe`. Make a shortcut to it if you like. Uninstall: delete `ddraw.dll` and `MM6_DX9.ini`.
-2. *Optional,* **MM6_HD_Upscaler.zip:** copy `MM6HDUpscaler.exe` next to `MM6.exe` and run it once as administrator (see its README). `MM6HDUpscaler.exe restore` undoes it.
-3. *Optional,* **MM6_Extras.zip:**
-   - `Graphics_Enhancer_Settings/data/MM6GraphicsEnhancer.ini` turns on the enhancer's anti-aliasing, texture filtering and Full HD.
-   - `Controller_Layout` holds the default controller layout as a text file. The game writes your own layout to `MM6_DX9_controls.txt` too.
-4. *Optional,* **3D decorations:** see [`tools/3d-decorations/README.txt`](tools/3d-decorations/README.txt). Their textures are made from your own game files, so you build them yourself with the Python script.
+The 3D decorations are made from your own game files: see [`tools/3d-decorations/README.txt`](tools/3d-decorations/README.txt).
 
 In game:
-- **F11** (or a controller button you bind) opens MM6 DX9's settings.
+- **F11** opens MM6 DX9's settings.
 - **F10** opens the pause menu.
+
+Uninstall: delete `ddraw.dll` and `MM6_DX9.ini`.
 
 ## Build
 You need MinGW-w64 (32-bit for the game parts, 64-bit for the upscaler) and zlib for MinGW. On Ubuntu 24.04:
 
 ```sh
-sudo apt install g++-mingw-w64-i686 g++-mingw-w64-x86-64 libz-mingw-w64-dev luajit zip
+sudo apt install g++-mingw-w64-i686 g++-mingw-w64-x86-64 libz-mingw-w64-dev luajit zip git python3
 ./make_release.sh          # builds everything, zips in release/
 ./wrapper/run_tests.sh     # tests the Lua bridge (LuaJIT)
 ```
@@ -72,6 +73,7 @@ tools/
   hd-upscaler/           MM6HDUpscaler (C++, Real-ESRGAN weights)
   texture-smoother/      MM6TextureSmoother (older, cubic; replaced by the upscaler)
   3d-decorations/        generator for 3D decoration models (Python)
+  package/               full-release packing (MMExtension stand-alone build, READ ME FIRST)
 config/                  Graphics Enhancer settings, default controller layout, dxwrapper.ini
 make_release.sh          build + package
 ```

@@ -11,6 +11,6 @@ $CXX -O2 -msse2 -mfpmath=sse -std=c++17 -shared -static -static-libgcc -static-l
   -ldxguid -luuid -lgdi32 -lmsimg32 -luser32 -lz -s
 (cd launcher && $WINDRES launch.rc -O coff -o ../bin/launch.res)
 $CXX -O2 -std=c++17 -mwindows -static -static-libgcc -static-libstdc++ -Wall \
-  -o bin/launch.exe launcher/launch.cpp bin/launch.res -lshell32 -s
+  -o bin/launch.exe launcher/launch.cpp bin/launch.res -lshell32 -lurlmon -lwininet -s
 rm -f bin/launch.res
 echo "built bin/ddraw.dll and bin/launch.exe"
