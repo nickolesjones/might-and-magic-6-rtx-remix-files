@@ -1,4 +1,4 @@
-MM6 DX9 v6.98 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v6.99 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,24 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+FASTER DIRECT3D 9 MODE (6.99)
+  Three things the Direct3D 9 output (not RTX) did every frame that it
+  no longer needs to:
+  - The real grass: the whole meadow (about half a million corners) was
+    made anew and sent to the graphics card every frame. It is now kept
+    on the card, as RTX mode does. The grass near you (within 2000 units,
+    as far as its swaying is seen) is still made each frame and sways as
+    before.
+  - MM6's picking picture (what is under the mouse) was drawn and read
+    back from the graphics card every frame, and each read-back waits
+    for the card. It is now done every second frame, and what the mouse
+    points at is at most one frame old. [Display] Dx9PickEvery = 1
+    brings back every frame.
+  - The world picture handed to the Graphics Enhancer is converted to
+    its 16-bit form on all processor cores instead of one.
+  The picture itself is the same: same resolution, textures, grass and
+  effects.
 
 MM6'S OWN LIGHTS AS REAL LIGHTS, FEWER LIGHTS TO TRACE (6.98, RTX mode)
   - MM6's lit places now really light the world in RTX mode. Before,

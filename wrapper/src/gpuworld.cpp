@@ -4049,14 +4049,20 @@ static void DrawGrass(IDirect3DDevice9* d, float ex, float ey, float yaw) {
     int tufts = std::max(1, (int)pics.size() / 17);
     // 4.90: RTX Remix (still grass): the meadow is made once and kept on the card while the eye stays within the
     // same 128 units - not rebuilt and sent anew every frame (half a million vertices); RTX Remix keeps its geometry
-    const bool useCache = real && drawLit && g_cfg.rtxStillGrass && C == &ctxMain;
+    // 6.99: Direct3D 9 output too (any one picture context - the one that made the cache keeps it): the meadow kept on
+    //  the graphics card, the grass near the eye made anew each frame and swaying (2000 units there, wider than RTX
+    //  mode's), the rest still - before, the whole meadow (half a million corners) was made anew every frame.
+    static void* cacheCtx = nullptr;
+    const bool dx9Cache = real && !drawLit && skyPassMode != 1 && (cacheCtx == nullptr || cacheCtx == (void*)C);
+    const bool useCache = (real && drawLit && g_cfg.rtxStillGrass && C == &ctxMain) || dx9Cache;
+    if (useCache) cacheCtx = (void*)C;
     static int ckX = INT_MIN, ckY = 0; static uint32_t ckSig = 0; static size_t ckDecs = 0, ckCount = 0; static int ckRange = 0;
     int ix = (int)floorf(ex / 128.0f), iy = (int)floorf(ey / 128.0f);
     // 6.85: RTX - the grass near the eye (within 1400) sways in the wind again: made anew each frame (a small part of the
     //  meadow), the rest stays still and kept on the card as before. [Display] RtxGrassSway = 0: all still.
     static int swayCfg = -1; if (swayCfg < 0) swayCfg = GetPrivateProfileIntA("Display", "RtxGrassSway", 1, (ExeDirPath() + "MM6_DX9.ini").c_str()) ? 1 : 0;
     const bool swayNear = useCache && swayCfg == 1;
-    const float swayR = 1000.0f, swayR2 = swayR * swayR;   // (6.98: 1400 -> 1000: less grass made anew every frame)
+    const float swayR = drawLit ? 1000.0f : 2000.0f, swayR2 = swayR * swayR;   // (6.98: 1400 -> 1000: less grass made anew every frame; 6.99: 2000 in Direct3D 9)
     int swayMode = 0;                                             // 1: the still, kept part (beyond swayR), 2: the swaying part
     static float swayAX = 0, swayAY = 0;
     bool rtxStill = (drawLit || skyPassMode == 1) && g_cfg.rtxStillGrass;   // RTX Remix's picture (drawLit): still, crossed tufts (6.02: the sky check too - the same grass)
@@ -6289,20 +6295,29 @@ bool GpuWorld_HDWorld(int w, int h, int pitch, uint32_t colBuf, uint32_t refBuf)
     bool ok = DrawImpl(dev, 0, 0, w, h, w, h);
     if (!ok) { C = oldC; drawLit = oldLit; return false; }
     // 2. object reference + depth of every pixel
-    DrawPickScene(pickRT, where, w, h);
+    // 6.99: Direct3D 9 output: MM6's picking picture every second frame (as RTX mode does every third: what is under
+    //  the mouse a frame old is not noticed) - one draw of the world and one wait for the graphics card less every
+    //  other frame. [Display] Dx9PickEvery = 1 for every frame.
+    static int pickN = 0;
+    static int dx9Every = -1; if (dx9Every < 0) dx9Every = std::max(1, std::min(4, (int)GetPrivateProfileIntA("Display", "Dx9PickEvery", 2, (ExeDirPath() + "MM6_DX9.ini").c_str())));
+    const bool doPick = rtx || (++pickN % dx9Every) == 0 || !hdLastOk || GetTickCount() - hdLastOk > 300;
+    if (doPick) DrawPickScene(pickRT, where, w, h);
     C = oldC; drawLit = oldLit;
     // 3. back into the enhancer's buffers
     D3DLOCKED_RECT lr;
     if (!rtx) {                                       // (RTX: the picture is the key colour anyway - not read back)
         if (FAILED(dev->GetRenderTargetData(colRT, colSys))) return false;
         if (FAILED(colSys->LockRect(&lr, NULL, D3DLOCK_READONLY))) return false;
-        for (int y = 0; y < h; y++) {
-            const uint32_t* s2 = (const uint32_t*)((const uint8_t*)lr.pBits + (size_t)y * lr.Pitch);
+        // (6.99: the conversion to the enhancer's 16-bit picture on all cores)
+        const uint8_t* src0 = (const uint8_t*)lr.pBits; const int sp = lr.Pitch;
+        wpool::Rows(h, [&](int y) {
+            const uint32_t* s2 = (const uint32_t*)(src0 + (size_t)y * sp);
             uint16_t* d2 = (uint16_t*)(uintptr_t)colBuf + (size_t)y * pitch;
             for (int x = 0; x < w; x++) { uint32_t c = s2[x]; d2[x] = (uint16_t)(((c >> 19) & 31) << 11 | ((c >> 10) & 63) << 5 | ((c >> 3) & 31)); }
-        }
+        });
         colSys->UnlockRect();
     }
+    if (!doPick) { g_diag.hdGpuFrames++; hdLastOk = GetTickCount(); return true; }
     if (FAILED(dev->GetRenderTargetData(pickRT, pickSys))) return false;
     if (FAILED(pickSys->LockRect(&lr, NULL, D3DLOCK_READONLY))) return false;
     for (int y = 0; y < h; y++) memcpy((uint8_t*)(uintptr_t)refBuf + (size_t)y * pitch * 4, (const uint8_t*)lr.pBits + (size_t)y * lr.Pitch, (size_t)w * 4);
