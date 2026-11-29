@@ -736,11 +736,11 @@ static Tex* Upload(const std::string& key, const wl::Image& srcIn) {
             && FAILED(texDev->CreateTexture(imU.w, imU.h, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_DEFAULT, &t.t, NULL))) { t.t = nullptr; stg->Release(); return &t; }
         if (FAILED(texDev->UpdateTexture(stg, t.t))) { t.t->Release(); t.t = nullptr; stg->Release(); return &t; }
         stg->Release();
-        t.w = imU.w; t.h = imU.h; t.uw = imU.w; t.uh = imU.h; t.ok = true; texRefs++;
+        t.w = imU.w; t.h = imU.h; t.uw = im.w; t.uh = im.h; t.ok = true; texRefs++;
         return &t;
     }
     if (g_cfg.texCompress && (key.compare(0, 2, "b:") == 0 || key.compare(0, 2, "s:") == 0 || false) && imU.w >= 32 && imU.h >= 32 && UploadDXT(t, imU)) {
-        t.w = imU.w; t.h = imU.h; t.uw = imU.w; t.uh = imU.h; t.ok = true; texRefs++;
+        t.w = imU.w; t.h = imU.h; t.uw = im.w; t.uh = im.h; t.ok = true; texRefs++;
         return &t;
     }
     if (C == &ctxMain) texBytesMain += (size_t)imU.w * imU.h * 16 / 3;    // (5.09: the managed copy and its levels, roughly)
@@ -751,7 +751,7 @@ static Tex* Upload(const std::string& key, const wl::Image& srcIn) {
         for (int y = 0; y < imU.h; y++) memcpy((uint8_t*)lr.pBits + (size_t)y * lr.Pitch, &imU.px[(size_t)y * imU.w], (size_t)imU.w * 4);
         t.t->UnlockRect(0);
     }
-    t.w = imU.w; t.h = imU.h; t.uw = imU.w; t.uh = imU.h; t.ok = true; texRefs++;
+    t.w = imU.w; t.h = imU.h; t.uw = im.w; t.uh = im.h; t.ok = true; texRefs++;
     return &t;
 }
 // a bitmap of the game (BitmapsLod.Bitmaps[id]) as a texture; nullptr if it can't be had

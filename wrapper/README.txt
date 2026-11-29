@@ -1,4 +1,4 @@
-MM6 DX9 v6.79 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v6.80 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,12 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+PEOPLE AND MONSTERS THEIR RIGHT SIZE AGAIN (6.80)
+  6.78's smoother sprites were drawn 2x or 4x too big: a sprite's size in
+  the world is taken from its picture's size, and that was the enlarged
+  one. The size now comes from the original picture again; only the
+  sharper, smoother picture is new.
 
 PUZZLE BUTTONS LINE UP WITH CLICKS AGAIN (6.79, RTX mode)
   6.76 raised each puzzle button's picture out of the wall and shrank it a
