@@ -692,6 +692,61 @@ static BOOL WINAPI Hk_PatBlt(HDC dc, int x, int y, int w, int h, DWORD rop) {
     }
     return realPatBlt(dc, x, y, w, h, rop);
 }
+// 6.72: where the Graphics Enhancer shows MM6's 640x480 picture inside its frame - found by comparing the frame with
+// MM6's own picture (its screen buffer, 0x971068): the scale and place that match best. Used for the main menu's Load
+// Game, which the enhancer shows smaller, framed in its 16:9 picture - so its clicks fit at any resolution and shape.
+static RECT loadRect; static DWORD loadRectAt = 0; static bool loadRectOk = false;
+static void MeasureLoadRect(const void* bits, const BITMAPINFO* bmi, int sx, int sy, int sw, int sh, int dx, int dy, int dw, int dh) {
+    if (*(volatile int32_t*)0x4BCDD8 != 12 || *(volatile int32_t*)0x5F811C == -1) return;
+    static DWORD lastTry = 0; DWORD now = GetTickCount();
+    if (now - lastTry < 400) { if (loadRectOk) loadRectAt = now; return; }
+    lastTry = now;
+    const BITMAPINFOHEADER& h = bmi->bmiHeader;
+    int W = h.biWidth, H = abs(h.biHeight), bpp = h.biBitCount;
+    if ((bpp != 16 && bpp != 32) || W < 640 || H < 400 || sw <= 0 || sh <= 0 || dw <= 0 || dh <= 0) return;
+    size_t pitch = ((size_t)W * bpp + 31) / 32 * 4;
+    const uint32_t SCR = 0x971068;
+    if (!MemOk(SCR, 0x40028)) return;
+    int mw = *(int32_t*)(SCR + 4), mh = *(int32_t*)(SCR + 8), mp = *(int32_t*)(SCR + 0xC); uint32_t mbuf = *(uint32_t*)(SCR + 0x40024);
+    if (mp >= 1280) mp /= 2;
+    if (mw != 640 || mh != 480 || mp < 640 || mp > 4096 || !mbuf || !MemOk(mbuf, (size_t)mp * 2 * 480)) return;
+    const uint16_t* mm = (const uint16_t*)(uintptr_t)mbuf;
+    auto frameRGB = [&](int x, int y, int& r, int& g, int& b) {
+        if (x < 0 || y < 0 || x >= W || y >= H) { r = g = b = -999; return; }
+        int row = h.biHeight > 0 ? H - 1 - y : y;
+        const uint8_t* p = (const uint8_t*)bits + (size_t)row * pitch;
+        if (bpp == 16) { uint16_t c = ((const uint16_t*)p)[x]; r = (c >> 11) << 3; g = ((c >> 5) & 63) << 2; b = (c & 31) << 3; }
+        else { uint32_t c = ((const uint32_t*)p)[x]; r = (c >> 16) & 255; g = (c >> 8) & 255; b = c & 255; }
+    };
+    // samples on MM6's picture (a grid, away from the very edge)
+    double best = 1e30; float bs = 0, bx = 0, by = 0;
+    auto err = [&](float s, float ox, float oy) {
+        double e = 0; int n = 0;
+        for (int gy = 0; gy < 18; gy++) for (int gx = 0; gx < 24; gx++) {
+            int x = 14 + gx * 26, y = 12 + gy * 26;
+            uint16_t c = mm[(size_t)y * mp + x]; int r0 = (c >> 11) << 3, g0 = ((c >> 5) & 63) << 2, b0 = (c & 31) << 3;
+            int r, g, b; frameRGB((int)(ox + (x + 0.5f) * s), (int)(oy + (y + 0.5f) * s), r, g, b);
+            if (r < -1) return 1e30;
+            e += abs(r - r0) + abs(g - g0) + abs(b - b0); n++;
+        }
+        return n ? e / n : 1e30;
+    };
+    for (float k = 0.40f; k <= 1.001f; k += 0.005f) {                  // the picture's height: 40 % .. 100 % of the frame's
+        float s = H * k / 480.0f, ox = (W - 640 * s) * 0.5f, oy = (H - 480 * s) * 0.5f;
+        double e = err(s, ox, oy); if (e < best) { best = e; bs = s; bx = ox; by = oy; }
+    }
+    // (a refinement of the place around the centred one)
+    if (bs > 0) { float cx = bx, cy = by; for (int ddy = -6; ddy <= 6; ddy++) for (int ddx = -6; ddx <= 6; ddx++) { double e = err(bs, cx + ddx, cy + ddy); if (e < best) { best = e; bx = cx + ddx; by = cy + ddy; } } }
+    bool ok = bs > 0 && best < 40;                                     // (average difference per pixel, three channels)
+    if (ok) {
+        float kx = (float)dw / sw, ky = (float)dh / sh;
+        RECT r = {(LONG)(dx + (bx - sx) * kx), (LONG)(dy + (by - sy) * ky), (LONG)(dx + (bx + 640 * bs - sx) * kx), (LONG)(dy + (by + 480 * bs - sy) * ky)};
+        if (!loadRectOk || memcmp(&r, &loadRect, sizeof r)) Diag("Load Game: the enhancer shows MM6's window at %ld,%ld - %ld,%ld of the window (%.0f%% of its frame's height, difference %.1f)", r.left, r.top, r.right, r.bottom, bs * 480 * 100 / H, best);
+        loadRect = r; loadRectAt = now;
+    }
+    loadRectOk = ok;
+}
+bool GePresent_LoadRect(RECT& r) { if (!loadRectOk || GetTickCount() - loadRectAt > 1500) return false; r = loadRect; return true; }
 static int WINAPI Hk_SetDIBitsToDevice(HDC dc, int xd, int yd, DWORD w, DWORD h, int xs, int ys, UINT start, UINT lines,
                                        const VOID* bits, const BITMAPINFO* bmi, UINT use) {
     HWND wnd;
@@ -700,6 +755,7 @@ static int WINAPI Hk_SetDIBitsToDevice(HDC dc, int xd, int yd, DWORD w, DWORD h,
     if (use == DIB_RGB_COLORS && OurWindow(dc, wnd) && start == 0 && lines >= (UINT)abs(bmi->bmiHeader.biHeight)) {
         // ys: the lower-left corner for bottom-up DIBs
         int H = abs(bmi->bmiHeader.biHeight), top = bmi->bmiHeader.biHeight > 0 ? H - ys - (int)h : ys;
+        MeasureLoadRect(bits, bmi, xs, top, (int)w, (int)h, xd, yd, (int)w, (int)h);
         if (remixMode) {
             EnterCriticalSection(&cs);
             bool ok = BlitShared(bits, bmi, xs, top, (int)w, (int)h, xd, yd, (int)w, (int)h, wnd);
@@ -724,6 +780,7 @@ static int WINAPI Hk_StretchDIBits(HDC dc, int xd, int yd, int wd, int hd, int x
     if (rop != SRCCOPY) Diag_Fail(DR_GDI, "StretchDIBits with a raster operation other than SRCCOPY");
     if (use == DIB_RGB_COLORS && rop == SRCCOPY && OurWindow(dc, wnd)) {
         int H = abs(bmi->bmiHeader.biHeight), top = bmi->bmiHeader.biHeight > 0 ? H - ys - hs : ys;
+        MeasureLoadRect(bits, bmi, xs, top, ws, hs, xd, yd, wd, hd);
         if (remixMode) {
             EnterCriticalSection(&cs);
             bool ok = BlitShared(bits, bmi, xs, top, ws, hs, xd, yd, wd, hd, wnd);

@@ -888,19 +888,26 @@ static bool RenderRect(RECT& r) {
     RECT d, b; if (LoadInset(d, b)) r = d;
     return fw > 0;
 }
-// 6.71: the main menu's Load Game with the Graphics Enhancer's 16:9 picture: the enhancer shows MM6's 640x480 window
-// smaller, framed in the middle of its picture (3/4 of the 4:3 box's height - measured on the user's 2560x1440 screen:
-// 1440 x 1080 at 560, 180), while the mouse was taken for the whole 4:3 box: clicks and the controller's cursor missed
-// the tick and the cross. d: where it is shown, b: the 4:3 box. [Display] LoadScreenScale (percent, 75; 100 = off).
+// 6.71 / 6.72: the main menu's Load Game: the Graphics Enhancer shows MM6's 640x480 window smaller, framed in the middle
+// of its picture, while the mouse was taken for the whole 4:3 box - clicks and the controller's cursor missed the tick
+// and the cross. d: where it is shown, b: the 4:3 box. 6.72: d is measured on the enhancer's frames themselves (the
+// scale and place where they match MM6's own picture), so it fits any resolution, window size and shape; until it is
+// measured, 3/4 of the box in a wide window (6.71). [Display] LoadScreenScale = 100 turns it off.
+bool GePresent_LoadRect(RECT& r);
 static bool LoadInset(RECT& d, RECT& b) {
     if (!g_hwnd || IsBadReadPtr((const void*)0x4BCDD8, 4) || *(volatile int32_t*)0x4BCDD8 != 12 || *(volatile int32_t*)0x5F811C == -1) return false;
     if (GePresent_FrameAge() >= 400) return false;
     RECT c; if (!GetClientRect(g_hwnd, &c)) return false;
-    int w = c.right, h = c.bottom; if (w * 9 <= h * 15) return false;          // (16:9-ish windows: the enhancer's wide picture)
+    int w = c.right, h = c.bottom;
     static int pct = -1; if (pct < 0) pct = std::max(50, std::min(100, (int)GetPrivateProfileIntA("Display", "LoadScreenScale", 75, (ExeDirPath() + "MM6_DX9.ini").c_str())));
     if (pct >= 100) return false;
     int fw = std::min(w, h * 4 / 3), fh = fw * 3 / 4;
     b = RECT{(w - fw) / 2, (h - fh) / 2, (w - fw) / 2 + fw, (h - fh) / 2 + fh};
+    if (GePresent_LoadRect(d)) {
+        if (abs(d.left - b.left) <= 2 && abs(d.top - b.top) <= 2 && abs(d.right - b.right) <= 2 && abs(d.bottom - b.bottom) <= 2) return false;   // (shown as the mouse is taken: nothing to do)
+        return d.right - d.left > 64 && d.bottom - d.top > 48;
+    }
+    if (w * 9 <= h * 15) return false;
     int iw = fw * pct / 100, ih = fh * pct / 100;
     d = RECT{(w - iw) / 2, (h - ih) / 2, (w - iw) / 2 + iw, (h - ih) / 2 + ih};
     return true;

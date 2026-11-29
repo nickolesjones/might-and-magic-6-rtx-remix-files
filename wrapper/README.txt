@@ -1,4 +1,4 @@
-MM6 DX9 v6.71 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v6.72 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,17 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+LOAD GAME CLICKS FIT ANY RESOLUTION AND SHAPE (6.72)
+  6.71 took the main menu's Load Game window as 3/4 of the screen's height
+  (measured on a 2560x1440 screen). Now it is measured on the picture itself:
+  MM6 DX9 compares the Graphics Enhancer's frame with MM6's own 640x480
+  picture and finds the size and place where it is shown - at any
+  resolution, window size and aspect ratio (16:9, 16:10, 21:9, 4:3 ...).
+  The mouse, the controller's cursor and its clicks follow that. (Until the
+  first frame is measured, a wide window uses 6.71's 3/4.) The render log
+  notes what was found ("Load Game: the enhancer shows MM6's window at ...").
+  [Display] LoadScreenScale = 100 turns it off. Nothing else changed.
 
 MAIN MENU LOAD GAME: CLICKS WHERE THE BUTTONS ARE DRAWN (6.71)
   With the Graphics Enhancer's 16:9 menu picture, the main menu's Load Game
