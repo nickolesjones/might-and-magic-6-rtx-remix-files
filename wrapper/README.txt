@@ -1,4 +1,4 @@
-MM6 DX9 v6.83 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v6.84 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,16 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+BACK / LEAVE NO LONGER TRAVELS (6.84, controller)
+  In the game view, A is Space plus a left click (Space works doors,
+  levers and talking). On MM6's other screens in the game (houses,
+  stables and boats, people, the "travel to ...?" question at a map's
+  edge, dungeon entrances) MM6 takes Space as "yes" or "the chosen
+  option". Pressing A on Back, Leave or the cross went through as Space
+  first, so the party travelled instead of leaving. On those screens A is
+  now only the click: what is under the cursor is what happens. In the
+  game view A works as before.
 
 INDOOR CAMERA: NO FALLBACK TO THE OUTDOOR VIEW (6.83)
   A render log from 6.81 at the puzzle panel showed the mismatch exactly.

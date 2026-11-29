@@ -459,6 +459,19 @@ void Pad_Poll() {
             }
             if (held[i]) { if (!in[i]) { held[i] = false; if (heldCode[i]) { Fire((uint16_t)heldCode[i], false); heldCode[i] = 0; } } continue; }
         }
+        // 6.84: on MM6's own screens in the game (houses, dialogs, the "travel to ..." question at a map's edge...) A is
+        //  only the click. With Space as well (A's game-view binding), MM6 took Space as "yes / the chosen topic": a
+        //  click on Back / Leave / the cross went through as Space first and the party travelled instead.
+        if (i == PI_A && g_companion && inGame) {
+            static bool aHeld = false;
+            int ms = MM6Screen();
+            if (in[i] && !prevIn_tmp[i] && ms != 0 && ms > 0) {
+                Fire(BC_LCLICK, true); aHeld = true;
+                static int said = 0; if (said++ < 5) Log("controller: A on MM6 screen %d - a click only (no Space)", ms);
+                continue;
+            }
+            if (aHeld) { if (!in[i]) { aHeld = false; Fire(BC_LCLICK, false); } continue; }
+        }
         if (i == PI_LB || i == PI_RB) {
             // (a press while the pages are switching is swallowed - it would be Tab / Enter in the game view)
             if (in[i] && !prevIn_tmp[i] && (Pad_PageScreen() || pgState || NowMs() - pageAt < 700)) {
