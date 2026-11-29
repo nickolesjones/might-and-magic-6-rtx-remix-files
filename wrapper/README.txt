@@ -1,4 +1,4 @@
-MM6 DX9 v6.86 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v6.87 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,16 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+CREATE PARTY BACK AS IT WAS; CLICKS LOGGED IN FULL (6.87)
+  6.86's own picture of Create Party is off again by default: the
+  Graphics Enhancer's 16:9 picture is shown, at its scale, as before.
+  ([Display] CreatePartyFill = 1 or 2 still turns 6.86's way on.) On the
+  controller, A is still only a click there.
+  The render log's click lines now carry MM6's own mouse position
+  (read straight from the game, also in the main menu, where it said 0,0)
+  and which of MM6's buttons is under it (its action and parameter). So a
+  click that does the wrong thing shows exactly where MM6 took it.
 
 CREATE PARTY SHOWN AS MM6 DRAWS IT (6.86, RTX mode)
   The Graphics Enhancer shows the main menu's pictures in 16:9 with its

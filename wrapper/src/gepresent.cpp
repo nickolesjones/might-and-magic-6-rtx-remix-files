@@ -753,7 +753,7 @@ bool GePresent_LoadRect(RECT& r) { if (!loadRectOk || GetTickCount() - loadRectA
 //  view is; StretchProc (companion.cpp, LoadInset) moves the mouse from the whole window into the 4:3 box the mouse is
 //  taken for, so every click lands on what is drawn under it. [Display] CreatePartyFill = 0: the enhancer's frame.
 static int CpMode() {                    // 0 the enhancer's frame, 1 MM6's picture in the 4:3 box, 2 stretched over the window
-    static int v = -1; if (v < 0) v = std::max(0, std::min(2, (int)GetPrivateProfileIntA("Display", "CreatePartyFill", 1, (ExeDirPath() + "MM6_DX9.ini").c_str())));
+    static int v = -1; if (v < 0) v = std::max(0, std::min(2, (int)GetPrivateProfileIntA("Display", "CreatePartyFill", 0, (ExeDirPath() + "MM6_DX9.ini").c_str())));
     return v;
 }
 static bool CpScreen() { return remixMode && CpMode() > 0 && MemOk(0x4BCDD8, 4) && MemOk(0x5F811C, 4) && *(volatile int32_t*)0x4BCDD8 == 21 && *(volatile int32_t*)0x5F811C != -1; }

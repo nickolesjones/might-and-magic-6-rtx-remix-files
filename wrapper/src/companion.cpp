@@ -765,6 +765,8 @@ static void StretchHook() {
     Log("stretch: mouse of the enhancer's 4:3 screens matched (window procedure wrapped)");
 }
 static bool RenderRect(RECT& r);
+static int LgI4(uint32_t a);
+static void MM6ControlAt(int x, int y, int& act, int& par);
 static void ClickTrace() {
     static bool down = false; static DWORD pendAt = 0; static POINT pc; static RECT cr; static int n = 0;
     bool now = (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0;
@@ -779,8 +781,12 @@ static void ClickTrace() {
             RECT rb = {}; RenderRect(rb);
             int rw = rb.right - rb.left, rh = rb.bottom - rb.top;
             int ex = rw > 0 ? (int)((pc.x - rb.left) * 640LL / rw) : -1, ey = rh > 0 ? (int)((pc.y - rb.top) * 480LL / rh) : -1;
-            Diag("click %d: window %ld,%ld of %ldx%ld | GrayFace's 4:3 box %d,%d-%d,%d -> %d,%d expected | MM6's mouse %d,%d | screen %d | enhancer frame %dx%d | aspect %d stretch %d",
-                 n, pc.x, pc.y, cr.right, cr.bottom, (int)rb.left, (int)rb.top, (int)rb.right, (int)rb.bottom, ex, ey, g_sh.mmMouseX, g_sh.mmMouseY, g_sh.screen, g_diag.lastW, g_diag.lastH, g_cfg.aspect, g_cfg.stretch);
+            // 6.87: MM6's own mouse (Game.Mouse 0x6A6110: X +0x10, Y +0x14) and screen read directly (the bridge's copy is
+            //  0,0 in the main menu), and which of MM6's buttons is under it (action, parameter)
+            int mx = LgI4(0x6A6120), my = LgI4(0x6A6124), ms = LgI4(0x4BCDD8), act = -1, par = 0;
+            MM6ControlAt(mx, my, act, par);
+            Diag("click %d: window %ld,%ld of %ldx%ld | GrayFace's 4:3 box %d,%d-%d,%d -> %d,%d expected | MM6's mouse %d,%d (MM6 screen %d, button there: action %d param %d) | screen %d | enhancer frame %dx%d | aspect %d stretch %d",
+                 n, pc.x, pc.y, cr.right, cr.bottom, (int)rb.left, (int)rb.top, (int)rb.right, (int)rb.bottom, ex, ey, mx, my, ms, act, par, g_sh.screen, g_diag.lastW, g_diag.lastH, g_cfg.aspect, g_cfg.stretch);
         }
     }
 }
@@ -924,6 +930,20 @@ static bool LgReadable(uint32_t a, size_t n) {
     return (uintptr_t)mi.BaseAddress + mi.RegionSize >= a + n;
 }
 static int LgI4(uint32_t a) { return LgReadable(a, 4) ? *(volatile int32_t*)(uintptr_t)a : 0; }
+static void MM6ControlAt(int x, int y, int& act, int& par) {     // 6.87: the topmost of MM6's dialog buttons at a 640x480 place
+    act = -1; par = 0;
+    for (int i = -1; i < 7; i++) {
+        uint32_t d = i < 0 ? (uint32_t)LgI4(0x4D50CC) : 0x4D48F8 + i * 0x54;
+        if (!d || !LgReadable(d, 0x54)) continue;
+        uint32_t ptr = (uint32_t)LgI4(d + 0x4C); int n = 0;
+        while (ptr && n++ < 200 && LgReadable(ptr, 0x34)) {
+            const volatile int32_t* c = (const volatile int32_t*)(uintptr_t)ptr;
+            if (c[2] > 0 && c[3] > 0 && x >= c[0] && x < c[0] + c[2] && y >= c[1] && y < c[1] + c[3]) { act = c[8]; par = c[9]; return; }
+            ptr = (uint32_t)LgI4(ptr + 0x30);
+        }
+        if (i < 0 && act >= 0) return;
+    }
+}
 int LoadGame_ButtonAt(int x, int y) {
     for (int i = -1; i < 7; i++) {
         uint32_t d = i < 0 ? (uint32_t)LgI4(0x4D50CC) : 0x4D48F8 + i * 0x54;
