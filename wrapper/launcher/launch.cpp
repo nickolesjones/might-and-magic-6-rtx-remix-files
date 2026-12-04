@@ -1163,6 +1163,17 @@ static void SyncIniFiles(const std::string& dir, bool companion) {
         else if (!KvGet(ge, "Renderer", r) || (hadNoGpu && r == "0")) KvSet(ge, "Renderer", "1");   // back on after 3.5 turned it off
         if (ge != before && SaveText(geF, ge)) g_syncLog += "MM6GraphicsEnhancer.ini: NewHUD, FullHD, TexturesHD = 1, Supersampling = 0\r\n";
     }
+    // 7.10: the render distance - the whole area. The 3D world on the graphics card (Direct3D 9 and RTX Remix) draws
+    //  the whole map (terrain, water, trees, buildings, people) out to 320000 units; MM6's own engine (what it sees,
+    //  lights, picks and moves) is set to the enhancer's widest view, Maximum (31232, its limit - 32768 would overflow
+    //  MM6's 16.16 sums). MM6_DX9.ini [Display] FullViewDistance = 0 leaves the enhancer's own setting.
+    if (companion && !ge.empty() && GetPrivateProfileIntA("Display", "FullViewDistance", 1, ini.c_str())) {
+        std::string vr;
+        if (!KvGet(ge, "ViewRange", vr) || vr != "2") {
+            KvSet(ge, "ViewRange", "2");
+            if (SaveText(geF, ge)) g_syncLog += "MM6GraphicsEnhancer.ini: ViewRange = 2 (Maximum - the render distance the whole area)\r\n";
+        }
+    }
     // 4.35: the enhancer's profile for the GPU world / RTX Remix. With the 3D world on the graphics card the enhancer's own
     // HD picture is never shown, so its CPU effects on it only cost time - and some disagree with the Direct3D 9 / RTX
     // world: View shear tilts the enhancer's camera (clicks then miss what the GPU world shows), its 2D shadows, AO,

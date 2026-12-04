@@ -1,4 +1,4 @@
-MM6 DX9 v7.09 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v7.10 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,16 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+RENDER DISTANCE: THE WHOLE AREA (7.10)
+  - The 3D world on the graphics card (Direct3D 9 and RTX Remix) draws the
+    whole map - terrain, water, trees, buildings, people - with no distance
+    cut-off, out to 320000 units (the view reached 90000 before 7.06).
+  - MM6's own engine (what it sees, lights, lets you click and moves) is set
+    to the Graphics Enhancer's widest view, Maximum (31232 units - its
+    limit; past 32768 MM6's sums overflow): the launcher writes ViewRange = 2
+    into Data\MM6GraphicsEnhancer.ini. MM6_DX9.ini [Display]
+    FullViewDistance = 0 leaves the enhancer's own setting.
 
 TREES: ROOTS IN THEIR PLACE, NO GAPS (7.09, the 3D trees)
   - The roots sit where a real tree's do: each grows out of the trunk's
