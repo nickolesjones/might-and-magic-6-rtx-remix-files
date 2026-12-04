@@ -1,4 +1,4 @@
-MM6 DX9 v7.16 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v7.17 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,23 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+RTX: REAL SEE-THROUGH WATER, WAVES FURTHER OUT (7.17)
+  The other way from 7.16: the water in RTX Remix is see-through again - but
+  now as RTX Remix's own translucent water material instead of plain blending
+  (which RTX Remix drew as clear glass: only the bed was seen near you). The
+  material refracts the bed below, reflects the sky and shore at a low angle,
+  is clear looking straight down, and its colour deepens with the depth of
+  water the light goes through (blue-turquoise). It is given by a small mod
+  keyed to the water's picture, rtx-remix\mods\MM6DX9Water\mod.usda,
+  written when the game starts: RTX Remix reads mods when it starts, so the
+  first time START THE GAME ONCE MORE. The whole surface - near, far and the
+  waves - is this one material.
+  - The moving waves now reach 9000 units out (were 4400), fading to the
+    flat surface beyond: more of the water moves (heavier, by request).
+    [Display] WaterWaveRange = 9000 (2000 - 30000).
+  - [Display] RtxWaterSolid = 1 brings back 7.16's solid water; RtxRealWater
+    = 0 removes the mod.
 
 RTX: ALL THE WATER THERE, NEAR AND FAR (7.16)
   In RTX Remix the water near you was see-through, and RTX Remix showed it

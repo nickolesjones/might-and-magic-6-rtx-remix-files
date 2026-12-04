@@ -1269,7 +1269,7 @@ static void OceanMaps(std::vector<uint32_t>& nrm, std::vector<uint32_t>& tint, i
 static void RemixWaterMod(uint64_t hash) {
     static bool done = false; if (done) return; done = true;
     const std::string dir = ExeDirPath() + "rtx-remix\\mods\\MM6DX9Water", file = dir + "\\mod.usda";
-    if (GetPrivateProfileIntA("Display", "RtxRealWater", 0, (ExeDirPath() + "MM6_DX9.ini").c_str()) == 0) { DeleteFileA(file.c_str()); RemoveDirectoryA(dir.c_str()); return; }
+    if (GetPrivateProfileIntA("Display", "RtxRealWater", 1, (ExeDirPath() + "MM6_DX9.ini").c_str()) == 0) { DeleteFileA(file.c_str()); RemoveDirectoryA(dir.c_str()); return; }
     char h[24]; snprintf(h, sizeof h, "%016llX", (unsigned long long)hash);
     std::string usd =
         "#usda 1.0\n(\n    doc = \"MM6 DX9: the water as RTX Remix's translucent material\"\n    upAxis = \"Z\"\n)\n\n"
@@ -1280,7 +1280,7 @@ static void RemixWaterMod(uint64_t hash) {
         "                uniform asset info:mdl:sourceAsset = @AperturePBR_Translucent.mdl@\n"
         "                uniform token info:mdl:sourceAsset:subIdentifier = \"AperturePBR_Translucent\"\n"
         "                float inputs:ior_constant = 1.33\n"
-        "                color3f inputs:transmittance_color = (0.30, 0.84, 0.80)\n"
+        "                color3f inputs:transmittance_color = (0.34, 0.74, 0.84)\n"
         "                float inputs:transmittance_measurement_distance = 260\n"
         "                bool inputs:thin_walled = 0\n"
         "            }\n        }\n    }\n}\n";
@@ -1327,7 +1327,7 @@ static Tex* WaterTexK(int k) {
         float al = std::min(255.0f, B[3] + 26 * (1 - shade) + 110 * crest);
         im.px[(size_t)y * N + x] = (uint32_t)al << 24 | (uint32_t)std::min(255.0f, r) << 16 | (uint32_t)std::min(255.0f, g) << 8 | (uint32_t)std::min(255.0f, b);
     }
-    if (k == 1 && drawLit) RemixWaterMod(XXH3_64bits(im.px.data(), im.px.size() * 4));   // (6.16)
+    // (7.17: RTX Remix's water material is now keyed to the one water surface's picture - WaterGradTexT)
     return Upload(key, im);
 }
 // 6.13: light playing on the sea bed - a soft web of bright lines (the waves focusing the sun), drifting
@@ -5066,6 +5066,24 @@ static wl::Mat lastV, lastP;                                            // (the 
 //    distance per corner (the distances brought up to date when you have moved 300 units).
 static const float OW_SHAL[4] = {0.14f, 0.42f, 0.52f, 0.50f}, OW_DEEP[4] = {0.04f, 0.14f, 0.30f, 0.90f};   // (7.15: bluer, as shader-pack water)
 static const float OW_SEEN_S[3] = {0.22f, 0.55f, 0.66f}, OW_SEEN_D[3] = {0.07f, 0.22f, 0.40f};   // (7.13: the water as it looks, solid)
+// 7.17: RTX Remix's real water: the one surface see-through, as RTX Remix's own translucent water material (refraction,
+//  the sky and shore reflected at a low angle, clear looking down, the colour deepening with the water's depth) - the
+//  material given by a mod keyed to this picture (rtx-remix\mods\MM6DX9Water: written when the game starts, read by
+//  RTX Remix when it starts - the first time, start the game once more). Colour by depth; never solid.
+static Tex* WaterGradTexT() {
+    auto it = texCache.find("w:gradT1"); if (it != texCache.end()) return it->second.ok ? &it->second : nullptr;
+    wl::Image im; im.w = im.h = 64; im.px.resize(64 * 64);
+    for (int y = 0; y < 64; y++) for (int x = 0; x < 64; x++) {
+        float t = (y + 0.5f) / 64, kk = std::min(1.0f, t * 1.1f);
+        float c[4]; for (int i = 0; i < 4; i++) c[i] = OW_SHAL[i] + (OW_DEEP[i] - OW_SHAL[i]) * kk;
+        c[3] = std::max(c[3], 0.62f);
+        im.px[(size_t)y * 64 + x] = (uint32_t)(c[3] * 255) << 24 | (uint32_t)(c[0] * 255) << 16 | (uint32_t)(c[1] * 255) << 8 | (uint32_t)(c[2] * 255);
+    }
+    RemixWaterMod(XXH3_64bits(im.px.data(), im.px.size() * 4));
+    return Upload("w:gradT1", im);
+}
+static bool RtxWaterSolid() { static int v = -1; if (v < 0) v = GetPrivateProfileIntA("Display", "RtxWaterSolid", 0, (ExeDirPath() + "MM6_DX9.ini").c_str()) != 0; return v != 0; }
+static float WaveRange() { static float v = -1; if (v < 0) v = (float)std::max(2000, std::min(30000, (int)GetPrivateProfileIntA("Display", "WaterWaveRange", 9000, (ExeDirPath() + "MM6_DX9.ini").c_str()))); return v; }
 static Tex* WaterGradTex() {                                             // u: distance, v: depth - the RTX colours
     // 7.16: RTX Remix - the water solid everywhere, its colour by depth only (the shore's shallows a lighter, sandy
     //  turquoise, the deep blue). See-through, RTX Remix showed the near water as clear glass - only the sea bed was
@@ -5215,7 +5233,7 @@ static void BuildWaves(const std::vector<BedV>& src, float ex, float ey, float e
             BedV q; q.x = A.x * w0 + B.x * u + C.x * v; q.y = A.y * w0 + B.y * u + C.y * v; q.z = A.z * w0 + B.z * u + C.z * v;
             float dep = dA * w0 + dB * u + dC * v;
             float rx = q.x - ex, ry = q.y - ey, rr = sqrtf(rx * rx + ry * ry);
-            float fade = 1.0f - std::max(0.0f, std::min(1.0f, (rr - 3400.0f) / 1000.0f)); fade = fade * fade * (3 - 2 * fade);
+            float fade = 1.0f - std::max(0.0f, std::min(1.0f, (rr - (WaveRange() - 1100.0f)) / 1000.0f)); fade = fade * fade * (3 - 2 * fade);
             float calm = std::max(0.0f, std::min(1.0f, dep / 70.0f));           // (calm in the shallows at the shore)
             float f = fade * calm * amp, h, gx, gy; SeaWave(q.x, q.y, ts, h, gx, gy);
             q.z += h * f; gx *= f; gy *= f;
@@ -5326,7 +5344,7 @@ static void DrawOneWater(IDirect3DDevice9* d, float ex, float ey, float ez) {
                 sGen = bedGen; sDev = d; sEx = ex; sEy = ey; sNear.clear(); sFar.clear(); KeptRelease(sFarVB);
                 for (size_t i = 0; i + 2 < base.size(); i += 3) {
                     bool nearT = false;
-                    for (int k = 0; k < 3; k++) { const BedV& v = base[i + k]; if ((v.x - ex) * (v.x - ex) + (v.y - ey) * (v.y - ey) < 4500.0f * 4500.0f) nearT = true; }
+                    for (int k = 0; k < 3; k++) { const BedV& v = base[i + k]; if ((v.x - ex) * (v.x - ex) + (v.y - ey) * (v.y - ey) < (WaveRange() + 100) * (WaveRange() + 100)) nearT = true; }
                     std::vector<BedV>& dst = nearT ? sNear : sFar; dst.push_back(base[i]); dst.push_back(base[i + 1]); dst.push_back(base[i + 2]);
                 }
                 sFarVB.gen = 0xFFFFFFFFu;
@@ -5344,7 +5362,8 @@ static void DrawOneWater(IDirect3DDevice9* d, float ex, float ey, float ez) {
         return;
     }
     // RTX (and Direct3D 9 without shaders): one picture of the colours, by depth (v) and distance (u) at each corner
-    Tex* gt = WaterGradTex(); if (!gt) { d->SetRenderState(D3DRS_ZWRITEENABLE, zw); return; }
+    const bool solidW = RtxWaterSolid();
+    Tex* gt = solidW ? WaterGradTex() : WaterGradTexT(); if (!gt) { d->SetRenderState(D3DRS_ZWRITEENABLE, zw); return; }
     // 7.08: RTX Remix took the far water - however little see-through - as glass and showed the sea bed through it at
     //  a low angle (a band of brown sand out to the horizon; only the sea past the map's edge, with no bed under it,
     //  showed blue). The water is see-through near the eye only now; from 4500 units out it is drawn solid (no blending),
@@ -5353,7 +5372,7 @@ static void DrawOneWater(IDirect3DDevice9* d, float ex, float ey, float ez) {
     static std::vector<BedV> rv, rvFar, rvSrc, rvWave; static float rvEx = 1e9f, rvEy = 1e9f; static uint32_t rvGen = 0xFFFFFFFFu; static KeptVB rvVB, rvFarVB; static IDirect3DDevice9* rvDev = nullptr;
     if (rvGen != bedGen || rvDev != d || fabsf(ex - rvEx) + fabsf(ey - rvEy) > 300) {
         rvGen = bedGen; rvDev = d; rvEx = ex; rvEy = ey; rv.clear(); rvFar.clear(); rvSrc.clear(); KeptRelease(rvVB); KeptRelease(rvFarVB);
-        const float NEAR2 = 4500.0f * 4500.0f;
+        const float NEAR2 = WaterWavesOn() ? (WaveRange() + 100) * (WaveRange() + 100) : 4500.0f * 4500.0f;   // (7.17: the waves out to WaterWaveRange)
         for (size_t i = 0; i + 2 < base.size(); i += 3) {
             BedV q[3] = {base[i], base[i + 1], base[i + 2]}; bool nearT = false;
             for (BedV& v : q) {
@@ -5372,12 +5391,12 @@ static void DrawOneWater(IDirect3DDevice9* d, float ex, float ey, float ez) {
     d->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_SELECTARG1); d->SetTextureStageState(0, D3DTSS_ALPHAARG1, D3DTA_TEXTURE);
     d->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP); d->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
     if (!rvFar.empty()) {                                              // (7.08: the far water, solid)
-        d->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE);
+        d->SetRenderState(D3DRS_ALPHABLENDENABLE, solidW ? FALSE : TRUE);   // (7.17: see-through as RTX Remix's water, unless RtxWaterSolid)
         if (KeptReady(rvFarVB, d, rvFar, D3DFVF_XYZ | D3DFVF_NORMAL | D3DFVF_DIFFUSE | D3DFVF_TEX1)) KeptDraw(d, rvFarVB, sizeof(BedV));
         else for (size_t i = 0; i < rvFar.size(); i += 3 * 20000) d->DrawPrimitiveUP(D3DPT_TRIANGLELIST, (UINT)std::min<size_t>(20000, (rvFar.size() - i) / 3), &rvFar[i], sizeof(BedV));
         d->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE);
     }
-    d->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE);                  // (7.16: RTX - all of it solid)
+    d->SetRenderState(D3DRS_ALPHABLENDENABLE, solidW ? FALSE : TRUE);  // (7.16: RTX solid - [Display] RtxWaterSolid = 1; 7.17: by default see-through, RTX Remix's water)
     if (!rv.empty() && WaterWavesOn()) {                                // (7.15: the near water as moving waves)
         BuildWaves(rvSrc, ex, ey, ez, true, rvWave);
         for (size_t i = 0; i < rvWave.size(); i += 3 * 20000) d->DrawPrimitiveUP(D3DPT_TRIANGLELIST, (UINT)std::min<size_t>(20000, (rvWave.size() - i) / 3), &rvWave[i], sizeof(BedV));
