@@ -5233,7 +5233,7 @@ static void BuildWaves(const std::vector<BedV>& src, float ex, float ey, float e
             BedV q; q.x = A.x * w0 + B.x * u + C.x * v; q.y = A.y * w0 + B.y * u + C.y * v; q.z = A.z * w0 + B.z * u + C.z * v;
             float dep = dA * w0 + dB * u + dC * v;
             float rx = q.x - ex, ry = q.y - ey, rr = sqrtf(rx * rx + ry * ry);
-            float fade = 1.0f - std::max(0.0f, std::min(1.0f, (rr - (WaveRange() - 1100.0f)) / 1000.0f)); fade = fade * fade * (3 - 2 * fade);
+            float fade = 1.0f - std::max(0.0f, std::min(1.0f, (rr - (WaveRange() - 2700.0f)) / 1000.0f)); fade = fade * fade * (3 - 2 * fade);
             float calm = std::max(0.0f, std::min(1.0f, dep / 70.0f));           // (calm in the shallows at the shore)
             float f = fade * calm * amp, h, gx, gy; SeaWave(q.x, q.y, ts, h, gx, gy);
             q.z += h * f; gx *= f; gy *= f;
@@ -5370,7 +5370,7 @@ static void DrawOneWater(IDirect3DDevice9* d, float ex, float ey, float ez) {
     //  so the whole ocean's surface shows all the way across. The colour picture turns solid before 4500, so there is no
     //  seam where the two meet.
     static std::vector<BedV> rv, rvFar, rvSrc, rvWave; static float rvEx = 1e9f, rvEy = 1e9f; static uint32_t rvGen = 0xFFFFFFFFu; static KeptVB rvVB, rvFarVB; static IDirect3DDevice9* rvDev = nullptr;
-    if (rvGen != bedGen || rvDev != d || fabsf(ex - rvEx) + fabsf(ey - rvEy) > 300) {
+    if (rvGen != bedGen || rvDev != d || fabsf(ex - rvEx) + fabsf(ey - rvEy) > (WaterWavesOn() ? 1500 : 300)) {   // (7.19: the far water is made fine - made again every 1500 units)
         rvGen = bedGen; rvDev = d; rvEx = ex; rvEy = ey; rv.clear(); rvFar.clear(); rvSrc.clear(); KeptRelease(rvVB); KeptRelease(rvFarVB);
         const float NEAR2 = WaterWavesOn() ? (WaveRange() + 100) * (WaveRange() + 100) : 4500.0f * 4500.0f;   // (7.17: the waves out to WaterWaveRange)
         for (size_t i = 0; i + 2 < base.size(); i += 3) {
@@ -5383,6 +5383,37 @@ static void DrawOneWater(IDirect3DDevice9* d, float ex, float ey, float ez) {
             }
             std::vector<BedV>& dst = nearT ? rv : rvFar; dst.push_back(q[0]); dst.push_back(q[1]); dst.push_back(q[2]);
             if (nearT) { rvSrc.push_back(base[i]); rvSrc.push_back(base[i + 1]); rvSrc.push_back(base[i + 2]); }   // (7.15: for the waves)
+        }
+        // 7.19: the far water was not shown in RTX Remix (the sea bed seen through it - brown - until you walked close and
+        //  it became the moving waves): RTX Remix shows see-through water only in small triangles whose points do not all
+        //  face straight up (6.23 / 6.39). The far water is now cut into small triangles too - ~128 units near, coarser
+        //  with distance - each point tilted a little by the waves' slopes (standing still), so every part of the water
+        //  is shown however far
+        if (!rvFar.empty() && WaterWavesOn()) {
+            std::vector<BedV> fine; fine.reserve(rvFar.size() * 16);
+            for (size_t i = 0; i + 2 < rvFar.size(); i += 3) {
+                const BedV &A = rvFar[i], &B = rvFar[i + 1], &C = rvFar[i + 2];
+                float e1 = hypotf(B.x - A.x, B.y - A.y), e2 = hypotf(C.x - B.x, C.y - B.y), e3 = hypotf(A.x - C.x, A.y - C.y), mxE = std::max(e1, std::max(e2, e3));
+                float mx = (A.x + B.x + C.x) / 3 - ex, my = (A.y + B.y + C.y) / 3 - ey, dist = sqrtf(mx * mx + my * my);
+                float target = 128.0f * std::max(1.0f, (dist / 6000.0f) * (dist / 6000.0f));
+                int n = std::max(1, std::min(24, (int)ceilf(mxE / target)));
+                std::vector<BedV> g((n + 1) * (n + 2) / 2); int gi = 0;
+                for (int a = 0; a <= n; a++) for (int b = 0; a + b <= n; b++) {
+                    float u = a / (float)n, v = b / (float)n, w0 = 1 - u - v;
+                    BedV q = A; q.x = A.x * w0 + B.x * u + C.x * v; q.y = A.y * w0 + B.y * u + C.y * v; q.z = A.z * w0 + B.z * u + C.z * v;
+                    q.u = A.u * w0 + B.u * u + C.u * v; q.v = A.v * w0 + B.v * u + C.v * v;
+                    float h, gx, gy; SeaWave(q.x, q.y, 0.0f, h, gx, gy); gx *= 0.7f; gy *= 0.7f;
+                    float nl = 1.0f / sqrtf(gx * gx + gy * gy + 1); q.nx = -gx * nl; q.ny = -gy * nl; q.nz = nl;
+                    g[gi++] = q;
+                }
+                auto id = [&](int a, int b) { return a * (n + 1) - a * (a - 1) / 2 + b; };
+                for (int a = 0; a < n; a++) for (int b = 0; a + b < n; b++) {
+                    fine.push_back(g[id(a, b)]); fine.push_back(g[id(a + 1, b)]); fine.push_back(g[id(a, b + 1)]);
+                    if (a + b + 1 < n) { fine.push_back(g[id(a + 1, b)]); fine.push_back(g[id(a + 1, b + 1)]); fine.push_back(g[id(a, b + 1)]); }
+                }
+            }
+            static size_t lastFine = 0; if (fine.size() / 3 / 100000 != lastFine / 3 / 100000) Diag("RTX water: the far water in %u small triangles", (unsigned)(fine.size() / 3));
+            lastFine = fine.size(); rvFar.swap(fine);
         }
         rvVB.gen = 0xFFFFFFFFu; rvFarVB.gen = 0xFFFFFFFFu;               // (made again for the new distances)
     }

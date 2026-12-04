@@ -1,4 +1,4 @@
-MM6 DX9 v7.18 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v7.19 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,17 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+RTX: THE WATER SHOWN ALL THE WAY OUT (7.19)
+  Past the moving waves the water had no colour in RTX Remix - only the
+  sea bed (brown) was seen - and it turned blue as you walked towards it.
+  RTX Remix shows see-through water only in small triangles whose points do
+  not all face straight up; the far water was the map's big flat tiles. It
+  is now cut into small triangles too (about 128 units near, coarser with
+  distance), each point tilted a little by the waves' slopes (standing
+  still), so every part of the water is shown, coloured, however far. Made
+  again as you move (every 1500 units); the moving waves end well inside it.
+  Heavier on the graphics card and a short pause every 1500 units walked.
 
 RTX: THE WATER COLOURED NEAR YOU TOO (7.18)
   The near water showed little colour (only the far water was blue): the
