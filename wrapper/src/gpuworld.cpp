@@ -5067,20 +5067,18 @@ static wl::Mat lastV, lastP;                                            // (the 
 static const float OW_SHAL[4] = {0.14f, 0.42f, 0.52f, 0.50f}, OW_DEEP[4] = {0.04f, 0.14f, 0.30f, 0.90f};   // (7.15: bluer, as shader-pack water)
 static const float OW_SEEN_S[3] = {0.22f, 0.55f, 0.66f}, OW_SEEN_D[3] = {0.07f, 0.22f, 0.40f};   // (7.13: the water as it looks, solid)
 static Tex* WaterGradTex() {                                             // u: distance, v: depth - the RTX colours
-    auto it = texCache.find("w:grad4"); if (it != texCache.end()) return it->second.ok ? &it->second : nullptr;
+    // 7.16: RTX Remix - the water solid everywhere, its colour by depth only (the shore's shallows a lighter, sandy
+    //  turquoise, the deep blue). See-through, RTX Remix showed the near water as clear glass - only the sea bed was
+    //  seen near you, the water itself only far off: the whole surface was not there. Solid, every part of it is.
+    auto it = texCache.find("w:grad5"); if (it != texCache.end()) return it->second.ok ? &it->second : nullptr;
     wl::Image im; im.w = im.h = 64; im.px.resize(64 * 64);
     for (int y = 0; y < 64; y++) for (int x = 0; x < 64; x++) {
-        // 7.13: the same water all the way to the horizon - its colour by depth only (distance only a touch deeper),
-        //  and where it turns solid (4200 out, 7.08) it takes the colour the near water shows (bright turquoise over
-        //  the shallows, blue over the deep) - not a darker, greyer sea in the distance
-        float t = (y + 0.5f) / 64, df = (x + 0.5f) / 64, k = std::min(1.0f, t * 1.1f + df * 0.15f);
-        float c[4]; for (int i = 0; i < 4; i++) c[i] = OW_SHAL[i] + (OW_DEEP[i] - OW_SHAL[i]) * k;
-        { float tf = std::max(0.0f, std::min(1.0f, (df - 0.12f) / 0.18f)); tf = tf * tf * (3 - 2 * tf); c[3] = c[3] + (1.0f - c[3]) * tf;
-          float kk = std::min(1.0f, t * 1.1f);
-          for (int i = 0; i < 3; i++) c[i] += (OW_SEEN_S[i] + (OW_SEEN_D[i] - OW_SEEN_S[i]) * kk - c[i]) * tf; }
-        im.px[(size_t)y * 64 + x] = (uint32_t)(c[3] * 255) << 24 | (uint32_t)(c[0] * 255) << 16 | (uint32_t)(c[1] * 255) << 8 | (uint32_t)(c[2] * 255);
+        float t = (y + 0.5f) / 64, kk = std::min(1.0f, t * 1.1f), sh = std::max(0.0f, 1.0f - t / 0.06f);
+        float c[3]; for (int i = 0; i < 3; i++) c[i] = OW_SEEN_S[i] + (OW_SEEN_D[i] - OW_SEEN_S[i]) * kk;
+        const float shore[3] = {0.40f, 0.68f, 0.70f}; for (int i = 0; i < 3; i++) c[i] += (shore[i] - c[i]) * sh * 0.7f;
+        im.px[(size_t)y * 64 + x] = 0xFF000000u | (uint32_t)(c[0] * 255) << 16 | (uint32_t)(c[1] * 255) << 8 | (uint32_t)(c[2] * 255);
     }
-    return Upload("w:grad4", im);
+    return Upload("w:grad5", im);
 }
 static const char* OW_VS =
     "row_major float4x4 WVP : register(c0); float4 eye : register(c4);\n"
@@ -5379,6 +5377,7 @@ static void DrawOneWater(IDirect3DDevice9* d, float ex, float ey, float ez) {
         else for (size_t i = 0; i < rvFar.size(); i += 3 * 20000) d->DrawPrimitiveUP(D3DPT_TRIANGLELIST, (UINT)std::min<size_t>(20000, (rvFar.size() - i) / 3), &rvFar[i], sizeof(BedV));
         d->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE);
     }
+    d->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE);                  // (7.16: RTX - all of it solid)
     if (!rv.empty() && WaterWavesOn()) {                                // (7.15: the near water as moving waves)
         BuildWaves(rvSrc, ex, ey, ez, true, rvWave);
         for (size_t i = 0; i < rvWave.size(); i += 3 * 20000) d->DrawPrimitiveUP(D3DPT_TRIANGLELIST, (UINT)std::min<size_t>(20000, (rvWave.size() - i) / 3), &rvWave[i], sizeof(BedV));
@@ -5386,6 +5385,7 @@ static void DrawOneWater(IDirect3DDevice9* d, float ex, float ey, float ez) {
     if (KeptReady(rvVB, d, rv, D3DFVF_XYZ | D3DFVF_NORMAL | D3DFVF_DIFFUSE | D3DFVF_TEX1)) KeptDraw(d, rvVB, sizeof(BedV));
     else for (size_t i = 0; i < rv.size(); i += 3 * 20000) d->DrawPrimitiveUP(D3DPT_TRIANGLELIST, (UINT)std::min<size_t>(20000, (rv.size() - i) / 3), &rv[i], sizeof(BedV));
     }
+    d->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE);
     d->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_WRAP); d->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_WRAP);
     d->SetRenderState(D3DRS_ZWRITEENABLE, zw);
     DrawWaterMotion(d, base);                                           // (7.14)
