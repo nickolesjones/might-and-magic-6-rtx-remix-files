@@ -1,4 +1,4 @@
-MM6 DX9 v7.04 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v7.05 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,24 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+TREES: BARK AND SHAPE BY KIND (7.05, the 3D trees)
+  Each kind of tree has its own wood now, always in the original tree's
+  trunk colour:
+  - Broadleaf trees: furrowed bark (deep ridges and furrows), a broad
+    buttressed foot with thick surface roots snaking out over the ground,
+    and knots and burls on the trunk where old branches were.
+  - Pines and spruces: scaly bark (plates and flakes with dark cracks
+    between, a little reddish), a narrow flare and many thin, shallow
+    roots.
+  - Cherry trees: smooth bark with short dark lenticels (breathing pores)
+    in rows and bands of bark peeling away round the trunk; a slender
+    trunk that twists a little as it rises; a small smooth flare with few
+    roots.
+  - Dead trees: peeling bark, weathered grey and coming away in long
+    strips that show the pale bare wood and its grain beneath; a gnarled,
+    kinked trunk with knots and two broken-off branch stubs; roots laid
+    bare, long and twisted.
 
 THE WATER: ONE SURFACE, COLOURED BY DEPTH AND DISTANCE, WITH A SHADER (7.04)
   All of a map's water (sea, bays, lakes, rivers) is one surface, made

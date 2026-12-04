@@ -3607,10 +3607,10 @@ static bool TreeMesh(IDirect3DDevice9* d, Tex* t) {
     t->shape = sh;
     pt::Mesh m; pt::Build(k, sh, seed, m);
     char key[40];
-    snprintf(key, sizeof key, "tb2:%06x", t->shape.bark); std::string kb = key;
+    snprintf(key, sizeof key, "tb3:%d:%06x", (int)k, t->shape.bark); std::string kb = key;   // (7.05: the bark of its kind)
     snprintf(key, sizeof key, "%s:%06x%06x", k == pt::CONIFER ? "tn" : k == pt::CHERRY ? "tc" : "tl", t->shape.leaf, t->shape.leaf2); std::string kl = key;
     if (!crownLeaves.px.empty() && k != pt::CONIFER) kl = "tcr:" + t->name;      // (6.69: the tree's own leaves)
-    Tex* bt = nullptr; { auto it = texCache.find(kb); bt = it != texCache.end() ? &it->second : Upload(kb, pt::DeepBarkTex(t->shape.bark)); }
+    Tex* bt = nullptr; { auto it = texCache.find(kb); bt = it != texCache.end() ? &it->second : Upload(kb, pt::BarkFor(k, t->shape.bark)); }
     Tex* lt = nullptr;
     if (!m.foliage.empty()) { auto it = texCache.find(kl); lt = it != texCache.end() ? &it->second : Upload(kl, kl.compare(0, 4, "tcr:") == 0 ? crownLeaves : k == pt::CONIFER ? pt::NeedleTex(t->shape.leaf, t->shape.leaf2) : k == pt::CHERRY ? pt::BlossomTex(t->shape.leaf, t->shape.leaf2) : pt::LeafTex(t->shape.leaf, t->shape.leaf2)); }
     t->barkTex = bt && bt->ok ? bt : nullptr; t->leafTex = lt && lt->ok ? lt : nullptr;

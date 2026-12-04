@@ -30,7 +30,8 @@ struct Shape { float aspect = 0.8f;      // width / height
                float crownBot = 0.35f;    // where the crown starts (from the ground)
                float crownW = 0.8f;       // the crown's widest (width / height)
                float trunkW = 0.04f;      // the trunk's width at the ground (width / height)
-               uint32_t leaf = 0x3C6428, leaf2 = 0x5A8A3A, bark = 0x5A4636; };
+               uint32_t leaf = 0x3C6428, leaf2 = 0x5A8A3A, bark = 0x5A4636;
+               bool cherry = false; };                // (7.05: set by Build - a cherry's trunk and roots)
 static inline Shape Measure(const Image& im) {
     Shape s; if (im.w <= 0 || im.h <= 0) return s;
     s.aspect = im.w / (float)im.h;
@@ -264,6 +265,83 @@ static inline Image DeepBarkTex(uint32_t col) {
     return im;
 }
 // ---- meshes (local units: the tree 1 high, standing on 0,0,0; x y across, z up)
+// 7.05: bark by the kind of tree - each its own wood, all in the original tree's trunk colour (col):
+//  furrowed (broadleaf: DeepBarkTex - deep ridges and furrows), scaly (pines and spruces: plates and flakes with dark
+//  cracks between, a little reddish), smooth with lenticels and peeling bands (cherry: smooth, glossy bark ringed by
+//  short dark breathing pores, strips curling off), peeling (dead trees: weathered grey bark coming away in long strips,
+//  the pale bare wood with its grain and cracks showing under it)
+static inline Image ScalyBarkTex(uint32_t col) {
+    Image im; im.w = 128; im.h = 256; im.px.resize(128 * 256);
+    float R = (col >> 16) & 255, G = (col >> 8) & 255, B = col & 255;
+    if ((R + G + B) / 3 < 24) { R += 22; G += 14; B += 8; }
+    R *= 1.12f; G *= 1.0f; B *= 0.92f;                                   // (a touch of pine-bark red)
+    const int NC = 70; float cx[NC], cy[NC], sh[NC];
+    for (int i = 0; i < NC; i++) { cx[i] = (Hs(i * 13 + 7) & 1023) / 1024.0f; cy[i] = (Hs(i * 29 + 3) & 1023) / 1024.0f; sh[i] = 0.78f + 0.4f * ((Hs(i * 53 + 1) & 255) / 255.0f); }
+    for (int y = 0; y < 256; y++) for (int x = 0; x < 128; x++) {
+        float u = x / 128.0f, v = y / 256.0f, b1 = 9, b2 = 9; int bi = 0;
+        for (int i = 0; i < NC; i++) {
+            float dx = fabsf(u - cx[i]); dx = std::min(dx, 1 - dx); float dy = fabsf(v - cy[i]); dy = std::min(dy, 1 - dy);
+            float d = sqrtf(dx * dx * 1.0f + dy * dy * 0.42f);              // (plates longer than wide)
+            if (d < b1) { b2 = b1; b1 = d; bi = i; } else if (d < b2) b2 = d;
+        }
+        float edge = b2 - b1;                                           // 0 on a crack
+        float crack = std::min(1.0f, edge / 0.010f); crack = crack * crack;
+        float lift = std::min(1.0f, edge / 0.06f);                         // (the plate's middle stands out: lighter)
+        float flake = 0.9f + 0.1f * sinf((u * 70 + v * 30) + bi);           // (thin flakes on the plate)
+        float k = sh[bi] * (0.3f + 0.7f * crack) * (0.9f + 0.12f * lift) * flake;
+        im.px[(size_t)y * 128 + x] = Rgb(R * k, G * k, B * k);
+    }
+    return im;
+}
+static inline Image SmoothBarkTex(uint32_t col) {
+    Image im; im.w = 128; im.h = 256; im.px.resize(128 * 256);
+    float R = (col >> 16) & 255, G = (col >> 8) & 255, B = col & 255;
+    if ((R + G + B) / 3 < 24) { R += 24; G += 14; B += 12; }
+    R *= 1.05f; G *= 0.95f; B *= 0.95f;                                  // (cherry's red-brown)
+    for (int y = 0; y < 256; y++) for (int x = 0; x < 128; x++) {
+        float u = x / 128.0f, v = y / 256.0f;
+        float k = 1.0f + 0.05f * sinf(u * 6.2831853f * 3 + v * 4) ;         // (smooth, a soft sheen round the trunk)
+        // lenticels: short dark horizontal dashes in rows
+        int row = (int)(v * 40); float rv = v * 40 - row;
+        float off = (Hs(row * 977) & 1023) / 1024.0f, seg = fmodf(u * 9 + off * 9, 1.0f);
+        if (rv > 0.42f && rv < 0.58f && seg > 0.15f && seg < 0.62f && (Hs(row * 31 + (int)(u * 9 + off * 9)) & 3)) k *= 0.55f;
+        // peeling bands: every so often a ring of bark curling away - a lighter strip with a dark lower edge
+        float bandV = fmodf(v * 5 + 0.13f * sinf(u * 6.2831853f), 1.0f);
+        if (bandV > 0.80f && bandV < 0.86f) k *= 1.28f; else if (bandV >= 0.86f && bandV < 0.88f) k *= 0.55f;
+        im.px[(size_t)y * 128 + x] = Rgb(std::min(255.0f, R * k), std::min(255.0f, G * k), std::min(255.0f, B * k));
+    }
+    return im;
+}
+static inline Image PeelingBarkTex(uint32_t col) {
+    Image im; im.w = 128; im.h = 256; im.px.resize(128 * 256);
+    float R = (col >> 16) & 255, G = (col >> 8) & 255, B = col & 255;
+    float l = (R + G + B) / 3; R = R * 0.5f + l * 0.5f + 18; G = G * 0.5f + l * 0.5f + 18; B = B * 0.5f + l * 0.5f + 20;   // (weathered, greyed)
+    const float WR = 196, WG = 180, WB = 150;                             // (the pale bare wood)
+    for (int y = 0; y < 256; y++) for (int x = 0; x < 128; x++) {
+        float u = x / 128.0f, v = y / 256.0f;
+        // long vertical strips: some peeled away (bare wood), the rest still bark
+        int strip = (int)(u * 7 + 0.15f * sinf(v * 6.2831853f * 2)); float su = u * 7 + 0.15f * sinf(v * 6.2831853f * 2) - strip;
+        uint32_t hs = Hs(strip * 131 + 17);
+        float p0 = (hs & 255) / 255.0f, plen = 0.18f + ((hs >> 8) & 255) / 255.0f * 0.35f;   // (where along it the bark is gone)
+        float dv = fmodf(v - p0 + 1.0f, 1.0f);
+        float wob = 0.06f * sinf(v * 40.0f + strip);                        // (a ragged torn edge)
+        bool peeled = ((hs >> 16) & 3) != 0 && dv < plen && su > 0.12f + wob && su < 0.88f - wob;
+        float grain = 0.85f + 0.15f * sinf(u * 6.2831853f * 22 + sinf(v * 30) * 1.5f);
+        float r, g, b;
+        if (peeled) {
+            float crack = fmodf(v * 13 + su * 0.7f, 1.0f) < 0.03f ? 0.6f : 1.0f;
+            r = WR * grain * crack; g = WG * grain * crack; b = WB * grain * crack;
+            if (su < 0.18f || su > 0.82f) { r *= 0.55f; g *= 0.55f; b *= 0.55f; }   // (the torn edge's shadow)
+        } else {
+            float rough = 0.75f + 0.25f * ((Hs((int)(u * 90) * 977 + (int)(v * 160)) & 255) / 255.0f);
+            if (fmodf(v * 17 + strip * 0.37f, 1.0f) < 0.05f) rough *= 0.6f;     // (cracks across the old bark)
+            float split = (su < 0.06f || su > 0.94f) ? 0.45f : 1.0f;          // (the cracks between strips)
+            r = R * rough * split; g = G * rough * split; b = B * rough * split;
+        }
+        im.px[(size_t)y * 128 + x] = Rgb(std::min(255.0f, r), std::min(255.0f, g), std::min(255.0f, b));
+    }
+    return im;
+}
 struct Mesh { std::vector<Vtx> bark, foliage, hang; };   // (4.94 hang: a spruce's hanging needle curtains, their own texture)
 static inline void Quad(std::vector<Vtx>& o, const float* a, const float* b, const float* c, const float* d, const float* n, float u0, float v0, float u1, float v1) {
     Vtx A(a[0], a[1], a[2], u0, v0), B(b[0], b[1], b[2], u1, v0), C(c[0], c[1], c[2], u1, v1), D(d[0], d[1], d[2], u0, v1);
@@ -291,15 +369,41 @@ static inline void Tube(std::vector<Vtx>& o, const float* p0, const float* p1, f
     }
 }
 // 6.69: the foot of a tree - the trunk flaring out at the ground and roots reaching into it
-static inline void RootFlare(std::vector<Vtx>& o, float r0, uint32_t seed) {
+// 7.05: by kind - broadleaf (style 0): a broad buttressed foot and thick surface roots snaking out over the ground,
+//  each bending once; conifer (1): a narrow flare, many thin shallow roots; cherry (2): a small smooth flare, few roots;
+//  dead tree (3): the roots laid bare - long, gnarled, kinked twice, lifting off the ground
+static inline void RootFlare(std::vector<Vtx>& o, float r0, uint32_t seed, int style = 0) {
     Rng rg(seed ^ 0x5EED);
-    float a0[3] = {0, 0, -0.03f}, a1[3] = {0, 0, 0.07f};
-    Tube(o, a0, a1, r0 * 1.9f, r0 * 1.15f, 10, 3.0f);
-    int n = 5 + (int)(rg.f() * 2);
+    const float flare[4] = {2.1f, 1.5f, 1.4f, 1.8f}, flTop[4] = {0.09f, 0.05f, 0.05f, 0.07f};
+    float a0[3] = {0, 0, -0.03f}, a1[3] = {0, 0, flTop[style]};
+    Tube(o, a0, a1, r0 * flare[style], r0 * 1.12f, 12, 3.0f);
+    int n = style == 1 ? 8 + (int)(rg.f() * 3) : style == 2 ? 3 + (int)(rg.f() * 2) : 5 + (int)(rg.f() * 2);
     for (int i = 0; i < n; i++) {
-        float a = 6.2831853f * i / n + rg.r(-0.3f, 0.3f), len = r0 * rg.r(1.9f, 2.6f);
-        float s[3] = {cosf(a) * r0 * 0.5f, sinf(a) * r0 * 0.5f, 0.09f}, e[3] = {cosf(a) * len, sinf(a) * len, -0.04f};
-        Tube(o, s, e, r0 * 0.75f, r0 * 0.22f, 7, 3.0f);
+        float a = 6.2831853f * i / n + rg.r(-0.3f, 0.3f);
+        float len = r0 * (style == 1 ? rg.r(1.4f, 2.2f) : style == 2 ? rg.r(1.2f, 1.7f) : style == 3 ? rg.r(2.6f, 3.6f) : rg.r(2.2f, 3.2f));
+        float th = style == 1 ? 0.45f : style == 2 ? 0.55f : 0.8f;
+        float s[3] = {cosf(a) * r0 * 0.5f, sinf(a) * r0 * 0.5f, flTop[style]};
+        // the root out in two or three pieces, bending (a kink sideways), down into the ground at its end
+        int segs = style == 3 ? 3 : 2; float prev[3] = {s[0], s[1], s[2]}; float pr = r0 * th, ang = a;
+        for (int k = 1; k <= segs; k++) {
+            float t = k / (float)segs; ang += rg.r(-0.45f, 0.45f);
+            float rad = r0 * 0.5f + (len - r0 * 0.5f) * t;
+            float z = style == 3 ? flTop[style] * (1 - t) + 0.012f * sinf(t * 3.1f) : flTop[style] * (1 - t) - 0.045f * t * t;
+            float e[3] = {cosf(ang) * rad, sinf(ang) * rad, z};
+            float rr = r0 * th * (1 - 0.75f * t);
+            Tube(o, prev, e, pr, rr, 7, 3.0f);
+            prev[0] = e[0]; prev[1] = e[1]; prev[2] = e[2]; pr = rr;
+        }
+    }
+}
+// 7.05: knots and burls on a trunk - a few rounded bulges where old branches were
+static inline void Knots(std::vector<Vtx>& o, const float* p0, const float* p1, float r, uint32_t seed, int n) {
+    Rng rg(seed ^ 0xC0FFEE);
+    for (int i = 0; i < n; i++) {
+        float t = rg.r(0.15f, 0.85f), a = rg.f() * 6.2831853f, c[3] = {p0[0] + (p1[0] - p0[0]) * t, p0[1] + (p1[1] - p0[1]) * t, p0[2] + (p1[2] - p0[2]) * t};
+        float k = r * rg.r(0.35f, 0.55f), out = r * 0.75f;
+        float b0[3] = {c[0] + cosf(a) * out * 0.6f, c[1] + sinf(a) * out * 0.6f, c[2] - k * 0.5f}, b1[3] = {c[0] + cosf(a) * out, c[1] + sinf(a) * out, c[2] + k * 0.4f};
+        Tube(o, b0, b1, k * 0.9f, k * 0.35f, 6, 3.0f);
     }
 }
 // 4.94: a tall northern spruce (as in Skyrim's forests): a long straight trunk bare below (a few dead stubs), the
@@ -310,7 +414,7 @@ static inline void Conifer(const Shape& sh, uint32_t seed, Mesh& m) {
     float R = std::max(0.10f, sh.crownW * 0.5f), r0 = std::max(0.012f, sh.trunkW * 0.5f), bot = std::min(0.6f, sh.crownBot);
     float lean[2] = {rg.r(-0.012f, 0.012f), rg.r(-0.012f, 0.012f)};
     // the trunk in four pieces (a slight curve), tapering to the tip
-    RootFlare(m.bark, r0, seed);                                     // (6.69)
+    RootFlare(m.bark, r0, seed, 1);                                  // (6.69; 7.05: a conifer's shallow roots)
     float prev[3] = {0, 0, -0.02f}; float pr = r0;
     for (int k = 1; k <= 4; k++) {
         float t = k / 4.0f, p[3] = {lean[0] * t * t * 4, lean[1] * t * t * 4, t * 1.0f}, rr = r0 * (1 - t * 0.9f);
@@ -377,8 +481,22 @@ static inline void Broadleaf(const Shape& sh, uint32_t seed, Mesh& m) {
     float fork = bot + (cz - bot) * 0.25f;
     float lean[2] = {rg.r(-0.03f, 0.03f), rg.r(-0.03f, 0.03f)};
     float p0[3] = {0, 0, -0.02f}, p1[3] = {lean[0], lean[1], fork};
-    RootFlare(m.bark, r0, seed);                                     // (6.69)
-    Tube(m.bark, p0, p1, r0 * 1.15f, r0 * 0.8f, 12, 3.0f);
+    const bool cherry = sh.cherry;
+    RootFlare(m.bark, r0, seed, cherry ? 2 : 0);                     // (6.69; 7.05: by kind)
+    if (cherry) {
+        // 7.05: a cherry's trunk - slender, twisting a little as it goes up (three pieces, each turned aside)
+        float prev[3] = {p0[0], p0[1], p0[2]}; float pr = r0 * 1.05f;
+        for (int k = 1; k <= 3; k++) {
+            float t = k / 3.0f, tw = rg.r(-0.03f, 0.03f);
+            float q[3] = {p1[0] * t + tw, p1[1] * t - tw, p0[2] + (p1[2] - p0[2]) * t};
+            float rr = r0 * (1.05f - 0.3f * t);
+            Tube(m.bark, prev, q, pr, rr, 12, 3.0f);
+            prev[0] = q[0]; prev[1] = q[1]; prev[2] = q[2]; pr = rr;
+        }
+    } else {
+        Tube(m.bark, p0, p1, r0 * 1.15f, r0 * 0.8f, 12, 3.0f);
+        Knots(m.bark, p0, p1, r0, seed, 3);                              // (7.05: an old broadleaf's knots and burls)
+    }
     // main limbs: up and out into the crown, each with a few side branches
     int nl = 4 + (int)(rg.f() * 3);
     std::vector<float> ends;
@@ -431,7 +549,24 @@ static inline void Bare(const Shape& sh, uint32_t seed, Mesh& m) {
     Rng rg(seed);
     float R = std::max(0.12f, sh.crownW * 0.5f), r0 = std::max(0.02f, sh.trunkW * 0.5f);
     float p0[3] = {0, 0, -0.02f}, top[3] = {rg.r(-0.04f, 0.04f), rg.r(-0.04f, 0.04f), 1.0f};
-    RootFlare(m.bark, r0, seed);                                     // (6.69)
+    RootFlare(m.bark, r0, seed, 3);                                  // (6.69; 7.05: the roots laid bare)
+    {   // 7.05: a gnarled, leaning trunk in four kinked pieces, knots, and two broken-off thick branch stubs
+        float prev[3] = {p0[0], p0[1], p0[2]}; float pr = r0;
+        for (int k = 1; k <= 4; k++) {
+            float t = k / 4.0f, j = k < 4 ? 0.025f : 0.0f;
+            float q[3] = {top[0] * t + rg.r(-j, j), top[1] * t + rg.r(-j, j), t};
+            float rr = r0 * (1 - 0.88f * t);
+            Tube(m.bark, prev, q, pr, rr, 8, 3.0f);
+            prev[0] = q[0]; prev[1] = q[1]; prev[2] = q[2]; pr = rr;
+        }
+        Knots(m.bark, p0, top, r0, seed, 4);
+        for (int b = 0; b < 2; b++) {
+            float t = rg.r(0.3f, 0.6f), a = rg.f() * 6.2831853f, sp[3] = {top[0] * t, top[1] * t, t};
+            float l = r0 * rg.r(1.5f, 2.6f), e[3] = {sp[0] + cosf(a) * l, sp[1] + sinf(a) * l, sp[2] + l * 0.4f};
+            Tube(m.bark, sp, e, r0 * 0.45f * (1 - t), r0 * 0.38f * (1 - t), 6, 3.0f);   // (blunt: broken off)
+        }
+    }
+    if (false)
     Tube(m.bark, p0, top, r0, r0 * 0.12f, 8, 3.0f);
     for (int b = 0; b < 16; b++) {
         float t = rg.r(0.25f, 0.92f), a = rg.f() * 6.2831853f;
@@ -450,6 +585,14 @@ static inline void Bare(const Shape& sh, uint32_t seed, Mesh& m) {
 }
 static inline void Build(Kind k, const Shape& sh, uint32_t seed, Mesh& m) {
     m.bark.clear(); m.foliage.clear(); m.hang.clear();
-    if (k == CONIFER) Conifer(sh, seed, m); else if (k == BROADLEAF || k == CHERRY) Broadleaf(sh, seed, m); else if (k == BARE) Bare(sh, seed, m);
+    Shape s2 = sh; s2.cherry = k == CHERRY;
+    if (k == CONIFER) Conifer(s2, seed, m); else if (k == BROADLEAF || k == CHERRY) Broadleaf(s2, seed, m); else if (k == BARE) Bare(s2, seed, m);
 }
 }  // namespace pt
+
+namespace pt {
+// 7.05: the bark picture for a kind of tree
+static inline Image BarkFor(Kind k, uint32_t col) {
+    return k == CONIFER ? ScalyBarkTex(col) : k == CHERRY ? SmoothBarkTex(col) : k == BARE ? PeelingBarkTex(col) : DeepBarkTex(col);
+}
+}
