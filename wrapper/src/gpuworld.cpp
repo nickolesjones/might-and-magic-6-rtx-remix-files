@@ -4977,12 +4977,54 @@ static void DrawOneWater(IDirect3DDevice9* d, float ex, float ey, float ez) {
                 float dep = haveDep ? waterDepth[i + k] : 200.0f; int dc = std::max(0, std::min(255, (int)(dep / 900.0f * 255)));
                 base.push_back(BedV{q.x, q.y, q.z, 0, 0, 1, D3DCOLOR_ARGB(255, dc, 0, 0), q.x / 4096.0f, -q.y / 4096.0f});
             }
+        // 7.05: the open sea goes on past the map's edge, out to the horizon - wherever a side of the map is mostly
+        //  sea, the water carries on beyond it (deep, at the sea's own level) 220000 units out from the middle, so the
+        //  ocean is seen however far off it is (lakes and rivers inside the map are seen from anywhere already: the
+        //  whole surface is drawn every frame, with no distance limit)
+        {
+            const float MX0 = -32768, MX1 = 32256, MY0 = -32256, MY1 = 32768, R = 220000, ST = 8192;
+            int cnt[4] = {0, 0, 0, 0}; double lev[4] = {0, 0, 0, 0};          // left, right, bottom, top
+            for (const wl::Vtx& q : waterTris) {
+                if (q.x <= MX0 + 1) { cnt[0]++; lev[0] += q.z; }
+                if (q.x >= MX1 - 1) { cnt[1]++; lev[1] += q.z; }
+                if (q.y <= MY0 + 1) { cnt[2]++; lev[2] += q.z; }
+                if (q.y >= MY1 - 1) { cnt[3]++; lev[3] += q.z; }
+            }
+            bool sea[4]; float sl[4]; int nSea = 0; double all = 0;
+            for (int i = 0; i < 4; i++) { sea[i] = cnt[i] >= (int)(127 * 3 * 0.4f); sl[i] = cnt[i] ? (float)(lev[i] / cnt[i]) : 0; if (sea[i]) { nSea++; all += sl[i]; } }
+            size_t before = base.size();
+            auto rect = [&](float x0, float y0, float x1, float y1, float z) {
+                for (float y = y0; y < y1; y += ST) for (float x = x0; x < x1; x += ST) {
+                    float xa = x, xb = std::min(x1, x + ST), ya = y, yb = std::min(y1, y + ST);
+                    BedV a{xa, ya, z, 0, 0, 1, D3DCOLOR_ARGB(255, 255, 0, 0), xa / 4096.0f, -ya / 4096.0f}, b{xb, ya, z, 0, 0, 1, D3DCOLOR_ARGB(255, 255, 0, 0), xb / 4096.0f, -ya / 4096.0f},
+                         c{xb, yb, z, 0, 0, 1, D3DCOLOR_ARGB(255, 255, 0, 0), xb / 4096.0f, -yb / 4096.0f}, e{xa, yb, z, 0, 0, 1, D3DCOLOR_ARGB(255, 255, 0, 0), xa / 4096.0f, -yb / 4096.0f};
+                    base.push_back(a); base.push_back(c); base.push_back(b); base.push_back(a); base.push_back(e); base.push_back(c);
+                }
+            };
+            if (nSea) {
+                float zc = (float)(all / nSea);
+                if (sea[0]) rect(-R, MY0, MX0, MY1, sl[0]);
+                if (sea[1]) rect(MX1, MY0, R, MY1, sl[1]);
+                if (sea[2]) rect(MX0, -R, MX1, MY0, sl[2]);
+                if (sea[3]) rect(MX0, MY1, MX1, R, sl[3]);
+                if (sea[0] && sea[2]) rect(-R, -R, MX0, MY0, zc);
+                if (sea[1] && sea[2]) rect(MX1, -R, R, MY0, zc);
+                if (sea[0] && sea[3]) rect(-R, MY1, MX0, R, zc);
+                if (sea[1] && sea[3]) rect(MX1, MY1, R, R, zc);
+            }
+            Diag("GPU world: the sea past the map's edge - %s%s%s%s%s (%u triangles)", nSea ? "" : "none (no side of the map is open sea)",
+                 sea[0] ? "west " : "", sea[1] ? "east " : "", sea[2] ? "south " : "", sea[3] ? "north " : "", (unsigned)((base.size() - before) / 3));
+        }
         Diag("GPU world: the water as one surface, %u triangles (%s)", (unsigned)(base.size() / 3), drawLit ? "RTX: by depth and distance" : "water shader");
     }
     Tex* nt = OneWaterTex();
     d->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE); d->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA); d->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
     d->SetRenderState(D3DRS_ALPHATESTENABLE, FALSE);
     DWORD zw; d->GetRenderState(D3DRS_ZWRITEENABLE, &zw); d->SetRenderState(D3DRS_ZWRITEENABLE, TRUE);
+    // 7.05: always seen - no fog on the water (its own colour already deepens with distance), from above or below
+    DWORD fogW, cullW; d->GetRenderState(D3DRS_FOGENABLE, &fogW); d->GetRenderState(D3DRS_CULLMODE, &cullW);
+    d->SetRenderState(D3DRS_FOGENABLE, FALSE); d->SetRenderState(D3DRS_CULLMODE, D3DCULL_NONE);
+    struct RestoreW { IDirect3DDevice9* d; DWORD f, c; ~RestoreW() { d->SetRenderState(D3DRS_FOGENABLE, f); d->SetRenderState(D3DRS_CULLMODE, c); } } restoreW{d, fogW, cullW};
     d->SetTextureStageState(0, D3DTSS_TEXTURETRANSFORMFLAGS, D3DTTFF_DISABLE);
     d->SetTextureStageState(1, D3DTSS_COLOROP, D3DTOP_DISABLE);
     D3DMATRIX W1 = {}; W1._11 = W1._22 = W1._33 = W1._44 = 1; d->SetTransform(D3DTS_WORLD, &W1);
@@ -5618,7 +5660,7 @@ static bool DrawImpl(IDirect3DDevice9* d, int vx, int vy, int vw, int vh, int fw
     // 16:9 picture stays where the enhancer puts it, the view simply goes on beyond it: no black bars)
     float eL = 0, eT = 0, eR = 0, eB = 0;
     if (C == &ctxMain) { eL = extL; eT = extT; eR = extR; eB = extB; }
-    wl::Mat P = wl::ProjMatrix(f, cx + eL, cy + eT, (float)fw + eL + eR, (float)fh + eT + eB, 16.0f, 90000.0f);
+    wl::Mat P = wl::ProjMatrix(f, cx + eL, cy + eT, (float)fw + eL + eR, (float)fh + eT + eB, 16.0f, 320000.0f);   // (7.05: far 90000 -> 320000: the far water and the sea to the horizon)
     wl::Mat I = {{{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {0, 0, 0, 1}}};
     lastV = V; lastP = P; lastYaw = yaw; lastEx = ex; lastEy = ey;
     if (C == &ctxMain && drawLit) { rxV = V; rxP = P; rxVX = vx; rxVY = vy; rxVW = vw; rxVH = vh; rxAt = GetTickCount(); }   // (6.03: the RTX sky drawn to match)

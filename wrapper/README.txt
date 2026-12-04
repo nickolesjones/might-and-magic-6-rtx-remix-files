@@ -1,4 +1,4 @@
-MM6 DX9 v7.05 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v7.06 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,18 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+WATER SEEN FROM ANY DISTANCE (7.06)
+  Lakes, rivers and the sea are always visible, however far away:
+  - The view now reaches 320000 units (it was 90000, about the width of
+    a map), so water on the far side of a map is never cut off.
+  - The water ignores fog (rain, snow, sand), so the weather no longer
+    hides it; it still turns to a darker ocean blue with distance.
+  - Where a side of the map is mostly open sea, the sea carries on past
+    the map's edge to the horizon (deep water at the sea's own level),
+    instead of stopping at the edge. The render log says which sides
+    ("the sea past the map's edge - west south ...").
+  - The water is drawn from both sides, so it also shows from below.
 
 TREES: BARK AND SHAPE BY KIND (7.05, the 3D trees)
   Each kind of tree has its own wood now, always in the original tree's
