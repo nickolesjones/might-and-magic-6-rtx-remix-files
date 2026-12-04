@@ -1,4 +1,4 @@
-MM6 DX9 v7.07 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v7.08 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,15 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+THE WHOLE OCEAN SURFACE TO THE HORIZON (7.08, RTX Remix)
+  In RTX Remix the far water, though only a little see-through, was taken
+  as glass: at a low angle the sea bed showed through it as a band of
+  brown sand out to the horizon (only the sea past the map's edge, with
+  no bed under it, showed blue). The water is now see-through near you
+  only; from 4500 units out it is drawn solid, so the ocean's surface
+  shows all the way across. Its colour turns solid before that distance,
+  so there is no seam. (The same in Direct3D 9, by the water shader.)
 
 REALISTIC BARK AND ROOTS (7.07)
   The bark of 7.05 looked drawn (even dashes, regular bands, blocky

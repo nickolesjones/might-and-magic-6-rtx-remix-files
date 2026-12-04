@@ -4922,14 +4922,15 @@ static wl::Mat lastV, lastP;                                            // (the 
 //    distance per corner (the distances brought up to date when you have moved 300 units).
 static const float OW_SHAL[4] = {0.16f, 0.52f, 0.47f, 0.50f}, OW_DEEP[4] = {0.03f, 0.15f, 0.27f, 0.90f};
 static Tex* WaterGradTex() {                                             // u: distance, v: depth - the RTX colours
-    auto it = texCache.find("w:grad1"); if (it != texCache.end()) return it->second.ok ? &it->second : nullptr;
+    auto it = texCache.find("w:grad2"); if (it != texCache.end()) return it->second.ok ? &it->second : nullptr;
     wl::Image im; im.w = im.h = 64; im.px.resize(64 * 64);
     for (int y = 0; y < 64; y++) for (int x = 0; x < 64; x++) {
         float t = (y + 0.5f) / 64, df = (x + 0.5f) / 64, k = std::min(1.0f, t * 1.1f + df * 0.7f);
         float c[4]; for (int i = 0; i < 4; i++) c[i] = OW_SHAL[i] + (OW_DEEP[i] - OW_SHAL[i]) * k;
+        { float tf = std::max(0.0f, std::min(1.0f, (df - 0.12f) / 0.18f)); tf = tf * tf * (3 - 2 * tf); c[3] = c[3] + (1.0f - c[3]) * tf; }   // (7.08: solid from 4200 out)
         im.px[(size_t)y * 64 + x] = (uint32_t)(c[3] * 255) << 24 | (uint32_t)(c[0] * 255) << 16 | (uint32_t)(c[1] * 255) << 8 | (uint32_t)(c[2] * 255);
     }
-    return Upload("w:grad1", im);
+    return Upload("w:grad2", im);
 }
 static const char* OW_VS =
     "row_major float4x4 WVP : register(c0); float4 eye : register(c4);\n"
@@ -4950,6 +4951,7 @@ static const char* OW_PS =
     "  col += (1.0 - k) * (1.0 - df) * 0.05 * c * c;\n"
     "  float a = lerp(shal.a, deep.a, k); a = saturate(a + fres * 0.30);\n"
     "  a *= saturate(w.z * 14.0 + 0.30);\n"
+    "  a = lerp(a, 1.0, smoothstep(1700.0, 4200.0, w.w));\n"
     "  return float4(col, a); }\n";
 static bool OwCompile(const char* src, const char* prof, std::vector<char>& out) {
     static HMODULE dc = nullptr;
@@ -5053,22 +5055,41 @@ static void DrawOneWater(IDirect3DDevice9* d, float ex, float ey, float ez) {
     }
     // RTX (and Direct3D 9 without shaders): one picture of the colours, by depth (v) and distance (u) at each corner
     Tex* gt = WaterGradTex(); if (!gt) { d->SetRenderState(D3DRS_ZWRITEENABLE, zw); return; }
-    static std::vector<BedV> rv; static float rvEx = 1e9f, rvEy = 1e9f; static uint32_t rvGen = 0xFFFFFFFFu; static KeptVB rvVB; static IDirect3DDevice9* rvDev = nullptr;
+    // 7.08: RTX Remix took the far water - however little see-through - as glass and showed the sea bed through it at
+    //  a low angle (a band of brown sand out to the horizon; only the sea past the map's edge, with no bed under it,
+    //  showed blue). The water is see-through near the eye only now; from 4500 units out it is drawn solid (no blending),
+    //  so the whole ocean's surface shows all the way across. The colour picture turns solid before 4500, so there is no
+    //  seam where the two meet.
+    static std::vector<BedV> rv, rvFar; static float rvEx = 1e9f, rvEy = 1e9f; static uint32_t rvGen = 0xFFFFFFFFu; static KeptVB rvVB, rvFarVB; static IDirect3DDevice9* rvDev = nullptr;
     if (rvGen != bedGen || rvDev != d || fabsf(ex - rvEx) + fabsf(ey - rvEy) > 300) {
-        rvGen = bedGen; rvDev = d; rvEx = ex; rvEy = ey; rv = base; KeptRelease(rvVB);
-        for (BedV& q : rv) {
-            float dist = sqrtf((q.x - ex) * (q.x - ex) + (q.y - ey) * (q.y - ey) + (q.z - ez) * (q.z - ez));
-            float t = ((q.c >> 16) & 255) / 255.0f;
-            q.u = std::max(0.008f, std::min(0.992f, dist / 14000.0f)); q.v = std::max(0.008f, std::min(0.992f, t)); q.c = 0xFFFFFFFFu;
+        rvGen = bedGen; rvDev = d; rvEx = ex; rvEy = ey; rv.clear(); rvFar.clear(); KeptRelease(rvVB); KeptRelease(rvFarVB);
+        const float NEAR2 = 4500.0f * 4500.0f;
+        for (size_t i = 0; i + 2 < base.size(); i += 3) {
+            BedV q[3] = {base[i], base[i + 1], base[i + 2]}; bool nearT = false;
+            for (BedV& v : q) {
+                float d2 = (v.x - ex) * (v.x - ex) + (v.y - ey) * (v.y - ey) + (v.z - ez) * (v.z - ez);
+                if (d2 < NEAR2) nearT = true;
+                float t = ((v.c >> 16) & 255) / 255.0f;
+                v.u = std::max(0.008f, std::min(0.992f, sqrtf(d2) / 14000.0f)); v.v = std::max(0.008f, std::min(0.992f, t)); v.c = 0xFFFFFFFFu;
+            }
+            std::vector<BedV>& dst = nearT ? rv : rvFar; dst.push_back(q[0]); dst.push_back(q[1]); dst.push_back(q[2]);
         }
-        rvVB.gen = 0xFFFFFFFFu;                                          // (made again for the new distances)
+        rvVB.gen = 0xFFFFFFFFu; rvFarVB.gen = 0xFFFFFFFFu;               // (made again for the new distances)
     }
     d->SetTexture(0, gt->t);
     d->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_SELECTARG1); d->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_TEXTURE);
     d->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_SELECTARG1); d->SetTextureStageState(0, D3DTSS_ALPHAARG1, D3DTA_TEXTURE);
     d->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP); d->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
+    if (!rvFar.empty()) {                                              // (7.08: the far water, solid)
+        d->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE);
+        if (KeptReady(rvFarVB, d, rvFar, D3DFVF_XYZ | D3DFVF_NORMAL | D3DFVF_DIFFUSE | D3DFVF_TEX1)) KeptDraw(d, rvFarVB, sizeof(BedV));
+        else for (size_t i = 0; i < rvFar.size(); i += 3 * 20000) d->DrawPrimitiveUP(D3DPT_TRIANGLELIST, (UINT)std::min<size_t>(20000, (rvFar.size() - i) / 3), &rvFar[i], sizeof(BedV));
+        d->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE);
+    }
+    if (!rv.empty()) {
     if (KeptReady(rvVB, d, rv, D3DFVF_XYZ | D3DFVF_NORMAL | D3DFVF_DIFFUSE | D3DFVF_TEX1)) KeptDraw(d, rvVB, sizeof(BedV));
     else for (size_t i = 0; i < rv.size(); i += 3 * 20000) d->DrawPrimitiveUP(D3DPT_TRIANGLELIST, (UINT)std::min<size_t>(20000, (rv.size() - i) / 3), &rv[i], sizeof(BedV));
+    }
     d->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_WRAP); d->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_WRAP);
     d->SetRenderState(D3DRS_ZWRITEENABLE, zw);
 }
