@@ -5064,10 +5064,10 @@ static wl::Mat lastV, lastP;                                            // (the 
 //    shore, slowly moving shading and a faint play of light in the shallows - no reflections, no waves.
 //  - RTX: RTX Remix lights the water itself (it takes no shaders): the same colours from one picture, by depth and
 //    distance per corner (the distances brought up to date when you have moved 300 units).
-static const float OW_SHAL[4] = {0.16f, 0.52f, 0.47f, 0.50f}, OW_DEEP[4] = {0.03f, 0.15f, 0.27f, 0.90f};
-static const float OW_SEEN_S[3] = {0.24f, 0.70f, 0.72f}, OW_SEEN_D[3] = {0.06f, 0.30f, 0.46f};   // (7.13: the water as it looks, solid)
+static const float OW_SHAL[4] = {0.14f, 0.42f, 0.52f, 0.50f}, OW_DEEP[4] = {0.04f, 0.14f, 0.30f, 0.90f};   // (7.15: bluer, as shader-pack water)
+static const float OW_SEEN_S[3] = {0.22f, 0.55f, 0.66f}, OW_SEEN_D[3] = {0.07f, 0.22f, 0.40f};   // (7.13: the water as it looks, solid)
 static Tex* WaterGradTex() {                                             // u: distance, v: depth - the RTX colours
-    auto it = texCache.find("w:grad3"); if (it != texCache.end()) return it->second.ok ? &it->second : nullptr;
+    auto it = texCache.find("w:grad4"); if (it != texCache.end()) return it->second.ok ? &it->second : nullptr;
     wl::Image im; im.w = im.h = 64; im.px.resize(64 * 64);
     for (int y = 0; y < 64; y++) for (int x = 0; x < 64; x++) {
         // 7.13: the same water all the way to the horizon - its colour by depth only (distance only a touch deeper),
@@ -5080,29 +5080,36 @@ static Tex* WaterGradTex() {                                             // u: d
           for (int i = 0; i < 3; i++) c[i] += (OW_SEEN_S[i] + (OW_SEEN_D[i] - OW_SEEN_S[i]) * kk - c[i]) * tf; }
         im.px[(size_t)y * 64 + x] = (uint32_t)(c[3] * 255) << 24 | (uint32_t)(c[0] * 255) << 16 | (uint32_t)(c[1] * 255) << 8 | (uint32_t)(c[2] * 255);
     }
-    return Upload("w:grad3", im);
+    return Upload("w:grad4", im);
 }
 static const char* OW_VS =
     "row_major float4x4 WVP : register(c0); float4 eye : register(c4);\n"
     "struct I { float3 p : POSITION; float3 n : NORMAL; float4 c : COLOR0; float2 uv : TEXCOORD0; };\n"
-    "struct O { float4 p : POSITION; float2 uv : TEXCOORD0; float4 w : TEXCOORD1; float3 vd : TEXCOORD2; };\n"
+    "struct O { float4 p : POSITION; float2 uv : TEXCOORD0; float4 w : TEXCOORD1; float3 vd : TEXCOORD2; float3 n : TEXCOORD3; };\n"
     "O main(I i) { O o; o.p = mul(float4(i.p, 1), WVP); o.uv = i.uv; float3 dv = i.p - eye.xyz;\n"
-    "  o.w = float4(i.p.xy, i.c.r, length(dv)); o.vd = dv; return o; }\n";
+    "  o.w = float4(i.p.xy, i.c.r, length(dv)); o.vd = dv; o.n = i.n; return o; }\n";
 static const char* OW_PS =
     "sampler s : register(s0); float4 tm : register(c1); float4 shal : register(c2); float4 deep : register(c3);\n"
-    "float4 main(float2 uv : TEXCOORD0, float4 w : TEXCOORD1, float3 vd : TEXCOORD2) : COLOR {\n"
+    "float4 main(float2 uv : TEXCOORD0, float4 w : TEXCOORD1, float3 vd : TEXCOORD2, float3 nv : TEXCOORD3) : COLOR {\n"
     "  float t = saturate(w.z * 1.1); float df = saturate(w.w / 14000.0);\n"
-    "  float3 v = normalize(vd); float fres = pow(1.0 - abs(v.z), 3.0);\n"
-    "  float n1 = tex2D(s, uv + tm.x * float2(0.010, 0.006)).g; float n2 = tex2D(s, uv * 2.3 - tm.x * float2(0.007, 0.011)).g;\n"
+    "  float3 v = normalize(vd);\n"
+    "  float n1 = tex2D(s, uv * 6.0 + tm.x * float2(0.030, 0.018)).g; float n2 = tex2D(s, uv * 9.0 - tm.x * float2(0.021, 0.033)).g;\n"
+    "  float nf = 1.0 - smoothstep(3000.0, 9000.0, w.w);\n"
+    "  float3 N = normalize(nv + float3(n1 - 0.62, n2 - 0.62, 0.0) * 0.9 * nf);\n"
     "  float k = saturate(t * 1.1 + df * 0.15);\n"
     "  float3 col = lerp(shal.rgb, deep.rgb, k);\n"
-    "  col *= 0.94 + ((n1 + n2) * 0.5 - 0.61) * 2.5;\n"
-    "  float c = sin(uv.x * 46.0 + sin(uv.y * 31.0 + tm.x * 0.7) * 2.0 + tm.x * 0.9) * sin(uv.y * 41.0 + sin(uv.x * 29.0 - tm.x * 0.6) * 2.0 - tm.x * 0.8);\n"
-    "  col += (1.0 - k) * (1.0 - df) * 0.05 * c * c;\n"
-    "  float a = lerp(shal.a, deep.a, k); a = saturate(a + fres * 0.30);\n"
+    "  float sf = smoothstep(1700.0, 4200.0, w.w);\n"
+    "  col = lerp(col, lerp(float3(0.22, 0.55, 0.66), float3(0.07, 0.22, 0.40), t), sf * 0.85);\n"
+    "  float diff = 0.62 + 0.38 * saturate(dot(N, normalize(float3(0.35, 0.45, 0.82))));\n"
+    "  col *= diff;\n"
+    "  float fres = 0.03 + 0.97 * pow(1.0 - saturate(dot(-v, N)), 5.0);\n"
+    "  float3 sky = lerp(float3(0.78, 0.86, 0.94), float3(0.45, 0.62, 0.84), saturate(N.z * 1.2 - 0.2));\n"
+    "  col = lerp(col, sky, fres * 0.55);\n"
+    "  float3 h = normalize(normalize(float3(0.35, 0.45, 0.82)) - v);\n"
+    "  col += pow(saturate(dot(N, h)), 160.0) * 0.45;\n"
+    "  float a = lerp(shal.a, deep.a, k); a = saturate(a + fres * 0.5);\n"
     "  a *= saturate(w.z * 14.0 + 0.30);\n"
-    "  float sf = smoothstep(1700.0, 4200.0, w.w); a = lerp(a, 1.0, sf);\n"
-    "  col = lerp(col, lerp(float3(0.24, 0.70, 0.72), float3(0.06, 0.30, 0.46), t), sf * 0.85);\n"
+    "  a = lerp(a, 1.0, sf);\n"
     "  return float4(col, a); }\n";
 static bool OwCompile(const char* src, const char* prof, std::vector<char>& out) {
     static HMODULE dc = nullptr;
@@ -5123,7 +5130,7 @@ static bool OwCompile(const char* src, const char* prof, std::vector<char>& out)
 //  whole surface, near and far, lakes, rivers and the sea, is alive. Moved by the texture's own transform each frame
 //  (the triangles stay as they are: nothing rebuilt, RTX Remix keeps its geometry). No reflections, no particles.
 //  [Display] WaterMotion = 0 for still water.
-static bool WaterMotionOn() { static int v = -1; if (v < 0) v = GetPrivateProfileIntA("Display", "WaterMotion", 1, (ExeDirPath() + "MM6_DX9.ini").c_str()) != 0; return v != 0; }
+static bool WaterMotionOn() { static int v = -1; if (v < 0) v = GetPrivateProfileIntA("Display", "WaterMotion", 0, (ExeDirPath() + "MM6_DX9.ini").c_str()) != 0; return v != 0; }
 static Tex* WaterRippleTex() {
     auto it = texCache.find("w:rip1"); if (it != texCache.end()) return it->second.ok ? &it->second : nullptr;
     const int N = 256; wl::Image im; im.w = im.h = N; im.px.resize((size_t)N * N);
@@ -5174,6 +5181,62 @@ static void DrawWaterMotion(IDirect3DDevice9* d, const std::vector<BedV>& base) 
     D3DMATRIX I2 = {}; I2._11 = I2._22 = I2._33 = I2._44 = 1; d->SetTransform(D3DTS_TEXTURE0, &I2);
     d->SetTextureStageState(0, D3DTSS_TEXTURETRANSFORMFLAGS, ttf);
     d->SetRenderState(D3DRS_ALPHABLENDENABLE, ab); d->SetRenderState(D3DRS_SRCBLEND, sb); d->SetRenderState(D3DRS_DESTBLEND, db); d->SetRenderState(D3DRS_ZWRITEENABLE, zw2);
+}
+// 7.15: real waves (as in shader-pack water): near the eye the water is a fine mesh moving with rolling waves - five
+//  wind waves of different lengths and directions added together, each travelling at the speed a real wave of its
+//  length does - so its surface rises and falls, and is lit by its slopes: the waves show by their light and shade
+//  (and in RTX Remix by its own light, reflections of the sky and refraction off them). Calm at the shore (in the
+//  shallowest water), fading to the flat surface 3400 - 4400 units off, so it meets the far water without a seam.
+//  [Display] WaterWaves = 0 for flat water; WaterWaveHeight = 100 (percent).
+static bool WaterWavesOn() { static int v = -1; if (v < 0) v = GetPrivateProfileIntA("Display", "WaterWaves", 1, (ExeDirPath() + "MM6_DX9.ini").c_str()) != 0; return v != 0; }
+static float WaterWaveScale() { static float v = -1; if (v < 0) v = std::max(0, std::min(400, (int)GetPrivateProfileIntA("Display", "WaterWaveHeight", 100, (ExeDirPath() + "MM6_DX9.ini").c_str()))) / 100.0f; return v; }
+static inline void SeaWave(float x, float y, float ts, float& h, float& gx, float& gy) {
+    static const float A[5] = {7.0f, 5.0f, 3.4f, 2.2f, 1.3f}, L[5] = {980, 690, 470, 340, 250}, D[5] = {0.35f, 1.10f, -0.45f, 2.20f, 0.85f}, P[5] = {0, 1.7f, 3.1f, 4.4f, 5.6f};
+    h = 0; gx = 0; gy = 0;
+    for (int i = 0; i < 5; i++) {
+        float k = 6.2831853f / L[i], c = 38.0f * sqrtf(L[i] / 400.0f), dx = cosf(D[i]), dy = sinf(D[i]);
+        float ph = k * (dx * x + dy * y) - k * c * ts + P[i];
+        float sn = sinf(ph), cs = cosf(ph);
+        float sh = (sn * 0.5f + 0.5f); sh = sh * sh * 2.0f - 0.75f;              // (sharper crests, wider troughs)
+        h += A[i] * sh;
+        float dsh = 2.0f * (sn * 0.5f + 0.5f) * cs;                       // d(sh)/d(ph)
+        gx += A[i] * dsh * k * dx; gy += A[i] * dsh * k * dy;
+    }
+}
+// the near water tris made fine and moving: out = triangles (BedV), colour / uv as the caller wants
+static void BuildWaves(const std::vector<BedV>& src, float ex, float ey, float ez, bool rtx, std::vector<BedV>& out) {
+    out.clear();
+    const int N = 8; float ts = (float)((double)(GetTickCount() % 3600000u) / 1000.0), amp = WaterWaveScale();
+    std::vector<BedV> g((N + 1) * (N + 2) / 2);
+    for (size_t i = 0; i + 2 < src.size(); i += 3) {
+        const BedV &A = src[i], &B = src[i + 1], &C = src[i + 2];
+        float dA = ((A.c >> 16) & 255) * (900.0f / 255), dB = ((B.c >> 16) & 255) * (900.0f / 255), dC = ((C.c >> 16) & 255) * (900.0f / 255);
+        int gi = 0;
+        for (int a = 0; a <= N; a++) for (int b = 0; a + b <= N; b++) {
+            float u = a / (float)N, v = b / (float)N, w0 = 1 - u - v;
+            BedV q; q.x = A.x * w0 + B.x * u + C.x * v; q.y = A.y * w0 + B.y * u + C.y * v; q.z = A.z * w0 + B.z * u + C.z * v;
+            float dep = dA * w0 + dB * u + dC * v;
+            float rx = q.x - ex, ry = q.y - ey, rr = sqrtf(rx * rx + ry * ry);
+            float fade = 1.0f - std::max(0.0f, std::min(1.0f, (rr - 3400.0f) / 1000.0f)); fade = fade * fade * (3 - 2 * fade);
+            float calm = std::max(0.0f, std::min(1.0f, dep / 70.0f));           // (calm in the shallows at the shore)
+            float f = fade * calm * amp, h, gx, gy; SeaWave(q.x, q.y, ts, h, gx, gy);
+            q.z += h * f; gx *= f; gy *= f;
+            float nl = 1.0f / sqrtf(gx * gx + gy * gy + 1); q.nx = -gx * nl; q.ny = -gy * nl; q.nz = nl;
+            if (rtx) {
+                float d3 = sqrtf(rx * rx + ry * ry + (q.z - ez) * (q.z - ez));
+                q.c = 0xFFFFFFFFu; q.u = std::max(0.008f, std::min(0.992f, d3 / 14000.0f)); q.v = std::max(0.008f, std::min(0.992f, dep / 900.0f));
+            } else {
+                int dc = std::max(0, std::min(255, (int)(dep / 900.0f * 255))); q.c = D3DCOLOR_ARGB(255, dc, 0, 0);
+                q.u = A.u * w0 + B.u * u + C.u * v; q.v = A.v * w0 + B.v * u + C.v * v;
+            }
+            g[gi++] = q;
+        }
+        auto id = [&](int a, int b) { return a * (N + 1) - a * (a - 1) / 2 + b; };   // (row a has N + 1 - a points)
+        for (int a = 0; a < N; a++) for (int b = 0; a + b < N; b++) {
+            out.push_back(g[id(a, b)]); out.push_back(g[id(a + 1, b)]); out.push_back(g[id(a, b + 1)]);
+            if (a + b + 1 < N) { out.push_back(g[id(a + 1, b)]); out.push_back(g[id(a + 1, b + 1)]); out.push_back(g[id(a, b + 1)]); }
+        }
+    }
 }
 static void DrawOneWater(IDirect3DDevice9* d, float ex, float ey, float ez) {
     if (waterTris.empty()) return;
@@ -5255,8 +5318,28 @@ static void DrawOneWater(IDirect3DDevice9* d, float ex, float ey, float ez) {
         d->SetVertexShaderConstantF(0, M, 4); d->SetVertexShaderConstantF(4, eye, 1);
         d->SetPixelShaderConstantF(1, tm, 1); d->SetPixelShaderConstantF(2, OW_SHAL, 1); d->SetPixelShaderConstantF(3, OW_DEEP, 1);
         d->SetTexture(0, nt->t); d->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_WRAP); d->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_WRAP);
+        if (!WaterWavesOn()) {
         if (KeptReady(baseVB, d, base, D3DFVF_XYZ | D3DFVF_NORMAL | D3DFVF_DIFFUSE | D3DFVF_TEX1)) KeptDraw(d, baseVB, sizeof(BedV));
         else for (size_t i = 0; i < base.size(); i += 3 * 20000) d->DrawPrimitiveUP(D3DPT_TRIANGLELIST, (UINT)std::min<size_t>(20000, (base.size() - i) / 3), &base[i], sizeof(BedV));
+        } else {
+            // (7.15: the far water as it is, the near water as moving waves)
+            static std::vector<BedV> sNear, sFar, sWave; static float sEx = 1e9f, sEy = 1e9f; static uint32_t sGen = 0xFFFFFFFFu; static KeptVB sFarVB; static IDirect3DDevice9* sDev = nullptr;
+            if (sGen != bedGen || sDev != d || fabsf(ex - sEx) + fabsf(ey - sEy) > 300) {
+                sGen = bedGen; sDev = d; sEx = ex; sEy = ey; sNear.clear(); sFar.clear(); KeptRelease(sFarVB);
+                for (size_t i = 0; i + 2 < base.size(); i += 3) {
+                    bool nearT = false;
+                    for (int k = 0; k < 3; k++) { const BedV& v = base[i + k]; if ((v.x - ex) * (v.x - ex) + (v.y - ey) * (v.y - ey) < 4500.0f * 4500.0f) nearT = true; }
+                    std::vector<BedV>& dst = nearT ? sNear : sFar; dst.push_back(base[i]); dst.push_back(base[i + 1]); dst.push_back(base[i + 2]);
+                }
+                sFarVB.gen = 0xFFFFFFFFu;
+            }
+            if (!sFar.empty()) {
+                if (KeptReady(sFarVB, d, sFar, D3DFVF_XYZ | D3DFVF_NORMAL | D3DFVF_DIFFUSE | D3DFVF_TEX1)) KeptDraw(d, sFarVB, sizeof(BedV));
+                else for (size_t i = 0; i < sFar.size(); i += 3 * 20000) d->DrawPrimitiveUP(D3DPT_TRIANGLELIST, (UINT)std::min<size_t>(20000, (sFar.size() - i) / 3), &sFar[i], sizeof(BedV));
+            }
+            BuildWaves(sNear, ex, ey, ez, false, sWave);
+            for (size_t i = 0; i < sWave.size(); i += 3 * 20000) d->DrawPrimitiveUP(D3DPT_TRIANGLELIST, (UINT)std::min<size_t>(20000, (sWave.size() - i) / 3), &sWave[i], sizeof(BedV));
+        }
         d->SetVertexShader(NULL); d->SetPixelShader(NULL);
         d->SetRenderState(D3DRS_ZWRITEENABLE, zw);
         DrawWaterMotion(d, base);                                       // (7.14)
@@ -5269,9 +5352,9 @@ static void DrawOneWater(IDirect3DDevice9* d, float ex, float ey, float ez) {
     //  showed blue). The water is see-through near the eye only now; from 4500 units out it is drawn solid (no blending),
     //  so the whole ocean's surface shows all the way across. The colour picture turns solid before 4500, so there is no
     //  seam where the two meet.
-    static std::vector<BedV> rv, rvFar; static float rvEx = 1e9f, rvEy = 1e9f; static uint32_t rvGen = 0xFFFFFFFFu; static KeptVB rvVB, rvFarVB; static IDirect3DDevice9* rvDev = nullptr;
+    static std::vector<BedV> rv, rvFar, rvSrc, rvWave; static float rvEx = 1e9f, rvEy = 1e9f; static uint32_t rvGen = 0xFFFFFFFFu; static KeptVB rvVB, rvFarVB; static IDirect3DDevice9* rvDev = nullptr;
     if (rvGen != bedGen || rvDev != d || fabsf(ex - rvEx) + fabsf(ey - rvEy) > 300) {
-        rvGen = bedGen; rvDev = d; rvEx = ex; rvEy = ey; rv.clear(); rvFar.clear(); KeptRelease(rvVB); KeptRelease(rvFarVB);
+        rvGen = bedGen; rvDev = d; rvEx = ex; rvEy = ey; rv.clear(); rvFar.clear(); rvSrc.clear(); KeptRelease(rvVB); KeptRelease(rvFarVB);
         const float NEAR2 = 4500.0f * 4500.0f;
         for (size_t i = 0; i + 2 < base.size(); i += 3) {
             BedV q[3] = {base[i], base[i + 1], base[i + 2]}; bool nearT = false;
@@ -5282,6 +5365,7 @@ static void DrawOneWater(IDirect3DDevice9* d, float ex, float ey, float ez) {
                 v.u = std::max(0.008f, std::min(0.992f, sqrtf(d2) / 14000.0f)); v.v = std::max(0.008f, std::min(0.992f, t)); v.c = 0xFFFFFFFFu;
             }
             std::vector<BedV>& dst = nearT ? rv : rvFar; dst.push_back(q[0]); dst.push_back(q[1]); dst.push_back(q[2]);
+            if (nearT) { rvSrc.push_back(base[i]); rvSrc.push_back(base[i + 1]); rvSrc.push_back(base[i + 2]); }   // (7.15: for the waves)
         }
         rvVB.gen = 0xFFFFFFFFu; rvFarVB.gen = 0xFFFFFFFFu;               // (made again for the new distances)
     }
@@ -5295,7 +5379,10 @@ static void DrawOneWater(IDirect3DDevice9* d, float ex, float ey, float ez) {
         else for (size_t i = 0; i < rvFar.size(); i += 3 * 20000) d->DrawPrimitiveUP(D3DPT_TRIANGLELIST, (UINT)std::min<size_t>(20000, (rvFar.size() - i) / 3), &rvFar[i], sizeof(BedV));
         d->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE);
     }
-    if (!rv.empty()) {
+    if (!rv.empty() && WaterWavesOn()) {                                // (7.15: the near water as moving waves)
+        BuildWaves(rvSrc, ex, ey, ez, true, rvWave);
+        for (size_t i = 0; i < rvWave.size(); i += 3 * 20000) d->DrawPrimitiveUP(D3DPT_TRIANGLELIST, (UINT)std::min<size_t>(20000, (rvWave.size() - i) / 3), &rvWave[i], sizeof(BedV));
+    } else if (!rv.empty()) {
     if (KeptReady(rvVB, d, rv, D3DFVF_XYZ | D3DFVF_NORMAL | D3DFVF_DIFFUSE | D3DFVF_TEX1)) KeptDraw(d, rvVB, sizeof(BedV));
     else for (size_t i = 0; i < rv.size(); i += 3 * 20000) d->DrawPrimitiveUP(D3DPT_TRIANGLELIST, (UINT)std::min<size_t>(20000, (rv.size() - i) / 3), &rv[i], sizeof(BedV));
     }

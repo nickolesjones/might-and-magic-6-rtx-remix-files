@@ -1,4 +1,4 @@
-MM6 DX9 v7.14 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v7.15 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,20 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+REAL WAVES, SHADER-PACK WATER (7.15)
+  Water like a shader pack's: near you the water is a fine mesh moving with
+  rolling waves - five wind waves of different lengths and directions added
+  together, each travelling at the speed a real wave of its length does - so
+  the surface rises and falls and is lit by its slopes (light and shade on
+  every wave; in RTX Remix its own light, the sky's reflection and the
+  refraction off them). In Direct3D 9 the water shader adds fine moving
+  ripples, the sky's colour on the waves at a low angle and a small glint of
+  the sun. The water is bluer, as in the picture. Calm at the shore, fading to
+  the flat surface 3400 - 4400 units off (it meets the far water with no
+  seam). 7.14's light lines are off (WaterMotion = 1 brings them back).
+  [Display] WaterWaves = 0 for flat water; WaterWaveHeight = 100 (percent,
+  0 - 400).
 
 MOVING WATER (7.14)
   The water moves: over the one water surface (with its colours by depth,
