@@ -446,8 +446,8 @@ static inline void RootFlare(std::vector<Vtx>& o, float r0, uint32_t seed, int s
         float len = r0 * (style == 1 ? rg.r(1.4f, 2.2f) : style == 2 ? rg.r(1.2f, 1.7f) : style == 3 ? rg.r(2.6f, 3.6f) : rg.r(2.2f, 3.2f));
         float th = style == 1 ? 0.45f : style == 2 ? 0.55f : 0.8f;
         float s[3] = {cosf(a) * r0 * 0.5f, sinf(a) * r0 * 0.5f, flTop[style]};
-        // the root out in two or three pieces, bending (a kink sideways), down into the ground at its end
-        int segs = style == 3 ? 5 : 4;                                     // (7.06: more pieces - a smooth curve, not a kink) float prev[3] = {s[0], s[1], s[2]}; float pr = r0 * th, ang = a;
+        // the root out in four or five pieces (7.07: a smooth curve, not a kink), down into the ground at its end
+        int segs = style == 3 ? 5 : 4; float prev[3] = {s[0], s[1], s[2]}; float pr = r0 * th, ang = a;
         for (int k = 1; k <= segs; k++) {
             float t = k / (float)segs; ang += rg.r(-0.22f, 0.22f);
             float rad = r0 * 0.5f + (len - r0 * 0.5f) * t;
