@@ -1,4 +1,4 @@
-MM6 DX9 v7.12 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v7.13 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,18 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+THE SAME WATER TO THE HORIZON (7.13)
+  The water near you (bright turquoise in the shallows, blue over the deep)
+  turned a darker, greyish sea further out - its colour darkened with
+  distance, and the solid far water (7.08) showed only its plain colour,
+  not what the see-through near water looks like over its sand. Now the
+  colour goes by depth only (distance only a touch deeper), and the solid
+  far water has the colour the near water shows: the lakes, rivers and sea
+  look the same all the way across the map, in RTX Remix and Direct3D 9.
+  (The water is one surface over the whole map - since 7.04 - so it is
+  drawn to the full distance; the old tile water and its textures are not
+  used.)
 
 GRASS: COVERS MORE GROUND, SMALLER CLUMPS (7.12, real grass)
   Twice as many grass clumps, each smaller and thinner: 2 crossed tuft
