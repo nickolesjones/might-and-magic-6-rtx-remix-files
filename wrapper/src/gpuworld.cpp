@@ -4284,12 +4284,12 @@ static void DrawGrass(IDirect3DDevice9* d, float ex, float ey, float yaw) {
             int dens = Density((const char*)t);
             if (!dens) continue;
             uint32_t hcell = Hash((uint32_t)(x * 73856093) ^ (uint32_t)(y * 19349663) ^ 0x9e3779b9u);
-            int n = (dens * (real ? 80 : 44) + 127) / 255;                          // (4.42: denser - a meadow, not single tufts)
+            int n = (dens * (real ? 170 : 44) + 127) / 255;                         // (7.12: real grass - twice the clumps, each smaller: it covers the ground)                          // (4.42: denser - a meadow, not single tufts)
             float wx0 = (float)(x - 64) * 512, wy0 = (float)(64 - y) * 512;
             float a = hgt[y * 128 + x] * 32.0f, bq = hgt[y * 128 + x + 1] * 32.0f, c = hgt[(y + 1) * 128 + x + 1] * 32.0f, dq = hgt[(y + 1) * 128 + x] * 32.0f;
             float tcx = wx0 + 256 - ex, tcy = wy0 - 256 - ey; bool farTile = tcx * tcx + tcy * tcy > ((float)range + 400) * ((float)range + 400);
             if (farTile && tcx * tcx + tcy * tcy > (farR + 400) * (farR + 400)) continue;
-            for (int i = 0; i < n; i += farTile ? 8 : 1) {
+            for (int i = 0; i < n; i += farTile ? 16 : 1) {
                 uint32_t h = Hash(hcell + (uint32_t)i * 2654435761u);
                 float fx = (h & 1023) / 1024.0f, fy = ((h >> 10) & 1023) / 1024.0f;
                 float wx = wx0 + fx * 512, wy = wy0 - fy * 512;
@@ -4306,7 +4306,7 @@ static void DrawGrass(IDirect3DDevice9* d, float ex, float ey, float yaw) {
                     // 4.89 / 4.90: real grass - a knee-high meadow: clumps of thin, tapering, bending blades (geometry,
                     // not pictures), now and then a seed plume, lupine spikes, campions, dandelions and daisies
                     float d2 = dx * dx + dy * dy;
-                    int nb = d2 < 700.0f * 700.0f ? 14 : d2 < r2 * 0.25f ? 8 : d2 < r2 * 0.55f ? 3 : 0;     // (4.92: most of the grass is in the tufts below; 6.85: a fuller clump close by)
+                    int nb = d2 < 700.0f * 700.0f ? 6 : d2 < r2 * 0.25f ? 4 : d2 < r2 * 0.55f ? 1 : 0;   // (7.12: fewer blades a clump)     // (4.92: most of the grass is in the tufts below; 6.85: a fuller clump close by)
                     float sway = rtxStill ? 0.0f : sinf(tsec * 1.3f + wx * 0.004f + wy * 0.003f) * 0.6f + sinf(tsec * 2.9f + wx * 0.011f) * 0.25f;
                     float clumpH = 40.0f + ((h >> 26) & 15) * 2.0f;      // knee high (MM6's eye is about 160 above the ground)
                     int shade = (int)((h >> 6) % 5u); if (shade == 4 && ((h >> 3) & 3)) shade = (int)((h >> 9) & 3);   // (dry blades: fewer)
@@ -4328,7 +4328,7 @@ static void DrawGrass(IDirect3DDevice9* d, float ex, float ey, float yaw) {
                     };
                     for (int bl = 0; bl < nb; bl++) {
                         uint32_t g = Hash(h + 0x9e3779b9u * (uint32_t)(bl + 1));
-                        float ra = (g & 255) / 256.0f * 6.2831853f, rr = sqrtf(((g >> 8) & 255) / 256.0f) * 26.0f;
+                        float ra = (g & 255) / 256.0f * 6.2831853f, rr = sqrtf(((g >> 8) & 255) / 256.0f) * 38.0f;
                         float hgt = clumpH * (0.45f + ((g >> 16) & 63) / 100.0f);
                         float bend = hgt * (0.10f + ((g >> 28) & 15) / 45.0f);
                         int sh = bl % 4 == 3 ? (int)((g >> 24) % 5u) : shade;
@@ -4339,8 +4339,8 @@ static void DrawGrass(IDirect3DDevice9* d, float ex, float ey, float yaw) {
                     // 4.92: Skyrim-like tufts - each clump three crossed cards of a painted tuft (70 thin blades fanning out
                     // from the root, dark below, light and partly dry at the tips): thick, soft, swaying grass
                     {
-                        int nt = d2 < r2 * 0.55f ? 3 : 2;
-                        float th = clumpH * 1.3f * (0.8f + ((h >> 3) & 7) / 17.0f), tw = th * 0.62f, a0 = ((h >> 11) & 255) / 256.0f * 3.14159265f;
+                        int nt = 2;                                                       // (7.12: two crossed cards a clump)
+                        float th = clumpH * 1.05f * (0.8f + ((h >> 3) & 7) / 17.0f), tw = th * 0.55f, a0 = ((h >> 11) & 255) / 256.0f * 3.14159265f;
                         auto& out = gTufts[(h >> 17) & 3];
                         float sx2 = rx * sway * th * 0.18f, sy2 = ry * sway * th * 0.18f;
                         for (int q = 0; q < nt; q++) {
@@ -4355,7 +4355,7 @@ static void DrawGrass(IDirect3DDevice9* d, float ex, float ey, float yaw) {
                     uint32_t f = Hash(h ^ 0x51ed270bu);
                     int kind = -1; float fr = (f & 1023) / 1024.0f;
                     if (fr < 0.10f) kind = 4; else if (fr < 0.15f) kind = 0; else if (fr < 0.22f) kind = 1; else if (fr < 0.28f) kind = 2; else if (fr < 0.36f) kind = 3;
-                    if (kind >= 0 && d2 < r2 * 0.60f) {
+                    if (kind >= 0 && ((f >> 28) & 1) && d2 < r2 * 0.60f) {                     // (7.12: half as often a clump - as many as before)
                         int nf = kind == 0 ? 1 + (int)((f >> 10) & 1) : kind == 4 ? 2 + (int)((f >> 10) & 1) : 2 + (int)((f >> 10) & 3);
                         for (int k2 = 0; k2 < nf; k2++) {
                             uint32_t g = Hash(f + 0x7f4a7c15u * (uint32_t)(k2 + 1));
@@ -4387,7 +4387,7 @@ static void DrawGrass(IDirect3DDevice9* d, float ex, float ey, float yaw) {
                     }
                     // 4.91: leafy plants among the grass (broad leaves fanning out from the root): a lusher, bushier floor
                     uint32_t lf = Hash(h ^ 0x2545f491u);
-                    if ((lf & 1023) < 400 && d2 < r2 * 0.70f) {
+                    if ((lf & 1023) < 200 && d2 < r2 * 0.70f) {
                         int nl = 5 + (int)((lf >> 10) % 4u);
                         float lx0 = wx + (((lf >> 14) & 63) - 32) * 0.4f, ly0 = wy + (((lf >> 20) & 63) - 32) * 0.4f;
                         float ls = 12.0f + ((lf >> 26) & 15) * 1.2f;                    // leaf length

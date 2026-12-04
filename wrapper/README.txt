@@ -1,4 +1,4 @@
-MM6 DX9 v7.11 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v7.12 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,13 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+GRASS: COVERS MORE GROUND, SMALLER CLUMPS (7.12, real grass)
+  Twice as many grass clumps, each smaller and thinner: 2 crossed tuft
+  cards (was 3), about a fifth smaller, and fewer blades (6 / 4 / 1 by
+  distance, was 14 / 8 / 3) spread a little wider - the grass fills the
+  ground instead of standing in big separate bunches. Flowers and leafy
+  plants as many as before; the far ring as sparse as before.
 
 REALISTIC GROUND, GRASS TO THE DISTANCE (7.11)
   - The ground tiles (grass, sand, dirt, cracked earth, rock, snow) are
