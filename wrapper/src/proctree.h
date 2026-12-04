@@ -412,6 +412,9 @@ static inline void Quad(std::vector<Vtx>& o, const float* a, const float* b, con
     o.push_back(A); o.push_back(B); o.push_back(C); o.push_back(A); o.push_back(C); o.push_back(D);
 }
 // a tapering tube from p0 (radius r0) to p1 (radius r1); bark repeats around and along
+// 7.09: every piece of wood closed - each tube ends in a rounded cap at both ends (a dome of two rings), so where
+//  pieces meet at an angle (a bending trunk or root, a branch leaving the trunk) the joint is filled, round, as wood
+//  grows - no chopped gaps or open, hollow ends showing - and a branch's tip or a broken stub is closed off
 static inline void Tube(std::vector<Vtx>& o, const float* p0, const float* p1, float r0, float r1, int sides, float vScale) {
     float ax = p1[0] - p0[0], ay = p1[1] - p0[1], az = p1[2] - p0[2], L = sqrtf(ax * ax + ay * ay + az * az);
     if (L < 1e-5f) return;
@@ -419,44 +422,70 @@ static inline void Tube(std::vector<Vtx>& o, const float* p0, const float* p1, f
     float ux = 0, uy = 0, uz = 1; if (fabsf(az) > 0.9f) { ux = 1; uz = 0; }
     float bx = ay * uz - az * uy, by = az * ux - ax * uz, bz = ax * uy - ay * ux, bl = sqrtf(bx * bx + by * by + bz * bz); bx /= bl; by /= bl; bz /= bl;
     float cx = ay * bz - az * by, cy = az * bx - ax * bz, cz = ax * by - ay * bx;
-    for (int s = 0; s < sides; s++) {
-        float a0 = 6.2831853f * s / sides, a1 = 6.2831853f * (s + 1) / sides;
-        float n0[3] = {cosf(a0) * bx + sinf(a0) * cx, cosf(a0) * by + sinf(a0) * cy, cosf(a0) * bz + sinf(a0) * cz};
-        float n1[3] = {cosf(a1) * bx + sinf(a1) * cx, cosf(a1) * by + sinf(a1) * cy, cosf(a1) * bz + sinf(a1) * cz};
-        Vtx A(p0[0] + n0[0] * r0, p0[1] + n0[1] * r0, p0[2] + n0[2] * r0, (float)s / sides, 0);
-        Vtx B(p0[0] + n1[0] * r0, p0[1] + n1[1] * r0, p0[2] + n1[2] * r0, (float)(s + 1) / sides, 0);
-        Vtx C(p1[0] + n1[0] * r1, p1[1] + n1[1] * r1, p1[2] + n1[2] * r1, (float)(s + 1) / sides, L * vScale);
-        Vtx D(p1[0] + n0[0] * r1, p1[1] + n0[1] * r1, p1[2] + n0[2] * r1, (float)s / sides, L * vScale);
-        A.nx = D.nx = n0[0]; A.ny = D.ny = n0[1]; A.nz = D.nz = n0[2]; B.nx = C.nx = n1[0]; B.ny = C.ny = n1[1]; B.nz = C.nz = n1[2];
-        o.push_back(A); o.push_back(B); o.push_back(C); o.push_back(A); o.push_back(C); o.push_back(D);
+    // rings along the axis: the back dome, the tube, the front dome. ring: (offset along the axis from its end, radius
+    //  factor, the normal's lean along the axis)
+    struct Ring { float c[3]; float r, lean; float v; };
+    Ring rs[6]; int nr = 0;
+    auto ring = [&](const float* e, float off, float rf, float lean, float v) { Ring& q = rs[nr++]; q.c[0] = e[0] + ax * off; q.c[1] = e[1] + ay * off; q.c[2] = e[2] + az * off; q.r = rf; q.lean = lean; q.v = v; };
+    ring(p0, -r0 * 0.95f, 0.0f, -1.0f, -r0 * vScale);                  // (the back dome's point)
+    ring(p0, -r0 * 0.62f, r0 * 0.78f, -0.62f, -r0 * 0.6f * vScale);
+    ring(p0, 0, r0, 0, 0);
+    ring(p1, 0, r1, 0, L * vScale);
+    ring(p1, r1 * 0.62f, r1 * 0.78f, 0.62f, (L + r1 * 0.6f) * vScale);
+    ring(p1, r1 * 0.95f, 0.0f, 1.0f, (L + r1) * vScale);               // (the front dome's point)
+    for (int k = 0; k + 1 < nr; k++) {
+        const Ring& A0 = rs[k]; const Ring& A1 = rs[k + 1];
+        for (int s = 0; s < sides; s++) {
+            float a0 = 6.2831853f * s / sides, a1 = 6.2831853f * (s + 1) / sides;
+            float n0[3] = {cosf(a0) * bx + sinf(a0) * cx, cosf(a0) * by + sinf(a0) * cy, cosf(a0) * bz + sinf(a0) * cz};
+            float n1[3] = {cosf(a1) * bx + sinf(a1) * cx, cosf(a1) * by + sinf(a1) * cy, cosf(a1) * bz + sinf(a1) * cz};
+            auto mk = [&](const Ring& R, const float* n, float u) {
+                Vtx v(R.c[0] + n[0] * R.r, R.c[1] + n[1] * R.r, R.c[2] + n[2] * R.r, u, R.v);
+                float side = sqrtf(std::max(0.0f, 1 - R.lean * R.lean));
+                v.nx = n[0] * side + ax * R.lean; v.ny = n[1] * side + ay * R.lean; v.nz = n[2] * side + az * R.lean;
+                return v;
+            };
+            Vtx A = mk(A0, n0, (float)s / sides), B = mk(A0, n1, (float)(s + 1) / sides), C = mk(A1, n1, (float)(s + 1) / sides), D = mk(A1, n0, (float)s / sides);
+            if (A0.r > 0) { o.push_back(A); o.push_back(B); o.push_back(C); }
+            if (A1.r > 0 || A0.r > 0) { o.push_back(A); o.push_back(C); o.push_back(D); }
+        }
     }
 }
 // 6.69: the foot of a tree - the trunk flaring out at the ground and roots reaching into it
-// 7.05: by kind - broadleaf (style 0): a broad buttressed foot and thick surface roots snaking out over the ground,
-//  each bending once; conifer (1): a narrow flare, many thin shallow roots; cherry (2): a small smooth flare, few roots;
-//  dead tree (3): the roots laid bare - long, gnarled, kinked twice, lifting off the ground
+// 7.05: by kind - broadleaf (style 0): a broad buttressed foot and thick surface roots snaking out over the ground;
+//  conifer (1): a narrow flare, many thin shallow roots; cherry (2): a small smooth flare, few roots; dead tree (3):
+//  the roots laid bare - long, gnarled, lying on the ground
+// 7.09: the roots sit where a real tree's do - each grows out of the trunk's foot just above the ground (from inside
+//  the trunk, so there is no gap where it leaves it), arches down to the ground within a trunk's width, then runs
+//  out along the ground half sunk in it (a dead tree's lie mostly on top), getting thinner, and dives into the
+//  ground at its end. The flare is the trunk widening smoothly into them, a trunk's width high - not a step.
 static inline void RootFlare(std::vector<Vtx>& o, float r0, uint32_t seed, int style = 0) {
     Rng rg(seed ^ 0x5EED);
-    const float flare[4] = {2.1f, 1.5f, 1.4f, 1.8f}, flTop[4] = {0.09f, 0.05f, 0.05f, 0.07f};
-    float a0[3] = {0, 0, -0.03f}, a1[3] = {0, 0, flTop[style]};
-    Tube(o, a0, a1, r0 * flare[style], r0 * 1.12f, 12, 3.0f);
+    const float flare[4] = {2.0f, 1.45f, 1.35f, 1.7f};
+    {   // the flare: three rings (wide at the ground, curving up into the trunk)
+        float z0[3] = {0, 0, -0.03f}, z1[3] = {0, 0, r0 * 0.7f}, z2[3] = {0, 0, r0 * 2.6f};
+        Tube(o, z0, z1, r0 * flare[style], r0 * (1 + (flare[style] - 1) * 0.45f), 14, 3.0f);
+        Tube(o, z1, z2, r0 * (1 + (flare[style] - 1) * 0.45f), r0 * 1.02f, 14, 3.0f);
+    }
     int n = style == 1 ? 8 + (int)(rg.f() * 3) : style == 2 ? 3 + (int)(rg.f() * 2) : 5 + (int)(rg.f() * 2);
     for (int i = 0; i < n; i++) {
         float a = 6.2831853f * i / n + rg.r(-0.3f, 0.3f);
-        float len = r0 * (style == 1 ? rg.r(1.4f, 2.2f) : style == 2 ? rg.r(1.2f, 1.7f) : style == 3 ? rg.r(2.6f, 3.6f) : rg.r(2.2f, 3.2f));
-        float th = style == 1 ? 0.45f : style == 2 ? 0.55f : 0.8f;
-        float s[3] = {cosf(a) * r0 * 0.5f, sinf(a) * r0 * 0.5f, flTop[style]};
-        // the root out in four or five pieces (7.07: a smooth curve, not a kink), down into the ground at its end
-        int segs = style == 3 ? 5 : 4; float prev[3] = {s[0], s[1], s[2]}; float pr = r0 * th, ang = a;
-        for (int k = 1; k <= segs; k++) {
-            float t = k / (float)segs; ang += rg.r(-0.22f, 0.22f);
-            float rad = r0 * 0.5f + (len - r0 * 0.5f) * t;
-            float z = style == 3 ? flTop[style] * (1 - t) + 0.012f * sinf(t * 3.1f) : flTop[style] * (1 - t) - 0.045f * t * t;
-            float e[3] = {cosf(ang) * rad, sinf(ang) * rad, z};
-            float rr = r0 * th * (1 - 0.8f * powf(t, 0.7f));
-            Tube(o, prev, e, pr, rr, 7, 3.0f);
-            prev[0] = e[0]; prev[1] = e[1]; prev[2] = e[2]; pr = rr;
+        float len = r0 * (style == 1 ? rg.r(2.0f, 3.0f) : style == 2 ? rg.r(1.6f, 2.2f) : style == 3 ? rg.r(3.0f, 4.2f) : rg.r(2.6f, 3.8f));
+        float th = (style == 1 ? 0.38f : style == 2 ? 0.45f : 0.62f) * rg.r(0.8f, 1.15f);
+        float sink = style == 3 ? 0.15f : 0.5f;                       // (how much of the root is in the ground)
+        // the path: from inside the trunk, out and down to the ground, then along it
+        const int NP = 7; float P[NP][3], Rr[NP]; float ang = a;
+        for (int k = 0; k < NP; k++) {
+            float t = k / (float)(NP - 1);
+            if (k > 1) ang += rg.r(-0.16f, 0.16f);
+            float rad = k == 0 ? r0 * 0.3f : k == 1 ? r0 * 1.05f : r0 * 1.05f + (len - r0 * 1.05f) * (k - 1) / (float)(NP - 2);
+            float rr = r0 * th * (k == 0 ? 1.5f : k == 1 ? 1.2f : 1.0f - 0.82f * powf((k - 1) / (float)(NP - 2), 0.8f));
+            float z = k == 0 ? r0 * 1.7f : k == 1 ? r0 * 0.75f : rr * (0.5f - sink) * 2.0f;
+            if (k == NP - 1) z = -rr * 1.4f;                             // (into the ground at its end)
+            if (style == 3 && k > 1 && k < NP - 1) z += r0 * 0.12f * sinf(t * 9.0f + a);   // (a dead tree's: gnarled, over the ground)
+            P[k][0] = cosf(ang) * rad; P[k][1] = sinf(ang) * rad; P[k][2] = z; Rr[k] = rr;
         }
+        for (int k = 0; k + 1 < NP; k++) Tube(o, P[k], P[k + 1], Rr[k], Rr[k + 1], 7, 3.0f);
     }
 }
 // 7.05: knots and burls on a trunk - a few rounded bulges where old branches were
@@ -550,7 +579,7 @@ static inline void Broadleaf(const Shape& sh, uint32_t seed, Mesh& m) {
         // 7.05: a cherry's trunk - slender, twisting a little as it goes up (three pieces, each turned aside)
         float prev[3] = {p0[0], p0[1], p0[2]}; float pr = r0 * 1.05f;
         for (int k = 1; k <= 3; k++) {
-            float t = k / 3.0f, tw = rg.r(-0.03f, 0.03f);
+            float t = k / 3.0f, tw = rg.r(-0.25f, 0.25f) * r0;
             float q[3] = {p1[0] * t + tw, p1[1] * t - tw, p0[2] + (p1[2] - p0[2]) * t};
             float rr = r0 * (1.05f - 0.3f * t);
             Tube(m.bark, prev, q, pr, rr, 12, 3.0f);
@@ -616,7 +645,7 @@ static inline void Bare(const Shape& sh, uint32_t seed, Mesh& m) {
     {   // 7.05: a gnarled, leaning trunk in four kinked pieces, knots, and two broken-off thick branch stubs
         float prev[3] = {p0[0], p0[1], p0[2]}; float pr = r0;
         for (int k = 1; k <= 4; k++) {
-            float t = k / 4.0f, j = k < 4 ? 0.025f : 0.0f;
+            float t = k / 4.0f, j = k < 4 ? r0 * 0.35f : 0.0f;
             float q[3] = {top[0] * t + rg.r(-j, j), top[1] * t + rg.r(-j, j), t};
             float rr = r0 * (1 - 0.88f * t);
             Tube(m.bark, prev, q, pr, rr, 8, 3.0f);

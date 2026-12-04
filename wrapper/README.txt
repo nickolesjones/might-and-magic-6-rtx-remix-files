@@ -1,4 +1,4 @@
-MM6 DX9 v7.08 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v7.09 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,21 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+TREES: ROOTS IN THEIR PLACE, NO GAPS (7.09, the 3D trees)
+  - The roots sit where a real tree's do: each grows out of the trunk's
+    foot just above the ground (from inside the trunk, so there is no gap
+    where it leaves it), arches down to the ground within a trunk's
+    width, runs out along the ground half sunk in it, thinning, and dives
+    into the ground at its end (a dead tree's lie mostly on top, gnarled).
+    Before, they started high on the trunk and floated out from it.
+  - The trunk widens into them smoothly, about a trunk's width high,
+    instead of a step.
+  - No chopped gaps anywhere: every piece of wood (trunk pieces, roots,
+    limbs, branches, twigs, stubs, knots) now ends in a rounded cap at both
+    ends, so where pieces meet at an angle the joint is filled and round,
+    and no open, hollow ends show. The cherry's and dead tree's bending
+    trunks bend gently (they jumped sideways a trunk's width before).
 
 THE WHOLE OCEAN SURFACE TO THE HORIZON (7.08, RTX Remix)
   In RTX Remix the far water, though only a little see-through, was taken
