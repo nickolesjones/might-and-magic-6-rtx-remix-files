@@ -1,4 +1,4 @@
-MM6 DX9 v7.13 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v7.14 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,16 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+MOVING WATER (7.14)
+  The water moves: over the one water surface (with its colours by depth,
+  bright turquoise in the shallows to blue over the deep) two layers of
+  soft, light ripple lines - the play of light on moving water - drift
+  across it in different directions and speeds, over every lake, river
+  and the whole sea, near and far. It is moved by the texture's own
+  transform each frame, so the water's triangles stay as they are (RTX
+  Remix keeps its geometry; nothing rebuilt). No reflections, no particles.
+  [Display] WaterMotion = 0 for still water.
 
 THE SAME WATER TO THE HORIZON (7.13)
   The water near you (bright turquoise in the shallows, blue over the deep)

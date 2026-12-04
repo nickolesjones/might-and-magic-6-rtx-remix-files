@@ -5118,6 +5118,63 @@ static bool OwCompile(const char* src, const char* prof, std::vector<char>& out)
     code->Release(); if (err) err->Release();
     return true;
 }
+// 7.14: the water moves. Over the one water surface (its depth colours as they are) two layers of soft, light
+//  ripple lines - the play of light on moving water - drift across it in different directions and speeds, so the
+//  whole surface, near and far, lakes, rivers and the sea, is alive. Moved by the texture's own transform each frame
+//  (the triangles stay as they are: nothing rebuilt, RTX Remix keeps its geometry). No reflections, no particles.
+//  [Display] WaterMotion = 0 for still water.
+static bool WaterMotionOn() { static int v = -1; if (v < 0) v = GetPrivateProfileIntA("Display", "WaterMotion", 1, (ExeDirPath() + "MM6_DX9.ini").c_str()) != 0; return v != 0; }
+static Tex* WaterRippleTex() {
+    auto it = texCache.find("w:rip1"); if (it != texCache.end()) return it->second.ok ? &it->second : nullptr;
+    const int N = 256; wl::Image im; im.w = im.h = N; im.px.resize((size_t)N * N);
+    for (int y = 0; y < N; y++) for (int x = 0; x < N; x++) {
+        float u = x / (float)N, v = y / (float)N;
+        float wu = u + 0.12f * (pt::bk::Fbm(u, v, 3, 3, 201, 3) - 0.5f), wv = v + 0.12f * (pt::bk::Fbm(u, v, 3, 3, 202, 3) - 0.5f);
+        wu -= floorf(wu); wv -= floorf(wv);
+        float h = pt::bk::Fbm(wu, wv, 5, 5, 203, 3);
+        float line = 1.0f - fabsf(h * 2 - 1); line = pt::bk::Smooth(0.80f, 0.97f, line);   // (thin bright lines, as light on ripples)
+        float soft = pt::bk::Fbm(u, v, 4, 4, 204, 2);
+        float a = line * (0.55f + 0.45f * soft);
+        im.px[(size_t)y * N + x] = (uint32_t)(a * 90) << 24 | 0xC8F0EEu;
+    }
+    return Upload("w:rip1", im);
+}
+static void DrawWaterMotion(IDirect3DDevice9* d, const std::vector<BedV>& base) {
+    if (!WaterMotionOn() || base.empty()) return;
+    Tex* rt = WaterRippleTex(); if (!rt || !rt->t) return;
+    static std::vector<BedV> ov; static uint32_t ovGen = 0xFFFFFFFFu; static size_t ovN = 0; static KeptVB ovVB; static IDirect3DDevice9* ovDev = nullptr;
+    if (ovGen != bedGen || ovN != base.size() || ovDev != d) {
+        ovGen = bedGen; ovN = base.size(); ovDev = d; KeptRelease(ovVB); ov = base;
+        for (BedV& q : ov) { q.z += 2.0f; q.u = q.x / 1400.0f; q.v = -q.y / 1400.0f; q.c = 0xFFFFFFFFu; q.nx = 0; q.ny = 0; q.nz = 1; }
+        ovVB.gen = 0xFFFFFFFFu;
+    }
+    double ts = (double)(GetTickCount() % 3600000u) / 1000.0;
+    DWORD ab, sb, db, zw2, ttf;
+    d->GetRenderState(D3DRS_ALPHABLENDENABLE, &ab); d->GetRenderState(D3DRS_SRCBLEND, &sb); d->GetRenderState(D3DRS_DESTBLEND, &db); d->GetRenderState(D3DRS_ZWRITEENABLE, &zw2);
+    d->GetTextureStageState(0, D3DTSS_TEXTURETRANSFORMFLAGS, &ttf);
+    d->SetVertexShader(NULL); d->SetPixelShader(NULL);
+    d->SetFVF(D3DFVF_XYZ | D3DFVF_NORMAL | D3DFVF_DIFFUSE | D3DFVF_TEX1);
+    d->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE); d->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA); d->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
+    d->SetRenderState(D3DRS_ZWRITEENABLE, FALSE);
+    d->SetTexture(0, rt->t);
+    d->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_SELECTARG1); d->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_TEXTURE);
+    d->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_SELECTARG1); d->SetTextureStageState(0, D3DTSS_ALPHAARG1, D3DTA_TEXTURE);
+    d->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_WRAP); d->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_WRAP);
+    d->SetTextureStageState(0, D3DTSS_TEXTURETRANSFORMFLAGS, D3DTTFF_COUNT2);
+    bool kept = KeptReady(ovVB, d, ov, D3DFVF_XYZ | D3DFVF_NORMAL | D3DFVF_DIFFUSE | D3DFVF_TEX1);
+    for (int layer = 0; layer < 2; layer++) {
+        // layer 0: large, drifting one way; layer 1: finer, turned, drifting another way and a little faster
+        float sc = layer ? 1.6f : 1.0f, an = layer ? 0.9f : 0.0f, ca = cosf(an) * sc, sa = sinf(an) * sc;
+        float du = (float)fmod(ts * (layer ? -0.021 : 0.016), 1.0), dv = (float)fmod(ts * (layer ? 0.017 : 0.011), 1.0);
+        D3DMATRIX T = {}; T._11 = ca; T._12 = sa; T._21 = -sa; T._22 = ca; T._31 = du; T._32 = dv; T._33 = 1; T._44 = 1;
+        d->SetTransform(D3DTS_TEXTURE0, &T);
+        if (kept) KeptDraw(d, ovVB, sizeof(BedV));
+        else for (size_t i = 0; i < ov.size(); i += 3 * 20000) d->DrawPrimitiveUP(D3DPT_TRIANGLELIST, (UINT)std::min<size_t>(20000, (ov.size() - i) / 3), &ov[i], sizeof(BedV));
+    }
+    D3DMATRIX I2 = {}; I2._11 = I2._22 = I2._33 = I2._44 = 1; d->SetTransform(D3DTS_TEXTURE0, &I2);
+    d->SetTextureStageState(0, D3DTSS_TEXTURETRANSFORMFLAGS, ttf);
+    d->SetRenderState(D3DRS_ALPHABLENDENABLE, ab); d->SetRenderState(D3DRS_SRCBLEND, sb); d->SetRenderState(D3DRS_DESTBLEND, db); d->SetRenderState(D3DRS_ZWRITEENABLE, zw2);
+}
 static void DrawOneWater(IDirect3DDevice9* d, float ex, float ey, float ez) {
     if (waterTris.empty()) return;
     const bool haveDep = waterDepth.size() == waterTris.size();
@@ -5202,6 +5259,7 @@ static void DrawOneWater(IDirect3DDevice9* d, float ex, float ey, float ez) {
         else for (size_t i = 0; i < base.size(); i += 3 * 20000) d->DrawPrimitiveUP(D3DPT_TRIANGLELIST, (UINT)std::min<size_t>(20000, (base.size() - i) / 3), &base[i], sizeof(BedV));
         d->SetVertexShader(NULL); d->SetPixelShader(NULL);
         d->SetRenderState(D3DRS_ZWRITEENABLE, zw);
+        DrawWaterMotion(d, base);                                       // (7.14)
         return;
     }
     // RTX (and Direct3D 9 without shaders): one picture of the colours, by depth (v) and distance (u) at each corner
@@ -5243,6 +5301,7 @@ static void DrawOneWater(IDirect3DDevice9* d, float ex, float ey, float ez) {
     }
     d->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_WRAP); d->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_WRAP);
     d->SetRenderState(D3DRS_ZWRITEENABLE, zw);
+    DrawWaterMotion(d, base);                                           // (7.14)
 }
 static void DrawWater(IDirect3DDevice9* d, float ex, float ey, const wl::Mat& V) {
     if (waterTris.empty() && seaTris.empty()) return;
