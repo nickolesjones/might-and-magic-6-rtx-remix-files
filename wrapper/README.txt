@@ -1,4 +1,4 @@
-MM6 DX9 v7.10 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v7.11 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,24 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+REALISTIC GROUND, GRASS TO THE DISTANCE (7.11)
+  - The ground tiles (grass, sand, dirt, cracked earth, rock, snow) are
+    made anew as each map loads: enlarged smoothly (no square texels, 4x
+    for MM6's 128 tiles), then given the fine detail of the real thing by
+    what the tile is - grass: short blades in every direction, dark at the
+    root and lighter at the tip; sand: fine grain and the odd speck; dirt:
+    clods, small grey stones and dry cracks; rock: grit and fine cracks;
+    snow: a soft crust and sparkle. Gently lit from above, repeating
+    seamlessly, keeping each tile's own colours, pattern and brightness;
+    shore tiles keep their see-through water edge. [Display] RealGround = 0
+    for the tiles as they were.
+  - Render distance: the grass no longer stops a little way off (it ended
+    at the Graphics Enhancer's grass range, at most 5000 - the bare ground
+    beyond looked like the end of the drawing). Past that range a sparse
+    ring of grass tufts goes on to 16000 ([Display] GrassFarRange; 0 =
+    none). Everything else (terrain, water, trees, buildings, people) was
+    already drawn over the whole map.
 
 RENDER DISTANCE: THE WHOLE AREA (7.10)
   - The 3D world on the graphics card (Direct3D 9 and RTX Remix) draws the

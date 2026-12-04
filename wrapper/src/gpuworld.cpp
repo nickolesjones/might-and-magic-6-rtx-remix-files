@@ -742,6 +742,138 @@ static bool CpuAvx2();
 __attribute__((target("avx2,fma"), optimize("O3"), force_align_arg_pointer)) static bool SmoothSpriteAvx2(const wl::Image& src, wl::Image& im) { return SmoothSpriteBody(src, im); }
 __attribute__((optimize("O3"))) static bool SmoothSpriteBase(const wl::Image& src, wl::Image& im) { return SmoothSpriteBody(src, im); }
 static bool SmoothSprite(const wl::Image& src, wl::Image& im) { return CpuAvx2() ? SmoothSpriteAvx2(src, im) : SmoothSpriteBase(src, im); }
+// 7.11: realistic ground. The map's ground tiles (grass, dirt, sand, rock, snow, swamp - the tiles BuildOutdoor
+//  lays) are made anew when they are loaded: enlarged smoothly (Catmull-Rom - no square texels), then given the fine
+//  detail of the real thing, by what the tile is (its average colour): grass - fine blades in all directions, lighter
+//  and yellower tips, darker roots between; sand - grain, tiny shell and pebble specks, wind ripples; dirt - clods and
+//  small stones, lit from above, a dry crack or two; rock - grit and fine cracks; snow - soft crust sparkle. The detail
+//  repeats with the tile (no seams), keeps the tile's own colours and its pattern, and is lit a little from above
+//  (relief). A shore tile keeps its see-through water part. [Display] RealGround = 0 for the tiles as they were.
+static bool g_groundUp = false;                                         // (set while BuildOutdoor loads the ground tiles)
+static bool RealGroundOn() { static int v = -1; if (v < 0) v = GetPrivateProfileIntA("Display", "RealGround", 1, (ExeDirPath() + "MM6_DX9.ini").c_str()) != 0; return v != 0; }
+static inline float GHash(int x, int y, uint32_t s) { uint32_t h = (uint32_t)x * 374761393u + (uint32_t)y * 668265263u + s * 2246822519u; h = (h ^ (h >> 13)) * 1274126177u; return ((h ^ (h >> 16)) & 0xFFFF) / 65535.0f; }
+static void GroundEnhance(const wl::Image& src, wl::Image& out, bool cut) {
+    const int sw = src.w, sh = src.h;
+    int S = sw <= 128 ? sw * 4 : sw <= 256 ? sw * 4 : sw <= 512 ? sw * 2 : sw; S = std::min(S, 1024);
+    int SH = std::max(1, sh * S / sw);
+    out.w = S; out.h = SH; out.px.assign((size_t)S * SH, 0);
+    // what the tile is
+    double R = 0, G = 0, B = 0, N = 0;
+    for (size_t i = 0; i < src.px.size(); i += 3) { uint32_t c = src.px[i]; if ((c >> 24) < 0x80) continue; R += (c >> 16) & 255; G += (c >> 8) & 255; B += c & 255; N++; }
+    if (N < 1) { out = src; return; }
+    R /= N; G /= N; B /= N; double L = (R + G + B) / 3;
+    int mat = 0;                                                        // 0 generic, 1 grass, 2 sand, 3 dirt, 4 rock, 5 snow
+    if (L > 200 && fabs(R - B) < 30) mat = 5;
+    else if (G > R * 1.05 && G > B * 1.1) mat = 1;
+    else if (R > B * 1.25 && L > 135) mat = 2;
+    else if (R > B * 1.12) mat = 3;
+    else if (fabs(R - G) < 18 && fabs(G - B) < 22) mat = 4;
+    auto at = [&](int x, int y) -> uint32_t { x = ((x % sw) + sw) % sw; y = ((y % sh) + sh) % sh; return src.px[(size_t)y * sw + x]; };
+    auto cr = [](float p0, float p1, float p2, float p3, float t) { return p1 + 0.5f * t * (p2 - p0 + t * (2 * p0 - 5 * p1 + 4 * p2 - p3 + t * (3 * (p1 - p2) + p3 - p0))); };
+    std::vector<float> hgt((size_t)S * SH);
+    std::vector<float> col((size_t)S * SH * 4);
+    wpool::Rows(SH, [&](int y) {
+        for (int x = 0; x < S; x++) {
+            float fx = (x + 0.5f) * sw / (float)S - 0.5f, fy = (y + 0.5f) * sh / (float)SH - 0.5f;
+            int ix = (int)floorf(fx), iy = (int)floorf(fy); float tx = fx - ix, ty = fy - iy;
+            float ch[4];
+            for (int k = 0; k < 4; k++) {
+                int sft = k == 3 ? 24 : 16 - k * 8;
+                float rows[4];
+                for (int j = 0; j < 4; j++) {
+                    float p[4]; for (int i = 0; i < 4; i++) p[i] = (float)((at(ix - 1 + i, iy - 1 + j) >> sft) & 255);
+                    rows[j] = k == 3 ? p[1] + (p[2] - p[1]) * tx : cr(p[0], p[1], p[2], p[3], tx);
+                }
+                ch[k] = k == 3 ? rows[1] + (rows[2] - rows[1]) * ty : cr(rows[0], rows[1], rows[2], rows[3], ty);
+            }
+            float u = x / (float)S, v = y / (float)SH, hh = 0.5f, k = 1.0f, tr = 1, tg = 1, tb = 1;
+            using namespace pt::bk;
+            switch (mat) {
+            case 1: {   // grass: blades
+                // short blades scattered in every direction (seen from above): 40 x 40 cells a tile, three blades each,
+                //  each dark at its root, lighter to its tip; the nearest blade over a pixel is the one seen
+                const int GC = 40; float gxp = u * GC, gyp = v * GC; int cx0 = (int)floorf(gxp), cy0 = (int)floorf(gyp);
+                float blades = 0, best = 1e9f;
+                for (int oy = -1; oy <= 1; oy++) for (int ox = -1; ox <= 1; ox++) {
+                    int cxx = cx0 + ox, cyy = cy0 + oy, wx2 = ((cxx % GC) + GC) % GC, wy2 = ((cyy % GC) + GC) % GC;
+                    for (int bI = 0; bI < 3; bI++) {
+                        float px0 = cxx + GHash(wx2, wy2, 60 + bI), py0 = cyy + GHash(wx2, wy2, 70 + bI);
+                        float an = GHash(wx2, wy2, 80 + bI) * 6.2831853f, len = 0.9f + 0.9f * GHash(wx2, wy2, 90 + bI);
+                        float dxs = cosf(an), dys = sinf(an), qx = gxp - px0, qy = gyp - py0;
+                        float t2 = std::max(0.0f, std::min(len, qx * dxs + qy * dys));
+                        float ex2 = qx - dxs * t2, ey2 = qy - dys * t2, dd = sqrtf(ex2 * ex2 + ey2 * ey2);
+                        float wdt = 0.11f * (1 - 0.7f * t2 / len);                           // (tapering)
+                        if (dd < wdt && GHash(wx2, wy2, 100 + bI) * 0.5f + t2 / len < best) { best = GHash(wx2, wy2, 100 + bI) * 0.5f + t2 / len; blades = 0.35f + 0.65f * (t2 / len) * (1 - dd / wdt * 0.5f); }
+                    }
+                }
+                float fine = VNoise(u, v, 192, 192, 6);
+                float patch = Fbm(u, v, 4, 4, 7, 3);
+                hh = 0.3f + 0.55f * blades + 0.15f * fine;
+                k = 0.84f + 0.34f * blades + 0.08f * (fine - 0.5f);
+                float dry = Smooth(0.58f, 0.8f, patch) * blades * 0.5f;          // (lighter, yellower tips here and there)
+                tr = 1 + 0.30f * dry; tg = 1 + 0.10f * dry; tb = 1 - 0.15f * dry;
+                break; }
+            case 2: {   // sand: grain, ripples, specks
+                float grain = GHash(x, y, 11) - 0.5f, g2 = VNoise(u, v, 256, 256, 12) - 0.5f;
+                float soft = Fbm(u, v, 16, 16, 13, 3) - 0.5f;
+                hh = 0.5f + 0.15f * g2 + 0.2f * soft;
+                k = 1 + 0.09f * grain + 0.07f * g2 + 0.05f * soft;
+                float sp = GHash(x / 2, y / 2, 14); if (sp > 0.9975f) { k *= 0.8f; hh += 0.15f; } else if (sp < 0.003f) { k *= 1.15f; hh += 0.1f; }
+                break; }
+            case 3: {   // dirt: clods, stones, cracks
+                float clod = Fbm(u, v, 24, 24, 21, 4);
+                float st = VNoise(u, v, 40, 40, 22); float stone = Smooth(0.78f, 0.84f, st);
+                float cn = Fbm(u, v, 6, 6, 23, 3); float crack = 1 - Smooth(0.0f, 0.025f, fabsf(cn - 0.5f));
+                float grit = GHash(x, y, 24) - 0.5f;
+                hh = 0.35f + 0.4f * clod + 0.3f * stone - 0.3f * crack;
+                k = 0.85f + 0.3f * clod + 0.08f * grit - 0.25f * crack;
+                tr = 1 - 0.1f * stone; tg = 1 - 0.05f * stone; tb = 1 + 0.08f * stone;     // (the stones greyer)
+                break; }
+            case 4: {   // rock: grit, cracks
+                float n1 = Fbm(u, v, 8, 8, 31, 5), cn = Fbm(u, v, 10, 10, 32, 3);
+                float crack = 1 - Smooth(0.0f, 0.02f, fabsf(cn - 0.5f));
+                float grit = GHash(x, y, 33) - 0.5f;
+                hh = 0.3f + 0.6f * n1 - 0.35f * crack; k = 0.82f + 0.35f * n1 + 0.1f * grit - 0.3f * crack;
+                break; }
+            case 5: {   // snow: soft crust, sparkle
+                float n1 = Fbm(u, v, 6, 6, 41, 4); float sp = GHash(x, y, 42);
+                hh = 0.4f + 0.4f * n1; k = 0.93f + 0.1f * n1 + (sp > 0.996f ? 0.25f : 0.0f);
+                break; }
+            default: {
+                float n1 = Fbm(u, v, 16, 16, 51, 4), grit = GHash(x, y, 52) - 0.5f;
+                hh = 0.3f + 0.5f * n1; k = 0.88f + 0.22f * n1 + 0.06f * grit;
+                break; }
+            }
+            size_t i = (size_t)y * S + x;
+            hgt[i] = hh;
+            col[i * 4 + 0] = ch[0] * k * tr; col[i * 4 + 1] = ch[1] * k * tg; col[i * 4 + 2] = ch[2] * k * tb; col[i * 4 + 3] = cut ? ch[3] : 255.0f;
+        }
+    });
+    // relief: lit from above (gently - the world's own light does the rest)
+    const float rel = mat == 2 ? 2.5f : mat == 1 ? 3.0f : 4.0f;
+    wpool::Rows(SH, [&](int y) {
+        for (int x = 0; x < S; x++) {
+            auto H = [&](int xx, int yy) { xx = (xx + S) % S; yy = (yy + SH) % SH; return hgt[(size_t)yy * S + xx]; };
+            float gx = (H(x + 1, y) - H(x - 1, y)) * rel, gy = (H(x, y - 1) - H(x, y + 1)) * rel;
+            float nl = 1.0f / sqrtf(gx * gx + gy * gy + 1);
+            float dif = (-gx * -0.4f + -gy * 0.5f + 1.0f * 0.77f) * nl;       // (light from above, a little to one side)
+            float sh2 = 0.80f + 0.26f * dif;
+            size_t i = (size_t)y * S + x;
+            auto c8 = [](float f) { return (uint32_t)std::max(0.0f, std::min(255.0f, f + 0.5f)); };
+            out.px[i] = c8(col[i * 4 + 3]) << 24 | c8(col[i * 4] * sh2) << 16 | c8(col[i * 4 + 1] * sh2) << 8 | c8(col[i * 4 + 2] * sh2);
+        }
+    });
+    {   // keep the tile's own brightness (the detail only adds texture, never darkens or lightens the ground overall)
+        double so = 0, ss = 0;
+        for (size_t i = 0; i < out.px.size(); i += 5) { uint32_t c = out.px[i]; so += ((c >> 16) & 255) + ((c >> 8) & 255) + (c & 255); }
+        for (size_t i = 0; i < src.px.size(); i++) { uint32_t c = src.px[i]; ss += ((c >> 16) & 255) + ((c >> 8) & 255) + (c & 255); }
+        so /= std::max<size_t>(1, (out.px.size() + 4) / 5); ss /= std::max<size_t>(1, src.px.size());
+        float f = so > 1 ? (float)(ss / so) : 1.0f;
+        if (f > 0.7f && f < 1.5f && fabsf(f - 1) > 0.01f)
+            for (uint32_t& c : out.px) { auto m = [&](int sft) { return (uint32_t)std::min(255.0f, ((c >> sft) & 255) * f + 0.5f); }; c = (c & 0xFF000000u) | m(16) << 16 | m(8) << 8 | m(0); }
+    }
+    static int nG = 0; if (++nG <= 40) Diag("GPU world: real ground - a %s tile %dx%d -> %dx%d", mat == 1 ? "grass" : mat == 2 ? "sand" : mat == 3 ? "dirt" : mat == 4 ? "rock" : mat == 5 ? "snow" : "ground", sw, sh, S, SH);
+}
 static Tex* Upload(const std::string& key, const wl::Image& srcIn) {
     Tex& t = texCache[key];
     if (srcIn.w <= 0 || srcIn.h <= 0) return &t;
@@ -766,6 +898,8 @@ static Tex* Upload(const std::string& key, const wl::Image& srcIn) {
             psrc = &keyed; cut = true;
         }
     }
+    wl::Image ground; int uwOv = 0, uhOv = 0;
+    if (g_groundUp && RealGroundOn() && C == &ctxMain && key.compare(0, 2, "b:") == 0 && psrc->w >= 16 && psrc->h >= 16 && psrc->w <= 1024) { uwOv = psrc->w; uhOv = psrc->h; GroundEnhance(*psrc, ground, cut); psrc = &ground; }
     const wl::Image& src = *psrc;
     t.cut = cut;
     wl::Image cap; const wl::Image* pim = &src;
@@ -816,11 +950,11 @@ static Tex* Upload(const std::string& key, const wl::Image& srcIn) {
             && FAILED(texDev->CreateTexture(imU.w, imU.h, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_DEFAULT, &t.t, NULL))) { t.t = nullptr; stg->Release(); return &t; }
         if (FAILED(texDev->UpdateTexture(stg, t.t))) { t.t->Release(); t.t = nullptr; stg->Release(); return &t; }
         stg->Release();
-        t.w = imU.w; t.h = imU.h; t.uw = im.w; t.uh = im.h; t.ok = true; texRefs++;
+        t.w = imU.w; t.h = imU.h; t.uw = uwOv ? uwOv : im.w; t.uh = uhOv ? uhOv : im.h; t.ok = true; texRefs++;
         return &t;
     }
     if (g_cfg.texCompress && (key.compare(0, 2, "b:") == 0 || key.compare(0, 2, "s:") == 0 || false) && imU.w >= 32 && imU.h >= 32 && UploadDXT(t, imU)) {
-        t.w = imU.w; t.h = imU.h; t.uw = im.w; t.uh = im.h; t.ok = true; texRefs++;
+        t.w = imU.w; t.h = imU.h; t.uw = uwOv ? uwOv : im.w; t.uh = uhOv ? uhOv : im.h; t.ok = true; texRefs++;
         return &t;
     }
     if (C == &ctxMain) texBytesMain += (size_t)imU.w * imU.h * 16 / 3;    // (5.09: the managed copy and its levels, roughly)
@@ -831,7 +965,7 @@ static Tex* Upload(const std::string& key, const wl::Image& srcIn) {
         for (int y = 0; y < imU.h; y++) memcpy((uint8_t*)lr.pBits + (size_t)y * lr.Pitch, &imU.px[(size_t)y * imU.w], (size_t)imU.w * 4);
         t.t->UnlockRect(0);
     }
-    t.w = imU.w; t.h = imU.h; t.uw = im.w; t.uh = im.h; t.ok = true; texRefs++;
+    t.w = imU.w; t.h = imU.h; t.uw = uwOv ? uwOv : im.w; t.uh = uhOv ? uhOv : im.h; t.ok = true; texRefs++;
     return &t;
 }
 // a bitmap of the game (BitmapsLod.Bitmaps[id]) as a texture; nullptr if it can't be had
@@ -2154,7 +2288,9 @@ static void BuildOutdoor(wl::Geo& g) {
             const uint8_t* t = (const uint8_t*)(uintptr_t)tiles + idx * 0x1A;
             if (Get<uint16_t>(t + 24) & 0x40) return -1;                // NoDraw
             int b = Get<int16_t>(t + 18);
-            return BitmapTex(b) ? b : -1;
+            g_groundUp = !(Get<uint16_t>(t + 24) & 0x02);                // (7.11: a ground tile - made real when loaded; not the water)
+            Tex* bt = BitmapTex(b); g_groundUp = false;
+            return bt ? b : -1;
         });
     // the water under the shore tiles (their cyan is see-through): the map's water tile (tile flag 2), a little lower
     if (Readable((void*)(uintptr_t)hm, 16384) && Readable((void*)(uintptr_t)tm, 16384) && nTiles > 0 && Readable((void*)(uintptr_t)tiles, (size_t)nTiles * 0x1A)) {
@@ -4127,12 +4263,18 @@ static void DrawGrass(IDirect3DDevice9* d, float ex, float ey, float yaw) {
     std::vector<std::vector<wl::Vtx>> byPic(pics.size());
     int cx = (int)floorf(ex / 512.0f) + 64, cy = 64 - (int)ceilf(ey / 512.0f);
     float r2 = (float)range * range;
+    // 7.11: the grass reaches far - past its range (the enhancer's Grass setting, up to 5000) a sparse ring of tufts
+    //  out to [Display] GrassFarRange (16000 by default; 0 = none): the meadows no longer end in bare ground a little
+    //  way off. Out there only every eighth clump, as tufts (no blades, flowers or leafy plants)
+    static int farCfg = -1; if (farCfg < 0) farCfg = std::max(0, (int)GetPrivateProfileIntA("Display", "GrassFarRange", 16000, (ExeDirPath() + "MM6_DX9.ini").c_str()));
+    float farR = (real && skyPassMode != 1 && swayMode != 2) ? std::max((float)range, (float)farCfg) : (float)range;
+    float farR2 = farR * farR;
     size_t count = 0;
     auto gen = [&]() {
     for (auto& v : gBlades) v.clear();
     for (auto& v : gFlowers) v.clear();
     for (auto& v : gTufts) v.clear();
-    int rc = (swayMode == 2 ? (int)swayR + 256 : range) / 512 + 1;
+    int rc = (swayMode == 2 ? (int)swayR + 256 : (int)farR) / 512 + 1;
     for (int y = std::max(0, cy - rc); y <= std::min(126, cy + rc); y++)
         for (int x = std::max(0, cx - rc); x <= std::min(126, cx + rc); x++) {
             int idx = wl::TileIndex(tl[y * 128 + x], offs);
@@ -4145,12 +4287,14 @@ static void DrawGrass(IDirect3DDevice9* d, float ex, float ey, float yaw) {
             int n = (dens * (real ? 80 : 44) + 127) / 255;                          // (4.42: denser - a meadow, not single tufts)
             float wx0 = (float)(x - 64) * 512, wy0 = (float)(64 - y) * 512;
             float a = hgt[y * 128 + x] * 32.0f, bq = hgt[y * 128 + x + 1] * 32.0f, c = hgt[(y + 1) * 128 + x + 1] * 32.0f, dq = hgt[(y + 1) * 128 + x] * 32.0f;
-            for (int i = 0; i < n; i++) {
+            float tcx = wx0 + 256 - ex, tcy = wy0 - 256 - ey; bool farTile = tcx * tcx + tcy * tcy > ((float)range + 400) * ((float)range + 400);
+            if (farTile && tcx * tcx + tcy * tcy > (farR + 400) * (farR + 400)) continue;
+            for (int i = 0; i < n; i += farTile ? 8 : 1) {
                 uint32_t h = Hash(hcell + (uint32_t)i * 2654435761u);
                 float fx = (h & 1023) / 1024.0f, fy = ((h >> 10) & 1023) / 1024.0f;
                 float wx = wx0 + fx * 512, wy = wy0 - fy * 512;
                 float dx = wx - ex, dy = wy - ey;
-                if (dx * dx + dy * dy > r2) continue;
+                if (dx * dx + dy * dy > (real ? farR2 : r2)) continue;
                 if (swayMode) { float ax2 = wx - swayAX, ay2 = wy - swayAY, a2 = ax2 * ax2 + ay2 * ay2;   // (around where the kept part was made: no gap, no overlap)
                     if (swayMode == 1 ? a2 < swayR2 : a2 >= swayR2) continue; }
                 bool blocked = false;
