@@ -1,4 +1,4 @@
-MM6 DX9 v7.03 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v7.04 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,26 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+THE WATER: ONE SURFACE, COLOURED BY DEPTH AND DISTANCE, WITH A SHADER (7.04)
+  All of a map's water (sea, bays, lakes, rivers) is one surface, made
+  once, kept on the graphics card and drawn all at once.
+  - Colour by depth and by distance: a dark, see-through teal in the
+    shallows, going to a darker ocean blue where the water is deep or far
+    away. It is more solid at a low angle (as real water is) and fades
+    softly at the shore. You can still see through it.
+  - Direct3D 9: a water shader (Shader Model 3) does this per pixel, with
+    slowly moving soft shading and a faint play of light in the shallows.
+    There are no reflections and no waves. Without a shader compiler on
+    the PC, the same colours are drawn without it.
+  - RTX: RTX Remix lights the water itself and takes no shaders, so the
+    colours come from one picture, by depth and distance at each corner
+    (the distances are brought up to date when you have moved 300 units).
+  - Removed: the older water drawings (the ring of waves round you, the
+    far blocks, the depth bands, the RTX sea meshes, the enhancer's water
+    picture), the water life extras, the sky mirror, the lapping at the
+    shore and the foam strip. Their MM6_DX9.ini settings (WaterOnePiece,
+    WaterReflections, WaterLife) no longer do anything.
 
 THE WATER AS ONE PIECE (7.03)
   All of a map's water (the sea, the bays, lakes and rivers) is now one
