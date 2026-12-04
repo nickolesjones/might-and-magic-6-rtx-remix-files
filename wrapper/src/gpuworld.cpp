@@ -1280,8 +1280,8 @@ static void RemixWaterMod(uint64_t hash) {
         "                uniform asset info:mdl:sourceAsset = @AperturePBR_Translucent.mdl@\n"
         "                uniform token info:mdl:sourceAsset:subIdentifier = \"AperturePBR_Translucent\"\n"
         "                float inputs:ior_constant = 1.33\n"
-        "                color3f inputs:transmittance_color = (0.34, 0.74, 0.84)\n"
-        "                float inputs:transmittance_measurement_distance = 260\n"
+        "                color3f inputs:transmittance_color = (0.16, 0.56, 0.74)\n"
+        "                float inputs:transmittance_measurement_distance = 70\n"
         "                bool inputs:thin_walled = 0\n"
         "            }\n        }\n    }\n}\n";
     std::string old;
@@ -5071,16 +5071,16 @@ static const float OW_SEEN_S[3] = {0.22f, 0.55f, 0.66f}, OW_SEEN_D[3] = {0.07f, 
 //  material given by a mod keyed to this picture (rtx-remix\mods\MM6DX9Water: written when the game starts, read by
 //  RTX Remix when it starts - the first time, start the game once more). Colour by depth; never solid.
 static Tex* WaterGradTexT() {
-    auto it = texCache.find("w:gradT1"); if (it != texCache.end()) return it->second.ok ? &it->second : nullptr;
+    auto it = texCache.find("w:gradT2"); if (it != texCache.end()) return it->second.ok ? &it->second : nullptr;
     wl::Image im; im.w = im.h = 64; im.px.resize(64 * 64);
     for (int y = 0; y < 64; y++) for (int x = 0; x < 64; x++) {
         float t = (y + 0.5f) / 64, kk = std::min(1.0f, t * 1.1f);
         float c[4]; for (int i = 0; i < 4; i++) c[i] = OW_SHAL[i] + (OW_DEEP[i] - OW_SHAL[i]) * kk;
-        c[3] = std::max(c[3], 0.62f);
+        c[3] = std::max(c[3], 0.80f);                                         // (7.18: coloured from the first step into it)
         im.px[(size_t)y * 64 + x] = (uint32_t)(c[3] * 255) << 24 | (uint32_t)(c[0] * 255) << 16 | (uint32_t)(c[1] * 255) << 8 | (uint32_t)(c[2] * 255);
     }
     RemixWaterMod(XXH3_64bits(im.px.data(), im.px.size() * 4));
-    return Upload("w:gradT1", im);
+    return Upload("w:gradT2", im);
 }
 static bool RtxWaterSolid() { static int v = -1; if (v < 0) v = GetPrivateProfileIntA("Display", "RtxWaterSolid", 0, (ExeDirPath() + "MM6_DX9.ini").c_str()) != 0; return v != 0; }
 static float WaveRange() { static float v = -1; if (v < 0) v = (float)std::max(2000, std::min(30000, (int)GetPrivateProfileIntA("Display", "WaterWaveRange", 9000, (ExeDirPath() + "MM6_DX9.ini").c_str()))); return v; }
