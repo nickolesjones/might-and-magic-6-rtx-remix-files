@@ -265,82 +265,145 @@ static inline Image DeepBarkTex(uint32_t col) {
     return im;
 }
 // ---- meshes (local units: the tree 1 high, standing on 0,0,0; x y across, z up)
-// 7.05: bark by the kind of tree - each its own wood, all in the original tree's trunk colour (col):
-//  furrowed (broadleaf: DeepBarkTex - deep ridges and furrows), scaly (pines and spruces: plates and flakes with dark
-//  cracks between, a little reddish), smooth with lenticels and peeling bands (cherry: smooth, glossy bark ringed by
-//  short dark breathing pores, strips curling off), peeling (dead trees: weathered grey bark coming away in long strips,
-//  the pale bare wood with its grain and cracks showing under it)
-static inline Image ScalyBarkTex(uint32_t col) {
-    Image im; im.w = 128; im.h = 256; im.px.resize(128 * 256);
-    float R = (col >> 16) & 255, G = (col >> 8) & 255, B = col & 255;
-    if ((R + G + B) / 3 < 24) { R += 22; G += 14; B += 8; }
-    R *= 1.12f; G *= 1.0f; B *= 0.92f;                                   // (a touch of pine-bark red)
-    const int NC = 70; float cx[NC], cy[NC], sh[NC];
-    for (int i = 0; i < NC; i++) { cx[i] = (Hs(i * 13 + 7) & 1023) / 1024.0f; cy[i] = (Hs(i * 29 + 3) & 1023) / 1024.0f; sh[i] = 0.78f + 0.4f * ((Hs(i * 53 + 1) & 255) / 255.0f); }
-    for (int y = 0; y < 256; y++) for (int x = 0; x < 128; x++) {
-        float u = x / 128.0f, v = y / 256.0f, b1 = 9, b2 = 9; int bi = 0;
-        for (int i = 0; i < NC; i++) {
-            float dx = fabsf(u - cx[i]); dx = std::min(dx, 1 - dx); float dy = fabsf(v - cy[i]); dy = std::min(dy, 1 - dy);
-            float d = sqrtf(dx * dx * 1.0f + dy * dy * 0.42f);              // (plates longer than wide)
-            if (d < b1) { b2 = b1; b1 = d; bi = i; } else if (d < b2) b2 = d;
-        }
-        float edge = b2 - b1;                                           // 0 on a crack
-        float crack = std::min(1.0f, edge / 0.010f); crack = crack * crack;
-        float lift = std::min(1.0f, edge / 0.06f);                         // (the plate's middle stands out: lighter)
-        float flake = 0.9f + 0.1f * sinf((u * 70 + v * 30) + bi);           // (thin flakes on the plate)
-        float k = sh[bi] * (0.3f + 0.7f * crack) * (0.9f + 0.12f * lift) * flake;
-        im.px[(size_t)y * 128 + x] = Rgb(R * k, G * k, B * k);
+// 7.05 / 7.06: bark by the kind of tree, made to look like real wood. Each is a height field (built from wrapping
+//  fractal noise, so it tiles round the trunk and up it), lit from above as real bark is - the ridges lit, the cracks
+//  and furrows in shadow - with the colour varying over it as real bark does, all in the original tree's trunk colour:
+//  furrowed (broadleaf: interlacing ridges and deep furrows, as an oak), scaly (pines: irregular plates in layers with
+//  deep cracks between, warm red-brown inside the cracks), smooth (cherry: smooth sheen, scattered horizontal
+//  lenticels, patches of the thin outer bark peeling to coppery bark below), peeling (dead trees: silver-grey
+//  weathered wood with long grain and checks, ragged leftover patches of dark bark).
+namespace bk {
+static inline float Lat(int x, int y, int px, int py, uint32_t sd) { x = ((x % px) + px) % px; y = ((y % py) + py) % py; return (Hs((uint32_t)(x * 73856093) ^ (uint32_t)(y * 19349663) ^ sd) & 0xFFFF) / 65535.0f; }
+static inline float VNoise(float u, float v, int px, int py, uint32_t sd) {   // u, v in 0..1, px, py cells (wraps)
+    float x = u * px, y = v * py; int ix = (int)floorf(x), iy = (int)floorf(y); float fx = x - ix, fy = y - iy;
+    fx = fx * fx * (3 - 2 * fx); fy = fy * fy * (3 - 2 * fy);
+    float a = Lat(ix, iy, px, py, sd), b = Lat(ix + 1, iy, px, py, sd), c = Lat(ix, iy + 1, px, py, sd), d = Lat(ix + 1, iy + 1, px, py, sd);
+    return (a + (b - a) * fx) * (1 - fy) + (c + (d - c) * fx) * fy;
+}
+static inline float Fbm(float u, float v, int px, int py, uint32_t sd, int oct = 5) {
+    float s = 0, w = 0.5f, t = 0;
+    for (int o = 0; o < oct; o++) { s += w * VNoise(u, v, px, py, sd + o * 1013); t += w; w *= 0.5f; px *= 2; py *= 2; }
+    return s / t;
+}
+static inline float Smooth(float a, float b, float x) { float t = std::max(0.0f, std::min(1.0f, (x - a) / (b - a))); return t * t * (3 - 2 * t); }
+// shade a height field into a picture: h (0 deep .. 1 high), tint per pixel (multiplies the colour)
+static inline Image Shade(int W, int H, const std::vector<float>& h, const std::vector<float>& tr, const std::vector<float>& tg, const std::vector<float>& tb, float relief) {
+    Image im; im.w = W; im.h = H; im.px.resize((size_t)W * H);
+    const float Lx = -0.45f, Ly = 0.55f, Lz = 0.70f;                       // (light from above, a little to one side)
+    for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) {
+        auto at = [&](int xx, int yy) { xx = (xx + W) % W; yy = (yy + H) % H; return h[(size_t)yy * W + xx]; };
+        float gx = (at(x + 1, y) - at(x - 1, y)) * relief, gy = (at(x, y - 1) - at(x, y + 1)) * relief;
+        float nl = 1.0f / sqrtf(gx * gx + gy * gy + 1), nx = -gx * nl, ny = -gy * nl, nz = nl;
+        float dif = std::max(0.0f, nx * Lx + ny * Ly + nz * Lz);
+        float hh = h[(size_t)y * W + x];
+        float ao = 0.42f + 0.58f * Smooth(0.0f, 0.55f, hh);                 // (deep in the cracks: dark)
+        float k = (0.38f + 0.78f * dif) * ao;
+        size_t i = (size_t)y * W + x;
+        im.px[i] = Rgb(std::min(255.0f, tr[i] * k), std::min(255.0f, tg[i] * k), std::min(255.0f, tb[i] * k));
     }
     return im;
+}
+static inline void Base(uint32_t col, float& R, float& G, float& B) { R = (col >> 16) & 255; G = (col >> 8) & 255; B = col & 255; if ((R + G + B) / 3 < 28) { R += 24; G += 17; B += 11; } }
+}
+static inline Image FurrowedBarkTex(uint32_t col) {
+    const int W = 256, H = 512; float R, G, B; bk::Base(col, R, G, B); R *= 1.12f; G *= 1.12f; B *= 1.10f;
+    std::vector<float> h((size_t)W * H), tr(h.size()), tg(h.size()), tb(h.size());
+    for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) {
+        float u = x / (float)W, v = y / (float)H;
+        float wu = u + 0.06f * (bk::Fbm(u, v, 4, 8, 11, 3) - 0.5f);          // (the ridges wander and join)
+        float n = bk::Fbm(wu, v, 6, 2, 21, 4);                              // (stretched up the trunk)
+        float ridge = bk::Smooth(0.04f, 0.42f, fabsf(n * 2 - 1) + 0.04f * (bk::Fbm(u, v, 16, 32, 23, 2) - 0.5f));   // (furrows along the noise's middle line: long, splitting and joining)    // (ridged: plates with deep furrows)
+        float splits = bk::Fbm(u, v, 14, 10, 31, 2); float cut = bk::Smooth(0.72f, 0.80f, splits) * bk::Smooth(0.35f, 0.7f, ridge);
+        float det = bk::Fbm(u, v, 32, 64, 41, 3);
+        float hh = std::max(0.0f, std::min(1.0f, ridge * 0.85f + det * 0.2f - cut * 0.35f));
+        size_t i = (size_t)y * W + x; h[i] = hh;
+        float var = 0.82f + 0.36f * bk::Fbm(u, v, 3, 6, 51, 3);              // (patches lighter and darker)
+        float moss = bk::Smooth(0.62f, 0.75f, bk::Fbm(u, v, 4, 6, 61, 4)) * (1 - hh) * 0.35f;   // (a little green in the furrows)
+        tr[i] = R * var * (1 - moss * 0.45f); tg[i] = G * var * (1 + moss * 0.25f); tb[i] = B * var * (1 - moss * 0.4f);
+    }
+    return bk::Shade(W, H, h, tr, tg, tb, 14.0f);
+}
+static inline Image ScalyBarkTex(uint32_t col) {
+    const int W = 256, H = 512; float R, G, B; bk::Base(col, R, G, B); R *= 1.18f; G *= 1.04f; B *= 0.94f;
+    std::vector<float> h((size_t)W * H), tr(h.size()), tg(h.size()), tb(h.size());
+    const int NC = 150; float cx[NC], cy[NC], sh[NC], tl[NC];
+    for (int i = 0; i < NC; i++) { cx[i] = (Hs(i * 13 + 7) & 4095) / 4096.0f; cy[i] = (Hs(i * 29 + 3) & 4095) / 4096.0f; sh[i] = (Hs(i * 53 + 1) & 255) / 255.0f; tl[i] = ((Hs(i * 91 + 5) & 255) / 255.0f - 0.5f) * 0.6f; }
+    for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) {
+        float u = x / (float)W, v = y / (float)H;
+        float wu = u + 0.03f * (bk::Fbm(u, v, 6, 12, 71, 3) - 0.5f), wv = v + 0.02f * (bk::Fbm(u, v, 6, 12, 72, 3) - 0.5f);
+        float b1 = 9, b2 = 9; int bi = 0; float ddy = 0;
+        for (int i = 0; i < NC; i++) {
+            float dx = wu - cx[i]; dx -= floorf(dx + 0.5f); float dy = wv - cy[i]; dy -= floorf(dy + 0.5f);
+            float d = sqrtf(dx * dx + dy * dy * 0.30f);                       // (plates longer than wide)
+            if (d < b1) { b2 = b1; b1 = d; bi = i; ddy = dy; } else if (d < b2) b2 = d;
+        }
+        float edge = b2 - b1;
+        float cw = 0.010f + 0.022f * bk::Fbm(u, v, 8, 16, 75, 3); float crack = bk::Smooth(0.0f, cw, edge); crack = sqrtf(crack);
+        float slope = 0.5f + ddy * 3.5f + tl[bi];                         // (each plate a tilted scale, its top edge raised)
+        float flake = bk::Fbm(u, v, 24, 48, 81, 3);
+        float hh = std::max(0.0f, std::min(1.0f, crack * (0.45f + 0.25f * std::max(0.0f, std::min(1.0f, slope)) + 0.25f * flake)));
+        size_t i = (size_t)y * W + x; h[i] = hh;
+        float var = 0.78f + 0.42f * sh[bi];
+        float inner = 1 - crack;                                         // (warm red-brown in the cracks, grey-brown on the plates)
+        float grey = 0.12f * bk::Fbm(u, v, 8, 16, 91, 3);
+        tr[i] = R * var * (1 - grey) * (1 + 0.25f * inner); tg[i] = G * var * (1 - grey * 0.6f) * (1 - 0.05f * inner); tb[i] = B * var * (1 - grey * 0.3f) * (1 - 0.15f * inner);
+        float l = (tr[i] + tg[i] + tb[i]) / 3; tr[i] += (l - tr[i]) * grey; tg[i] += (l - tg[i]) * grey; tb[i] += (l - tb[i]) * grey;
+    }
+    return bk::Shade(W, H, h, tr, tg, tb, 7.0f);
 }
 static inline Image SmoothBarkTex(uint32_t col) {
-    Image im; im.w = 128; im.h = 256; im.px.resize(128 * 256);
-    float R = (col >> 16) & 255, G = (col >> 8) & 255, B = col & 255;
-    if ((R + G + B) / 3 < 24) { R += 24; G += 14; B += 12; }
-    R *= 1.05f; G *= 0.95f; B *= 0.95f;                                  // (cherry's red-brown)
-    for (int y = 0; y < 256; y++) for (int x = 0; x < 128; x++) {
-        float u = x / 128.0f, v = y / 256.0f;
-        float k = 1.0f + 0.05f * sinf(u * 6.2831853f * 3 + v * 4) ;         // (smooth, a soft sheen round the trunk)
-        // lenticels: short dark horizontal dashes in rows
-        int row = (int)(v * 40); float rv = v * 40 - row;
-        float off = (Hs(row * 977) & 1023) / 1024.0f, seg = fmodf(u * 9 + off * 9, 1.0f);
-        if (rv > 0.42f && rv < 0.58f && seg > 0.15f && seg < 0.62f && (Hs(row * 31 + (int)(u * 9 + off * 9)) & 3)) k *= 0.55f;
-        // peeling bands: every so often a ring of bark curling away - a lighter strip with a dark lower edge
-        float bandV = fmodf(v * 5 + 0.13f * sinf(u * 6.2831853f), 1.0f);
-        if (bandV > 0.80f && bandV < 0.86f) k *= 1.28f; else if (bandV >= 0.86f && bandV < 0.88f) k *= 0.55f;
-        im.px[(size_t)y * 128 + x] = Rgb(std::min(255.0f, R * k), std::min(255.0f, G * k), std::min(255.0f, B * k));
+    const int W = 256, H = 512; float R, G, B; bk::Base(col, R, G, B); R *= 1.10f; G *= 0.92f; B *= 0.92f;
+    std::vector<float> h((size_t)W * H), tr(h.size()), tg(h.size()), tb(h.size());
+    const int NL = 170; float lx[NL], ly[NL], lw[NL];                  // lenticels: scattered short horizontal slits
+    for (int i = 0; i < NL; i++) { lx[i] = (Hs(i * 17 + 2) & 4095) / 4096.0f; ly[i] = (Hs(i * 37 + 9) & 4095) / 4096.0f; lw[i] = 0.025f + 0.045f * ((Hs(i * 59 + 4) & 255) / 255.0f); }
+    for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) {
+        float u = x / (float)W, v = y / (float)H;
+        float hh = 0.72f + 0.12f * bk::Fbm(u, v, 6, 6, 101, 4) + 0.05f * bk::Fbm(u, v, 3, 40, 102, 2);   // (smooth, with faint rings)
+        float len = 0;
+        for (int i = 0; i < NL; i++) {
+            float dx = u - lx[i]; dx -= floorf(dx + 0.5f); float dy = v - ly[i]; dy -= floorf(dy + 0.5f);
+            if (fabsf(dy) > 0.006f || fabsf(dx) > lw[i]) continue;
+            float e = (dx / lw[i]) * (dx / lw[i]) + (dy / 0.0035f) * (dy / 0.0035f);
+            if (e < 1) len = std::max(len, (1 - e) * (0.4f + 0.6f * ((Hs(i * 7 + 1) & 255) / 255.0f)));
+        }
+        hh -= len * 0.3f;
+        // peeling: patches where the thin outer layer has come away, curling at a ragged edge
+        float pn = bk::Fbm(u, v, 2, 24, 111, 5);                              // (stretched round the trunk: strips)
+        float peel = bk::Smooth(0.60f, 0.63f, pn), rim = bk::Smooth(0.57f, 0.60f, pn) * (1 - peel);
+        hh = hh * (1 - peel * 0.25f) + rim * 0.25f;
+        size_t i = (size_t)y * W + x; h[i] = std::max(0.0f, std::min(1.0f, hh));
+        float var = 0.9f + 0.2f * bk::Fbm(u, v, 4, 8, 121, 3);
+        float sheen = 1 + 0.12f * powf(std::max(0.0f, sinf(u * 6.2831853f + 0.8f)), 6);   // (a soft glossy highlight)
+        float r = R * var * sheen, g = G * var * sheen, b2 = B * var * sheen;
+        if (peel > 0) { float c = peel; r = r * (1 - c) + c * std::min(255.0f, R * 1.18f + 12); g = g * (1 - c) + c * std::min(255.0f, G * 1.06f + 6); b2 = b2 * (1 - c) + c * B * 0.92f; }   // (coppery under-bark)
+        if (len > 0) { r *= 1 - 0.35f * len; g *= 1 - 0.32f * len; b2 *= 1 - 0.28f * len; }
+        tr[i] = r; tg[i] = g; tb[i] = b2;
     }
-    return im;
+    return bk::Shade(W, H, h, tr, tg, tb, 5.0f);
 }
 static inline Image PeelingBarkTex(uint32_t col) {
-    Image im; im.w = 128; im.h = 256; im.px.resize(128 * 256);
-    float R = (col >> 16) & 255, G = (col >> 8) & 255, B = col & 255;
-    float l = (R + G + B) / 3; R = R * 0.5f + l * 0.5f + 18; G = G * 0.5f + l * 0.5f + 18; B = B * 0.5f + l * 0.5f + 20;   // (weathered, greyed)
-    const float WR = 196, WG = 180, WB = 150;                             // (the pale bare wood)
-    for (int y = 0; y < 256; y++) for (int x = 0; x < 128; x++) {
-        float u = x / 128.0f, v = y / 256.0f;
-        // long vertical strips: some peeled away (bare wood), the rest still bark
-        int strip = (int)(u * 7 + 0.15f * sinf(v * 6.2831853f * 2)); float su = u * 7 + 0.15f * sinf(v * 6.2831853f * 2) - strip;
-        uint32_t hs = Hs(strip * 131 + 17);
-        float p0 = (hs & 255) / 255.0f, plen = 0.18f + ((hs >> 8) & 255) / 255.0f * 0.35f;   // (where along it the bark is gone)
-        float dv = fmodf(v - p0 + 1.0f, 1.0f);
-        float wob = 0.06f * sinf(v * 40.0f + strip);                        // (a ragged torn edge)
-        bool peeled = ((hs >> 16) & 3) != 0 && dv < plen && su > 0.12f + wob && su < 0.88f - wob;
-        float grain = 0.85f + 0.15f * sinf(u * 6.2831853f * 22 + sinf(v * 30) * 1.5f);
-        float r, g, b;
-        if (peeled) {
-            float crack = fmodf(v * 13 + su * 0.7f, 1.0f) < 0.03f ? 0.6f : 1.0f;
-            r = WR * grain * crack; g = WG * grain * crack; b = WB * grain * crack;
-            if (su < 0.18f || su > 0.82f) { r *= 0.55f; g *= 0.55f; b *= 0.55f; }   // (the torn edge's shadow)
-        } else {
-            float rough = 0.75f + 0.25f * ((Hs((int)(u * 90) * 977 + (int)(v * 160)) & 255) / 255.0f);
-            if (fmodf(v * 17 + strip * 0.37f, 1.0f) < 0.05f) rough *= 0.6f;     // (cracks across the old bark)
-            float split = (su < 0.06f || su > 0.94f) ? 0.45f : 1.0f;          // (the cracks between strips)
-            r = R * rough * split; g = G * rough * split; b = B * rough * split;
-        }
-        im.px[(size_t)y * 128 + x] = Rgb(std::min(255.0f, r), std::min(255.0f, g), std::min(255.0f, b));
+    const int W = 256, H = 512; float R, G, B; bk::Base(col, R, G, B);
+    std::vector<float> h((size_t)W * H), tr(h.size()), tg(h.size()), tb(h.size());
+    for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) {
+        float u = x / (float)W, v = y / (float)H;
+        float wu = u + 0.04f * (bk::Fbm(u, v, 3, 4, 131, 3) - 0.5f);
+        float grain = bk::Fbm(wu, v, 40, 3, 141, 3);                       // (long fibres of the bare wood)
+        float check = bk::Fbm(wu, v, 10, 2, 151, 2); float cut = bk::Smooth(0.70f, 0.74f, check) * (1 - bk::Smooth(0.74f, 0.78f, check));
+        float bark = bk::Smooth(0.50f, 0.53f, bk::Fbm(u, v, 4, 6, 161, 5));  // (ragged patches of the old bark still on)
+        float edge = bk::Smooth(0.47f, 0.50f, bk::Fbm(u, v, 4, 6, 161, 5)) * (1 - bark);
+        float hw = 0.45f + 0.35f * grain - cut * 0.4f;
+        float hb = 0.80f + 0.2f * (1 - fabsf(bk::Fbm(u, v, 12, 8, 171, 3) * 2 - 1));
+        float hh = hw * (1 - bark) + hb * bark + edge * 0.15f;
+        size_t i = (size_t)y * W + x; h[i] = std::max(0.0f, std::min(1.0f, hh));
+        float wv = 0.85f + 0.3f * grain;                                    // (weathered silver-grey wood, a little warm)
+        float wr = 138 * wv, wg = 132 * wv, wb = 122 * wv;
+        float lum = (R + G + B) / 3, br = (R * 0.5f + lum * 0.5f) * 0.8f, bg = (G * 0.5f + lum * 0.5f) * 0.8f, bb = (B * 0.5f + lum * 0.5f) * 0.8f;
+        float lich = bk::Smooth(0.70f, 0.80f, bk::Fbm(u, v, 5, 10, 181, 4)) * bark * 0.5f;   // (pale lichen on the old bark)
+        tr[i] = wr * (1 - bark) + (br * (1 - lich) + 140 * lich) * bark;
+        tg[i] = wg * (1 - bark) + (bg * (1 - lich) + 142 * lich) * bark;
+        tb[i] = wb * (1 - bark) + (bb * (1 - lich) + 118 * lich) * bark;
     }
-    return im;
+    return bk::Shade(W, H, h, tr, tg, tb, 7.0f);
 }
 struct Mesh { std::vector<Vtx> bark, foliage, hang; };   // (4.94 hang: a spruce's hanging needle curtains, their own texture)
 static inline void Quad(std::vector<Vtx>& o, const float* a, const float* b, const float* c, const float* d, const float* n, float u0, float v0, float u1, float v1) {
@@ -384,13 +447,13 @@ static inline void RootFlare(std::vector<Vtx>& o, float r0, uint32_t seed, int s
         float th = style == 1 ? 0.45f : style == 2 ? 0.55f : 0.8f;
         float s[3] = {cosf(a) * r0 * 0.5f, sinf(a) * r0 * 0.5f, flTop[style]};
         // the root out in two or three pieces, bending (a kink sideways), down into the ground at its end
-        int segs = style == 3 ? 3 : 2; float prev[3] = {s[0], s[1], s[2]}; float pr = r0 * th, ang = a;
+        int segs = style == 3 ? 5 : 4;                                     // (7.06: more pieces - a smooth curve, not a kink) float prev[3] = {s[0], s[1], s[2]}; float pr = r0 * th, ang = a;
         for (int k = 1; k <= segs; k++) {
-            float t = k / (float)segs; ang += rg.r(-0.45f, 0.45f);
+            float t = k / (float)segs; ang += rg.r(-0.22f, 0.22f);
             float rad = r0 * 0.5f + (len - r0 * 0.5f) * t;
             float z = style == 3 ? flTop[style] * (1 - t) + 0.012f * sinf(t * 3.1f) : flTop[style] * (1 - t) - 0.045f * t * t;
             float e[3] = {cosf(ang) * rad, sinf(ang) * rad, z};
-            float rr = r0 * th * (1 - 0.75f * t);
+            float rr = r0 * th * (1 - 0.8f * powf(t, 0.7f));
             Tube(o, prev, e, pr, rr, 7, 3.0f);
             prev[0] = e[0]; prev[1] = e[1]; prev[2] = e[2]; pr = rr;
         }
@@ -593,6 +656,6 @@ static inline void Build(Kind k, const Shape& sh, uint32_t seed, Mesh& m) {
 namespace pt {
 // 7.05: the bark picture for a kind of tree
 static inline Image BarkFor(Kind k, uint32_t col) {
-    return k == CONIFER ? ScalyBarkTex(col) : k == CHERRY ? SmoothBarkTex(col) : k == BARE ? PeelingBarkTex(col) : DeepBarkTex(col);
+    return k == CONIFER ? ScalyBarkTex(col) : k == CHERRY ? SmoothBarkTex(col) : k == BARE ? PeelingBarkTex(col) : FurrowedBarkTex(col);
 }
 }

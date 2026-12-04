@@ -1,4 +1,4 @@
-MM6 DX9 v7.06 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v7.07 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,24 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+REALISTIC BARK AND ROOTS (7.07)
+  The bark of 7.05 looked drawn (even dashes, regular bands, blocky
+  strips). Each bark is now made like real wood: a relief built from
+  natural noise, lit from above (ridges lit, cracks and furrows in
+  shadow), its colour varying over the trunk, at twice the detail
+  (256x512):
+  - Broadleaf: long furrows that split and join up the trunk, a little
+    moss deep in them.
+  - Pines: irregular layered scale plates, cracks of varying width,
+    warm red-brown inside the cracks and grey-brown on the plates.
+  - Cherry: smooth with a soft sheen, scattered horizontal lenticels,
+    thin strips of outer bark peeling round the trunk to the coppery bark
+    beneath.
+  - Dead trees: silver-grey weathered wood with long grain and checks,
+    ragged patches of the old dark bark still on, a little pale lichen.
+  The roots now curve smoothly into the ground (four or five pieces,
+  tapering) instead of bending in one sharp kink.
 
 WATER SEEN FROM ANY DISTANCE (7.06)
   Lakes, rivers and the sea are always visible, however far away:
