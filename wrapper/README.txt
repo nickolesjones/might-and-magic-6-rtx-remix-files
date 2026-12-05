@@ -1,4 +1,4 @@
-MM6 DX9 v8.19 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v8.20 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,15 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+SHOPS LOOK LIKE SHOPS; GIFTS GO INTO THE PACK (8.20)
+  - Buy is drawn as the shop itself, in code: a wall of dark upright planks; in a weapon shop the weapons lie on a
+    long wooden table (long ones turned on their side, a shadow under each); in an armour shop body armour and cloaks
+    hang on wooden stands (post, shoulders, foot) with helmets, shields, gloves, boots and the small things on a shelf
+    above; other shops put their goods on shelves. The item under the mouse is framed in gold and named under the
+    picture; MM6's price shows in the panel; a click buys it as before. The furniture is drawn once and kept.
+  - An item a person gives (a quest's reward) landed on MM6's mouse, with nowhere to put it on the redrawn screens: it
+    goes into the chosen hero's pack (or whoever has room) after a moment - MM6's own putting away.
 
 PEOPLE'S PORTRAITS BESIDE THEIR NAMES (8.19)
   - The rows of the people in a house (the owner, whom MM6 names by title - "Innkeep" - and the others by name) show

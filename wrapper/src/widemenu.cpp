@@ -424,7 +424,7 @@ struct HsText { int x = 0, y = 0, h = 12; std::string s; };
 struct HsItem { std::string text; RECT src = {}; POINT mp = {-1, -1}; int kind = 0; int pic = 0; };   // 0 words, 1 piece, 2 leave
 struct HsHero { std::string name, cond; int face = 0, hp = 0, fhp = 0, sp = 0, fsp = 0; bool cur = false; };
 struct HsPerson { int pic = 0; std::string name, alt; };
-struct HsGood { int slot = 0, value = 0; std::string pic, name; };
+struct HsGood { int slot = 0, value = 0, equip = -1; std::string pic, name; };
 struct HsBag { int x = 0, y = 0, w = 1, h = 1, value = 0; bool broken = false, ident = true; std::string pic, name; };
 struct HsData { std::vector<HsGood> goods; std::vector<HsBag> bag; int house = -1; std::string speech; int speechTop = 9999; int screen = -1, hscreen = -9, pic = 0, gold = 0, food = 0; std::vector<HsItem> items; std::vector<HsText> free; std::vector<HsHero> party; std::vector<HsPerson> people; };
 HsData hsD; int hsSeq = -1; DWORD hsAt = 0;
@@ -440,7 +440,7 @@ bool HsRead() {
             auto f = SplitT(line, '\t');
             if (f[0] == "S" && f.size() >= 5) { d.screen = atoi(f[1].c_str()); d.hscreen = atoi(f[2].c_str()); d.pic = atoi(f[3].c_str()); d.house = f.size() >= 6 ? atoi(f[5].c_str()) : -1; }
             else if (f[0] == "Y" && f.size() >= 10) { HsHero h; h.name = f[2]; h.face = atoi(f[3].c_str()); h.hp = atoi(f[4].c_str()); h.fhp = atoi(f[5].c_str()); h.sp = atoi(f[6].c_str()); h.fsp = atoi(f[7].c_str()); h.cond = f[8]; h.cur = atoi(f[9].c_str()) != 0; d.party.push_back(h); }
-            else if (f[0] == "V" && f.size() >= 5) { HsGood g; g.slot = atoi(f[1].c_str()); g.pic = f[2]; g.name = f[3]; g.value = atoi(f[4].c_str()); d.goods.push_back(g); }
+            else if (f[0] == "V" && f.size() >= 5) { HsGood g; g.slot = atoi(f[1].c_str()); g.pic = f[2]; g.name = f[3]; g.value = atoi(f[4].c_str()); g.equip = f.size() >= 6 ? atoi(f[5].c_str()) : -1; d.goods.push_back(g); }
             else if (f[0] == "W" && f.size() >= 10) { HsBag b; b.x = atoi(f[1].c_str()); b.y = atoi(f[2].c_str()); b.w = std::max(1, atoi(f[3].c_str())); b.h = std::max(1, atoi(f[4].c_str())); b.pic = f[5]; b.name = f[6]; b.broken = f[7] == "1"; b.ident = f[8] == "1"; b.value = atoi(f[9].c_str()); d.bag.push_back(b); }
             else if (f[0] == "G" && f.size() >= 3) { d.gold = atoi(f[1].c_str()); d.food = atoi(f[2].c_str()); }
             else if (f[0] == "N" && f.size() >= 3) { HsPerson q; q.pic = atoi(f[1].c_str()); q.name = f[2]; if (f.size() >= 4) q.alt = f[3]; d.people.push_back(q); }
@@ -704,19 +704,132 @@ void ShelfSpots() {
     }
     for (int i = 0; i < 12; i++) if (n[i] > 4) { shelfAt[i] = POINT{(LONG)(sx[i] / n[i]), (LONG)(sy[i] / n[i])}; shelfOk[i] = true; }
 }
-struct HsCard { RECT r; int slot; }; std::vector<HsCard> hsCardsBuy;
+struct HsCard { RECT r; int slot; int how = 0; int gi = 0; }; std::vector<HsCard> hsCardsBuy;   // how: 0 lying on the table, 1 on a stand, 2 on a shelf
+int hsShop = 0; RECT hsTable = {}; std::vector<int> hsShelfY; std::vector<int> hsStandX; int hsStandTop = 0, hsStandBot = 0;   // 0 table, 1 stands and shelf, 2 shelves
 RECT hsGrid = {}; int hsCell = 0;
 void LayoutOwn(double k) {
     hsCardsBuy.clear(); hsGrid = RECT{}; hsCell = 0;
     RECT c = hsContent; int m = (int)(16 * k);
     if (OwnBuy()) {
-        int n = (int)hsD.goods.size(); int cols = 4, rows = std::max(1, (n + cols - 1) / cols); rows = std::max(rows, 2);
-        int cw = (c.right - c.left - m * (cols + 1)) / cols, ch = std::min<int>((c.bottom - c.top - m * (rows + 1)) / rows, (int)(cw * 1.15));
-        for (int i = 0; i < n; i++) { int cx = i % cols, cy = i / cols; RECT r = {c.left + m + cx * (cw + m), c.top + m + cy * (ch + m), 0, 0}; r.right = r.left + cw; r.bottom = r.top + ch; hsCardsBuy.push_back({r, hsD.goods[i].slot}); }
+        // 8.20: laid out as the shop itself: weapons lying on a long table; body armour and cloaks on stands, helmets,
+        //  shields and the small things on a shelf above; anything else on shelves
+        int n = (int)hsD.goods.size(); hsShelfY.clear(); hsStandX.clear();
+        auto isWeapon = [](int e) { return e == 0 || e == 1 || e == 2 || e == 12; };
+        auto isStand = [](int e) { return e == 3 || e == 7; };
+        bool allW = n > 0, anyA = false; for (auto& g : hsD.goods) { if (!isWeapon(g.equip)) allW = false; if (isStand(g.equip)) anyA = true; }
+        hsShop = allW ? 0 : anyA ? 1 : 2;
+        int W2 = c.right - c.left, H2 = c.bottom - c.top;
+        if (hsShop == 0) {
+            hsTable = RECT{c.left + W2 / 20, c.top + (int)(H2 * 0.30), c.right - W2 / 20, c.top + (int)(H2 * 0.86)};
+            int cols = std::max(1, std::min(n, n <= 4 ? 4 : n <= 8 ? 4 : 6)), rows = std::max(1, (n + cols - 1) / cols);
+            int tw = hsTable.right - hsTable.left - 2 * m, th = hsTable.bottom - hsTable.top - 2 * m;
+            int sw = tw / cols, sh = th / rows;
+            for (int i = 0; i < n; i++) { int cx = i % cols, cy = i / cols; RECT r = {hsTable.left + m + cx * sw + m / 2, hsTable.top + m + cy * sh + m / 2, hsTable.left + m + (cx + 1) * sw - m / 2, hsTable.top + m + (cy + 1) * sh - m / 2}; hsCardsBuy.push_back({r, hsD.goods[i].slot, 0, i}); }
+        } else {
+            std::vector<int> st, sm; for (int i = 0; i < n; i++) (hsShop == 1 && isStand(hsD.goods[i].equip) ? st : sm).push_back(i);
+            int shelves = hsShop == 1 ? (sm.size() > 5 ? 2 : sm.empty() ? 0 : 1) : std::max(1, std::min(3, ((int)sm.size() + 3) / 4));
+            int shelfH = hsShop == 1 ? (int)(H2 * 0.20) : (H2 - 2 * m) / std::max(1, shelves);
+            int per = shelves ? ((int)sm.size() + shelves - 1) / shelves : 0;
+            for (int sIdx = 0; sIdx < shelves; sIdx++) {
+                int boardY = c.top + m + (sIdx + 1) * shelfH; hsShelfY.push_back(boardY);
+                int cnt = std::min(per, (int)sm.size() - sIdx * per); if (cnt <= 0) continue;
+                int sw = (W2 - 2 * m) / std::max(cnt, 3);
+                int x0 = c.left + m + (W2 - 2 * m - sw * cnt) / 2;
+                for (int j = 0; j < cnt; j++) { int gi = sm[sIdx * per + j]; RECT r = {x0 + j * sw + m / 3, boardY - shelfH + m, x0 + (j + 1) * sw - m / 3, boardY - 2}; hsCardsBuy.push_back({r, hsD.goods[gi].slot, 2, gi}); }
+            }
+            if (!st.empty()) {
+                hsStandTop = c.top + m + shelves * shelfH + m * 2; hsStandBot = c.bottom - m;
+                int cnt = (int)st.size(), sw = (W2 - 2 * m) / std::max(cnt, 3), x0 = c.left + m + (W2 - 2 * m - sw * cnt) / 2;
+                for (int j = 0; j < cnt; j++) { int cx = x0 + j * sw + sw / 2; hsStandX.push_back(cx); RECT r = {x0 + j * sw + m / 2, hsStandTop, x0 + (j + 1) * sw - m / 2, hsStandTop + (hsStandBot - hsStandTop) * 62 / 100}; hsCardsBuy.push_back({r, hsD.goods[st[j]].slot, 1, st[j]}); }
+            }
+        }
     } else if (OwnBag()) {
         hsCell = std::min<int>((c.right - c.left - 2 * m) / 14, (c.bottom - c.top - 2 * m) / 9);
         int gw = hsCell * 14, gh = hsCell * 9; hsGrid = RECT{c.left + (c.right - c.left - gw) / 2, c.top + (c.bottom - c.top - gh) / 2, 0, 0}; hsGrid.right = hsGrid.left + gw; hsGrid.bottom = hsGrid.top + gh;
     }
+}
+// ---- 8.20: the shop's furniture, drawn in code: a wall of dark planks, a long table (weapons), a shelf and wooden
+// stands (armour), shelves (the rest); every item where it would be in the shop, a soft shadow under it
+uint32_t WoodPx(int x, int y, int seed, int r0, int g0, int b0, bool horiz) {
+    float u = horiz ? x * 0.004f : y * 0.004f, v = horiz ? y * 0.09f : x * 0.09f;
+    float grain = 0.5f + 0.5f * sinf(v * 3.1f + Fbm(u * 900.0f, v * 40.0f, seed) * 7.0f);
+    float n = Fbm((float)x, (float)y, seed + 7);
+    float f = 0.70f + 0.22f * grain + 0.20f * (n - 0.5f);
+    auto cl = [](float a) { return (uint32_t)std::max(0.0f, std::min(255.0f, a)); };
+    return 0xFF000000u | cl(r0 * f) << 16 | cl(g0 * f) << 8 | cl(b0 * f);
+}
+void WoodRect(RECT r, int seed, int r0, int g0, int b0, bool horiz, int plank = 0) {
+    for (int y = std::max<LONG>(0, r.top); y < std::min<LONG>(bmH, r.bottom); y++) for (int x = std::max<LONG>(0, r.left); x < std::min<LONG>(bmW, r.right); x++) {
+        uint32_t c = WoodPx(x, y, seed, r0, g0, b0, horiz);
+        if (plank > 0 && ((horiz ? (y - r.top) : (x - r.left)) % plank) < 2) c = 0xFF000000u | ((c >> 1) & 0x7F7F7F);
+        bits[(size_t)y * bmW + x] = c;
+    }
+}
+void Shade(RECT r, float f) {   // darken / lighten a rectangle
+    for (int y = std::max<LONG>(0, r.top); y < std::min<LONG>(bmH, r.bottom); y++) for (int x = std::max<LONG>(0, r.left); x < std::min<LONG>(bmW, r.right); x++) {
+        uint32_t c = bits[(size_t)y * bmW + x]; int R = std::min(255, (int)(((c >> 16) & 255) * f)), G = std::min(255, (int)(((c >> 8) & 255) * f)), B = std::min(255, (int)((c & 255) * f));
+        bits[(size_t)y * bmW + x] = 0xFF000000u | R << 16 | G << 8 | B;
+    }
+}
+void ShadowEllipse(int cx, int cy, int rx, int ry) {
+    for (int y = cy - ry; y <= cy + ry; y++) { if (y < 0 || y >= bmH) continue; for (int x = cx - rx; x <= cx + rx; x++) { if (x < 0 || x >= bmW) continue;
+        float dx = (x - cx) / (float)rx, dy = (y - cy) / (float)ry, d = dx * dx + dy * dy; if (d >= 1) continue;
+        float f = 0.55f + 0.45f * d; uint32_t c = bits[(size_t)y * bmW + x];
+        bits[(size_t)y * bmW + x] = 0xFF000000u | (uint32_t)(((c >> 16) & 255) * f) << 16 | (uint32_t)(((c >> 8) & 255) * f) << 8 | (uint32_t)((c & 255) * f); } }
+}
+std::vector<uint32_t> artBuf; uint64_t artKey = 0;
+void ShopArt(double k) {
+    GdiFlush();
+    RECT c = hsContent; int W2 = c.right - c.left, H2 = c.bottom - c.top;
+    // (drawn once per layout and kept - the wood's noise is slow; the hover only redraws the panel round it)
+    uint64_t key = 1469598103934665603ull; auto mx = [&](long long v) { key = (key ^ (uint64_t)v) * 1099511628211ull; };
+    mx(hsShop); mx(c.left); mx(c.top); mx(W2); mx(H2); mx(hsTable.top); mx(hsTable.bottom); for (int y : hsShelfY) mx(y); for (int x : hsStandX) mx(x); mx(hsStandTop); mx(hsStandBot);
+    if (key == artKey && (int)artBuf.size() == W2 * H2) { for (int y = 0; y < H2; y++) if (c.top + y >= 0 && c.top + y < bmH) memcpy(bits + (size_t)(c.top + y) * bmW + c.left, &artBuf[(size_t)y * W2], (size_t)W2 * 4); return; }
+    (void)k;
+    WoodRect(c, 11, 92, 60, 36, false, std::max(8, W2 / 9));          // the wall: upright planks
+    Shade(c, 0.62f);
+    Shade(RECT{c.left, c.top, c.right, c.top + H2 / 8}, 0.75f);        // (darker up under the ceiling)
+    if (hsShop == 0) {
+        RECT t = hsTable; int edge = std::max(6, H2 / 22);
+        int legW = std::max(8, W2 / 40);
+        for (int lx : {t.left + legW, t.right - 2 * legW}) WoodRect(RECT{lx, t.bottom + edge, lx + legW, c.bottom}, 23, 70, 44, 26, false);
+        WoodRect(t, 17, 150, 104, 62, true, std::max<int>(10, (t.bottom - t.top) / 6));   // the table's top
+        WoodRect(RECT{t.left, t.bottom, t.right, t.bottom + edge}, 19, 104, 68, 40, true);   // its front edge
+        Shade(RECT{t.left, t.bottom + edge, t.right, t.bottom + edge + edge / 2}, 0.5f);
+    } else {
+        int boardH = std::max(8, H2 / 40);
+        for (int y : hsShelfY) {
+            WoodRect(RECT{c.left + W2 / 30, y, c.right - W2 / 30, y + boardH}, 29, 140, 96, 56, true);
+            Shade(RECT{c.left + W2 / 30, y + boardH, c.right - W2 / 30, y + boardH + boardH}, 0.55f);
+            for (int bx : {c.left + W2 / 20, c.right - W2 / 20 - boardH}) WoodRect(RECT{bx, y + boardH, bx + boardH, y + boardH * 3}, 31, 100, 66, 38, false);   // brackets
+        }
+        int pw = std::max(6, W2 / 70);
+        for (int sx : hsStandX) {
+            int top = hsStandTop, bot = hsStandBot, shoulder = top + (bot - top) / 12;
+            WoodRect(RECT{sx - pw / 2, shoulder, sx + pw / 2 + 1, bot - pw * 2}, 37, 110, 74, 42, false);      // the post
+            WoodRect(RECT{sx - W2 / 16, shoulder, sx + W2 / 16, shoulder + pw}, 41, 120, 80, 46, true);       // the shoulders
+            WoodRect(RECT{sx - W2 / 22, bot - pw * 2, sx + W2 / 22, bot}, 43, 96, 64, 36, true);              // the foot
+            ShadowEllipse(sx, bot + pw / 2, W2 / 18, std::max(3, pw / 2));
+        }
+    }
+    artBuf.resize((size_t)W2 * H2); for (int y = 0; y < H2; y++) if (c.top + y >= 0 && c.top + y < bmH) memcpy(&artBuf[(size_t)y * W2], bits + (size_t)(c.top + y) * bmW + c.left, (size_t)W2 * 4);
+    artKey = key;
+}
+// an item where it sits: lying (turned on its side) on the table, hanging on its stand, standing on the shelf
+void ShopIcon(const HIcon* ic, RECT r, int how, double k) {
+    if (!ic) return;
+    int bw = r.right - r.left, bh = r.bottom - r.top; if (bw <= 0 || bh <= 0) return;
+    bool turn = how == 0 && ic->h > ic->w;                  // (long things lie along the table)
+    int iw = turn ? ic->h : ic->w, ih = turn ? ic->w : ic->h;
+    double kk = std::min({(double)bw / iw, (double)bh / ih, 3.0 * k * 2}); int dw = std::max(1, (int)(iw * kk)), dh = std::max(1, (int)(ih * kk));
+    int l = r.left + (bw - dw) / 2, t = how == 2 ? r.bottom - dh : how == 1 ? r.top : r.top + (bh - dh) / 2;
+    if (how == 0) ShadowEllipse(l + dw / 2 + (int)(6 * k), t + dh / 2 + (int)(8 * k), dw / 2, std::max(4, dh / 2));
+    if (how == 2) ShadowEllipse(l + dw / 2, r.bottom, dw / 2, std::max(3, dh / 14));
+    for (int y = 0; y < dh; y++) { int Y = t + y; if (Y < 0 || Y >= bmH) continue;
+        for (int x = 0; x < dw; x++) { int X = l + x; if (X < 0 || X >= bmW) continue;
+            int u = std::min(iw - 1, (int)((x + 0.5) * iw / dw)), v = std::min(ih - 1, (int)((y + 0.5) * ih / dh));
+            int sx = turn ? v : u, sy = turn ? (ic->h - 1 - u) : v;
+            uint32_t c = ic->px[(size_t)sy * ic->w + sx]; if ((c >> 24) >= 128) bits[(size_t)Y * bmW + X] = c | 0xFF000000u; } }
 }
 // the spot of MM6's screen for a point of the redrawn shop page (false: not on a card or cell)
 bool OwnContentMap(POINT p, double& mx, double& my) {
@@ -870,18 +983,22 @@ void DrawHouseNew(int W, int H, const uint16_t* fr, bool panel = true) {
         HBar(bl, bt + (int)(24 * k), br, bt + (int)(40 * k), h.sp, h.fsp, RGB(80, 130, 230), k);
     }
     std::vector<std::pair<const HIcon*, RECT>> items2;
+    struct ShopIc { const HIcon* ic; RECT r; int how; }; std::vector<ShopIc> shopIcons;
     if (OwnContent()) {                                     // (8.18: the shop's page itself)
         HRRect(hsContent.left, hsContent.top, hsContent.right, hsContent.bottom, 0, H_GLASS2, H_GLASS2, 1);
         int hot = OwnHot();
         if (OwnBuy()) {
-            if (hsCardsBuy.empty()) HText("Nothing left for sale.", hsContent, fs, H_DIM, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-            for (size_t i = 0; i < hsCardsBuy.size() && i < hsD.goods.size(); i++) {
-                const RECT& r = hsCardsBuy[i].r; bool h2 = (int)i == hot; const HsGood& g = hsD.goods[i];
-                HRRect(r.left, r.top, r.right, r.bottom, (int)(18 * k), h2 ? H_SEL : H_GLASS, h2 ? H_GOLD : H_EDGE, h2 ? std::max(2, k1) : 1);
-                int nh = (int)(56 * k);
-                RECT ir = {r.left + (int)(14 * k), r.top + (int)(14 * k), r.right - (int)(14 * k), r.bottom - nh - (int)(6 * k)};
-                items2.push_back({IconPx(g.pic), ir});
-                HText(g.name, RECT{r.left + (int)(10 * k), r.bottom - nh, r.right - (int)(10 * k), r.bottom - (int)(6 * k)}, fSm, h2 ? RGB(255, 248, 230) : H_TEXT, DT_CENTER | DT_WORDBREAK | DT_END_ELLIPSIS);
+            ShopArt(k);                                     // (8.20: the shop's furniture, drawn in code)
+            if (hsCardsBuy.empty()) HText("Nothing left for sale.", hsContent, fs, RGB(230, 210, 170), DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            for (size_t i = 0; i < hsCardsBuy.size(); i++) {
+                const HsCard& cd = hsCardsBuy[i]; bool h2 = (int)i == hot; const HsGood& g = hsD.goods[cd.gi];
+                if (h2) Frame(cd.r.left - 3, cd.r.top - 3, cd.r.right + 3, cd.r.bottom + 3, H_GOLD, std::max(2, k1));
+                shopIcons.push_back({IconPx(g.pic), cd.r, cd.how});
+            }
+            if (hot >= 0 && hot < (int)hsCardsBuy.size()) {
+                const HsGood& g = hsD.goods[hsCardsBuy[hot].gi]; RECT tr = {hsContent.left, hsContent.bottom - (int)(44 * k), hsContent.right, hsContent.bottom - (int)(8 * k)};
+                HRRect(hsContent.left + (int)(120 * k), tr.top, hsContent.right - (int)(120 * k), tr.bottom, (int)(14 * k), RGB(16, 13, 9), H_GOLD_DIM, 1);
+                HText(g.name, tr, fs, H_GOLD, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
             }
         } else if (hsCell > 0) {
             for (int y = 0; y < 9; y++) for (int x = 0; x < 14; x++) {
@@ -908,6 +1025,7 @@ void DrawHouseNew(int W, int H, const uint16_t* fr, bool panel = true) {
     if (hsPortrait.right > hsPortrait.left) BlitPx(ptPx, ptW, ptH, hsPortrait);
     for (auto& q : pics) BlitPx(q.ic->px, q.ic->w, q.ic->h, q.r);
     for (auto& q : items2) BlitIcon(q.first, q.second);
+    for (auto& q : shopIcons) ShopIcon(q.ic, q.r, q.how, k);
     for (size_t i = 0, n = (size_t)W * H; i < n; i++) bits[i] |= 0xFF000000u;
     }
     if (!OwnContent()) {   // (8.11: the scene - the house's film or picture - denoised and upscaled; behind what the person says, the last

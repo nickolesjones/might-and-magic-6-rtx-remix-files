@@ -1881,7 +1881,20 @@ local function hsPortrait()
 	return pic
 end
 local hsDumpN, hsDumpKey = 0, nil
+-- 8.20: an item a person or house gives (a quest's reward) lands on MM6's mouse - on the redrawn screens there is
+-- nowhere to put it down: after a moment it goes into the pack of the chosen hero, or of whoever has room
+-- (MMExtension's Mouse:ReleaseItem, MM6's own putting away)
+local heldSince = nil
+local function putAwayHeld()
+	local ok, num = pcall(function() return Mouse.Item.Number end)
+	if not ok or not num or num == 0 then heldSince = nil; return end
+	heldSince = heldSince or os.clock()
+	if os.clock() - heldSince < 0.4 then return end
+	heldSince = nil
+	pcall(Mouse.ReleaseItem, Mouse)
+end
 local function houseFeed()
+	if hsScreen() then pcall(putAwayHeld) end
 	if not hsScreen() then if #hsTexts > 0 then hsTexts = {}; hsSeen = {} end; hsLast = nil; return end
 	hsHook()
 	if #hsTexts == 0 and hsLast then return end                -- (no frame drawn since: the last lines stand)
@@ -1940,7 +1953,7 @@ local function houseFeed()
 				if it and it.Number ~= 0 then
 					local tx = Game.ItemsTxt[it.Number]
 					local name = it.Identified and (call(it, "GetIdentifiedName") or tx.Name) or tx.Name
-					o[#o + 1] = "V\t" .. sl .. "\t" .. clean(tx.Picture) .. "\t" .. clean(name) .. "\t" .. (call(it, "GetValue") or tx.Value or 0)
+					o[#o + 1] = "V\t" .. sl .. "\t" .. clean(tx.Picture) .. "\t" .. clean(name) .. "\t" .. (call(it, "GetValue") or tx.Value or 0) .. "\t" .. (tx.EquipStat or -1)
 				end
 			end
 		elseif hs == 3 or hs == 4 or hs == 5 then
