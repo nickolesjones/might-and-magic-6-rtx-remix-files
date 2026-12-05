@@ -163,6 +163,7 @@ static bool NoGeFrame(HWND wnd, bool keyView) {
     }
     // 7.87: MM6's own world (the GPU world off): its 3D view over the whole window, scaled the same both ways
     if (!GpuWorld_Enabled()) {
+        { void GpuWorld_FixSpriteScales(); GpuWorld_FixSpriteScales(); }   // (7.89)
         if (!keyView) return false;
         RECT c; GetClientRect(wnd, &c); if (c.right <= 0 || c.bottom <= 0) return false;
         RECT box, gfBox; NoGeShowBox(wnd, c, box, gfBox);

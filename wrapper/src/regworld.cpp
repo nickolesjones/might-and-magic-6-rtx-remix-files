@@ -67,8 +67,10 @@ static bool RegWanted(std::string& why) {
 
 extern "C" int WINAPI MM6DX9_RegNeedFull() { bool d = s.dirty; s.dirty = false; return d ? 1 : 0; }
 
+void GpuWorld_FixSpriteScales();
 extern "C" int WINAPI MM6DX9_RegBegin() {
     if (s.active) return 0;
+    GpuWorld_FixSpriteScales();
     std::string why;
     if (!RegWanted(why)) { Why = why; return 0; }
     int W = 0, H = 0;

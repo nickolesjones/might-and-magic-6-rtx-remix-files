@@ -1,4 +1,4 @@
-MM6 DX9 v7.88 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v7.89 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,13 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+TREES, PLANTS AND PEOPLE AT MM6'S SIZE IN ITS OWN DRAWING (7.89)
+  - The HD sprite archive in Data is loaded by the game too: its pictures are 2 - 4 times MM6's size, and MM6 draws a
+    sprite at its picture's size times its frame's scale - trees, flowers and people came out 2 - 4 times too big
+    next to the houses. The Graphics Enhancer used to lower those scales; without it nothing did. Each frame's scale
+    in the game is now set so the sprite is MM6's own size again (MM6's scale x MM6's picture size / the loaded
+    picture's size); the sharper picture stays. The render log says how many ("Sprites in MM6's own drawing: ...").
 
 MM6'S OWN WORLD DRAWN AT THE SCREEN'S RESOLUTION AND SHAPE (7.88)
   - 7.87 only enlarged MM6's small 3D view: blocky, and the top and bottom cut off. MM6's software renderer has its

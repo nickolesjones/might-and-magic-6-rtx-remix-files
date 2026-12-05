@@ -3830,6 +3830,63 @@ static bool SftPick(int group, int t32, int octant, Bill& b) {
     b.mirror = (bits & (0x100 << (octant & 7))) != 0;
     return true;
 }
+// 7.89: MM6's own (software) drawing of sprites - trees, plants, people, monsters - with larger pictures than MM6's own
+//  loaded into the game (the HD sprite archive in Data is taken up by the game too): MM6 draws a sprite at its
+//  picture's size times its frame's scale, so a picture 2 or 4 times MM6's size came out 2 or 4 times too big. The
+//  enhancer lowered those scales; without it nothing did. Each frame's scale (in the game's frame table) is set to
+//  MM6's own scale times MM6's picture size / the loaded picture's size, so every sprite is MM6's size again; the
+//  game's look of it stays the sharper picture. Run on the game's thread (MM6's world drawing / showing the frame).
+void GpuWorld_FixSpriteScales() {
+    static DWORD at = 0; DWORD now = GetTickCount();
+    if (now - at < 500) return;
+    at = now;
+    static int geInst = -1;
+    if (geInst < 0) geInst = GetFileAttributesA((ExeDirPath() + "Scripts\\General\\MM6GraphicsEnhancer.lua").c_str()) != INVALID_FILE_ATTRIBUTES ? 1 : 0;
+    if (geInst) return;                                                   // (the enhancer sets them itself)
+    OpenFiles();
+    if (!lodSpr.p) return;
+    int nFrames = Rd<int32_t>(mm::SFT); uint32_t frames = Rd<uint32_t>(mm::SFT + 0xC);
+    int nSpr = Rd<int32_t>(mm::SPRITES_LOD + 0xEC9C);
+    if (nFrames <= 0 || nFrames > 20000 || !frames || !Readable((void*)(uintptr_t)frames, (size_t)nFrames * 56) || nSpr <= 0 || nSpr > 8000) return;
+    static std::vector<int32_t> base; static std::vector<int16_t> doneW; static std::map<std::string, int> origW;
+    if ((int)base.size() != nFrames) { base.assign(nFrames, 0); doneW.assign(nFrames, -1); }
+    int fixed = 0; static int total = 0; std::string example;
+    for (int i = 0; i < nFrames; i++) {
+        uint8_t* it = (uint8_t*)(uintptr_t)(frames + (size_t)i * 56);
+        int si = Get<int16_t>(it + 24);
+        if (si < 0 || si >= nSpr) continue;
+        uint32_t e = mm::SPRITES_LOD + 0x23C + (uint32_t)si * 0x28;
+        int w = Rd<int16_t>(e + 16);
+        if (w <= 0 || w > 4096 || doneW[i] == w) continue;
+        char nm[13] = {}; memcpy(nm, (void*)(uintptr_t)e, 12);
+        char fn[13] = {}; memcpy(fn, it, 12);
+        doneW[i] = (int16_t)w;
+        if (!nm[0] || !_strnicmp(fn, "aframe", 6)) continue;           // (the selection ring: sized by itself, CpRing)
+        std::string key = wl::Lower(nm);
+        auto o = origW.find(key);
+        if (o == origW.end()) {
+            const uint8_t* r; uint32_t sz; int ow = 0;
+            if (FindSprite(key, r, sz) && sz >= 32) ow = Get<int16_t>(r + 16);
+            // (MM6's own archive holding the larger picture itself: the HD list's factor gives MM6's size)
+            auto hk = hdSprites.find(key);
+            if (hk != hdSprites.end() && hk->second > 0.05f && hk->second < 0.95f && (ow <= 0 || ow == w)) ow = std::max(1, (int)lroundf(w * hk->second));
+            o = origW.emplace(key, ow).first;
+        }
+        int ow = o->second;
+        if (base[i] == 0) {                                               // MM6's own scale for this frame
+            int32_t cur = Get<int32_t>(it + 40);
+            bool fileFrame = i < (int)dsftScale.size() && wl::Lower(std::string(it + 12, it + 12 + strnlen((const char*)it + 12, 12))) == dsftSprite[i];
+            base[i] = fileFrame && dsftScale[i] > 0.01f ? (int32_t)lroundf(dsftScale[i] * 65536.0f) : cur;
+        }
+        if (ow <= 0 || base[i] <= 0) continue;
+        int32_t want = w * 10 > ow * 12 ? (int32_t)((int64_t)base[i] * ow / w) : base[i];
+        if (Get<int32_t>(it + 40) != want) {
+            DWORD op; if (VirtualProtect(it + 40, 4, PAGE_READWRITE, &op)) { *(volatile int32_t*)(it + 40) = want; VirtualProtect(it + 40, 4, op, &op); }
+            if (want != base[i]) { fixed++; if (example.empty()) example = key + " " + std::to_string(w) + " px (MM6 " + std::to_string(ow) + ")"; }
+        }
+    }
+    if (fixed) { total += fixed; Diag("Sprites in MM6's own drawing: %d frames drawn at MM6's size again (larger pictures loaded, e.g. %s) - %d so far", fixed, example.c_str(), total); }
+}
 // 5.83: as MM6 itself (its sprite view: the object's facing minus the angle to the eye) - the other way round (4.x) gave
 // the mirrored side view: walkers seen from the side moved backwards, a moonwalk
 static int Octant(float ex, float ey, float ox, float oy, int dir) {
