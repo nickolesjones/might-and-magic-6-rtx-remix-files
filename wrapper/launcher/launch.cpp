@@ -987,6 +987,14 @@ static void SyncIniFiles(const std::string& dir, bool companion) {
         addIfMissing("rtx.di.maxHistoryLength", "8");
         addIfMissing("rtx.isReflexEnabled", "True");
         addIfMissing("rtx.dlfg.enable", "True");
+        // 7.22: the shader-pack look (bright sunlit scenes, a soft glow round the light, rich colour): RTX Remix's bloom
+        //  and its local tonemapping (bright skies and dark shade both keep their detail), the colours a little richer.
+        //  Only written when not there - your own values stay. (Remix's quality presets untouched.)
+        addIfMissing("rtx.bloom.enable", "True");
+        addIfMissing("rtx.bloom.burnIntensity", "1.2");
+        addIfMissing("rtx.tonemappingMode", "1");
+        addIfMissing("rtx.tonemap.saturation", "1.15");
+        addIfMissing("rtx.localtonemap.exposure", "1.1");
         // 4.93: the weather's fog (Direct3D 9 fog, set by the GPU world) becomes RTX Remix's volumetric fog
         addIfMissing("rtx.volumetrics.enableFogRemap", "True");
         addIfMissing("rtx.volumetrics.enableFogColorRemap", "True");

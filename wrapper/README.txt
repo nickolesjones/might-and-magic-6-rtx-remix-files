@@ -1,4 +1,4 @@
-MM6 DX9 v7.21 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v7.22 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,20 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+THE SHADER-PACK LOOK (7.22, RTX Remix)
+  - A warm, golden, stronger sun (warmer still low in the morning and
+    evening), as in shader packs.
+  - The water a deep, clear teal: RTX Remix's water material tinted teal and
+    the floor under it deep teal, so the smooth surface mirrors the sky,
+    hills and shore over a dark, clear body of water.
+  - rtx.conf: RTX Remix's bloom (a soft glow round bright light), its local
+    tonemapping (bright skies and dark shade both keep their detail) and the
+    colours a little richer - rtx.bloom.enable / burnIntensity 1.2,
+    rtx.tonemappingMode 1, rtx.tonemap.saturation 1.15,
+    rtx.localtonemap.exposure 1.1. Only written when not already there: your
+    own values stay; Remix's quality presets untouched.
+  (The water mod is rewritten - start the game twice once more.)
 
 SMOOTH, CLEAR WATER WITHOUT SHIMMER (7.21)
   - Smooth: only long, low swells now (1400 / 980 / 700 units long, at most

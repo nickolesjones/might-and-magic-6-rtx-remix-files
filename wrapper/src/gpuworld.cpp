@@ -1280,7 +1280,7 @@ static void RemixWaterMod(uint64_t hash) {
         "                uniform asset info:mdl:sourceAsset = @AperturePBR_Translucent.mdl@\n"
         "                uniform token info:mdl:sourceAsset:subIdentifier = \"AperturePBR_Translucent\"\n"
         "                float inputs:ior_constant = 1.33\n"
-        "                color3f inputs:transmittance_color = (0.30, 0.72, 0.86)\n"
+        "                color3f inputs:transmittance_color = (0.30, 0.66, 0.64)\n"
         "                float inputs:transmittance_measurement_distance = 140\n"
         "                bool inputs:thin_walled = 0\n"
         "            }\n        }\n    }\n}\n";
@@ -5374,9 +5374,9 @@ static void DrawOneWater(IDirect3DDevice9* d, float ex, float ey, float ez) {
         static int floorDown = -1; if (floorDown < 0) floorDown = std::max(0, std::min(1000, (int)GetPrivateProfileIntA("Display", "RtxWaterFloor", 45, (ExeDirPath() + "MM6_DX9.ini").c_str())));
         Tex* ft = nullptr;
         if (floorDown > 0) {
-            auto it = texCache.find("w:floor2");
+            auto it = texCache.find("w:floor3");
             if (it != texCache.end()) ft = it->second.ok ? &it->second : nullptr;
-            else { wl::Image im; im.w = im.h = 8; im.px.assign(64, 0xFF2276A0u); ft = Upload("w:floor2", im); if (ft && !ft->ok) ft = nullptr; }
+            else { wl::Image im; im.w = im.h = 8; im.px.assign(64, 0xFF154D52u); ft = Upload("w:floor3", im);   // (7.22: deep teal, as clear shader-pack water) if (ft && !ft->ok) ft = nullptr; }
         }
         static std::vector<BedV> fl; static uint32_t flGen = 0xFFFFFFFFu; static size_t flN = 0; static KeptVB flVB; static IDirect3DDevice9* flDev = nullptr;
         if (ft && (flGen != bedGen || flN != base.size() || flDev != d)) {
@@ -6166,7 +6166,10 @@ static bool DrawImpl(IDirect3DDevice9* d, int vx, int vy, int vw, int vh, int fw
             L.Direction = {-sx, -sy, -sz};
             float k = day ? 1.0f : 0.15f;
             k *= 1.0f - 0.7f * wx::cur.cloud - 0.15f * wx::cur.storm;           // 4.93: clouds dim the sun
-            L.Diffuse = {1.0f * k, 0.95f * k, 0.85f * k, 1};
+            // 7.22: a warm, golden, stronger sun as in shader packs (and warmer still low in the morning and evening)
+            float low = day ? std::max(0.0f, 1.0f - sz / 0.5f) : 0.0f;
+            if (day) L.Diffuse = {1.35f * k, (1.18f - 0.18f * low) * k, (0.92f - 0.30f * low) * k, 1};
+            else L.Diffuse = {1.0f * k, 0.95f * k, 0.85f * k, 1};
         } else {
             L.Type = D3DLIGHT_POINT;
             // 4.82: the party's light moved with every step - a new light for RTX Remix every frame (shimmering, noisy
