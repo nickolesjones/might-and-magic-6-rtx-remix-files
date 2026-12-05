@@ -1,4 +1,4 @@
-MM6 DX9 v7.34 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v7.35 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,15 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+GRASS LIKE A REAL LAWN / MEADOW TURF (7.35, real grass)
+  As in the picture: dense, short, lush green grass covering the ground.
+  Clumps nearly twice as many (300 a tile at full density, was 170) and
+  shorter - ankle to shin high (26 - 44, was 40 - 70) - each with more,
+  finer blades (10 / 6 / 2 by distance, thinner), in a rich green with
+  lighter sunlit tips and only a few dry blades; the tuft pictures denser
+  and finer (110 blades) in the same greens; far fewer flowers and leafy
+  plants (a lawn, not a flower meadow).
 
 REAL REEF, CATTAILS AND GRASS (7.34)
   - The reef as a real one: corals in a real reef's colours (sandy beige,

@@ -182,13 +182,13 @@ static inline Image BlossomTex(uint32_t col, uint32_t col2) {
 // a grass tuft: many thin blades fanning out from the root (bottom middle), dark at the root, light at the tips
 static inline Image TuftTex(int variant) {
     Image im; im.w = 128; im.h = 128; im.px.assign(128 * 128, 0);
-    static const float base[4][3] = {{36, 48, 20}, {44, 58, 22}, {52, 56, 26}, {34, 52, 26}};
-    static const float tipc[4][3] = {{132, 146, 70}, {118, 150, 62}, {176, 164, 98}, {104, 136, 70}};
+    static const float base[4][3] = {{20, 54, 22}, {26, 62, 24}, {30, 64, 26}, {18, 50, 26}};   // (7.35: lush green, as a real lawn)
+    static const float tipc[4][3] = {{104, 172, 64}, {118, 184, 68}, {134, 182, 84}, {90, 162, 74}};
     Rng rg(300 + variant);
-    int nb = 70;
+    int nb = 110;                                                  // (7.35: denser, finer)
     for (int i = 0; i < nb; i++) {
-        float x0 = 64 + rg.r(-14, 14), lean = rg.r(-0.75f, 0.75f), h = rg.r(60, 124), bend = rg.r(-0.35f, 0.35f) + lean * 0.4f, w0 = rg.r(1.2f, 2.4f);
-        bool dry = rg.f() < (variant == 2 ? 0.45f : 0.12f);
+        float x0 = 64 + rg.r(-14, 14), lean = rg.r(-0.75f, 0.75f), h = rg.r(60, 124), bend = rg.r(-0.35f, 0.35f) + lean * 0.4f, w0 = rg.r(0.9f, 1.7f);
+        bool dry = rg.f() < (variant == 2 ? 0.18f : 0.04f);
         float k = rg.r(0.8f, 1.12f);
         for (int s = 0; s < 120; s++) {
             float t = s / 119.0f, x = x0 + (lean * t + bend * t * t) * h * 0.55f, y = 127 - t * h, w = w0 * (1 - t * 0.85f);

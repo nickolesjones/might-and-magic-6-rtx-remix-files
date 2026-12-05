@@ -3881,11 +3881,11 @@ static void Load() {
 }
 // 4.89 / 4.90: real grass - blades of their own (five greens, one of them dry), and a meadow's flowers and seed heads
 static Tex* BladeTex(int i) {
-    char key[16]; snprintf(key, sizeof key, "gb2:%d", i);
+    char key[16]; snprintf(key, sizeof key, "gb3:%d", i);
     auto it = texCache.find(key);
     if (it != texCache.end()) return it->second.ok ? &it->second : nullptr;
-    static const float base[5][3] = {{30, 58, 16}, {40, 70, 18}, {46, 74, 22}, {28, 54, 22}, {70, 74, 34}};
-    static const float tip[5][3] = {{112, 160, 50}, {136, 178, 58}, {150, 176, 70}, {98, 150, 62}, {190, 176, 110}};
+    static const float base[5][3] = {{20, 56, 22}, {26, 66, 24}, {30, 72, 26}, {18, 52, 26}, {44, 70, 30}};   // (7.35: a rich, lush green - as real grass in sun)
+    static const float tip[5][3] = {{96, 168, 60}, {116, 184, 66}, {130, 190, 78}, {84, 160, 70}, {150, 176, 92}};
     wl::Image im; im.w = 16; im.h = 64; im.px.resize(16 * 64);
     for (int y = 0; y < 64; y++) for (int x = 0; x < 16; x++) {
         float t = 1.0f - y / 63.0f, e = fabsf(x - 7.5f) / 7.5f, vein = e < 0.2f ? 1.12f : 1.0f - 0.18f * e;
@@ -3896,7 +3896,7 @@ static Tex* BladeTex(int i) {
     return Upload(key, im);
 }
 static Tex* TuftTex(int i) {
-    char key[16]; snprintf(key, sizeof key, "gt:%d", i);
+    char key[16]; snprintf(key, sizeof key, "gt2:%d", i);
     auto it = texCache.find(key);
     if (it != texCache.end()) return it->second.ok ? &it->second : nullptr;
     return Upload(key, pt::TuftTex(i));
@@ -4304,7 +4304,7 @@ static void DrawGrass(IDirect3DDevice9* d, float ex, float ey, float yaw) {
             int dens = Density((const char*)t);
             if (!dens) continue;
             uint32_t hcell = Hash((uint32_t)(x * 73856093) ^ (uint32_t)(y * 19349663) ^ 0x9e3779b9u);
-            int n = (dens * (real ? 170 : 44) + 127) / 255;                         // (7.12: real grass - twice the clumps, each smaller: it covers the ground)                          // (4.42: denser - a meadow, not single tufts)
+            int n = (dens * (real ? 300 : 44) + 127) / 255;                         // (7.35: a lawn - dense, short grass covering the ground)                         // (7.12: real grass - twice the clumps, each smaller: it covers the ground)                          // (4.42: denser - a meadow, not single tufts)
             float wx0 = (float)(x - 64) * 512, wy0 = (float)(64 - y) * 512;
             float a = hgt[y * 128 + x] * 32.0f, bq = hgt[y * 128 + x + 1] * 32.0f, c = hgt[(y + 1) * 128 + x + 1] * 32.0f, dq = hgt[(y + 1) * 128 + x] * 32.0f;
             float tcx = wx0 + 256 - ex, tcy = wy0 - 256 - ey; bool farTile = tcx * tcx + tcy * tcy > ((float)range + 400) * ((float)range + 400);
@@ -4326,9 +4326,9 @@ static void DrawGrass(IDirect3DDevice9* d, float ex, float ey, float yaw) {
                     // 4.89 / 4.90: real grass - a knee-high meadow: clumps of thin, tapering, bending blades (geometry,
                     // not pictures), now and then a seed plume, lupine spikes, campions, dandelions and daisies
                     float d2 = dx * dx + dy * dy;
-                    int nb = d2 < 700.0f * 700.0f ? 6 : d2 < r2 * 0.25f ? 4 : d2 < r2 * 0.55f ? 1 : 0;   // (7.12: fewer blades a clump)     // (4.92: most of the grass is in the tufts below; 6.85: a fuller clump close by)
+                    int nb = d2 < 700.0f * 700.0f ? 10 : d2 < r2 * 0.25f ? 6 : d2 < r2 * 0.55f ? 2 : 0;   // (7.35: more, finer blades a clump)   // (7.12: fewer blades a clump)     // (4.92: most of the grass is in the tufts below; 6.85: a fuller clump close by)
                     float sway = rtxStill ? 0.0f : sinf(tsec * 1.3f + wx * 0.004f + wy * 0.003f) * 0.6f + sinf(tsec * 2.9f + wx * 0.011f) * 0.25f;
-                    float clumpH = 40.0f + ((h >> 26) & 15) * 2.0f;      // knee high (MM6's eye is about 160 above the ground)
+                    float clumpH = 26.0f + ((h >> 26) & 15) * 1.2f;           // (7.35: ankle to shin high, as a real lawn / meadow turf)      // knee high (MM6's eye is about 160 above the ground)
                     int shade = (int)((h >> 6) % 5u); if (shade == 4 && ((h >> 3) & 3)) shade = (int)((h >> 9) & 3);   // (dry blades: fewer)
                     auto blade = [&](std::vector<wl::Vtx>& out, float bx, float by, float hgt, float hw, float face, float lean, float bend) {
                         float fx = cosf(face), fy = sinf(face);
@@ -4348,13 +4348,13 @@ static void DrawGrass(IDirect3DDevice9* d, float ex, float ey, float yaw) {
                     };
                     for (int bl = 0; bl < nb; bl++) {
                         uint32_t g = Hash(h + 0x9e3779b9u * (uint32_t)(bl + 1));
-                        float ra = (g & 255) / 256.0f * 6.2831853f, rr = sqrtf(((g >> 8) & 255) / 256.0f) * 38.0f;
+                        float ra = (g & 255) / 256.0f * 6.2831853f, rr = sqrtf(((g >> 8) & 255) / 256.0f) * 30.0f;
                         float hgt = clumpH * (0.45f + ((g >> 16) & 63) / 100.0f);
                         float bend = hgt * (0.10f + ((g >> 28) & 15) / 45.0f);
                         int sh = bl % 4 == 3 ? (int)((g >> 24) % 5u) : shade;
                         // (6.85: each blade swaying a little on its own as well, finer)
                         float own = (sway != 0.0f) ? sinf(tsec * (2.2f + ((g >> 4) & 7) * 0.25f) + (g & 63) * 0.1f) * 0.12f : 0.0f;
-                        blade(gBlades[sh], wx + cosf(ra) * rr, wy + sinf(ra) * rr, hgt, std::max(1.1f, hgt * 0.036f), ((g >> 22) & 255) / 256.0f * 3.14159265f, ra + own, bend * (1.0f + own));
+                        blade(gBlades[sh], wx + cosf(ra) * rr, wy + sinf(ra) * rr, hgt, std::max(0.9f, hgt * 0.028f), ((g >> 22) & 255) / 256.0f * 3.14159265f, ra + own, bend * (1.0f + own));
                     }
                     // 4.92: Skyrim-like tufts - each clump three crossed cards of a painted tuft (70 thin blades fanning out
                     // from the root, dark below, light and partly dry at the tips): thick, soft, swaying grass
@@ -4375,7 +4375,7 @@ static void DrawGrass(IDirect3DDevice9* d, float ex, float ey, float yaw) {
                     uint32_t f = Hash(h ^ 0x51ed270bu);
                     int kind = -1; float fr = (f & 1023) / 1024.0f;
                     if (fr < 0.10f) kind = 4; else if (fr < 0.15f) kind = 0; else if (fr < 0.22f) kind = 1; else if (fr < 0.28f) kind = 2; else if (fr < 0.36f) kind = 3;
-                    if (kind >= 0 && ((f >> 28) & 1) && d2 < r2 * 0.60f) {                     // (7.12: half as often a clump - as many as before)
+                    if (kind >= 0 && ((f >> 27) & 3) == 0 && d2 < r2 * 0.60f) {   // (7.35: a lawn - few flowers)                     // (7.12: half as often a clump - as many as before)
                         int nf = kind == 0 ? 1 + (int)((f >> 10) & 1) : kind == 4 ? 2 + (int)((f >> 10) & 1) : 2 + (int)((f >> 10) & 3);
                         for (int k2 = 0; k2 < nf; k2++) {
                             uint32_t g = Hash(f + 0x7f4a7c15u * (uint32_t)(k2 + 1));
@@ -4407,7 +4407,7 @@ static void DrawGrass(IDirect3DDevice9* d, float ex, float ey, float yaw) {
                     }
                     // 4.91: leafy plants among the grass (broad leaves fanning out from the root): a lusher, bushier floor
                     uint32_t lf = Hash(h ^ 0x2545f491u);
-                    if ((lf & 1023) < 200 && d2 < r2 * 0.70f) {
+                    if ((lf & 1023) < 90 && d2 < r2 * 0.70f) {
                         int nl = 5 + (int)((lf >> 10) % 4u);
                         float lx0 = wx + (((lf >> 14) & 63) - 32) * 0.4f, ly0 = wy + (((lf >> 20) & 63) - 32) * 0.4f;
                         float ls = 12.0f + ((lf >> 26) & 15) * 1.2f;                    // leaf length
