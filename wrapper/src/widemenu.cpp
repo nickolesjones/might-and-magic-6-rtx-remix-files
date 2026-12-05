@@ -575,46 +575,73 @@ std::string HeroFace(const HsHero& h) {
 // and dithering softened, edges kept), then a Catmull-Rom (bicubic) enlargement to the window - redone only when the
 // picture changes
 std::vector<uint16_t> scClean, scPend; DWORD scPendAt = 0; std::string scKey;
-std::vector<uint32_t> scOut; int scW = 0, scH = 0; uint64_t scHash = 0;
-void SceneHQ(const uint16_t* src, int pitch, RECT d) {
+// 8.15: the enlargement runs on a thread of its own - on the game's thread it held each frame up long enough (tens of
+// milliseconds whenever the film moved) for MM6's sound to break up in the tavern. The game's thread only hands over
+// the picture and shows the newest finished one.
+std::vector<uint32_t> scOut; int scW = 0, scH = 0; SRWLOCK scLock = SRWLOCK_INIT;
+std::vector<uint16_t> scJob; int scJobW = 0, scJobH = 0; volatile LONG scBusy = 0; HANDLE scEvent = NULL; uint64_t scSent = 0;
+void SceneCompute(const std::vector<uint16_t>& src, int dw, int dh, std::vector<uint32_t>& out) {
+    const int SW = 460, SH = 344;
+    static float lut[766]; static bool lutOk = false;
+    if (!lutOk) { for (int i = 0; i < 766; i++) lut[i] = expf(-(i / 46.0f) * (i / 46.0f)); lutOk = true; }
+    std::vector<uint8_t> rgb((size_t)SW * SH * 3);
+    for (int i = 0; i < SW * SH; i++) { uint16_t v = src[i]; uint8_t* o = &rgb[(size_t)i * 3];
+        int r = (v >> 11) & 31, g = (v >> 5) & 63, b = v & 31; o[0] = (uint8_t)((r << 3) | (r >> 2)); o[1] = (uint8_t)((g << 2) | (g >> 4)); o[2] = (uint8_t)((b << 3) | (b >> 2)); }
+    std::vector<float> den((size_t)SW * SH * 3);
+    static const float sw[3][3] = {{0.45f, 0.7f, 0.45f}, {0.7f, 1.0f, 0.7f}, {0.45f, 0.7f, 0.45f}};
+    for (int y = 0; y < SH; y++) for (int x = 0; x < SW; x++) {
+        const uint8_t* c = &rgb[((size_t)y * SW + x) * 3]; float a0 = 0, a1 = 0, a2 = 0, wt = 0;
+        for (int j = -1; j <= 1; j++) { int yy = std::max(0, std::min(SH - 1, y + j));
+            for (int i = -1; i <= 1; i++) { int xx = std::max(0, std::min(SW - 1, x + i)); const uint8_t* q = &rgb[((size_t)yy * SW + xx) * 3];
+                float w = sw[j + 1][i + 1] * lut[abs(q[0] - c[0]) + abs(q[1] - c[1]) + abs(q[2] - c[2])];
+                a0 += q[0] * w; a1 += q[1] * w; a2 += q[2] * w; wt += w; } }
+        float* o = &den[((size_t)y * SW + x) * 3]; o[0] = a0 / wt; o[1] = a1 / wt; o[2] = a2 / wt;
+    }
+    auto cr = [](float t, float* w) { float t2 = t * t, t3 = t2 * t; w[0] = -0.5f * t3 + t2 - 0.5f * t; w[1] = 1.5f * t3 - 2.5f * t2 + 1; w[2] = -1.5f * t3 + 2 * t2 + 0.5f * t; w[3] = 0.5f * t3 - 0.5f * t2; };
+    std::vector<int> xi((size_t)dw * 4); std::vector<float> xw((size_t)dw * 4);
+    for (int x = 0; x < dw; x++) { float sx = (x + 0.5f) * SW / dw - 0.5f; int i = (int)floorf(sx); cr(sx - i, &xw[(size_t)x * 4]); for (int k = 0; k < 4; k++) xi[(size_t)x * 4 + k] = std::max(0, std::min(SW - 1, i - 1 + k)); }
+    std::vector<float> tmp((size_t)dw * SH * 3);
+    for (int y = 0; y < SH; y++) { const float* row = &den[(size_t)y * SW * 3]; float* o = &tmp[(size_t)y * dw * 3];
+        for (int x = 0; x < dw; x++) { const int* ii = &xi[(size_t)x * 4]; const float* ww = &xw[(size_t)x * 4]; float a = 0, b = 0, c = 0;
+            for (int k = 0; k < 4; k++) { const float* q = row + ii[k] * 3; a += q[0] * ww[k]; b += q[1] * ww[k]; c += q[2] * ww[k]; }
+            o[x * 3] = a; o[x * 3 + 1] = b; o[x * 3 + 2] = c; } }
+    out.assign((size_t)dw * dh, 0);
+    for (int y = 0; y < dh; y++) { float sy = (y + 0.5f) * SH / dh - 0.5f; int j = (int)floorf(sy); float w[4]; cr(sy - j, w);
+        const float* r4[4]; for (int k = 0; k < 4; k++) r4[k] = &tmp[(size_t)std::max(0, std::min(SH - 1, j - 1 + k)) * dw * 3];
+        uint32_t* o = &out[(size_t)y * dw];
+        for (int x = 0; x < dw; x++) { float a = 0, b = 0, c = 0; for (int k = 0; k < 4; k++) { a += r4[k][x * 3] * w[k]; b += r4[k][x * 3 + 1] * w[k]; c += r4[k][x * 3 + 2] * w[k]; }
+            auto cl = [](float v) { return (uint32_t)(v < 0 ? 0 : v > 255 ? 255 : v + 0.5f); };
+            o[x] = 0xFF000000u | cl(a) << 16 | cl(b) << 8 | cl(c); } }
+}
+DWORD WINAPI SceneThread(LPVOID) {
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+    std::vector<uint16_t> job; std::vector<uint32_t> out;
+    for (;;) {
+        WaitForSingleObject(scEvent, INFINITE);
+        int dw = scJobW, dh = scJobH; job = scJob;          // (scBusy is set: the game's thread leaves scJob alone)
+        SceneCompute(job, dw, dh, out);
+        AcquireSRWLockExclusive(&scLock); scOut.swap(out); scW = dw; scH = dh; ReleaseSRWLockExclusive(&scLock);
+        InterlockedExchange(&scBusy, 0);
+    }
+    return 0;
+}
+// hand the picture over (if it changed and the thread is free), show the newest finished one - or a plain
+// enlargement until there is one
+void SceneHQ(const uint16_t* src, int pitch, RECT d, const uint16_t* fr) {
     const int SW = 460, SH = 344;
     int dw = d.right - d.left, dh = d.bottom - d.top; if (dw <= 0 || dh <= 0) return;
+    if (!scEvent) { scEvent = CreateEventA(NULL, FALSE, FALSE, NULL); HANDLE t = CreateThread(NULL, 0, SceneThread, NULL, 0, NULL); if (t) CloseHandle(t); }
     uint64_t h = 1469598103934665603ull ^ (uint64_t)dw * 31 ^ (uint64_t)dh * 131;
     for (int y = 0; y < SH; y += 2) for (int x = 0; x < SW; x += 3) h = (h ^ src[(size_t)y * pitch + x]) * 1099511628211ull;
-    if (h != scHash || dw != scW || dh != scH) {
-        scHash = h; scW = dw; scH = dh;
-        static float lut[766]; static bool lutOk = false;
-        if (!lutOk) { for (int i = 0; i < 766; i++) lut[i] = expf(-(i / 46.0f) * (i / 46.0f)); lutOk = true; }
-        std::vector<uint8_t> rgb((size_t)SW * SH * 3);
-        for (int y = 0; y < SH; y++) for (int x = 0; x < SW; x++) { uint16_t v = src[(size_t)y * pitch + x]; uint8_t* o = &rgb[((size_t)y * SW + x) * 3];
-            int r = (v >> 11) & 31, g = (v >> 5) & 63, b = v & 31; o[0] = (uint8_t)((r << 3) | (r >> 2)); o[1] = (uint8_t)((g << 2) | (g >> 4)); o[2] = (uint8_t)((b << 3) | (b >> 2)); }
-        std::vector<float> den((size_t)SW * SH * 3);
-        static const float sw[3][3] = {{0.45f, 0.7f, 0.45f}, {0.7f, 1.0f, 0.7f}, {0.45f, 0.7f, 0.45f}};
-        for (int y = 0; y < SH; y++) for (int x = 0; x < SW; x++) {
-            const uint8_t* c = &rgb[((size_t)y * SW + x) * 3]; float a0 = 0, a1 = 0, a2 = 0, wt = 0;
-            for (int j = -1; j <= 1; j++) { int yy = std::max(0, std::min(SH - 1, y + j));
-                for (int i = -1; i <= 1; i++) { int xx = std::max(0, std::min(SW - 1, x + i)); const uint8_t* q = &rgb[((size_t)yy * SW + xx) * 3];
-                    float w = sw[j + 1][i + 1] * lut[abs(q[0] - c[0]) + abs(q[1] - c[1]) + abs(q[2] - c[2])];
-                    a0 += q[0] * w; a1 += q[1] * w; a2 += q[2] * w; wt += w; } }
-            float* o = &den[((size_t)y * SW + x) * 3]; o[0] = a0 / wt; o[1] = a1 / wt; o[2] = a2 / wt;
-        }
-        auto cr = [](float t, float* w) { float t2 = t * t, t3 = t2 * t; w[0] = -0.5f * t3 + t2 - 0.5f * t; w[1] = 1.5f * t3 - 2.5f * t2 + 1; w[2] = -1.5f * t3 + 2 * t2 + 0.5f * t; w[3] = 0.5f * t3 - 0.5f * t2; };
-        std::vector<int> xi((size_t)dw * 4); std::vector<float> xw((size_t)dw * 4);
-        for (int x = 0; x < dw; x++) { float sx = (x + 0.5f) * SW / dw - 0.5f; int i = (int)floorf(sx); cr(sx - i, &xw[(size_t)x * 4]); for (int k = 0; k < 4; k++) xi[(size_t)x * 4 + k] = std::max(0, std::min(SW - 1, i - 1 + k)); }
-        std::vector<float> tmp((size_t)dw * SH * 3);
-        for (int y = 0; y < SH; y++) { const float* row = &den[(size_t)y * SW * 3]; float* o = &tmp[(size_t)y * dw * 3];
-            for (int x = 0; x < dw; x++) { const int* ii = &xi[(size_t)x * 4]; const float* ww = &xw[(size_t)x * 4]; float a = 0, b = 0, c = 0;
-                for (int k = 0; k < 4; k++) { const float* q = row + ii[k] * 3; a += q[0] * ww[k]; b += q[1] * ww[k]; c += q[2] * ww[k]; }
-                o[x * 3] = a; o[x * 3 + 1] = b; o[x * 3 + 2] = c; } }
-        scOut.assign((size_t)dw * dh, 0);
-        for (int y = 0; y < dh; y++) { float sy = (y + 0.5f) * SH / dh - 0.5f; int j = (int)floorf(sy); float w[4]; cr(sy - j, w);
-            const float* r4[4]; for (int k = 0; k < 4; k++) r4[k] = &tmp[(size_t)std::max(0, std::min(SH - 1, j - 1 + k)) * dw * 3];
-            uint32_t* o = &scOut[(size_t)y * dw];
-            for (int x = 0; x < dw; x++) { float a = 0, b = 0, c = 0; for (int k = 0; k < 4; k++) { a += r4[k][x * 3] * w[k]; b += r4[k][x * 3 + 1] * w[k]; c += r4[k][x * 3 + 2] * w[k]; }
-                auto cl = [](float v) { return (uint32_t)(v < 0 ? 0 : v > 255 ? 255 : v + 0.5f); };
-                o[x] = 0xFF000000u | cl(a) << 16 | cl(b) << 8 | cl(c); } }
+    if (h != scSent && scEvent && InterlockedCompareExchange(&scBusy, 1, 0) == 0) {
+        scJob.resize((size_t)SW * SH); for (int y = 0; y < SH; y++) memcpy(&scJob[(size_t)y * SW], src + (size_t)y * pitch, SW * 2);
+        scJobW = dw; scJobH = dh; scSent = h; SetEvent(scEvent);
     }
-    for (int y = 0; y < dh; y++) { int Y = d.top + y; if (Y < 0 || Y >= bmH) continue; int x0 = std::max(0, -(int)d.left), x1 = std::min(dw, bmW - (int)d.left); if (x1 > x0) memcpy(bits + (size_t)Y * bmW + d.left + x0, &scOut[(size_t)y * dw + x0], (size_t)(x1 - x0) * 4); }
+    AcquireSRWLockShared(&scLock);
+    bool ok = scW == dw && scH == dh && (int)scOut.size() >= dw * dh;
+    if (ok) for (int y = 0; y < dh; y++) { int Y = d.top + y; if (Y < 0 || Y >= bmH) continue; int x0 = std::max(0, -(int)d.left), x1 = std::min(dw, bmW - (int)d.left); if (x1 > x0) memcpy(bits + (size_t)Y * bmW + d.left + x0, &scOut[(size_t)y * dw + x0], (size_t)(x1 - x0) * 4); }
+    ReleaseSRWLockShared(&scLock);
+    if (!ok && fr) PieceRect(fr, RECT{8, 8, 468, 352}, d);
 }
 // ---- 8.10: houses, shops and conversations built anew, nothing of MM6's panel or party band left: the scene large,
 // the party as the character screen's cards under it, the column of the place's words, topics and people on the right
@@ -678,8 +705,9 @@ void HBar(int l, int t, int r, int b, int v, int full, COLORREF c, double k) {
     HRRect(l, t, r, b, (int)(6 * k), RGB(26, 23, 19), RGB(90, 80, 62), 1);
     if (full > 0 && v > 0) { int w = (int)((r - l - 4) * std::min(1.0, (double)v / full)); if (w > 0) HRRect(l + 2, t + 2, l + 2 + w, b - 2, (int)(4 * k), c, c, 1); }
 }
-void DrawHouseNew(int W, int H, const uint16_t* fr) {
+void DrawHouseNew(int W, int H, const uint16_t* fr, bool panel = true) {
     double k = H / 960.0; int k1 = std::max(1, (int)lround(k * 2));
+    if (panel) {
     HGlass(0, 0, W, H, k);
     HRRect(hsContent.left - 4 * k1, hsContent.top - 4 * k1, hsContent.right + 4 * k1, hsContent.bottom + 4 * k1, 0, H_GLASS, H_GOLD_DIM, k1);
     POINT hp = {hoverX, hoverY};
@@ -742,6 +770,10 @@ void DrawHouseNew(int W, int H, const uint16_t* fr) {
     }
     DeleteObject(ft); DeleteObject(fs); DeleteObject(fr2); DeleteObject(fTab); DeleteObject(fSm);
     GdiFlush();
+    if (hsPortrait.right > hsPortrait.left) BlitPx(ptPx, ptW, ptH, hsPortrait);
+    for (auto& q : pics) BlitPx(q.ic->px, q.ic->w, q.ic->h, q.r);
+    for (size_t i = 0, n = (size_t)W * H; i < n; i++) bits[i] |= 0xFF000000u;
+    }
     {   // (8.11: the scene - the house's film or picture - denoised and upscaled; behind what the person says, the last
         //  clear picture of this place, since the words are in the panel now)
         bool shop = hsD.hscreen >= 2 && hsD.hscreen <= 8;
@@ -755,11 +787,8 @@ void DrawHouseNew(int W, int H, const uint16_t* fr) {
             if (!scPend.empty() && now - scPendAt >= 400) scClean.swap(scPend);
             if (scPend.empty() || now - scPendAt >= 400) { scPend.resize(460 * 344); for (int y2 = 0; y2 < 344; y2++) memcpy(&scPend[(size_t)y2 * 460], fr + (size_t)(8 + y2) * 640 + 8, 460 * 2); scPendAt = now; }
         } else { scPend.clear(); if (!scClean.empty()) { src = scClean.data(); pitch = 460; } }
-        SceneHQ(src, pitch, hsContent);
+        SceneHQ(src, pitch, hsContent, fr);
     }
-    if (hsPortrait.right > hsPortrait.left) BlitPx(ptPx, ptW, ptH, hsPortrait);
-    for (auto& q : pics) BlitPx(q.ic->px, q.ic->w, q.ic->h, q.r);
-    for (size_t i = 0, n = (size_t)W * H; i < n; i++) bits[i] |= 0xFF000000u;
 }
 // a click on a party card: MM6's own choose-a-hero action (110, 1..4)
 bool HouseCardClick(POINT c) { for (int i = 0; i < 4 && i < (int)hsD.party.size(); i++) if (PtInRect(&hsCards[i], c)) { Mm6Queue(110, i + 1); return true; } return false; }
@@ -828,8 +857,23 @@ const uint32_t* WideMenu_Frame(int W, int H, const uint16_t* fr) {
     if (HouseScreen(s)) {   // (8.05: houses, shops, conversations laid out anew, recomposed every frame)
         if (!fr) return nullptr;
         if (HsRead()) {     // (8.07: MM6's words and buttons from the bridge script - the panel drawn anew)
-            LayoutHouseNew(W, H);
-            DrawHouseNew(W, H, fr);
+            // (8.15: laid out only when the words change, the panel drawn only when they or the mouse's row change -
+            //  every frame only the scene; 8.14 redrew the whole window each frame)
+            uint64_t dk = 1469598103934665603ull; auto mix = [&](const std::string& t) { for (char c : t) dk = (dk ^ (uint8_t)c) * 1099511628211ull; dk = (dk ^ 0xFF) * 1099511628211ull; };
+            auto mixi = [&](long long v) { dk = (dk ^ (uint64_t)v) * 1099511628211ull; };
+            mixi(W); mixi(H); mixi(hsD.pic); mixi(hsD.gold); mixi(hsD.food); mixi(hsD.hscreen); mix(hsD.speech);
+            for (auto& x : hsD.free) mix(x.s);
+            for (auto& it : hsD.items) { mix(it.text); mixi(it.kind); mixi(it.pic); }
+            for (auto& p : hsD.people) mixi(p.pic);
+            for (auto& h : hsD.party) { mix(h.name); mix(h.cond); mixi(h.face); mixi(h.hp); mixi(h.fhp); mixi(h.sp); mixi(h.fsp); mixi(h.cur); }
+            static uint64_t lastDk = 0, lastPk = 0;
+            bool relaid = dk != lastDk || s != shownScreen; if (relaid) { LayoutHouseNew(W, H); lastDk = dk; }
+            POINT hp = {hoverX, hoverY}; int hot = -1, ci = 0;
+            for (auto& p : hsPlates) { if (PtInRect(&p.dst, hp)) hot = ci; ci++; }
+            for (int i = 0; i < 4; i++) if (PtInRect(&hsCards[i], hp)) hot = 1000 + i;
+            uint64_t pk = dk ^ ((uint64_t)(hot + 2) * 0x9E3779B97F4A7C15ull);
+            bool panel = relaid || pk != lastPk || bits == nullptr; lastPk = pk;
+            DrawHouseNew(W, H, fr, panel);
             static int said2[32] = {}; if (s < 32 && !said2[s]) { int nt = 0; for (auto& b : hsD.items) nt += b.kind == 0; said2[s] = 1; Diag("Wide menus: MM6's screen %d drawn anew - %d buttons (%d with MM6's words on new plates), portrait %d%s, %d other lines", s, (int)hsD.items.size(), nt, hsD.pic, ptW ? "" : " (not in icons.lod)", (int)hsD.free.size()); }
         } else {            // (8.12: no words yet - the same screen, the scene and an empty panel; MM6's own layout never)
             HsData keep; keep.screen = s; hsD = keep;

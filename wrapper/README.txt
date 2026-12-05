@@ -1,4 +1,4 @@
-MM6 DX9 v8.14 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v8.15 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,14 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+HOUSES: THE SOUND NO LONGER BREAKS UP (8.15)
+  - The tavern's sound cut in and out: the redrawn house screen held up each of the game's frames - the whole window
+    redrawn every frame, and the scene's denoise and enlargement (tens of milliseconds) done on the game's own thread
+    whenever the film moved - so MM6 fell behind feeding its sound.
+  - The enlargement now runs on a thread of its own (the game's thread only hands the picture over and shows the
+    newest finished one), the panel is laid out only when its words change and drawn only when they or the row under
+    the mouse change; each frame only the scene is copied in.
 
 HOUSES: THE RING IS GONE FOR GOOD (8.14)
   - The white arc over the scene's bottom left was MM6's gold ring round the chosen hero's portrait, drawn huge. 8.12
