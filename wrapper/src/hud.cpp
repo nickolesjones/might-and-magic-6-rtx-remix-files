@@ -551,7 +551,7 @@ void Hud_Tick() {
         static bool wasOn = false;
         if (on && (upd || geo)) {
             double s0 = H / 480.0; gS = s0; gWu = W / s0;
-            wStat.ox = 0; wStat.oy = -(BTN_H + 6);
+            wStat.ox = 0; wStat.oy = 0;   // (7.39: the plate itself from its top - it was pushed down a second time and cut off)
             int hh2 = (int)((14 + 12 * stLines.size()) * s0 + 1);
             if (Surface(wStat, (int)(190 * s0 + 1), hh2)) { DrawStats(); Publish(3, wStat, 0, (int)((BTN_H + 6) * s0)); }
         } else if (!on && wasOn) { EnterCriticalSection(&lcs); layers[3].px.clear(); layers[3].ver++; LeaveCriticalSection(&lcs); }

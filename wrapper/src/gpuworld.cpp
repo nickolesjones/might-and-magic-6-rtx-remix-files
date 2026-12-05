@@ -3940,7 +3940,9 @@ static void Load() {
     range = R[std::max(0, std::min(4, g))];
     // 7.37: the real grass covers the grass areas round you further - [Display] GrassRange (8000 by default; 0 = the
     //  enhancer's Grass setting as before)
-    { int gr = (int)GetPrivateProfileIntA("Display", "GrassRange", 0, (ExeDirPath() + "MM6_DX9.ini").c_str()); if (gr > 0 && range > 0) range = std::max(range, std::min(20000, gr)); }
+    // 7.39: performance - the real grass only near you: [Display] GrassRange = 2200 (units; the ground's own green
+    //  grass texture beyond). A larger number reaches further (heavier).
+    { int gr = (int)GetPrivateProfileIntA("Display", "GrassRange", 2200, (ExeDirPath() + "MM6_DX9.ini").c_str()); if (gr > 0 && range > 0) range = std::min(20000, gr); }
     if (!range) { Diag("GPU world: grass off (the enhancer's Grass setting)"); return; }
     file = CreateFileA((ExeDirPath() + "Data\\MM6GraphicsEnhancer-Grass.bin").c_str(), GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_FLAG_RANDOM_ACCESS, NULL);
     if (file == INVALID_HANDLE_VALUE) { if (!g_cfg.realGrass) range = 0; else Diag("GPU world: real grass, range %d", range); return; }
@@ -4373,7 +4375,7 @@ static void DrawGrass(IDirect3DDevice9* d, float ex, float ey, float yaw) {
     // 7.11: the grass reaches far - past its range (the enhancer's Grass setting, up to 5000) a sparse ring of tufts
     //  out to [Display] GrassFarRange (16000 by default; 0 = none): the meadows no longer end in bare ground a little
     //  way off. Out there only every eighth clump, as tufts (no blades, flowers or leafy plants)
-    static int farCfg = -1; if (farCfg < 0) farCfg = std::max(0, (int)GetPrivateProfileIntA("Display", "GrassFarRange", 16000, (ExeDirPath() + "MM6_DX9.ini").c_str()));
+    static int farCfg = -1; if (farCfg < 0) farCfg = std::max(0, (int)GetPrivateProfileIntA("Display", "GrassFarRange", 0, (ExeDirPath() + "MM6_DX9.ini").c_str()));
     float farR = (real && skyPassMode != 1 && swayMode != 2) ? std::max((float)range, (float)farCfg) : (float)range;
     float farR2 = farR * farR;
     size_t count = 0;

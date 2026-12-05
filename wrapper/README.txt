@@ -1,4 +1,4 @@
-MM6 DX9 v7.38 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v7.39 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,15 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+FULL STATISTICS; GRASS ONLY NEAR YOU (7.39)
+  - The in-game statistics plate is shown whole: it was pushed down twice
+    inside its own picture and its lower lines were cut off.
+  - Performance: the real grass only near you - out to 2200 units (was the
+    enhancer's range, up to 5000, plus a ring of tufts to 16000); beyond
+    it the ground's own green grass texture. [Display] GrassRange = 2200
+    (larger reaches further, heavier); GrassFarRange = 0 (a number brings
+    the far ring of tufts back).
 
 ONLY WHAT YOU SEE IS ANIMATED (7.38, performance)
   The things rebuilt and moved every frame are now only worked on where you
