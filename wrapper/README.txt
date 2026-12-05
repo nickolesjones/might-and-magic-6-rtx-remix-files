@@ -1,4 +1,4 @@
-MM6 DX9 v7.52 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v7.53 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,21 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+FASTER LOADING (7.53)
+  - The texture cache (MM6DX9Cache) is no longer emptied by every new version.
+    Each file in it is named by the hash of the exact pixels it was made from,
+    so a picture that changed simply gets a new file - an old one can never be
+    used in its place. Until now the first load after every update compressed
+    every texture again (the 20-second map loads in your logs). It is emptied
+    only if its own format changes, and kept under 2 GB (oldest files first).
+    The very first start of 7.53 still fills it once.
+  - The "real ground" tiles (1 - 2 seconds each to make, several a map) are
+    kept in the cache too and read back in milliseconds on the next load.
+  - The map's geometry is built once: the private devices (for the mouse and
+    the menu picture) copy it from the main one instead of building the whole
+    map - shores, sea bed, sea life, smoothed ground - again each (0.1 - 1 s
+    each, and the water made again every time).
 
 THE GAME'S OWN WORK LIGHTER (7.52)
   MM6 needs to know what is under the mouse (the monster's name, what a click

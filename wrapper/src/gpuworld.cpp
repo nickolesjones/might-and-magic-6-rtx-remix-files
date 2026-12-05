@@ -548,19 +548,39 @@ static std::string DxcDir() {
     static std::string d;
     if (d.empty()) {
         d = ExeDirPath() + "MM6DX9Cache\\"; CreateDirectoryA(d.c_str(), NULL);
-        // 5.39: a new MM6 DX9 version starts with an empty cache - the version that filled it is kept in version.txt
+        // 5.39: a new MM6 DX9 version started with an empty cache. 7.53: no longer - every file is named by the hash of
+        //  the very pixels it was made from (and the compressor's own version), so a picture that changed simply gets a
+        //  new file and an old file can never be used for it: the cache now stays from version to version (the first
+        //  load after an update was as slow as the very first - every texture compressed again). It is emptied only
+        //  when its own format changes (kCacheFormat), and kept under 2 GB (the oldest files go first).
+        static const char* kCacheFormat = "MM6DX9 texture cache format 3";
         std::string vf = d + "version.txt", had;
         HANDLE f = CreateFileA(vf.c_str(), GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
         if (f != INVALID_HANDLE_VALUE) { char b[128] = {}; DWORD rd = 0; ReadFile(f, b, sizeof b - 1, &rd, NULL); CloseHandle(f); had.assign(b, rd); }
-        if (had != g_marker) {
+        (void)g_marker;
+        if (had == kCacheFormat) {
+            struct FI { FILETIME t; uint64_t sz; std::string n; }; std::vector<FI> fs; uint64_t tot = 0;
+            WIN32_FIND_DATAA fd; HANDLE h = FindFirstFileA((d + "*").c_str(), &fd);
+            if (h != INVALID_HANDLE_VALUE) {
+                do { if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && _stricmp(fd.cFileName, "version.txt")) { uint64_t sz = (uint64_t)fd.nFileSizeHigh << 32 | fd.nFileSizeLow; fs.push_back({fd.ftLastWriteTime, sz, fd.cFileName}); tot += sz; } } while (FindNextFileA(h, &fd));
+                FindClose(h);
+            }
+            const uint64_t CAP = 2048ull << 20, KEEP = 1536ull << 20;
+            if (tot > CAP) {
+                std::sort(fs.begin(), fs.end(), [](const FI& a, const FI& b) { return CompareFileTime(&a.t, &b.t) < 0; });
+                int n = 0; for (const FI& x : fs) { if (tot <= KEEP) break; if (DeleteFileA((d + x.n).c_str())) { tot -= x.sz; n++; } }
+                Diag("GPU world: texture cache past 2 GB - %d of its oldest files removed", n);
+            }
+            Diag("GPU world: texture cache kept from the last start (%u files, %u MB) - textures made before load from it", (unsigned)fs.size(), (unsigned)(tot >> 20));
+        } else {
             int n = 0; WIN32_FIND_DATAA fd; HANDLE h = FindFirstFileA((d + "*").c_str(), &fd);
             if (h != INVALID_HANDLE_VALUE) {
                 do { if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && DeleteFileA((d + fd.cFileName).c_str())) n++; } while (FindNextFileA(h, &fd));
                 FindClose(h);
             }
             f = CreateFileA(vf.c_str(), GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
-            if (f != INVALID_HANDLE_VALUE) { DWORD wr = 0; WriteFile(f, g_marker, (DWORD)strlen(g_marker), &wr, NULL); CloseHandle(f); }
-            Diag("GPU world: texture cache cleared for %s (%d files from %s)", g_marker, n, had.empty() ? "an older version" : had.c_str());
+            if (f != INVALID_HANDLE_VALUE) { DWORD wr = 0; WriteFile(f, kCacheFormat, (DWORD)strlen(kCacheFormat), &wr, NULL); CloseHandle(f); }
+            Diag("GPU world: texture cache made new (%d old files removed - %s)", n, had.empty() ? "none before" : "its format changed");
         }
     }
     return d;
@@ -909,7 +929,40 @@ static bool AnimDue(AnimClock& c) {
 static bool g_groundUp = false;                                         // (set while BuildOutdoor loads the ground tiles)
 static bool RealGroundOn() { static int v = -1; if (v < 0) v = GetPrivateProfileIntA("Display", "RealGround", 1, (ExeDirPath() + "MM6_DX9.ini").c_str()) != 0; return v != 0; }
 static inline float GHash(int x, int y, uint32_t s) { uint32_t h = (uint32_t)x * 374761393u + (uint32_t)y * 668265263u + s * 2246822519u; h = (h ^ (h >> 13)) * 1274126177u; return ((h ^ (h >> 16)) & 0xFFFF) / 65535.0f; }
+static void GroundEnhanceMake(const wl::Image& src, wl::Image& out, bool cut);
+static std::string DxcDir();
+// 7.53: the real ground tiles (1 - 2 seconds each to make, several a map) kept on disk too, by the hash of the picture
+//  they are made from - the next load of the map reads them back in a few milliseconds
 static void GroundEnhance(const wl::Image& src, wl::Image& out, bool cut) {
+    uint64_t h = 1469598103934665603ull;
+    auto mix = [&](const void* p, size_t n) { const uint8_t* b = (const uint8_t*)p; for (size_t i = 0; i < n; i++) { h ^= b[i]; h *= 1099511628211ull; } };
+    const uint32_t ver = 737; mix(&ver, 4); mix(&src.w, 4); mix(&src.h, 4); uint8_t c8 = cut; mix(&c8, 1); mix(src.px.data(), src.px.size() * 4);
+    char fn[64]; snprintf(fn, sizeof fn, "%016llx.gre", (unsigned long long)h);
+    std::string path = DxcDir() + fn;
+    if (g_cfg.texDiskCache) {
+        HANDLE f = CreateFileA(path.c_str(), GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+        if (f != INVALID_HANDLE_VALUE) {
+            int32_t wh[2] = {}; DWORD rd = 0; bool ok = false;
+            if (ReadFile(f, wh, 8, &rd, NULL) && rd == 8 && wh[0] > 0 && wh[1] > 0 && wh[0] <= 4096 && wh[1] <= 4096) {
+                out.w = wh[0]; out.h = wh[1]; out.px.resize((size_t)wh[0] * wh[1]);
+                ok = ReadFile(f, out.px.data(), (DWORD)(out.px.size() * 4), &rd, NULL) && rd == out.px.size() * 4;
+            }
+            CloseHandle(f);
+            if (ok) return;
+        }
+    }
+    GroundEnhanceMake(src, out, cut);
+    if (g_cfg.texDiskCache) {
+        HANDLE f = CreateFileA((path + ".tmp").c_str(), GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
+        if (f != INVALID_HANDLE_VALUE) {
+            int32_t wh[2] = {out.w, out.h}; DWORD wr = 0;
+            bool ok = WriteFile(f, wh, 8, &wr, NULL) && WriteFile(f, out.px.data(), (DWORD)(out.px.size() * 4), &wr, NULL) && wr == out.px.size() * 4;
+            CloseHandle(f);
+            if (ok) MoveFileExA((path + ".tmp").c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING); else DeleteFileA((path + ".tmp").c_str());
+        }
+    }
+}
+static void GroundEnhanceMake(const wl::Image& src, wl::Image& out, bool cut) {
     const int sw = src.w, sh = src.h;
     int S = sw <= 128 ? sw * 4 : sw <= 256 ? sw * 4 : sw <= 512 ? sw * 2 : sw; S = std::min(S, 1024);
     int SH = std::max(1, sh * S / sw);
@@ -6540,7 +6593,13 @@ static bool DrawImpl(IDirect3DDevice9* d, int vx, int vy, int vw, int vh, int fw
         uint32_t sig = Rd<uint32_t>(mm::OUTDOOR + 216) ^ (Rd<uint32_t>(mm::OUTDOOR + 176) << 20) ^ Rd<uint32_t>(mm::OUTDOOR + 180) ^ (uint32_t)Rd<int32_t>(mm::TILEBIN);
         if (sig != outSig) {
             DWORD tb0 = GetTickCount();
-            BuildOutdoor(outGeo);
+            // 7.53: the map's geometry built once and shared - each of the three Direct3D devices (RTX Remix's, the
+            //  private one for the mouse, the one for the menu picture) built the whole map again on its own (shores,
+            //  sea bed, sea life, the ground made smooth: 0.1 - 1 s each, and each time the water was made again too)
+            static wl::Geo sharedGeo; static uint32_t sharedSig = 0; static bool sharedOk = false;
+            //  (the main one always builds its own - its ground pictures are made real while it builds; the others copy it)
+            if (C != &ctxMain && sharedOk && sharedSig == sig) outGeo = sharedGeo;
+            else { BuildOutdoor(outGeo); if (C == &ctxMain) { sharedGeo = outGeo; sharedSig = sig; sharedOk = true; } }
             DWORD tbMs = GetTickCount() - tb0;
             outSig = sig;
             if (outVB) { outVB->Release(); outVB = nullptr; }
