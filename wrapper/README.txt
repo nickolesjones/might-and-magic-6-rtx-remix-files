@@ -1,4 +1,4 @@
-MM6 DX9 v7.53 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v7.54 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,15 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+PEOPLE AND MONSTERS SHARP AGAIN (7.54)
+  7.51 cleaned the speckle off monster pictures by smoothing all of them - and
+  the clean, detailed ones (peasants, townsfolk, guards) lost their faces and
+  looked blurred. Now a picture is only touched if it really is speckled
+  (many single pixels standing apart from everything round them, as the
+  dithered bats); a clean picture is left exactly as it was. And even in a
+  speckled one only those odd pixels are replaced - edges, eyes and detail
+  stay.
 
 FASTER LOADING (7.53)
   - The texture cache (MM6DX9Cache) is no longer emptied by every new version.

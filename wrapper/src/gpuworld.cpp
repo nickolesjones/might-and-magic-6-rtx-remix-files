@@ -1244,14 +1244,33 @@ static Tex* BitmapTex(int id) {
 //  keeps the edges and the shapes. Made once, when the picture is first loaded (on all the processor's cores).
 static bool g_monsterSprite = false;
 static void DespeckleSprite(wl::Image& im) {
+    // 7.54: 7.51 smoothed every monster's picture - the clean HD ones (peasants, townsfolk) lost their faces and detail
+    //  and looked blurred. Now (1) only a picture that really is speckled is touched: one where many pixels stand far
+    //  apart from all their neighbours (dithering) - a clean picture is left exactly as it is; and (2) even then only
+    //  those odd pixels are replaced (by the middle colour round them); every other pixel, edges and eyes, stays.
     const int W = im.w, H = im.h; if (W < 8 || H < 8) return;
-    const int R = std::max(W, H) >= 160 ? 2 : 1;                       // (5 x 5 for the large HD pictures, 3 x 3 for MM6's own)
-    std::vector<uint32_t> src = im.px;
+    const std::vector<uint32_t> src = im.px;
+    auto lum = [](uint32_t c) { return (int)(((c >> 16) & 255) * 3 + ((c >> 8) & 255) * 6 + (c & 255)) / 10; };
+    auto odd = [&](int x, int y, int thr) {                              // far from all of its 8 neighbours?
+        uint32_t c = src[(size_t)y * W + x]; if ((c >> 24) < 0x80) return false;
+        int l = lum(c), n = 0, closeN = 0;
+        for (int dy = -1; dy <= 1; dy++) for (int dx = -1; dx <= 1; dx++) { if (!dx && !dy) continue; int xx = x + dx, yy = y + dy; if (xx < 0 || yy < 0 || xx >= W || yy >= H) continue;
+            uint32_t q = src[(size_t)yy * W + xx]; if ((q >> 24) < 0x80) continue; n++;
+            int dr = abs((int)((c >> 16) & 255) - (int)((q >> 16) & 255)), dg = abs((int)((c >> 8) & 255) - (int)((q >> 8) & 255)), db = abs((int)(c & 255) - (int)(q & 255));
+            if (dr + dg + db < thr && abs(l - lum(q)) < thr / 2) closeN++; }
+        return n >= 5 && closeN <= 1;
+    };
+    // (1) how speckled is it?
+    size_t solid = 0, odds = 0;
+    for (int y = 1; y < H - 1; y += 2) for (int x = 1; x < W - 1; x += 2) { if ((src[(size_t)y * W + x] >> 24) < 0x80) continue; solid++; if (odd(x, y, 90)) odds++; }
+    if (solid < 50 || odds * 100 < solid * 6) return;                   // (under 6% odd pixels: a clean picture)
+    // (2) only the odd pixels replaced, by the median of their 3 x 3 (5 x 5 for the large pictures)
+    const int R = std::max(W, H) >= 160 ? 2 : 1;
     auto row = [&](int y) {
         uint8_t ch[3][25];
         for (int x = 0; x < W; x++) {
-            uint32_t c = src[(size_t)y * W + x]; if ((c >> 24) < 0x80) continue;
-            int n = 0;
+            if (!odd(x, y, 90)) continue;
+            uint32_t c = src[(size_t)y * W + x]; int n = 0;
             for (int dy = -R; dy <= R; dy++) { int yy = y + dy; if (yy < 0 || yy >= H) continue;
                 for (int dx = -R; dx <= R; dx++) { int xx = x + dx; if (xx < 0 || xx >= W) continue;
                     uint32_t q = src[(size_t)yy * W + xx]; if ((q >> 24) < 0x80) continue;
