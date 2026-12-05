@@ -941,6 +941,7 @@ static bool RenderRect(RECT& r) {
     // in the middle of the window - 4.60: with "Stretch to screen" in the game view the whole window (GrayFace's
     // stretched picture; on the enhancer's screens the clicks are moved into the 4:3 part, see StretchProc)
     RECT c; if (!g_hwnd || !GetClientRect(g_hwnd, &c)) return false;
+    if (GePresent_NoGeBox(r)) return r.right > r.left;   // 7.60: without the enhancer - where MM6 DX9 shows MM6's frame
     if (g_cfg.stretch && (Gfx_Screen() == 0 || GePresent_FrameAge() >= 400)) { r = c; return c.right > 0 && c.bottom > 0; }   // (4.61: GrayFace's own screens fill it too)
     int w = c.right, h = c.bottom, fw = std::min(w, h * 4 / 3), fh = fw * 3 / 4;
     r = RECT{(w - fw) / 2, (h - fh) / 2, (w - fw) / 2 + fw, (h - fh) / 2 + fh};

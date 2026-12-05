@@ -1,4 +1,4 @@
-MM6 DX9 v7.59 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v7.60 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,16 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+WITHOUT THE ENHANCER: INTERFACE AND CLICKS (7.60)
+  - The game view lost MM6's whole interface: the part of MM6 DX9 that clears the old interface for its own HD HUD
+    (made for the enhancer's frames) cleared it on MM6's own frames too, with no HUD drawn in its place. MM6's
+    interface now stays round the 3D view.
+  - Clicks landed beside the buttons: MM6's frame was stretched over the whole window while GrayFace took the mouse
+    in the 4:3 middle. MM6 DX9 now measures where GrayFace takes the mouse (the cursor against MM6's own mouse) and
+    shows the frame exactly there; the controller's cursor uses the same box. The render log says which it found.
+  - Menus over the world: DxWrapper's own draw of the frame is dropped whenever MM6 DX9 shows the frame itself - drawn
+    first, it started RTX Remix's interface layer before the world, so the world under a menu was not path-traced.
 
 MENUS AND THE TITLE WITHOUT THE ENHANCER (7.59)
   - Without the Graphics Enhancer, RTX Remix showed only a plain blue-grey screen: DxWrapper's picture of MM6's

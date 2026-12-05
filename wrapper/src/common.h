@@ -182,6 +182,7 @@ void PatchImport(HMODULE mod, const char* dllName, const char* fn, void* hook);
 void GePresent_Tick();                    // companion: hooks the Graphics Enhancer's GDI output into Direct3D 9
 int GePresent_MovieFrame(uint32_t smk, uint32_t buf);
 bool GePresent_Active();
+bool GePresent_NoGeBox(RECT& r);        // 7.60: where MM6's own frame is shown without the enhancer (false: not now)
 int GePresent_FrameAge();                // ms since the enhancer's own frame was last shown by us (large = none)
 void GePresent_HookRemix(HMODULE d3d9);
 // gpuworld.cpp: the 3D world as Direct3D 9 geometry

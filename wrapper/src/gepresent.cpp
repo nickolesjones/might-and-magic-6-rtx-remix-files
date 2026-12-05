@@ -72,6 +72,33 @@ static bool InGameView() {
     int where = *(const int32_t*)(uintptr_t)WHERE, mm = *(const int32_t*)(uintptr_t)MAIN_MENU_CODE, scr = *(const int32_t*)(uintptr_t)SCREEN;
     return (where == 1 || where == 2) && mm == -1 && scr == 0;
 }
+// 7.60: where MM6's 640x480 frame goes in the window - the box GrayFace takes the mouse for (7.59 stretched it over the
+//  whole window while GrayFace took the mouse in the 4:3 middle: clicks landed beside the buttons). Measured: the
+//  cursor's place in the window against MM6's own mouse (0x6A6120 x, 0x6A6124 y) - the whole window or the 4:3 middle,
+//  whichever puts MM6's mouse under the cursor; until it is known, Stretch (whole window) or the 4:3 middle.
+static int noGeBoxMode = -1; static DWORD noGeShownAt = 0; static HWND noGeWnd = 0;
+static void NoGeBox(HWND wnd, const RECT& c, RECT& box) {
+    int W = c.right, H = c.bottom, bw = std::min(W, H * 4 / 3), bh = bw * 3 / 4, bl = (W - bw) / 2, bt = (H - bh) / 2;
+    POINT p; int mx = -1, my = -1;
+    if (MemOk(0x6A6120, 8)) { mx = *(const int32_t*)(uintptr_t)0x6A6120; my = *(const int32_t*)(uintptr_t)0x6A6124; }
+    if (GetCursorPos(&p) && ScreenToClient(wnd, &p) && p.x > 0 && p.y > 0 && p.x < W - 1 && p.y < H - 1 && mx > 4 && mx < 635 && my > 4 && my < 475) {
+        int fx = (int)(p.x * 640LL / W), fy = (int)(p.y * 480LL / H);
+        int qx = bw > 0 ? (int)((p.x - bl) * 640LL / bw) : -999, qy = bh > 0 ? (int)((p.y - bt) * 480LL / bh) : -999;
+        int ef = std::abs(fx - mx) + std::abs(fy - my), eq = std::abs(qx - mx) + std::abs(qy - my);
+        int m = ef <= 4 && eq > 10 ? 1 : eq <= 4 && ef > 10 ? 0 : -1;
+        if (m >= 0 && m != noGeBoxMode) {
+            noGeBoxMode = m;
+            Diag("No Enhancer: GrayFace takes the mouse %s - MM6's frame shown there (cursor %ld,%ld, MM6's mouse %d,%d)", m ? "over the whole window" : "in the 4:3 middle of the window", p.x, p.y, mx, my);
+        }
+    }
+    bool full = noGeBoxMode >= 0 ? noGeBoxMode == 1 : g_cfg.stretch != 0;
+    box = full ? c : RECT{bl, bt, bl + bw, bt + bh};
+}
+bool GePresent_NoGeBox(RECT& r) {
+    if (!noGeShownAt || GetTickCount() - noGeShownAt > 400 || !noGeWnd) return false;
+    RECT c; if (!GetClientRect(noGeWnd, &c) || c.right <= 0) return false;
+    NoGeBox(noGeWnd, c, r); return true;
+}
 static bool NoGeFrame(HWND wnd, bool keyView) {
     const uint32_t BUFFER_PTR = 0x9B108C, SCREEN_PITCH = 0x971074, VIEW = 0x9DE398;
     if (IsBadReadPtr((void*)(uintptr_t)BUFFER_PTR, 4) || IsBadReadPtr((void*)(uintptr_t)SCREEN_PITCH, 4)) return false;
@@ -97,6 +124,7 @@ static bool NoGeFrame(HWND wnd, bool keyView) {
     bi.h.biSize = sizeof(BITMAPINFOHEADER); bi.h.biWidth = W; bi.h.biHeight = -H; bi.h.biPlanes = 1; bi.h.biBitCount = 16; bi.h.biCompression = BI_BITFIELDS;
     bi.m[0] = 0xF800; bi.m[1] = 0x07E0; bi.m[2] = 0x001F;
     RECT c; GetClientRect(wnd, &c); if (c.right <= 0 || c.bottom <= 0) return false;
+    RECT box; NoGeBox(wnd, c, box);
     if (keyView) GpuWorld_KeyNoGE(W, H);
     static DWORD lastNote = 0, lastNote2 = 0;
     if (keyView && GetTickCount() - lastNote > 10000) { lastNote = GetTickCount(); Diag("No Enhancer: MM6's own frame with the GPU world in its 3D view (%d,%d - %d,%d of 640x480), shown into RTX Remix (window %ldx%ld)", x1, y1, x2, y2, c.right, c.bottom); }
@@ -104,7 +132,8 @@ static bool NoGeFrame(HWND wnd, bool keyView) {
     if (!csInit) { InitializeCriticalSection(&cs); csInit = true; }
     EnterCriticalSection(&cs);
     noGeFrameNow = true;
-    bool ok = BlitShared(fr.data(), (const BITMAPINFO*)&bi, 0, 0, W, H, 0, 0, c.right, c.bottom, wnd);
+    bool ok = BlitShared(fr.data(), (const BITMAPINFO*)&bi, 0, 0, W, H, box.left, box.top, box.right - box.left, box.bottom - box.top, wnd);
+    if (ok) { noGeShownAt = GetTickCount(); noGeWnd = wnd; }
     noGeFrameNow = false;
     LeaveCriticalSection(&cs);
     if (ok) (g_diag.shownRemix++, Stat_Frame());
@@ -136,14 +165,18 @@ static HRESULT STDMETHODCALLTYPE Hk_SR(IDirect3DDevice9* d, IDirect3DSurface9* a
 static HRESULT STDMETHODCALLTYPE Hk_Present(IDirect3DDevice9* d, const RECT* a, const RECT* b, HWND w, const RGNDATA* r) {
     if (!ownPresent) {
         bool route = NoGeRoute(), view = route && InGameView();
-        bool want = view;
         HWND wnd = w ? w : devWnd ? devWnd : GetActiveWindow();
-        if (want && noGeActive) {                       // (DxWrapper's frame was dropped: ours goes out instead)
-            if (wnd && NoGeFrame(wnd, true)) return D3D_OK;
-        } else if (route && !view && !GeInstalled()) {  // 7.59: menus, the title, loading - MM6's frame drawn by us over DxWrapper's
-            if (wnd && NoGeFrame(wnd, false)) { noGeActive = false; return D3D_OK; }
-        }
-        noGeActive = want;                              // (from the next frame on DxWrapper's own draws are dropped)
+        // 7.60: every frame MM6 DX9 shows instead of DxWrapper's has DxWrapper's own draw dropped (from the next frame
+        //  on): its screen-space quad, drawn first, started RTX Remix's interface layer before the world was drawn - the
+        //  world under a menu came out flat (not path-traced)
+        bool mine = false;
+        if (route && (view || !GeInstalled()) && wnd) {
+            bool was = noGeActive;
+            mine = NoGeFrame(wnd, view);
+            noGeActive = mine;
+            if (mine) return D3D_OK;
+            if (was) { /* (DxWrapper's draws were dropped: what it drew is gone, MM6 DX9 could not show its own) */ }
+        } else noGeActive = false;
     }
     if (!ownPresent) g_diag.grayFace++;               // DxWrapper showing MM6's / GrayFace's own frame
     HRESULT hr = realPresent(d, a, b, w, r);
@@ -400,7 +433,7 @@ static bool BlitShared(const void* bits, const BITMAPINFO* bmi, int sx, int sy, 
         if (keyed) {
             if (menuKey) GpuWorld_MenuKeyRow(src, bpp, rowBuf.data(), sw);
             else GpuWorld_ConvertRow(src, bpp, rowBuf.data(), sw);
-            if (sx == 0 && sw == W && !menuKey) Hud_MaskRow(rowBuf.data(), row, W, H);   // (4.87: game view frames only)
+            if (sx == 0 && sw == W && !menuKey && !noGeFrameNow) Hud_MaskRow(rowBuf.data(), row, W, H);   // (4.87: game view frames only; 7.60: not MM6's own frame - its interface stays)
             int a = -1, b = -1;
             for (int x = 0; x < sw; x++) if ((rowBuf[x] >> 24) != 0xFF) { a = x; break; }
             if (a >= 0) {
