@@ -19,6 +19,8 @@
 #include "common.h"
 #include "wlod.h"
 #include "proctree.h"
+#include <psapi.h>
+#include <cstdarg>
 #include "dxtc.h"
 #include <math.h>
 #include <algorithm>
@@ -564,6 +566,125 @@ static std::string DxcDir() {
 // 6.93: a pool of worker threads, one per processor core but one (at most 15), made once and kept: the picture work
 //  (texture compression, the sky, the sea...) is spread over all the cores without making new threads each time.
 //  One job at a time; a second caller meanwhile (another thread) does its rows itself.
+// 7.41: the performance log (MM6_DX9_perf.log, every 10 s while the 3D world is drawn): where the time goes - the
+//  processor's work in each part of the world's drawing (lap timers on the drawing thread), the graphics card's own time
+//  (Direct3D 9 timestamps, when the device has them - RTX Remix path-traces on its own and does not), what is sent from
+//  memory to the card each frame (vertices drawn from memory, textures uploaded) and what is drawn from the card, draw
+//  calls and triangles, the process's processor use (all threads and the drawing thread), its memory (working set,
+//  private, page faults), disk reads / writes and the card's free memory - and, from them, what is the limit (the
+//  processor, the card, RTX Remix) and suggestions that keep the look. [Display] PerfLog = 1 (0 = off).
+namespace perf {
+enum { S_COLLECT, S_SETUP, S_TERRAIN, S_WATER, S_WAVES, S_SPRITES, S_GRASS, S_REEDS, S_SKY, S_REST, S_HDWORLD, S_PICK, S_N };
+static const char* NAMES[S_N] = {"sprites gathered", "map / camera setup", "terrain & buildings", "water (all)", "  of it: moving waves", "sprites, trees, 3D objects", "grass", "reeds", "sky, clouds, weather", "the rest", "Full HD world (private device)", "click picture"};
+static double secMs[S_N]; static LARGE_INTEGER qf, lap; static bool on = false; static int frames = 0;
+static double upBytes = 0, upCalls = 0, dpCalls = 0, prims = 0, texBytes = 0, texCount = 0, frameMsSum = 0, frameMsWorst = 0, drawMsSum = 0;
+static LARGE_INTEGER lastFrame; static DWORD t0 = 0;
+static int enabledV = -1;
+static bool Enabled() { if (enabledV < 0) enabledV = GetPrivateProfileIntA("Display", "PerfLog", 1, (ExeDirPath() + "MM6_DX9.ini").c_str()) != 0; return enabledV != 0; }
+static inline double Now() { LARGE_INTEGER n; QueryPerformanceCounter(&n); if (!qf.QuadPart) QueryPerformanceFrequency(&qf); return n.QuadPart * 1000.0 / qf.QuadPart; }
+static double lapAt = 0;
+static inline void Lap(int s) { if (!on || C != &ctxMain) return; double n = Now(); secMs[s] += n - lapAt; lapAt = n; }
+static inline void Begin() { on = Enabled(); if (on) lapAt = Now(); }
+static inline UINT Verts(D3DPRIMITIVETYPE t, UINT n) { return t == D3DPT_TRIANGLELIST ? n * 3 : t == D3DPT_LINELIST ? n * 2 : t == D3DPT_POINTLIST ? n : n + 2; }
+static inline void Up(D3DPRIMITIVETYPE t, UINT n, UINT stride) { upCalls++; prims += n; upBytes += (double)Verts(t, n) * stride; }
+static inline void Dp(UINT n) { dpCalls++; prims += n; }
+}
+int PerfLog_Get() { return perf::Enabled() ? 1 : 0; }
+void PerfLog_Toggle() { perf::enabledV = perf::Enabled() ? 0 : 1; WritePrivateProfileStringA("Display", "PerfLog", perf::enabledV ? "1" : "0", (ExeDirPath() + "MM6_DX9.ini").c_str()); perf::t0 = 0; }
+static inline HRESULT PerfUP(IDirect3DDevice9* d, D3DPRIMITIVETYPE t, UINT n, const void* p, UINT stride) { perf::Up(t, n, stride); return d->DrawPrimitiveUP(t, n, p, stride); }
+static inline HRESULT PerfDP(IDirect3DDevice9* d, D3DPRIMITIVETYPE t, UINT start, UINT n) { perf::Dp(n); return d->DrawPrimitive(t, start, n); }
+namespace perf {
+// the card's own time (Direct3D 9 timestamps, read a few frames later - never waited for)
+struct GQ { IDirect3DQuery9 *dis = nullptr, *a = nullptr, *b = nullptr, *fr = nullptr; bool issued = false; };
+static GQ gq[4]; static int gqi = 0; static IDirect3DDevice9* gqDev = nullptr; static bool gqNone = false; static double gpuMsSum = 0; static int gpuN = 0;
+static void GpuBegin(IDirect3DDevice9* d) {
+    if (!on) return;
+    if (gqDev != d) { for (auto& q : gq) { if (q.dis) q.dis->Release(); if (q.a) q.a->Release(); if (q.b) q.b->Release(); if (q.fr) q.fr->Release(); q = GQ(); } gqDev = d; gqNone = false;
+        for (auto& q : gq) if (FAILED(d->CreateQuery(D3DQUERYTYPE_TIMESTAMPDISJOINT, &q.dis)) || FAILED(d->CreateQuery(D3DQUERYTYPE_TIMESTAMP, &q.a)) || FAILED(d->CreateQuery(D3DQUERYTYPE_TIMESTAMP, &q.b)) || FAILED(d->CreateQuery(D3DQUERYTYPE_TIMESTAMPFREQ, &q.fr))) { gqNone = true; break; } }
+    if (gqNone) return;
+    GQ& q = gq[gqi];
+    if (q.issued) {                                                      // (this slot's last answer, if it is there)
+        UINT64 a = 0, b = 0, f = 0; BOOL dj = TRUE;
+        if (q.dis->GetData(&dj, sizeof dj, 0) == S_OK && q.a->GetData(&a, sizeof a, 0) == S_OK && q.b->GetData(&b, sizeof b, 0) == S_OK && q.fr->GetData(&f, sizeof f, 0) == S_OK && !dj && f && b > a) { gpuMsSum += (b - a) * 1000.0 / f; gpuN++; }
+        q.issued = false;
+    }
+    q.dis->Issue(D3DISSUE_BEGIN); q.a->Issue(D3DISSUE_END);
+}
+static void GpuEnd() {
+    if (!on || gqNone || !gqDev) return;
+    GQ& q = gq[gqi]; q.b->Issue(D3DISSUE_END); q.fr->Issue(D3DISSUE_END); q.dis->Issue(D3DISSUE_END); q.issued = true; gqi = (gqi + 1) % 4;
+}
+static FILETIME lastKern, lastUser, lastTK, lastTU; static ULONGLONG lastWall = 0; static DWORD lastFaults = 0; static IO_COUNTERS lastIo = {}; static bool first = true, fileStarted = false;
+static ULONGLONG Ft(const FILETIME& f) { return ((ULONGLONG)f.dwHighDateTime << 32) | f.dwLowDateTime; }
+static void FrameEnd(IDirect3DDevice9* d, double drawMs) {
+    if (!on) return;
+    frames++; drawMsSum += drawMs;
+    LARGE_INTEGER n; QueryPerformanceCounter(&n);
+    if (lastFrame.QuadPart) { double fm = (n.QuadPart - lastFrame.QuadPart) * 1000.0 / qf.QuadPart; frameMsSum += fm; frameMsWorst = std::max(frameMsWorst, fm); }
+    lastFrame = n;
+    DWORD now = GetTickCount();
+    if (!t0) { t0 = now; FILETIME c, e; GetProcessTimes(GetCurrentProcess(), &c, &e, &lastKern, &lastUser); GetThreadTimes(GetCurrentThread(), &c, &e, &lastTK, &lastTU);
+               FILETIME w; GetSystemTimeAsFileTime(&w); lastWall = Ft(w); GetProcessIoCounters(GetCurrentProcess(), &lastIo); return; }
+    if (now - t0 < 10000 || frames < 2) return;
+    double secs = (now - t0) / 1000.0, F = frames;
+    FILETIME c, e, k, u, tk, tu, w; GetProcessTimes(GetCurrentProcess(), &c, &e, &k, &u); GetThreadTimes(GetCurrentThread(), &c, &e, &tk, &tu); GetSystemTimeAsFileTime(&w);
+    double wall = (Ft(w) - lastWall) / 1e7, procCpu = ((Ft(k) - Ft(lastKern)) + (Ft(u) - Ft(lastUser))) / 1e7, thrCpu = ((Ft(tk) - Ft(lastTK)) + (Ft(tu) - Ft(lastTU))) / 1e7;
+    SYSTEM_INFO si; GetSystemInfo(&si); int cores = (int)si.dwNumberOfProcessors;
+    PROCESS_MEMORY_COUNTERS_EX pm = {}; pm.cb = sizeof pm;
+    typedef BOOL(WINAPI * Gpm)(HANDLE, PROCESS_MEMORY_COUNTERS*, DWORD); static Gpm gpm = (Gpm)GetProcAddress(GetModuleHandleA("kernel32.dll"), "K32GetProcessMemoryInfo");
+    bool memOk = gpm && gpm(GetCurrentProcess(), (PROCESS_MEMORY_COUNTERS*)&pm, sizeof pm);
+    IO_COUNTERS io = {}; GetProcessIoCounters(GetCurrentProcess(), &io);
+    double frameMs = frameMsSum / std::max(1.0, F - 1), drawCpu = drawMsSum / F, gpuMs = gpuN ? gpuMsSum / gpuN : -1;
+    double upMB = upBytes / F / 1048576.0;
+    std::string o; char b[512];
+    auto L = [&](const char* fmt, ...) { va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, fmt, ap); va_end(ap); o += b; o += "\r\n"; };
+    SYSTEMTIME st; GetLocalTime(&st);
+    L("=== %02d:%02d:%02d - the last %.1f s ===", st.wHour, st.wMinute, st.wSecond, secs);
+    L("frames: %d (%.1f a second) - frame time %.1f ms on average, worst %.1f ms", frames, F / secs, frameMs, frameMsWorst);
+    L("processor, the 3D world's drawing (this thread): %.2f ms a frame = %.0f%% of the frame", drawCpu, frameMs > 0 ? 100.0 * drawCpu / frameMs : 0);
+    int order[S_N]; for (int i = 0; i < S_N; i++) order[i] = i;
+    std::sort(order, order + S_N, [&](int x, int y) { return secMs[x] > secMs[y]; });
+    for (int i = 0; i < S_N; i++) { int sx = order[i]; if (secMs[sx] / F < 0.005) continue; L("   %-32s %6.2f ms a frame (%4.1f%%)", NAMES[sx], secMs[sx] / F, drawCpu > 0 ? 100.0 * secMs[sx] / F / drawCpu : 0); }
+    if (gpuMs >= 0) L("graphics card (Direct3D 9 timestamps, the 3D world): %.2f ms a frame", gpuMs);
+    else L("graphics card: %s", gqNone ? "no timestamps from this device (RTX Remix path-traces on its own - its time is the rest of the frame)" : "no answer yet");
+    double other = frameMs - drawCpu;
+    const char* limit = gpuMs >= 0 ? (gpuMs > drawCpu * 1.2 ? "the graphics card" : "the processor (the drawing thread)") :
+                        (g_cfg.dx9Output == 2 ? (other > drawCpu ? "RTX Remix / the graphics card (the frame is mostly outside our drawing)" : "the processor (our drawing)") : (other > drawCpu ? "outside the world's drawing (the game, the enhancer, presenting)" : "the processor (our drawing)"));
+    L("the limit: %s", limit);
+    L("memory -> card each frame: %.2f MB of vertices drawn from memory in %.0f draws; %.0f draws from the card (kept vertex buffers); %.0f draw calls, %.2f M triangles a frame",
+      upMB, upCalls / F, dpCalls / F, (upCalls + dpCalls) / F, prims / F / 1e6);
+    L("textures uploaded: %.0f (%.1f MB) in these %.0f s", texCount, texBytes / 1048576.0, secs);
+    L("processor use: the whole game %.0f%% of the machine (%.1f of %d threads busy), the drawing thread %.0f%% busy", wall > 0 ? 100.0 * procCpu / wall / cores : 0, wall > 0 ? procCpu / wall : 0, cores, wall > 0 ? 100.0 * thrCpu / wall : 0);
+    if (memOk) L("memory: working set %lu MB, private %lu MB, page faults %.0f a second", (unsigned long)(pm.WorkingSetSize >> 20), (unsigned long)(pm.PrivateUsage >> 20), (pm.PageFaultCount - lastFaults) / secs);
+    L("disk / IO: read %.2f MB/s (%.0f reads/s), written %.2f MB/s (%.0f writes/s)", (io.ReadTransferCount - lastIo.ReadTransferCount) / secs / 1048576.0, (io.ReadOperationCount - lastIo.ReadOperationCount) / secs,
+      (io.WriteTransferCount - lastIo.WriteTransferCount) / secs / 1048576.0, (io.WriteOperationCount - lastIo.WriteOperationCount) / secs);
+    if (d) L("graphics card memory free (as Direct3D 9 reports it): %u MB", (unsigned)(d->GetAvailableTextureMem() >> 20));
+    // suggestions that keep the look
+    L("could be faster without changing the look:");
+    int ns = 0;
+    auto S2 = [&](const char* fmt, ...) { va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, fmt, ap); va_end(ap); o += "  - "; o += b; o += "\r\n"; ns++; };
+    double share = [&](int x) { return drawCpu > 0 ? secMs[x] / F / drawCpu : 0; }(S_GRASS);
+    if (share > 0.25) S2("grass is %.0f%% of the drawing: its swaying could move on the card (a vertex shader / kept buffer with the sway as a transform) instead of being rebuilt", share * 100);
+    if (drawCpu > 0 && secMs[S_WAVES] / F / drawCpu > 0.2) S2("the moving waves are %.0f%%: the wave mesh could be kept on the card and moved by a vertex shader (Direct3D 9) - RTX Remix needs the moved points, so there only a coarser update rate helps", 100.0 * secMs[S_WAVES] / F / drawCpu);
+    if (upMB > 1.0) S2("%.1f MB of vertices are sent from memory every frame: what does not move between updates could stay in kept vertex buffers on the card", upMB);
+    if ((upCalls + dpCalls) / F > 1500) S2("%.0f draw calls a frame: objects with the same texture could be merged into fewer calls", (upCalls + dpCalls) / F);
+    if (texBytes / secs > 8 * 1048576.0) S2("textures uploaded at %.0f MB/s: they could be made ahead (worker threads) or kept between maps", texBytes / secs / 1048576.0);
+    if (memOk && (pm.PageFaultCount - lastFaults) / secs > 5000) S2("%.0f page faults a second: memory is being touched widely - fewer temporary buffers made and freed per frame", (pm.PageFaultCount - lastFaults) / secs);
+    if (wall > 0 && thrCpu / wall > 0.9 && procCpu / wall < cores * 0.3) S2("the drawing thread is %.0f%% busy while the machine is mostly idle: more of the per-frame building could go to the worker threads", 100.0 * thrCpu / wall);
+    if (g_cfg.dx9Output == 2 && other > drawCpu * 2) S2("most of the frame (%.1f of %.1f ms) is RTX Remix: its own settings decide that (ALT+X - DLSS / ray reconstruction, the denoiser); fewer, larger triangles near you (grass, waves) also make its rebuilds cheaper", other, frameMs);
+    if (!ns) L("  - nothing stands out");
+    o += "\r\n";
+    std::string fn = ExeDirPath() + "MM6_DX9_perf.log";
+    if (FILE* f = fopen(fn.c_str(), fileStarted ? "ab" : "wb")) {
+        if (!fileStarted) { const char* hd = "MM6 DX9 performance log - every 10 s while the 3D world is drawn ([Display] PerfLog = 0 to switch off)\r\n\r\n"; fwrite(hd, 1, strlen(hd), f); }
+        fwrite(o.data(), 1, o.size(), f); fclose(f); fileStarted = true;
+    }
+    // next period
+    for (double& v : secMs) v = 0;
+    frames = 0; upBytes = upCalls = dpCalls = prims = texBytes = texCount = frameMsSum = frameMsWorst = drawMsSum = 0; gpuMsSum = 0; gpuN = 0;
+    t0 = now; lastKern = k; lastUser = u; lastTK = tk; lastTU = tu; lastWall = Ft(w); lastIo = io; if (memOk) lastFaults = pm.PageFaultCount;
+}
+}
 namespace wpool {
 static CRITICAL_SECTION cs; static bool init = false; static HANDLE sem = 0, done = 0; static int nw = 0;
 static std::function<void(int)>* job = nullptr; static volatile LONG next = 0, rows = 0, active = 0;
@@ -904,6 +1025,7 @@ static void GroundEnhance(const wl::Image& src, wl::Image& out, bool cut) {
     static int nG = 0; if (++nG <= 40) Diag("GPU world: real ground - a %s tile %dx%d -> %dx%d", mat == 1 ? "grass" : mat == 2 ? "sand" : mat == 3 ? "dirt" : mat == 4 ? "rock" : mat == 5 ? "snow" : "ground", sw, sh, S, SH);
 }
 static Tex* Upload(const std::string& key, const wl::Image& srcIn) {
+    perf::texCount++; perf::texBytes += (double)srcIn.w * srcIn.h * 4;
     Tex& t = texCache[key];
     if (srcIn.w <= 0 || srcIn.h <= 0) return &t;
     wl::Image keyed; const wl::Image* psrc = &srcIn; bool cut = false;
@@ -1773,7 +1895,7 @@ static void SkyPad(IDirect3DDevice9* d) {                                  // (i
     DWORD ab; d->GetRenderState(D3DRS_ALPHABLENDENABLE, &ab);
     d->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE); d->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA); d->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
     d->SetFVF(D3DFVF_XYZ | D3DFVF_DIFFUSE | D3DFVF_TEX1); d->SetTexture(0, t->t);
-    while (skyDrawN < SKY_DRAWS) { d->DrawPrimitiveUP(D3DPT_TRIANGLELIST, 1, q, sizeof(PV)); skyDrawN++; }
+    while (skyDrawN < SKY_DRAWS) { PerfUP(d, D3DPT_TRIANGLELIST, 1, q, sizeof(PV)); skyDrawN++; }
     d->SetRenderState(D3DRS_ALPHABLENDENABLE, ab);
 }
 static bool skyPaintedNow = false;                                   // 5.47: the painted sky (with its clouds) is on the dome
@@ -1803,7 +1925,7 @@ static void DrawSkyLayers(IDirect3DDevice9* d) {
                     {cx - ux * h - vx * h, cy - uy * h - vy * h, cz - uz * h - vz * h, col, 0, 1}, {cx + ux * h - vx * h, cy + uy * h - vy * h, cz + uz * h - vz * h, col, 1, 1}};
         d->SetTexture(0, t->t);
         d->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA); d->SetRenderState(D3DRS_DESTBLEND, moon ? D3DBLEND_INVSRCALPHA : D3DBLEND_ONE);
-        d->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, q4, sizeof(CV)); skyDrawN++;
+        PerfUP(d, D3DPT_TRIANGLESTRIP, 2, q4, sizeof(CV)); skyDrawN++;
     };
     float a = (hour - 6.0f) / 12.0f * 3.14159265f;
     float sx = cosf(a), sy = -0.35f * sinf(a), sz = sinf(a);
@@ -1825,7 +1947,7 @@ static void DrawSkyLayers(IDirect3DDevice9* d) {
             for (int r = 0; r < RN; r++) for (int sg = 0; sg < SG; sg++) { CV a0 = Ps(r, sg), a1 = Ps(r, sg + 1), b0 = Ps(r + 1, sg), b1 = Ps(r + 1, sg + 1); sd.push_back(a0); sd.push_back(b0); sd.push_back(a1); if (r + 1 < RN) { sd.push_back(a1); sd.push_back(b0); sd.push_back(b1); } }
             d->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_WRAP); d->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
             d->SetTexture(0, stt->t); d->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA); d->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_ONE);
-            d->DrawPrimitiveUP(D3DPT_TRIANGLELIST, (UINT)(sd.size() / 3), sd.data(), sizeof(CV)); skyDrawN++;
+            PerfUP(d, D3DPT_TRIANGLELIST, (UINT)(sd.size() / 3), sd.data(), sizeof(CV)); skyDrawN++;
             d->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP); d->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
         }
     }
@@ -1858,7 +1980,7 @@ static void DrawSkyLayers(IDirect3DDevice9* d) {
         d->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_WRAP); d->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_WRAP);
         d->SetTexture(0, ct->t);
         d->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA); d->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
-        d->DrawPrimitiveUP(D3DPT_TRIANGLELIST, (UINT)(cd.size() / 3), cd.data(), sizeof(CV)); skyDrawN++;
+        PerfUP(d, D3DPT_TRIANGLELIST, (UINT)(cd.size() / 3), cd.data(), sizeof(CV)); skyDrawN++;
     }
     d->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_SELECTARG1); d->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_SELECTARG1); d->SetTextureStageState(0, D3DTSS_ALPHAARG1, D3DTA_TEXTURE);
     d->SetRenderState(D3DRS_ALPHABLENDENABLE, ab); d->SetRenderState(D3DRS_SRCBLEND, sb); d->SetRenderState(D3DRS_DESTBLEND, db);
@@ -1985,7 +2107,7 @@ static void DrawPaintedSky(IDirect3DDevice9* d, const wl::Mat& V) {
         d->SetFVF(D3DFVF_XYZ | D3DFVF_DIFFUSE | D3DFVF_TEX1);
         d->SetTexture(0, base->t);
         d->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_MODULATE); d->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_TEXTURE); d->SetTextureStageState(0, D3DTSS_COLORARG2, D3DTA_DIFFUSE);
-        d->DrawPrimitiveUP(D3DPT_TRIANGLELIST, (UINT)(dome.size() / 3), dome.data(), sizeof(CV)); skyDrawN++;
+        PerfUP(d, D3DPT_TRIANGLELIST, (UINT)(dome.size() / 3), dome.data(), sizeof(CV)); skyDrawN++;
         d->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_SELECTARG1);
     }
     d->SetTextureStageState(0, D3DTSS_TEXTURETRANSFORMFLAGS, D3DTTFF_DISABLE);
@@ -2100,7 +2222,7 @@ static void DrawSkyWorld(IDirect3DDevice9* d, float ex, float ey, float ez) {
             if (!t || !t->t || k <= 0.004f) return;
             d->SetRenderState(D3DRS_TEXTUREFACTOR, D3DCOLOR_ARGB((int)(k * 255.0f + 0.5f), 255, 255, 255));
             d->SetTexture(0, t->t);
-            d->DrawPrimitiveUP(D3DPT_TRIANGLELIST, (UINT)(dome.size() / 3), dome.data(), sizeof(CV));
+            PerfUP(d, D3DPT_TRIANGLELIST, (UINT)(dome.size() / 3), dome.data(), sizeof(CV));
         };
         if (fading) layer(fading, 1.0f - f);
         layer(shown, fading ? f : 1.0f);
@@ -2121,7 +2243,7 @@ static void DrawSkyWorld(IDirect3DDevice9* d, float ex, float ey, float ez) {
                     {cx - ux * h - vx * h, cy - uy * h - vy * h, cz - vz * h, 0xFFFFFFFFu, 0, 1}, {cx + ux * h - vx * h, cy + uy * h - vy * h, cz - vz * h, 0xFFFFFFFFu, 1, 1}};
         d->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP); d->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
         d->SetTexture(0, t->t);
-        d->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, q4, sizeof(CV));
+        PerfUP(d, D3DPT_TRIANGLESTRIP, 2, q4, sizeof(CV));
     };
     if (cl < 0.85f) {
         if (sz > -0.03f) body(false, sx, sy, sz, 0.07f);
@@ -2138,7 +2260,7 @@ static void DrawSkyWorld(IDirect3DDevice9* d, float ex, float ey, float ez) {
             for (int r = 0; r < RN; r++) for (int sg = 0; sg < SG; sg++) { CV a0 = Ps(r, sg), a1 = Ps(r, sg + 1), b0 = Ps(r + 1, sg), b1 = Ps(r + 1, sg + 1); sd.push_back(a0); sd.push_back(b0); sd.push_back(a1); if (r + 1 < RN) { sd.push_back(a1); sd.push_back(b0); sd.push_back(b1); } }
             d->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_WRAP); d->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
             d->SetTexture(0, stt->t);
-            d->DrawPrimitiveUP(D3DPT_TRIANGLELIST, (UINT)(sd.size() / 3), sd.data(), sizeof(CV));
+            PerfUP(d, D3DPT_TRIANGLELIST, (UINT)(sd.size() / 3), sd.data(), sizeof(CV));
         }
     }
     d->SetRenderState(D3DRS_ZENABLE, z); d->SetRenderState(D3DRS_ZWRITEENABLE, zw); d->SetRenderState(D3DRS_LIGHTING, lit); d->SetRenderState(D3DRS_FOGENABLE, fogWas);
@@ -2241,7 +2363,7 @@ template <class V> static bool KeptReady(KeptVB& k, IDirect3DDevice9* d, const s
 }
 static void KeptDraw(IDirect3DDevice9* d, KeptVB& k, UINT stride) {
     d->SetStreamSource(0, k.vb, 0, stride);
-    for (UINT i = 0; i < k.n; i += 3 * 20000) d->DrawPrimitive(D3DPT_TRIANGLELIST, i, std::min<UINT>(20000, (k.n - i) / 3));
+    for (UINT i = 0; i < k.n; i += 3 * 20000) PerfDP(d, D3DPT_TRIANGLELIST, i, std::min<UINT>(20000, (k.n - i) / 3));
     d->SetStreamSource(0, NULL, 0, 0);
 }
 static std::vector<ShoreQ> shoreQ;                                     // 4.92: the shore tiles' water, for the surf
@@ -3680,7 +3802,7 @@ static void SetMat(IDirect3DDevice9* d, D3DTRANSFORMSTATETYPE t, const wl::Mat& 
 static void DrawTris(IDirect3DDevice9* d, const std::vector<wl::Vtx>& v) {
     for (size_t i = 0; i + 2 < v.size(); i += 3 * 20000) {
         UINT n = (UINT)std::min<size_t>(20000, (v.size() - i) / 3);
-        d->DrawPrimitiveUP(D3DPT_TRIANGLELIST, n, &v[i], sizeof(wl::Vtx));
+        PerfUP(d, D3DPT_TRIANGLELIST, n, &v[i], sizeof(wl::Vtx));
     }
 }
 
@@ -3739,7 +3861,7 @@ static void DrawSprite3D(IDirect3DDevice9* d, const Bill& b) {
     W._33 = b.h; W._41 = b.x; W._42 = b.y; W._43 = b.z; W._44 = 1;
     d->SetTransform(D3DTS_WORLD, &W);
     d->SetStreamSource(0, b.t->mesh, 0, sizeof(wl::Vtx));
-    for (UINT k = 0; k < b.t->meshTris; k += 20000) d->DrawPrimitive(D3DPT_TRIANGLELIST, k * 3, std::min<UINT>(20000, b.t->meshTris - k));
+    for (UINT k = 0; k < b.t->meshTris; k += 20000) PerfDP(d, D3DPT_TRIANGLELIST, k * 3, std::min<UINT>(20000, b.t->meshTris - k));
 }
 // 4.92: real trees in place of MM6's tree pictures (proctree.h): a conifer, a broadleaf tree or a bare one by the
 // picture's name, its size, crown and colours from the picture. One mesh per kind (RTX Remix: one replaceable mesh),
@@ -3812,7 +3934,7 @@ static void DrawBuoys(IDirect3DDevice9* d, const std::vector<Bill>& bl) {
         W._41 = b.x; W._42 = b.y; W._43 = b.z + bob - h * 0.06f; W._44 = 1;   // (sitting a little in the water)
         d->SetTransform(D3DTS_WORLD, &W);
         d->SetTexture(0, b.t->t);
-        d->DrawPrimitive(D3DPT_TRIANGLELIST, 0, tris);
+        PerfDP(d, D3DPT_TRIANGLELIST, 0, tris);
     }
     D3DMATRIX I = {}; I._11 = I._22 = I._33 = I._44 = 1; d->SetTransform(D3DTS_WORLD, &I);
     d->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_WRAP); d->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_WRAP);
@@ -3884,17 +4006,17 @@ static void DrawTrees(IDirect3DDevice9* d, const std::vector<Bill>& bl) {
     d->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_WRAP); d->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_WRAP);
     for (const Bill& b : bl) if (IsTree(b) && b.t->treeBark) {
         TreeWorld(d, b); d->SetTexture(0, b.t->barkTex->t); d->SetStreamSource(0, b.t->treeBark, 0, sizeof(wl::Vtx));
-        for (UINT k = 0; k < b.t->barkTris; k += 20000) d->DrawPrimitive(D3DPT_TRIANGLELIST, k * 3, std::min<UINT>(20000, b.t->barkTris - k));
+        for (UINT k = 0; k < b.t->barkTris; k += 20000) PerfDP(d, D3DPT_TRIANGLELIST, k * 3, std::min<UINT>(20000, b.t->barkTris - k));
     }
     d->SetRenderState(D3DRS_ALPHATESTENABLE, TRUE); d->SetRenderState(D3DRS_ALPHAREF, 0x80); d->SetRenderState(D3DRS_ALPHAFUNC, D3DCMP_GREATEREQUAL);
     d->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP); d->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
     for (const Bill& b : bl) if (IsTree(b) && b.t->treeLeaf) {
         TreeWorld(d, b); d->SetTexture(0, b.t->leafTex->t); d->SetStreamSource(0, b.t->treeLeaf, 0, sizeof(wl::Vtx));
-        for (UINT k = 0; k < b.t->leafTris; k += 20000) d->DrawPrimitive(D3DPT_TRIANGLELIST, k * 3, std::min<UINT>(20000, b.t->leafTris - k));
+        for (UINT k = 0; k < b.t->leafTris; k += 20000) PerfDP(d, D3DPT_TRIANGLELIST, k * 3, std::min<UINT>(20000, b.t->leafTris - k));
     }
     for (const Bill& b : bl) if (IsTree(b) && b.t->treeHang) {
         TreeWorld(d, b); d->SetTexture(0, b.t->hangTex->t); d->SetStreamSource(0, b.t->treeHang, 0, sizeof(wl::Vtx));
-        for (UINT k = 0; k < b.t->hangTris; k += 20000) d->DrawPrimitive(D3DPT_TRIANGLELIST, k * 3, std::min<UINT>(20000, b.t->hangTris - k));
+        for (UINT k = 0; k < b.t->hangTris; k += 20000) PerfDP(d, D3DPT_TRIANGLELIST, k * 3, std::min<UINT>(20000, b.t->hangTris - k));
     }
 }
 static bool Is3D(const Bill& b) { return g_cfg.sprites3D && (b.pid & 7) == 5 && b.t && (b.t->mesh || b.t->treeBark || b.t->treeLeaf); }
@@ -3910,7 +4032,7 @@ static void DrawSpriteLying(IDirect3DDevice9* d, const Bill& b) {
     W._41 = b.x + 0.5f * b.h * sa; W._42 = b.y - 0.5f * b.h * ca; W._43 = b.z + 0.3f * th + 1.0f; W._44 = 1;
     d->SetTransform(D3DTS_WORLD, &W);
     d->SetStreamSource(0, b.t->mesh, 0, sizeof(wl::Vtx));
-    for (UINT k = 0; k < b.t->meshTris; k += 20000) d->DrawPrimitive(D3DPT_TRIANGLELIST, k * 3, std::min<UINT>(20000, b.t->meshTris - k));
+    for (UINT k = 0; k < b.t->meshTris; k += 20000) PerfDP(d, D3DPT_TRIANGLELIST, k * 3, std::min<UINT>(20000, b.t->meshTris - k));
 }
 static void DrawSpriteFacing(IDirect3DDevice9* d, const Bill& b, float ex, float ey) {
     if (b.lying) { DrawSpriteLying(d, b); return; }
@@ -3923,7 +4045,7 @@ static void DrawSpriteFacing(IDirect3DDevice9* d, const Bill& b, float ex, float
     W._33 = b.h; W._41 = b.x; W._42 = b.y; W._43 = b.z; W._44 = 1;
     d->SetTransform(D3DTS_WORLD, &W);
     d->SetStreamSource(0, b.t->mesh, 0, sizeof(wl::Vtx));
-    for (UINT k = 0; k < b.t->meshTris; k += 20000) d->DrawPrimitive(D3DPT_TRIANGLELIST, k * 3, std::min<UINT>(20000, b.t->meshTris - k));
+    for (UINT k = 0; k < b.t->meshTris; k += 20000) PerfDP(d, D3DPT_TRIANGLELIST, k * 3, std::min<UINT>(20000, b.t->meshTris - k));
 }
 // Draws the world into the current render target, in the rectangle (vx, vy, vw, vh) where the frame (fw x fh pixels)
 // is shown. Leaves its render states behind (the caller keeps a state block).
@@ -4112,7 +4234,7 @@ static void GrassDraw(IDirect3DDevice9* d, bool cached, size_t clumps) {
         if (cached) {
             if (!gVB[i] || !gVBn[i]) continue;
             d->SetStreamSource(0, gVB[i], 0, sizeof(wl::Vtx));
-            for (UINT k = 0; k < gVBn[i]; k += 20000) d->DrawPrimitive(D3DPT_TRIANGLELIST, k * 3, std::min<UINT>(20000, gVBn[i] - k));
+            for (UINT k = 0; k < gVBn[i]; k += 20000) PerfDP(d, D3DPT_TRIANGLELIST, k * 3, std::min<UINT>(20000, gVBn[i] - k));
             tris += gVBn[i];
         } else {
             const std::vector<wl::Vtx>& v = i < 5 ? gBlades[i] : i < 11 ? gFlowers[i - 5] : gTufts[i - 11];
@@ -4833,7 +4955,7 @@ static void DrawClouds3D(IDirect3DDevice9* d, float ex, float ey, float ez) {
             const int ix[6] = {0, 1, 2, 0, 2, 3};
             for (int k = 0; k < 6; k++) { qd[k] = wl::Vtx(P[ix[k]][0], P[ix[k]][1], 0, T[ix[k]][0], T[ix[k]][1]); qd[k].nx = 0; qd[k].ny = 0; qd[k].nz = 1; }
             d->SetTexture(0, st->t);
-            d->DrawPrimitiveUP(D3DPT_TRIANGLELIST, 2, qd, sizeof(wl::Vtx));
+            PerfUP(d, D3DPT_TRIANGLELIST, 2, qd, sizeof(wl::Vtx));
         }
         (void)ca; (void)sa;
         n++;
@@ -4904,7 +5026,7 @@ static void DrawShoreFoam(IDirect3DDevice9* d) {
     D3DMATRIX W = {}; W._11 = W._22 = W._33 = W._44 = 1; W._43 = waterLap; d->SetTransform(D3DTS_WORLD, &W);   // (riding on the water)
     if (KeptReady(foamVB, d, foamVerts, D3DFVF_XYZ | D3DFVF_NORMAL | D3DFVF_TEX1)) KeptDraw(d, foamVB, sizeof(wl::Vtx));
     else for (size_t i = 0; i < foamVerts.size(); i += 3 * 20000)
-        d->DrawPrimitiveUP(D3DPT_TRIANGLELIST, (UINT)std::min<size_t>(20000, (foamVerts.size() - i) / 3), &foamVerts[i], sizeof(wl::Vtx));
+        PerfUP(d, D3DPT_TRIANGLELIST, (UINT)std::min<size_t>(20000, (foamVerts.size() - i) / 3), &foamVerts[i], sizeof(wl::Vtx));
     W._43 = 0; d->SetTransform(D3DTS_WORLD, &W);
     d->SetTextureStageState(0, D3DTSS_TEXTURETRANSFORMFLAGS, D3DTTFF_DISABLE);
     d->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_WRAP); d->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_WRAP);
@@ -5147,7 +5269,7 @@ static void DrawSeaLife(IDirect3DDevice9* d, bool ghost = false) {
     d->SetFVF(D3DFVF_XYZ | D3DFVF_NORMAL | D3DFVF_TEX1);
     if (!lifeVerts.empty()) {
         if (KeptReady(lifeVB, d, lifeVerts, D3DFVF_XYZ | D3DFVF_NORMAL | D3DFVF_TEX1)) KeptDraw(d, lifeVB, sizeof(wl::Vtx));
-        else for (size_t i = 0; i < lifeVerts.size(); i += 3 * 20000) d->DrawPrimitiveUP(D3DPT_TRIANGLELIST, (UINT)std::min<size_t>(20000, (lifeVerts.size() - i) / 3), &lifeVerts[i], sizeof(wl::Vtx));
+        else for (size_t i = 0; i < lifeVerts.size(); i += 3 * 20000) PerfUP(d, D3DPT_TRIANGLELIST, (UINT)std::min<size_t>(20000, (lifeVerts.size() - i) / 3), &lifeVerts[i], sizeof(wl::Vtx));
     }
     // 5.46: corals, stones and seaweed in 3D - no cut-out, their own colours
     Tex* t3 = SeaLife3DTex();
@@ -5162,7 +5284,7 @@ static void DrawSeaLife(IDirect3DDevice9* d, bool ghost = false) {
         }
         if (!life3dVerts.empty()) {
             if (KeptReady(life3dVB, d, life3dVerts, D3DFVF_XYZ | D3DFVF_NORMAL | D3DFVF_TEX1)) KeptDraw(d, life3dVB, sizeof(wl::Vtx));
-            else for (size_t i = 0; i < life3dVerts.size(); i += 3 * 20000) d->DrawPrimitiveUP(D3DPT_TRIANGLELIST, (UINT)std::min<size_t>(20000, (life3dVerts.size() - i) / 3), &life3dVerts[i], sizeof(wl::Vtx));
+            else for (size_t i = 0; i < life3dVerts.size(); i += 3 * 20000) PerfUP(d, D3DPT_TRIANGLELIST, (UINT)std::min<size_t>(20000, (life3dVerts.size() - i) / 3), &life3dVerts[i], sizeof(wl::Vtx));
         }
     }
     { static DWORD lastL = 0; DWORD nw = GetTickCount(); if (nw - lastL > 10000) { lastL = nw; Diag("GPU world: sea life drawn - %u flat, %u 3D triangles (%s), %u schools", (unsigned)(lifeVerts.size() / 3), (unsigned)(life3dVerts.size() / 3), life3dVB.vb ? "on the card" : "from memory", (unsigned)fishSchools.size()); } }   // (3D: of the shapes near the eye)
@@ -5213,7 +5335,7 @@ static void DrawSeaLife(IDirect3DDevice9* d, bool ghost = false) {
                 }
             }
         }
-        if (!fv.empty()) d->DrawPrimitiveUP(D3DPT_TRIANGLELIST, (UINT)(fv.size() / 3), fv.data(), sizeof(wl::Vtx));
+        if (!fv.empty()) PerfUP(d, D3DPT_TRIANGLELIST, (UINT)(fv.size() / 3), fv.data(), sizeof(wl::Vtx));
     }
     d->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_WRAP); d->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_WRAP);
     d->SetRenderState(D3DRS_ALPHATESTENABLE, at); d->SetRenderState(D3DRS_ALPHABLENDENABLE, ab); d->SetRenderState(D3DRS_LIGHTING, lt); d->SetRenderState(D3DRS_CULLMODE, cm);
@@ -5363,7 +5485,7 @@ static void DrawWaterMotion(IDirect3DDevice9* d, const std::vector<BedV>& base) 
         D3DMATRIX T = {}; T._11 = ca; T._12 = sa; T._21 = -sa; T._22 = ca; T._31 = du; T._32 = dv; T._33 = 1; T._44 = 1;
         d->SetTransform(D3DTS_TEXTURE0, &T);
         if (kept) KeptDraw(d, ovVB, sizeof(BedV));
-        else for (size_t i = 0; i < ov.size(); i += 3 * 20000) d->DrawPrimitiveUP(D3DPT_TRIANGLELIST, (UINT)std::min<size_t>(20000, (ov.size() - i) / 3), &ov[i], sizeof(BedV));
+        else for (size_t i = 0; i < ov.size(); i += 3 * 20000) PerfUP(d, D3DPT_TRIANGLELIST, (UINT)std::min<size_t>(20000, (ov.size() - i) / 3), &ov[i], sizeof(BedV));
     }
     D3DMATRIX I2 = {}; I2._11 = I2._22 = I2._33 = I2._44 = 1; d->SetTransform(D3DTS_TEXTURE0, &I2);
     d->SetTextureStageState(0, D3DTSS_TEXTURETRANSFORMFLAGS, ttf);
@@ -5394,6 +5516,7 @@ static inline void SeaWave(float x, float y, float ts, float& h, float& gx, floa
 }
 // the near water tris made fine and moving: out = triangles (BedV), colour / uv as the caller wants
 static void BuildWaves(const std::vector<BedV>& src, float ex, float ey, float ez, bool rtx, std::vector<BedV>& out) {
+    struct WT { double t0; WT() : t0(perf::on ? perf::Now() : 0) {} ~WT() { if (perf::on) perf::secMs[perf::S_WAVES] += perf::Now() - t0; } } wt;
     out.clear();
     const int N = 8; float ts = (float)((double)(GetTickCount() % 3600000u) / 1000.0), amp = WaterWaveScale();
     std::vector<BedV> g((N + 1) * (N + 2) / 2);
@@ -5511,7 +5634,7 @@ static void DrawOneWater(IDirect3DDevice9* d, float ex, float ey, float ez) {
         d->SetTexture(0, nt->t); d->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_WRAP); d->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_WRAP);
         if (!WaterWavesOn()) {
         if (KeptReady(baseVB, d, base, D3DFVF_XYZ | D3DFVF_NORMAL | D3DFVF_DIFFUSE | D3DFVF_TEX1)) KeptDraw(d, baseVB, sizeof(BedV));
-        else for (size_t i = 0; i < base.size(); i += 3 * 20000) d->DrawPrimitiveUP(D3DPT_TRIANGLELIST, (UINT)std::min<size_t>(20000, (base.size() - i) / 3), &base[i], sizeof(BedV));
+        else for (size_t i = 0; i < base.size(); i += 3 * 20000) PerfUP(d, D3DPT_TRIANGLELIST, (UINT)std::min<size_t>(20000, (base.size() - i) / 3), &base[i], sizeof(BedV));
         } else {
             // (7.15: the far water as it is, the near water as moving waves)
             static std::vector<BedV> sNear, sFar, sWave; static float sEx = 1e9f, sEy = 1e9f; static uint32_t sGen = 0xFFFFFFFFu; static KeptVB sFarVB; static IDirect3DDevice9* sDev = nullptr;
@@ -5526,10 +5649,10 @@ static void DrawOneWater(IDirect3DDevice9* d, float ex, float ey, float ez) {
             }
             if (!sFar.empty()) {
                 if (KeptReady(sFarVB, d, sFar, D3DFVF_XYZ | D3DFVF_NORMAL | D3DFVF_DIFFUSE | D3DFVF_TEX1)) KeptDraw(d, sFarVB, sizeof(BedV));
-                else for (size_t i = 0; i < sFar.size(); i += 3 * 20000) d->DrawPrimitiveUP(D3DPT_TRIANGLELIST, (UINT)std::min<size_t>(20000, (sFar.size() - i) / 3), &sFar[i], sizeof(BedV));
+                else for (size_t i = 0; i < sFar.size(); i += 3 * 20000) PerfUP(d, D3DPT_TRIANGLELIST, (UINT)std::min<size_t>(20000, (sFar.size() - i) / 3), &sFar[i], sizeof(BedV));
             }
             { static AnimClock wc; static size_t wn = (size_t)-1; if (AnimDue(wc) || wn != sNear.size()) { wn = sNear.size(); BuildWaves(sNear, ex, ey, ez, false, sWave); } }   // (7.40)
-            for (size_t i = 0; i < sWave.size(); i += 3 * 20000) d->DrawPrimitiveUP(D3DPT_TRIANGLELIST, (UINT)std::min<size_t>(20000, (sWave.size() - i) / 3), &sWave[i], sizeof(BedV));
+            for (size_t i = 0; i < sWave.size(); i += 3 * 20000) PerfUP(d, D3DPT_TRIANGLELIST, (UINT)std::min<size_t>(20000, (sWave.size() - i) / 3), &sWave[i], sizeof(BedV));
         }
         d->SetVertexShader(NULL); d->SetPixelShader(NULL);
         d->SetRenderState(D3DRS_ZWRITEENABLE, zw);
@@ -5575,7 +5698,7 @@ static void DrawOneWater(IDirect3DDevice9* d, float ex, float ey, float ez) {
             d->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_SELECTARG1); d->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_TEXTURE);
             d->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_SELECTARG1); d->SetTextureStageState(0, D3DTSS_ALPHAARG1, D3DTA_TEXTURE);
             if (KeptReady(flVB, d, fl, D3DFVF_XYZ | D3DFVF_NORMAL | D3DFVF_DIFFUSE | D3DFVF_TEX1)) KeptDraw(d, flVB, sizeof(BedV));
-            else for (size_t i = 0; i < fl.size(); i += 3 * 20000) d->DrawPrimitiveUP(D3DPT_TRIANGLELIST, (UINT)std::min<size_t>(20000, (fl.size() - i) / 3), &fl[i], sizeof(BedV));
+            else for (size_t i = 0; i < fl.size(); i += 3 * 20000) PerfUP(d, D3DPT_TRIANGLELIST, (UINT)std::min<size_t>(20000, (fl.size() - i) / 3), &fl[i], sizeof(BedV));
             d->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE);
         }
     }
@@ -5640,16 +5763,16 @@ static void DrawOneWater(IDirect3DDevice9* d, float ex, float ey, float ez) {
     if (!rvFar.empty()) {                                              // (7.08: the far water, solid)
         d->SetRenderState(D3DRS_ALPHABLENDENABLE, solidW ? FALSE : TRUE);   // (7.17: see-through as RTX Remix's water, unless RtxWaterSolid)
         if (KeptReady(rvFarVB, d, rvFar, D3DFVF_XYZ | D3DFVF_NORMAL | D3DFVF_DIFFUSE | D3DFVF_TEX1)) KeptDraw(d, rvFarVB, sizeof(BedV));
-        else for (size_t i = 0; i < rvFar.size(); i += 3 * 20000) d->DrawPrimitiveUP(D3DPT_TRIANGLELIST, (UINT)std::min<size_t>(20000, (rvFar.size() - i) / 3), &rvFar[i], sizeof(BedV));
+        else for (size_t i = 0; i < rvFar.size(); i += 3 * 20000) PerfUP(d, D3DPT_TRIANGLELIST, (UINT)std::min<size_t>(20000, (rvFar.size() - i) / 3), &rvFar[i], sizeof(BedV));
         d->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE);
     }
     d->SetRenderState(D3DRS_ALPHABLENDENABLE, solidW ? FALSE : TRUE);  // (7.16: RTX solid - [Display] RtxWaterSolid = 1; 7.17: by default see-through, RTX Remix's water)
     if (!rv.empty() && WaterWavesOn()) {                                // (7.15: the near water as moving waves)
         { static AnimClock wc; static size_t wn = (size_t)-1; if (AnimDue(wc) || wn != rvSrc.size()) { wn = rvSrc.size(); BuildWaves(rvSrc, ex, ey, ez, true, rvWave); } }   // (7.40)
-        for (size_t i = 0; i < rvWave.size(); i += 3 * 20000) d->DrawPrimitiveUP(D3DPT_TRIANGLELIST, (UINT)std::min<size_t>(20000, (rvWave.size() - i) / 3), &rvWave[i], sizeof(BedV));
+        for (size_t i = 0; i < rvWave.size(); i += 3 * 20000) PerfUP(d, D3DPT_TRIANGLELIST, (UINT)std::min<size_t>(20000, (rvWave.size() - i) / 3), &rvWave[i], sizeof(BedV));
     } else if (!rv.empty()) {
     if (KeptReady(rvVB, d, rv, D3DFVF_XYZ | D3DFVF_NORMAL | D3DFVF_DIFFUSE | D3DFVF_TEX1)) KeptDraw(d, rvVB, sizeof(BedV));
-    else for (size_t i = 0; i < rv.size(); i += 3 * 20000) d->DrawPrimitiveUP(D3DPT_TRIANGLELIST, (UINT)std::min<size_t>(20000, (rv.size() - i) / 3), &rv[i], sizeof(BedV));
+    else for (size_t i = 0; i < rv.size(); i += 3 * 20000) PerfUP(d, D3DPT_TRIANGLELIST, (UINT)std::min<size_t>(20000, (rv.size() - i) / 3), &rv[i], sizeof(BedV));
     }
     d->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE);
     d->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_WRAP); d->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_WRAP);
@@ -5683,11 +5806,11 @@ static void DrawWater(IDirect3DDevice9* d, float ex, float ey, const wl::Mat& V)
         }
         if (C == &ctxMain && bedVB && bedVBDev == d) {
             d->SetStreamSource(0, bedVB, 0, sizeof(BedV));
-            for (size_t i = 0; i < bedVBN; i += 3 * 20000) d->DrawPrimitive(D3DPT_TRIANGLELIST, (UINT)i, (UINT)std::min<size_t>(20000, (bedVBN - i) / 3));
+            for (size_t i = 0; i < bedVBN; i += 3 * 20000) PerfDP(d, D3DPT_TRIANGLELIST, (UINT)i, (UINT)std::min<size_t>(20000, (bedVBN - i) / 3));
             d->SetStreamSource(0, NULL, 0, 0);
         } else
         for (size_t i = 0; i < bedVerts.size(); i += 3 * 20000)
-            d->DrawPrimitiveUP(D3DPT_TRIANGLELIST, (UINT)std::min<size_t>(20000, (bedVerts.size() - i) / 3), &bedVerts[i], sizeof(BedV));
+            PerfUP(d, D3DPT_TRIANGLELIST, (UINT)std::min<size_t>(20000, (bedVerts.size() - i) / 3), &bedVerts[i], sizeof(BedV));
         d->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_SELECTARG1);
         // 6.13: the light playing on the bed (RTX Remix: added on = light of its own; by day only, faint at dawn / dusk)
         Tex* cau = CausticTex(); int palC = SkyPal();
@@ -5703,7 +5826,7 @@ static void DrawWater(IDirect3DDevice9* d, float ex, float ey, const wl::Mat& V)
             D3DMATRIX Wc = {}; Wc._11 = Wc._22 = Wc._33 = Wc._44 = 1; Wc._43 = 0.6f; d->SetTransform(D3DTS_WORLD, &Wc);
             d->SetTexture(0, cau->t);
             d->SetStreamSource(0, bedVB, 0, sizeof(BedV));
-            for (size_t i = 0; i < bedVBN; i += 3 * 20000) d->DrawPrimitive(D3DPT_TRIANGLELIST, (UINT)i, (UINT)std::min<size_t>(20000, (bedVBN - i) / 3));
+            for (size_t i = 0; i < bedVBN; i += 3 * 20000) PerfDP(d, D3DPT_TRIANGLELIST, (UINT)i, (UINT)std::min<size_t>(20000, (bedVBN - i) / 3));
             d->SetStreamSource(0, NULL, 0, 0);
             Wc._43 = 0; d->SetTransform(D3DTS_WORLD, &Wc);
             d->SetTextureStageState(0, D3DTSS_TEXTURETRANSFORMFLAGS, D3DTTFF_DISABLE);
@@ -5738,7 +5861,7 @@ static void DrawWater(IDirect3DDevice9* d, float ex, float ey, const wl::Mat& V)
             d->SetFVF(D3DFVF_XYZ | D3DFVF_NORMAL | D3DFVF_DIFFUSE | D3DFVF_TEX1);
             D3DMATRIX Wt = {}; Wt._11 = Wt._22 = Wt._33 = Wt._44 = 1; Wt._43 = waterLap; d->SetTransform(D3DTS_WORLD, &Wt);
             d->SetTexture(0, tt->t);
-            for (size_t i = 0; i + 2 < tintWV.size(); i += 3 * 20000) d->DrawPrimitiveUP(D3DPT_TRIANGLELIST, (UINT)std::min<size_t>(20000, (tintWV.size() - i) / 3), &tintWV[i], sizeof(BedV));
+            for (size_t i = 0; i + 2 < tintWV.size(); i += 3 * 20000) PerfUP(d, D3DPT_TRIANGLELIST, (UINT)std::min<size_t>(20000, (tintWV.size() - i) / 3), &tintWV[i], sizeof(BedV));
             Wt._43 = 0; d->SetTransform(D3DTS_WORLD, &Wt);
             d->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_WRAP); d->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_WRAP);
             d->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE); d->SetRenderState(D3DRS_ZWRITEENABLE, zwT);
@@ -5841,7 +5964,7 @@ static void DrawWater(IDirect3DDevice9* d, float ex, float ey, const wl::Mat& V)
         for (int b = 0; b < 256; b++) if (!nearB[b]) for (int bk = 0; bk < 3; bk++) {
             if (onlyK >= 0 && bk != onlyK) continue;
             const auto& rg = blkRange[b][bk]; if (!rg.second) continue;
-            for (UINT k = 0; k < rg.second; k += 3 * 20000) d->DrawPrimitive(D3DPT_TRIANGLELIST, rg.first + k, std::min<UINT>(20000, (rg.second - k) / 3));
+            for (UINT k = 0; k < rg.second; k += 3 * 20000) PerfDP(d, D3DPT_TRIANGLELIST, rg.first + k, std::min<UINT>(20000, (rg.second - k) / 3));
         }
         d->SetStreamSource(0, NULL, 0, 0);
         W._43 = 0; d->SetTransform(D3DTS_WORLD, &W);
@@ -5970,7 +6093,7 @@ static void DrawWater(IDirect3DDevice9* d, float ex, float ey, const wl::Mat& V)
         if (wenc && wenc->t) { d->SetTexture(0, wenc->t); for (WV& q : sea) { q.u = q.x / 512.0f; q.v = -q.y / 512.0f; } }   // (6.54: the enhancer's water out to the horizon)
         Tex* wd = drawLit && !(wenc && wenc->t) ? SeaSurfTex() : nullptr;   // (6.35: the open sea the far water's colour)
         if (wd) { d->SetTexture(0, wd->t); for (WV& q : sea) { q.u = 0.5f; q.v = 0.92f; } d->SetTextureStageState(0, D3DTSS_TEXTURETRANSFORMFLAGS, D3DTTFF_DISABLE); d->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP); d->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP); }
-        d->DrawPrimitiveUP(D3DPT_TRIANGLELIST, (UINT)(sea.size() / 3), sea.data(), sizeof(WV));
+        PerfUP(d, D3DPT_TRIANGLELIST, (UINT)(sea.size() / 3), sea.data(), sizeof(WV));
         if (wd) { d->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_WRAP); d->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_WRAP); d->SetTextureStageState(0, D3DTSS_TEXTURETRANSFORMFLAGS, D3DTTFF_COUNT2); }
         d->SetTexture(0, w->t);
         // 6.18: the distant islands (solid ground)
@@ -6015,7 +6138,7 @@ static void DrawWater(IDirect3DDevice9* d, float ex, float ey, const wl::Mat& V)
         for (int layer = 0; layer < 3; layer++) {
             W._43 = layer * 0.25f; d->SetTransform(D3DTS_WORLD, &W);
             if (kept) KeptDraw(d, skinVB, sizeof(BedV));
-            else for (size_t i = 0; i < skinVerts.size(); i += 3 * 20000) d->DrawPrimitiveUP(D3DPT_TRIANGLELIST, (UINT)std::min<size_t>(20000, (skinVerts.size() - i) / 3), &skinVerts[i], sizeof(BedV));
+            else for (size_t i = 0; i < skinVerts.size(); i += 3 * 20000) PerfUP(d, D3DPT_TRIANGLELIST, (UINT)std::min<size_t>(20000, (skinVerts.size() - i) / 3), &skinVerts[i], sizeof(BedV));
         }
         W._43 = 0; d->SetTransform(D3DTS_WORLD, &W);
     }
@@ -6042,7 +6165,7 @@ static void DrawWater(IDirect3DDevice9* d, float ex, float ey, const wl::Mat& V)
             D3DMATRIX W = {}; W._11 = W._22 = W._33 = W._44 = 1; W._43 = 0.25f; d->SetTransform(D3DTS_WORLD, &W);
             d->SetFVF(D3DFVF_XYZ | D3DFVF_NORMAL | D3DFVF_DIFFUSE | D3DFVF_TEX1);
             for (const auto* o : {&outs[0], &outs[1], &outs[2], &farOut}) for (size_t i = 0; i < o->size(); i += 3 * 20000)
-                d->DrawPrimitiveUP(D3DPT_TRIANGLELIST, (UINT)std::min<size_t>(20000, (o->size() - i) / 3), &(*o)[i], sizeof(WV));
+                PerfUP(d, D3DPT_TRIANGLELIST, (UINT)std::min<size_t>(20000, (o->size() - i) / 3), &(*o)[i], sizeof(WV));
             W._43 = 0; d->SetTransform(D3DTS_WORLD, &W);
             d->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE); d->SetRenderState(D3DRS_ZWRITEENABLE, zw3);
             d->SetFVF(D3DFVF_XYZ | D3DFVF_NORMAL | D3DFVF_TEX1);
@@ -6063,9 +6186,9 @@ static void DrawWater(IDirect3DDevice9* d, float ex, float ey, const wl::Mat& V)
             D3DMATRIX W = {}; W._11 = W._22 = W._33 = W._44 = 1; W._43 = 0.4f; d->SetTransform(D3DTS_WORLD, &W);
             d->SetFVF(D3DFVF_XYZ | D3DFVF_NORMAL | D3DFVF_DIFFUSE | D3DFVF_TEX1);
             for (const auto& o : outs) for (size_t i = 0; i < o.size(); i += 3 * 20000)
-                d->DrawPrimitiveUP(D3DPT_TRIANGLELIST, (UINT)std::min<size_t>(20000, (o.size() - i) / 3), &o[i], sizeof(WV));
+                PerfUP(d, D3DPT_TRIANGLELIST, (UINT)std::min<size_t>(20000, (o.size() - i) / 3), &o[i], sizeof(WV));
             for (size_t i = 0; i < farOut.size(); i += 3 * 20000)             // (6.36: the foam on all of the sea, not only near you)
-                d->DrawPrimitiveUP(D3DPT_TRIANGLELIST, (UINT)std::min<size_t>(20000, (farOut.size() - i) / 3), &farOut[i], sizeof(WV));
+                PerfUP(d, D3DPT_TRIANGLELIST, (UINT)std::min<size_t>(20000, (farOut.size() - i) / 3), &farOut[i], sizeof(WV));
 
             // (6.46: no foam layer over the sea - see the solid sea above)
             if (false && drawLit && !rtxCaps.empty() && KeptReady(rtxCapsVB, d, rtxCaps, D3DFVF_XYZ | D3DFVF_NORMAL | D3DFVF_DIFFUSE | D3DFVF_TEX1)) {
@@ -6128,7 +6251,9 @@ static void FillMM6Screen() {
 }
 bool GpuWorld_Draw(IDirect3DDevice9* d, int vx, int vy, int vw, int vh, int fw, int fh) {
     C = &ctxMain; drawLit = g_cfg.dx9Output == 2;
+    perf::Begin(); double perfT0 = perf::on ? perf::Now() : 0; perf::GpuBegin(d);
     bool ok = DrawImpl(d, vx, vy, vw, vh, fw, fh);
+    perf::Lap(perf::S_REST); perf::GpuEnd(); if (perf::on) perf::FrameEnd(d, perf::Now() - perfT0);
     if (ok) g_diag.worldDrawn++; else g_diag.worldFailed++;
     if (ok) FillMM6Screen();
     return ok;
@@ -6278,7 +6403,9 @@ static bool DrawImpl(IDirect3DDevice9* d, int vx, int vy, int vw, int vh, int fw
             Diag("GPU world: outdoor map built in %lu ms - %u triangles with %u textures%s (shore: %u foam, %u water-edge vertices)", (unsigned long)tbMs, (unsigned)outGeo.count, (unsigned)outGeo.tris.size(), outVB ? "" : " (no vertex buffer: drawn the slow way)", (unsigned)foamVerts.size(), (unsigned)skinVerts.size());
         }
     } else BuildIndoor(inGeo);
+    perf::Lap(perf::S_SETUP);
     CollectSprites(ex, ey);
+    perf::Lap(perf::S_COLLECT);
     g_diag.tris = (int)(where == 2 ? outGeo.count : inGeo.count); g_diag.sprites = (int)bills.size(); g_diag.textures = (int)texCache.size();
     if (where == 2 && !outGeo.count) Diag_Fail(DR_WORLD, "drawn, but the outdoor map gave no triangles (map data not read)");
     if (where == 1 && !inGeo.count) Diag_Fail(DR_WORLD, "drawn, but the dungeon gave no triangles (map data not read)");
@@ -6531,7 +6658,7 @@ static bool DrawImpl(IDirect3DDevice9* d, int vx, int vy, int vw, int vh, int fw
                         d->SetTransform(D3DTS_WORLD, &Wd);
                         d->SetTexture(0, bed->t); d->SetRenderState(D3DRS_ALPHATESTENABLE, FALSE);
                         for (UINT k = 0; k < r.second.second; k += 3 * 20000)
-                            d->DrawPrimitive(D3DPT_TRIANGLELIST, r.second.first + k, std::min<UINT>(20000, (r.second.second - k) / 3));
+                            PerfDP(d, D3DPT_TRIANGLELIST, r.second.first + k, std::min<UINT>(20000, (r.second.second - k) / 3));
                         SetMat(d, D3DTS_WORLD, I);
                     }
                     if (OneWaterOn() && !waterTris.empty()) continue;      // (7.03: the bed only - the water itself is the one surface)
@@ -6587,7 +6714,7 @@ static bool DrawImpl(IDirect3DDevice9* d, int vx, int vy, int vw, int vh, int fw
                     } else mirror = false;
                 }
                 for (UINT k = 0; k < r.second.second; k += 3 * 20000)
-                    d->DrawPrimitive(D3DPT_TRIANGLELIST, r.second.first + k, std::min<UINT>(20000, (r.second.second - k) / 3));
+                    PerfDP(d, D3DPT_TRIANGLELIST, r.second.first + k, std::min<UINT>(20000, (r.second.second - k) / 3));
                 if (realW) d->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE);
                 if (moving) d->SetTextureStageState(0, D3DTSS_TEXTURETRANSFORMFLAGS, D3DTTFF_DISABLE);
                 if (flowSp > 0) d->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE);
@@ -6598,7 +6725,9 @@ static bool DrawImpl(IDirect3DDevice9* d, int vx, int vy, int vw, int vh, int fw
                 }
             }
             d->SetStreamSource(0, NULL, 0, 0);
+            perf::Lap(perf::S_TERRAIN);
             DrawWater(d, ex, ey, V);
+            perf::Lap(perf::S_WATER);
             // 4.92: the surf: foam running up the shore and back (three groups a little apart in time)
             // (4.97: a thin line of foam right at the shore, riding the water's lapping up the beach and back - blended,
             //  not cut out, so RTX Remix shows it right too)
@@ -6638,7 +6767,7 @@ static bool DrawImpl(IDirect3DDevice9* d, int vx, int vy, int vw, int vh, int fw
              if (C->m_inVB) {
                  d->SetStreamSource(0, C->m_inVB, 0, sizeof(wl::Vtx));
                  for (auto& r : C->m_inRanges) { Tex* t = BitmapTex(r.first); if (!t) continue; d->SetTexture(0, t->t);
-                     for (UINT k = 0; k < r.second.second; k += 3 * 20000) d->DrawPrimitive(D3DPT_TRIANGLELIST, r.second.first + k, std::min<UINT>(20000, (r.second.second - k) / 3)); }
+                     for (UINT k = 0; k < r.second.second; k += 3 * 20000) PerfDP(d, D3DPT_TRIANGLELIST, r.second.first + k, std::min<UINT>(20000, (r.second.second - k) / 3)); }
                  d->SetStreamSource(0, NULL, 0, 0);
              } else for (auto& kv : inGeo.tris) { Tex* t = BitmapTex(kv.first); if (t) { d->SetTexture(0, t->t); DrawTris(d, kv.second); } }
              // (6.76: the lit buttons' glow, added on)
@@ -6693,11 +6822,15 @@ static bool DrawImpl(IDirect3DDevice9* d, int vx, int vy, int vw, int vh, int fw
             SetMat(d, D3DTS_WORLD, I);
         }
     }
+    perf::Lap(perf::S_SPRITES);
     if (where == 2) DrawGrass(d, ex, ey, yaw);
-    if (where == 2 && skyPassMode != 1) DrawReeds(d, ex, ey);           // (6.55)                          // (6.02: in the sky check too - the sky was laid over grass)
+    perf::Lap(perf::S_GRASS);
+    if (where == 2 && skyPassMode != 1) DrawReeds(d, ex, ey);
+    perf::Lap(perf::S_REEDS);           // (6.55)                          // (6.02: in the sky check too - the sky was laid over grass)
     if (where == 2) DrawClouds3D(d, ex, ey, ez);                       // (5.98: RTX - the clouds as 3D shapes)
     if (where == 2 && RtxWorldSkyOn()) DrawSkyWorld(d, ex, ey, ez);   // (5.94 / 6.05: the sky as a dome in the world, behind everything)
     if (where == 2 && g_cfg.realWeather) DrawPrecip(d, ex, ey, ez);
+    perf::Lap(perf::S_SKY);
     if (fogOn) d->SetRenderState(D3DRS_FOGENABLE, FALSE);
     if (inScene) d->EndScene();
     d->SetTexture(0, NULL);
@@ -6989,7 +7122,9 @@ bool GpuWorld_HDWorld(int w, int h, int pitch, uint32_t colBuf, uint32_t refBuf)
     Ctx* oldC = C; bool oldLit = drawLit;
     C = &ctxHD; drawLit = false;
     dev->SetRenderTarget(0, colRT); dev->SetDepthStencilSurface(ds);
+    double hdT0 = perf::on ? perf::Now() : 0;
     bool ok = DrawImpl(dev, 0, 0, w, h, w, h);
+    if (perf::on) { perf::secMs[perf::S_HDWORLD] += perf::Now() - hdT0; perf::lapAt = perf::Now(); }
     if (!ok) { C = oldC; drawLit = oldLit; return false; }
     // 2. object reference + depth of every pixel
     // 6.99: Direct3D 9 output: MM6's picking picture every second frame (as RTX mode does every third: what is under
@@ -7163,7 +7298,7 @@ bool GpuWorld_DrawSkyScreen(IDirect3DDevice9* d, IDirect3DTexture9* mask, float 
     d->SetSamplerState(0, D3DSAMP_MINFILTER, D3DTEXF_LINEAR); d->SetSamplerState(0, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR); d->SetSamplerState(0, D3DSAMP_MIPFILTER, D3DTEXF_LINEAR);
     d->SetSamplerState(1, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP); d->SetSamplerState(1, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
     d->SetSamplerState(1, D3DSAMP_MINFILTER, D3DTEXF_LINEAR); d->SetSamplerState(1, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR); d->SetSamplerState(1, D3DSAMP_MIPFILTER, D3DTEXF_NONE);
-    d->DrawPrimitiveUP(D3DPT_TRIANGLELIST, (UINT)(tri.size() / 3), tri.data(), sizeof(SV));
+    PerfUP(d, D3DPT_TRIANGLELIST, (UINT)(tri.size() / 3), tri.data(), sizeof(SV));
     d->SetTexture(1, NULL);
     d->SetTextureStageState(1, D3DTSS_COLOROP, D3DTOP_DISABLE); d->SetTextureStageState(1, D3DTSS_ALPHAOP, D3DTOP_DISABLE); d->SetTextureStageState(1, D3DTSS_TEXCOORDINDEX, 1);
     d->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP); d->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP); d->SetSamplerState(0, D3DSAMP_MIPFILTER, D3DTEXF_NONE);
@@ -7195,7 +7330,9 @@ static void ShotPrivate() {
     Ctx* oldC = C; bool oldLit = drawLit;
     C = &ctxHD; drawLit = false;
     dev->SetRenderTarget(0, rt); dev->SetDepthStencilSurface(dsS);
+    double pkT0 = perf::on ? perf::Now() : 0;
     bool ok = DrawImpl(dev, 0, 0, 640, 480, 640, 480);
+    if (perf::on) { perf::secMs[perf::S_PICK] += perf::Now() - pkT0; perf::lapAt = perf::Now(); }
     C = oldC; drawLit = oldLit;
     if (!ok || FAILED(dev->GetRenderTargetData(rt, sys))) return;
     D3DLOCKED_RECT lr;

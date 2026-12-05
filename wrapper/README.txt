@@ -1,4 +1,4 @@
-MM6 DX9 v7.40 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v7.41 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,28 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+PERFORMANCE LOG (7.41)
+  MM6_DX9_perf.log in the game folder, written every 10 s while the 3D world
+  is drawn (on by default; the game menu's Experimental page, "Performance
+  log" On / Off, or [Display] PerfLog = 0 / 1). Each entry:
+  - frames a second, the average and worst frame time;
+  - the processor's time in the world's drawing each frame, split by part
+    (map / camera setup, sprites gathered, terrain & buildings, water and
+    the moving waves in it, sprites / trees / 3D objects, grass, reeds,
+    sky / clouds / weather, the Full HD world on the private device, the
+    click picture), largest first, with their shares;
+  - the graphics card's own time (Direct3D 9 timestamps - in RTX Remix it
+    path-traces on its own, so there the log says the rest of the frame is
+    Remix's);
+  - the limit: the processor, the graphics card or RTX Remix;
+  - memory to card each frame: MB of vertices drawn from memory and in how
+    many draws, draws from kept buffers on the card, draw calls and
+    triangles; textures uploaded (count, MB);
+  - processor use (the whole game, how many of the machine's threads busy,
+    the drawing thread), memory (working set, private, page faults a
+    second), disk reads / writes and the card's free memory;
+  - what could be faster without changing the look, from those numbers.
 
 NO NEEDLESS WORK EVERY FRAME (7.40, performance)
   The animated things that were made anew every single frame - the swaying

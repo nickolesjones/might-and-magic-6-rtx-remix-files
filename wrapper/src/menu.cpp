@@ -2070,6 +2070,8 @@ std::string Menu_SettingsList() {
     head("test", "MM6 DX9");
     row("test", 502, "In-game statistics", Stats_Mode() == 2 ? "Full" : Stats_Mode() == 1 ? "Compact" : "Off",
         "A plate under the menu button: frames a second and frame time (Compact); Full adds the worst frame, mode and size, what the 3D world draws, memory, CPU threads, map, position, time and monsters near.");
+    row("test", 503, "Performance log", PerfLog_Get() ? "On" : "Off",
+        "Every 10 s while you play: MM6_DX9_perf.log in the game folder - where each frame's time goes (each part of the world's drawing on the processor, the graphics card's own time), what is sent from memory to the card, processor, memory and disk use, the limit, and what could be faster without changing the look.");
     head("mods", "MM6 DX9");
     for (int d : {D_PAUSEOPT, D_INTRO}) row("mods", d, DisplayLabel(d), DisplayValue(d), DisplayHelp(d));
     for (int d : {D_PAD, D_SPEED, D_DEADZONE, D_SNAPDPAD, D_SNAPMAG}) row("pad", d, DisplayLabel(d), DisplayValue(d), DisplayHelp(d));
@@ -2105,6 +2107,7 @@ void Menu_SettingsStep(int id, int dir) {
     else if (id == 500) g_cfg.sprites3D = !g_cfg.sprites3D;
     else if (id == 501) g_cfg.sprites3DAll = !g_cfg.sprites3DAll;
     else if (id == 502) { Stats_Step(dir); Log("game menu: in-game statistics %d", Stats_Mode()); return; }
+    else if (id == 503) { PerfLog_Toggle(); Log("game menu: performance log %d", PerfLog_Get()); return; }
     else return;
     ApplyLive();
     Cfg_RebuildKeymap(); Cfg_Save();
