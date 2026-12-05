@@ -672,6 +672,11 @@ static void FrameEnd(IDirect3DDevice9* d, double drawMs) {
     if (memOk && (pm.PageFaultCount - lastFaults) / secs > 5000) S2("%.0f page faults a second: memory is being touched widely - fewer temporary buffers made and freed per frame", (pm.PageFaultCount - lastFaults) / secs);
     if (wall > 0 && thrCpu / wall > 0.9 && procCpu / wall < cores * 0.3) S2("the drawing thread is %.0f%% busy while the machine is mostly idle: more of the per-frame building could go to the worker threads", 100.0 * thrCpu / wall);
     if (g_cfg.dx9Output == 2 && other > drawCpu * 2) S2("most of the frame (%.1f of %.1f ms) is RTX Remix: its own settings decide that (ALT+X - DLSS / ray reconstruction, the denoiser); fewer, larger triangles near you (grass, waves) also make its rebuilds cheaper", other, frameMs);
+    if (g_cfg.dx9Output == 2) {                                         // (7.42: RTX Remix's own saved choices, read from its user.conf)
+        static int ups = -2;
+        if (ups == -2) { ups = -1; if (FILE* f = fopen((ExeDirPath() + "user.conf").c_str(), "r")) { char ln[256]; while (fgets(ln, sizeof ln, f)) { int v; if (sscanf(ln, " rtx.upscalerType = %d", &v) == 1) ups = v; } fclose(f); } }
+        if (ups == 0 && other > drawCpu) S2("RTX Remix draws every pixel itself (upscaler: none, rtx.upscalerType = 0): DLSS (ALT+X, Upscaler: DLSS, Quality) path-traces fewer pixels and rebuilds the picture almost the same - usually the largest single speed-up");
+    }
     if (!ns) L("  - nothing stands out");
     o += "\r\n";
     std::string fn = ExeDirPath() + "MM6_DX9_perf.log";
@@ -3805,6 +3810,30 @@ static void DrawTris(IDirect3DDevice9* d, const std::vector<wl::Vtx>& v) {
         PerfUP(d, D3DPT_TRIANGLELIST, n, &v[i], sizeof(wl::Vtx));
     }
 }
+// 7.42 (the performance log: 9 MB of vertices sent from memory every frame): what is made again only now and then (the
+//  swaying grass, reeds, waves, fish - at most 30 times a second) is put into a buffer on the card when it is made, and
+//  drawn from there every frame - not sent from memory every frame
+struct DynVB { IDirect3DVertexBuffer9* vb = nullptr; IDirect3DDevice9* dev = nullptr; UINT cap = 0, n = 0; uint32_t ver = 0xFFFFFFFFu; };
+template <class V> static void DrawKept(IDirect3DDevice9* d, DynVB& k, const std::vector<V>& v, uint32_t ver, DWORD fvf) {
+    if (v.size() < 3) return;
+    UINT bytes = (UINT)(v.size() * sizeof(V));
+    if (k.dev != d) { k.vb = nullptr; k.dev = d; k.cap = 0; k.ver = 0xFFFFFFFFu; }     // (the old device's buffer went with it)
+    if (k.ver != ver || !k.vb) {
+        if (!k.vb || k.cap < bytes) {
+            if (k.vb) { k.vb->Release(); k.vb = nullptr; }
+            UINT cap = bytes + bytes / 2 + 4096;
+            if (FAILED(d->CreateVertexBuffer(cap, D3DUSAGE_WRITEONLY, fvf, D3DPOOL_MANAGED, &k.vb, NULL))) { k.vb = nullptr; k.cap = 0; }
+            else k.cap = cap;
+        }
+        void* p = nullptr;
+        if (k.vb && SUCCEEDED(k.vb->Lock(0, bytes, &p, 0))) { memcpy(p, v.data(), bytes); k.vb->Unlock(); k.n = (UINT)(v.size() / 3); k.ver = ver; perf::texBytes += 0; }
+        else { if (k.vb) { k.vb->Release(); k.vb = nullptr; } }
+    }
+    if (!k.vb) { for (size_t i = 0; i + 2 < v.size(); i += 3 * 20000) PerfUP(d, D3DPT_TRIANGLELIST, (UINT)std::min<size_t>(20000, (v.size() - i) / 3), &v[i], sizeof(V)); return; }
+    d->SetStreamSource(0, k.vb, 0, sizeof(V));
+    for (UINT i = 0; i < k.n; i += 20000) PerfDP(d, D3DPT_TRIANGLELIST, i * 3, std::min<UINT>(20000, k.n - i));
+    d->SetStreamSource(0, NULL, 0, 0);
+}
 
 // ---------------------------------------------------------------- 4.88: decorations as solid shapes
 // MM6's trees, bushes, rocks and statues are single pictures. Drawn as flat cards turning with the camera they swayed
@@ -4222,6 +4251,7 @@ static void GrassUpload(IDirect3DDevice9* d) {
         gVBn[i] = (UINT)(v.size() / 3);
     }
 }
+static DynVB gNearVB[2][15]; static uint32_t gNearVer = 0; static bool gUseNear = false;
 static void GrassDraw(IDirect3DDevice9* d, bool cached, size_t clumps) {
     d->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP); d->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
     size_t tris = 0;
@@ -4239,7 +4269,8 @@ static void GrassDraw(IDirect3DDevice9* d, bool cached, size_t clumps) {
         } else {
             const std::vector<wl::Vtx>& v = i < 5 ? gBlades[i] : i < 11 ? gFlowers[i - 5] : gTufts[i - 11];
             if (v.empty()) continue;
-            DrawTris(d, v); tris += v.size() / 3;
+            if (gUseNear) DrawKept(d, gNearVB[C == &ctxMain ? 0 : 1][i], v, gNearVer, D3DFVF_XYZ | D3DFVF_NORMAL | D3DFVF_TEX1); else DrawTris(d, v);   // (7.42)
+            tris += v.size() / 3;
         }
     }
     if (cached) d->SetStreamSource(0, NULL, 0, 0);
@@ -4405,8 +4436,9 @@ static void DrawReeds3D(IDirect3DDevice9* d, float ex, float ey) {
     d->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP); d->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
     d->SetFVF(D3DFVF_XYZ | D3DFVF_NORMAL | D3DFVF_TEX1);
     D3DMATRIX I = {}; I._11 = I._22 = I._33 = I._44 = 1; d->SetTransform(D3DTS_WORLD, &I);
-    d->SetTexture(0, tb->t); DrawTris(d, vb);
-    if (!vh.empty()) { d->SetTexture(0, th->t); DrawTris(d, vh); }
+    static DynVB kb2[2], kh2[2]; static uint32_t rver = 0; if (reedDue) rver++; DynVB& kb = kb2[C == &ctxMain ? 0 : 1]; DynVB& kh = kh2[C == &ctxMain ? 0 : 1];
+    d->SetTexture(0, tb->t); DrawKept(d, kb, vb, rver, D3DFVF_XYZ | D3DFVF_NORMAL | D3DFVF_TEX1);
+    if (!vh.empty()) { d->SetTexture(0, th->t); DrawKept(d, kh, vh, rver, D3DFVF_XYZ | D3DFVF_NORMAL | D3DFVF_TEX1); }
     d->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_WRAP); d->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_WRAP);
     d->SetRenderState(D3DRS_ALPHATESTENABLE, at); d->SetRenderState(D3DRS_ALPHABLENDENABLE, ab); d->SetRenderState(D3DRS_CULLMODE, cm); d->SetRenderState(D3DRS_LIGHTING, lt);
     static DWORD lastD = 0; if (GetTickCount() - lastD > 15000) { lastD = GetTickCount(); Diag("GPU world: 3D reeds - %u blade and %u head triangles", (unsigned)(vb.size() / 3), (unsigned)(vh.size() / 3)); }
@@ -4685,10 +4717,10 @@ static void DrawGrass(IDirect3DDevice9* d, float ex, float ey, float yaw) {
             swayMode = 2; rtxStill = false; count = 0;
             gen();
             for (int i = 0; i < 5; i++) nBlades[i].swap(gBlades[i]); for (int i = 0; i < 6; i++) nFlowers[i].swap(gFlowers[i]); for (int i = 0; i < 4; i++) nTufts[i].swap(gTufts[i]);
-            nCount = count;
+            nCount = count; gNearVer++;
         }
         for (int i = 0; i < 5; i++) gBlades[i].swap(nBlades[i]); for (int i = 0; i < 6; i++) gFlowers[i].swap(nFlowers[i]); for (int i = 0; i < 4; i++) gTufts[i].swap(nTufts[i]);
-        if (nCount) GrassDraw(d, false, nCount);
+        if (nCount) { gUseNear = true; GrassDraw(d, false, nCount); gUseNear = false; }
         for (int i = 0; i < 5; i++) gBlades[i].swap(nBlades[i]); for (int i = 0; i < 6; i++) gFlowers[i].swap(nFlowers[i]); for (int i = 0; i < 4; i++) gTufts[i].swap(nTufts[i]);
         for (auto& v : gBlades) v.clear(); for (auto& v : gFlowers) v.clear(); for (auto& v : gTufts) v.clear();
     };
@@ -5335,7 +5367,7 @@ static void DrawSeaLife(IDirect3DDevice9* d, bool ghost = false) {
                 }
             }
         }
-        if (!fv.empty()) PerfUP(d, D3DPT_TRIANGLELIST, (UINT)(fv.size() / 3), fv.data(), sizeof(wl::Vtx));
+        { static DynVB kf2[2]; static uint32_t fver = 0; if (fishDue) fver++; DrawKept(d, kf2[C == &ctxMain ? 0 : 1], fv, fver, D3DFVF_XYZ | D3DFVF_NORMAL | D3DFVF_TEX1); }   // (7.42)
     }
     d->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_WRAP); d->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_WRAP);
     d->SetRenderState(D3DRS_ALPHATESTENABLE, at); d->SetRenderState(D3DRS_ALPHABLENDENABLE, ab); d->SetRenderState(D3DRS_LIGHTING, lt); d->SetRenderState(D3DRS_CULLMODE, cm);
@@ -5519,7 +5551,7 @@ static void BuildWaves(const std::vector<BedV>& src, float ex, float ey, float e
     struct WT { double t0; WT() : t0(perf::on ? perf::Now() : 0) {} ~WT() { if (perf::on) perf::secMs[perf::S_WAVES] += perf::Now() - t0; } } wt;
     out.clear();
     const int N = 8; float ts = (float)((double)(GetTickCount() % 3600000u) / 1000.0), amp = WaterWaveScale();
-    std::vector<BedV> g((N + 1) * (N + 2) / 2);
+    static std::vector<BedV> g; g.resize((N + 1) * (N + 2) / 2);   // (7.42: kept - not made and freed every time)
     for (size_t i = 0; i + 2 < src.size(); i += 3) {
         const BedV &A = src[i], &B = src[i + 1], &C = src[i + 2];
         { float mx = (A.x + B.x + C.x) / 3, my = (A.y + B.y + C.y) / 3, mz = (A.z + B.z + C.z) / 3, rr2 = std::max(fabsf(A.x - mx), std::max(fabsf(B.x - mx), fabsf(C.x - mx))) + std::max(fabsf(A.y - my), std::max(fabsf(B.y - my), fabsf(C.y - my)));
@@ -5651,8 +5683,9 @@ static void DrawOneWater(IDirect3DDevice9* d, float ex, float ey, float ez) {
                 if (KeptReady(sFarVB, d, sFar, D3DFVF_XYZ | D3DFVF_NORMAL | D3DFVF_DIFFUSE | D3DFVF_TEX1)) KeptDraw(d, sFarVB, sizeof(BedV));
                 else for (size_t i = 0; i < sFar.size(); i += 3 * 20000) PerfUP(d, D3DPT_TRIANGLELIST, (UINT)std::min<size_t>(20000, (sFar.size() - i) / 3), &sFar[i], sizeof(BedV));
             }
-            { static AnimClock wc; static size_t wn = (size_t)-1; if (AnimDue(wc) || wn != sNear.size()) { wn = sNear.size(); BuildWaves(sNear, ex, ey, ez, false, sWave); } }   // (7.40)
-            for (size_t i = 0; i < sWave.size(); i += 3 * 20000) PerfUP(d, D3DPT_TRIANGLELIST, (UINT)std::min<size_t>(20000, (sWave.size() - i) / 3), &sWave[i], sizeof(BedV));
+            static uint32_t sWaveVer = 0;
+            { static AnimClock wc; static size_t wn = (size_t)-1; if (AnimDue(wc) || wn != sNear.size()) { wn = sNear.size(); BuildWaves(sNear, ex, ey, ez, false, sWave); sWaveVer++; } }   // (7.40)
+            { static DynVB kw2[2]; DrawKept(d, kw2[C == &ctxMain ? 0 : 1], sWave, sWaveVer, D3DFVF_XYZ | D3DFVF_NORMAL | D3DFVF_DIFFUSE | D3DFVF_TEX1); }   // (7.42)
         }
         d->SetVertexShader(NULL); d->SetPixelShader(NULL);
         d->SetRenderState(D3DRS_ZWRITEENABLE, zw);
@@ -5768,8 +5801,9 @@ static void DrawOneWater(IDirect3DDevice9* d, float ex, float ey, float ez) {
     }
     d->SetRenderState(D3DRS_ALPHABLENDENABLE, solidW ? FALSE : TRUE);  // (7.16: RTX solid - [Display] RtxWaterSolid = 1; 7.17: by default see-through, RTX Remix's water)
     if (!rv.empty() && WaterWavesOn()) {                                // (7.15: the near water as moving waves)
-        { static AnimClock wc; static size_t wn = (size_t)-1; if (AnimDue(wc) || wn != rvSrc.size()) { wn = rvSrc.size(); BuildWaves(rvSrc, ex, ey, ez, true, rvWave); } }   // (7.40)
-        for (size_t i = 0; i < rvWave.size(); i += 3 * 20000) PerfUP(d, D3DPT_TRIANGLELIST, (UINT)std::min<size_t>(20000, (rvWave.size() - i) / 3), &rvWave[i], sizeof(BedV));
+        static uint32_t rvWaveVer = 0;
+        { static AnimClock wc; static size_t wn = (size_t)-1; if (AnimDue(wc) || wn != rvSrc.size()) { wn = rvSrc.size(); BuildWaves(rvSrc, ex, ey, ez, true, rvWave); rvWaveVer++; } }   // (7.40)
+        { static DynVB kw; DrawKept(d, kw, rvWave, rvWaveVer, D3DFVF_XYZ | D3DFVF_NORMAL | D3DFVF_DIFFUSE | D3DFVF_TEX1); }   // (7.42)
     } else if (!rv.empty()) {
     if (KeptReady(rvVB, d, rv, D3DFVF_XYZ | D3DFVF_NORMAL | D3DFVF_DIFFUSE | D3DFVF_TEX1)) KeptDraw(d, rvVB, sizeof(BedV));
     else for (size_t i = 0; i < rv.size(); i += 3 * 20000) PerfUP(d, D3DPT_TRIANGLELIST, (UINT)std::min<size_t>(20000, (rv.size() - i) / 3), &rv[i], sizeof(BedV));

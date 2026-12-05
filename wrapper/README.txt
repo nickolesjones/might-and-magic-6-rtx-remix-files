@@ -1,4 +1,4 @@
-MM6 DX9 v7.41 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v7.42 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,24 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+FROM THE PERFORMANCE LOG (7.42)
+  Your log: about 20 frames a second, 51 ms a frame - our drawing 14 ms of
+  it, RTX Remix the other 37 ms; 9 MB of vertices sent from memory to the
+  card every frame; 40 000 - 118 000 page faults a second.
+  - The things made again only now and then (the swaying grass round you,
+    the reeds, the moving waves, the fish - at most 30 times a second since
+    7.40) were still sent from memory every frame: now they go into a buffer
+    on the card when they are made and are drawn from there, so the 9 MB a
+    frame drops to what changes (one copy per update, not per frame). Kept
+    per device (the RTX picture and the Full HD one each their own).
+  - The waves' working grid is kept instead of made and freed each update
+    (fewer page faults).
+  - The log now reads RTX Remix's own choices: your user.conf has the
+    upscaler off (rtx.upscalerType = 0) - Remix path-traces all 2560x1440
+    pixels itself. In ALT+X choose Upscaler: DLSS (Quality): it looks almost
+    the same and is usually the largest speed-up there is. (Not changed by
+    the launcher - it is your own Remix setting.)
 
 PERFORMANCE LOG (7.41)
   MM6_DX9_perf.log in the game folder, written every 10 s while the 3D world
