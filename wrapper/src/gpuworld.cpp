@@ -318,7 +318,7 @@ static bool FindSprite(const std::string& n, const uint8_t*& r, uint32_t& sz) {
 // ---------------------------------------------------------------- textures on the device
 struct Tex { IDirect3DTexture9* t = nullptr; int w = 0, h = 0; int uw = 0, uh = 0; bool ok = false; bool cut = false;
              std::vector<uint8_t> mask; int mw = 0, mh = 0; float mcu = 0, mcv = 0;          // 4.88 (sprites): where the picture is solid, by cells
-             IDirect3DVertexBuffer9* mesh = nullptr; UINT meshTris = 0; bool meshTried = false;
+             IDirect3DVertexBuffer9* mesh = nullptr; UINT meshTris = 0; bool meshTried = false; std::vector<wl::Vtx> meshCpu;   // (7.55: its copy, for batching)
              std::string name; pt::Shape shape; bool shapeOk = false;                        // 4.92 (sprites): its name, what its picture looks like
              IDirect3DVertexBuffer9 *treeBark = nullptr, *treeLeaf = nullptr; UINT barkTris = 0, leafTris = 0;   // 4.92: a real tree in its place
              struct Tex *barkTex = nullptr, *leafTex = nullptr; bool treeTried = false;
@@ -4005,7 +4005,7 @@ static bool Sprite3DMesh(IDirect3DDevice9* d, Tex* t, int slices = 3) {
     void* p = nullptr;
     if (FAILED(vb->Lock(0, 0, &p, 0))) { vb->Release(); return false; }
     memcpy(p, v.data(), v.size() * sizeof(wl::Vtx)); vb->Unlock();
-    t->mesh = vb; t->meshTris = (UINT)(v.size() / 3);
+    t->mesh = vb; t->meshTris = (UINT)(v.size() / 3); t->meshCpu = v;
     return true;
 }
 static inline uint32_t Hash3D(uint32_t x) { x ^= x >> 16; x *= 0x7feb352d; x ^= x >> 15; x *= 0x846ca68b; x ^= x >> 16; return x; }
@@ -5731,7 +5731,10 @@ static inline void SeaWave(float x, float y, float ts, float& h, float& gx, floa
 static void BuildWaves(const std::vector<BedV>& src, float ex, float ey, float ez, bool rtx, std::vector<BedV>& out) {
     struct WT { double t0; WT() : t0(perf::on ? perf::Now() : 0) {} ~WT() { if (perf::on) perf::secMs[perf::S_WAVES] += perf::Now() - t0; } } wt;
     out.clear(); (void)WaveRange();                                     // (its setting read here, before the worker threads)
-    const int N = 8; float ts = (float)((double)(GetTickCount() % 3600000u) / 1000.0), amp = WaterWaveScale();
+    // 7.55: RTX Remix - each source triangle in 5 x 5 small ones (was 8 x 8): the moving water is the largest geometry
+    //  that changes every update, and RTX Remix builds its ray tracing data for all of it each time; 25 instead of 64
+    //  triangles still put 7 points along the shortest swell (700 units) - the same smooth waves, 60% less to rebuild
+    const int N = rtx ? 5 : 8; float ts = (float)((double)(GetTickCount() % 3600000u) / 1000.0), amp = WaterWaveScale();
     // 7.49: the waves made on all the processor's cores - the triangles in view listed first, then each one's 64 small
     //  triangles written straight into its own place in the list (the same waves, in the same order)
     static std::vector<uint32_t> vis; vis.clear();
@@ -7059,6 +7062,50 @@ static bool DrawImpl(IDirect3DDevice9* d, int vx, int vy, int vw, int vh, int fw
         }
         if (g_cfg.sprites3D) DrawBuoys(d, bills);                          // (7.36)
         if (any3D) {
+            // 7.55: the decorations (bushes, rocks, flowers, statues - hundreds, all standing still) were one draw call
+            //  each, every frame - and RTX Remix spends processor time on every draw call (it looks each one up, keeps
+            //  its own record of it). Now all the decorations with the same picture are put together, already in place,
+            //  into one kept vertex buffer: one draw per picture instead of one per decoration (hundreds fewer each
+            //  frame), made again only when the decorations of that picture change. The same shapes, the same places.
+            if (C == &ctxMain) {
+                struct Batch { uint64_t sig = 0; std::vector<wl::Vtx> v; DynVB vb; uint32_t ver = 0; DWORD seen = 0; };
+                static std::map<Tex*, Batch> batches; static DWORD frameN = 0; frameN++;
+                size_t i0 = 0;
+                while (i0 < bills.size()) {
+                    size_t i1 = i0; Tex* t = bills[i0].t;
+                    while (i1 < bills.size() && bills[i1].t == t) i1++;
+                    uint64_t sig = 1469598103934665603ull; size_t cnt = 0;
+                    for (size_t i = i0; i < i1; i++) { const Bill& b = bills[i]; if (!Is3D(b) || IsTree(b) || IsBuoy(b)) continue; cnt++;
+                        float k[6] = {b.x, b.y, b.z, b.w, b.h, b.mirror ? 1.0f : 0.0f}; const uint8_t* pb = (const uint8_t*)k; for (int j = 0; j < 24; j++) { sig ^= pb[j]; sig *= 1099511628211ull; } }
+                    if (cnt && t && !t->meshCpu.empty()) {
+                        Batch& bt = batches[t]; bt.seen = frameN;
+                        if (bt.sig != sig || bt.v.empty()) {
+                            bt.sig = sig; bt.v.clear(); bt.v.reserve(cnt * t->meshCpu.size()); bt.ver++;
+                            for (size_t i = i0; i < i1; i++) { const Bill& b = bills[i]; if (!Is3D(b) || IsTree(b) || IsBuoy(b)) continue;
+                                uint32_t h = Hash3D((uint32_t)(int)b.x * 73856093u ^ (uint32_t)(int)b.y * 19349663u);   // (as DrawSprite3D)
+                                float a = (h & 1023) / 1024.0f * 1.0471976f, ca = cosf(a), sa = sinf(a), sxw = b.mirror ? -b.w : b.w;
+                                float m11 = sxw * ca, m12 = sxw * sa, m21 = -b.w * sa, m22 = b.w * ca, m33 = b.h;
+                                float det = m11 * m22 - m12 * m21; if (fabsf(det) < 1e-9f) continue;
+                                // (normals by the inverse transpose of the 2 x 2 turn-and-scale, and 1 / height upwards)
+                                float i11 = m22 / det, i12 = -m12 / det, i21 = -m21 / det, i22 = m11 / det;
+                                for (const wl::Vtx& q : t->meshCpu) {
+                                    wl::Vtx o = q;
+                                    o.x = q.x * m11 + q.y * m21 + b.x; o.y = q.x * m12 + q.y * m22 + b.y; o.z = q.z * m33 + b.z;
+                                    float nx = q.nx * i11 + q.ny * i12, ny = q.nx * i21 + q.ny * i22, nz = q.nz / m33, nl = sqrtf(nx * nx + ny * ny + nz * nz);
+                                    if (nl > 1e-9f) { o.nx = nx / nl; o.ny = ny / nl; o.nz = nz / nl; }
+                                    bt.v.push_back(o);
+                                }
+                            }
+                        }
+                        SetMat(d, D3DTS_WORLD, I);
+                        d->SetTexture(0, t->t);
+                        DrawKept(d, bt.vb, bt.v, bt.ver, D3DFVF_XYZ | D3DFVF_NORMAL | D3DFVF_TEX1);
+                    }
+                    i0 = i1;
+                }
+                for (auto it = batches.begin(); it != batches.end();) { if (frameN - it->second.seen > 600) { if (it->second.vb.vb) it->second.vb.vb->Release(); it = batches.erase(it); } else ++it; }
+                d->SetFVF(D3DFVF_XYZ | D3DFVF_NORMAL | D3DFVF_TEX1);
+            } else
             for (const Bill& b : bills) if (Is3D(b) && !IsTree(b) && !IsBuoy(b)) { d->SetTexture(0, b.t->t); DrawSprite3D(d, b); }
             for (const Bill& b : bills) if (Is3DFacing(b)) { d->SetTexture(0, b.t->t); DrawSpriteFacing(d, b, ex, ey); }
             DrawTrees(d, bills);

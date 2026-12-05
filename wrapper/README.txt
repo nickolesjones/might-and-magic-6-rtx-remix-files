@@ -1,4 +1,4 @@
-MM6 DX9 v7.54 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v7.55 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,20 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+LESS FOR RTX REMIX TO DO EVERY FRAME (7.55)
+  - Decorations (bushes, rocks, flowers, statues - hundreds of them, standing
+    still) were one draw call each, every frame, and RTX Remix spends
+    processor time on every single draw call. All decorations with the same
+    picture are now put together, already in place, into one kept buffer: one
+    draw per picture instead of one per decoration - hundreds of draw calls
+    fewer a frame. Made again only when the decorations of a picture change.
+    The same shapes in the same places.
+  - The moving water near you (RTX mode): each piece is now cut into 25 small
+    triangles instead of 64. It is the largest geometry that changes with
+    every update, and RTX Remix rebuilds its ray tracing data for all of it
+    each time - now 60% less. Still 7 points along the shortest swell: the
+    same smooth waves.
 
 PEOPLE AND MONSTERS SHARP AGAIN (7.54)
   7.51 cleaned the speckle off monster pictures by smoothing all of them - and
