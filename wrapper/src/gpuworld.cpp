@@ -4160,8 +4160,11 @@ static void Load() {
     Diag("GPU world: grass from the enhancer's %u pictures, range %d", (unsigned)pics.size(), range);
 }
 // 4.89 / 4.90: real grass - blades of their own (five greens, one of them dry), and a meadow's flowers and seed heads
+// 7.47: the grass gives back less light - real grass reflects little (most is taken in): its colours a quarter darker,
+//  so in sunlight (RTX Remix) it no longer shines pale; the tips' lighter green and dry blades as before, only deeper
+static const float kGrassAlbedo = 0.74f;
 static Tex* BladeTex(int i) {
-    char key[16]; snprintf(key, sizeof key, "gb3:%d", i);
+    char key[16]; snprintf(key, sizeof key, "gb4:%d", i);
     auto it = texCache.find(key);
     if (it != texCache.end()) return it->second.ok ? &it->second : nullptr;
     static const float base[5][3] = {{20, 56, 22}, {26, 66, 24}, {30, 72, 26}, {18, 52, 26}, {44, 70, 30}};   // (7.35: a rich, lush green - as real grass in sun)
@@ -4170,16 +4173,21 @@ static Tex* BladeTex(int i) {
     for (int y = 0; y < 64; y++) for (int x = 0; x < 16; x++) {
         float t = 1.0f - y / 63.0f, e = fabsf(x - 7.5f) / 7.5f, vein = e < 0.2f ? 1.12f : 1.0f - 0.18f * e;
         uint32_t c = 0xFF000000u;
-        for (int k = 0; k < 3; k++) { float v = (base[i][k] + (tip[i][k] - base[i][k]) * powf(t, 0.8f)) * vein; c |= (uint32_t)std::max(0, std::min(255, (int)v)) << (16 - 8 * k); }
+        for (int k = 0; k < 3; k++) { float v = (base[i][k] + (tip[i][k] - base[i][k]) * powf(t, 0.8f)) * vein * kGrassAlbedo; c |= (uint32_t)std::max(0, std::min(255, (int)v)) << (16 - 8 * k); }
         im.px[(size_t)y * 16 + x] = c;
     }
     return Upload(key, im);
 }
 static Tex* TuftTex(int i) {
-    char key[16]; snprintf(key, sizeof key, "gt2:%d", i);
+    char key[16]; snprintf(key, sizeof key, "gt3:%d", i);
     auto it = texCache.find(key);
     if (it != texCache.end()) return it->second.ok ? &it->second : nullptr;
-    return Upload(key, pt::TuftTex(i));
+    wl::Image im = pt::TuftTex(i);
+    for (uint32_t& c : im.px) {
+        uint32_t r = (uint32_t)(((c >> 16) & 255) * kGrassAlbedo), g = (uint32_t)(((c >> 8) & 255) * kGrassAlbedo), b = (uint32_t)((c & 255) * kGrassAlbedo);
+        c = (c & 0xFF000000u) | r << 16 | g << 8 | b;
+    }
+    return Upload(key, im);
 }
 // 0 lupine spike (purple), 1 pink campion, 2 dandelion, 3 daisy, 4 grass seed plume
 static Tex* FlowerTex(int i) {
@@ -4576,13 +4584,11 @@ static void DrawGrass(IDirect3DDevice9* d, float ex, float ey, float yaw) {
     float farR = (real && skyPassMode != 1 && swayMode != 2) ? std::max((float)range, (float)farCfg) : (float)range;
     float farR2 = farR * farR;
     size_t count = 0;
-    auto gen = [&]() {
-    for (auto& v : gBlades) v.clear();
-    for (auto& v : gFlowers) v.clear();
-    for (auto& v : gTufts) v.clear();
-    int rc = (swayMode == 2 ? (int)swayR + 256 : (int)farR) / 512 + 1;
-    for (int y = std::max(0, cy - rc); y <= std::min(126, cy + rc); y++)
-        for (int x = std::max(0, cx - rc); x <= std::min(126, cx + rc); x++) {
+    // 7.47: the grass made on all the processor's cores - each tile of the ground on its own (its own lists, joined in
+    //  order afterwards: the same grass as before, made several times faster). It was the drawing thread's largest cost
+    //  (5 - 15 ms a frame while walking through meadows)
+    auto genCell = [&](int x, int y, std::vector<wl::Vtx>* oB, std::vector<wl::Vtx>* oF, std::vector<wl::Vtx>* oT, size_t& cnt) {
+        do {
             int idx = wl::TileIndex(tl[y * 128 + x], offs);
             if (idx < 0 || idx >= nTiles) continue;
             const uint8_t* t = (const uint8_t*)(uintptr_t)tiles + idx * 0x1A;
@@ -4641,14 +4647,14 @@ static void DrawGrass(IDirect3DDevice9* d, float ex, float ey, float yaw) {
                         int sh = bl % 4 == 3 ? (int)((g >> 24) % 5u) : shade;
                         // (6.85: each blade swaying a little on its own as well, finer)
                         float own = (sway != 0.0f) ? sinf(tsec * (2.2f + ((g >> 4) & 7) * 0.25f) + (g & 63) * 0.1f) * 0.12f : 0.0f;
-                        blade(gBlades[sh], wx + cosf(ra) * rr, wy + sinf(ra) * rr, hgt, std::max(0.9f, hgt * 0.028f), ((g >> 22) & 255) / 256.0f * 3.14159265f, ra + own, bend * (1.0f + own));
+                        blade(oB[sh], wx + cosf(ra) * rr, wy + sinf(ra) * rr, hgt, std::max(0.9f, hgt * 0.028f), ((g >> 22) & 255) / 256.0f * 3.14159265f, ra + own, bend * (1.0f + own));
                     }
                     // 4.92: Skyrim-like tufts - each clump three crossed cards of a painted tuft (70 thin blades fanning out
                     // from the root, dark below, light and partly dry at the tips): thick, soft, swaying grass
                     if (d2 > r2) {                                                   // (7.37: painted tufts only past the grass range, the far ring)
                         int nt = 2;                                                       // (7.12: two crossed cards a clump)
                         float th = clumpH * 1.05f * (0.8f + ((h >> 3) & 7) / 17.0f), tw = th * 0.55f, a0 = ((h >> 11) & 255) / 256.0f * 3.14159265f;
-                        auto& out = gTufts[(h >> 17) & 3];
+                        auto& out = oT[(h >> 17) & 3];
                         float sx2 = rx * sway * th * 0.18f, sy2 = ry * sway * th * 0.18f;
                         for (int q = 0; q < nt; q++) {
                             float a = a0 + q * 3.14159265f / nt, ux = cosf(a), uy = sinf(a);
@@ -4671,9 +4677,9 @@ static void DrawGrass(IDirect3DDevice9* d, float ex, float ey, float yaw) {
                             float stemH = kind == 0 ? clumpH * 1.05f : kind == 4 ? clumpH * 1.25f : kind == 1 ? clumpH * 0.95f : clumpH * (0.35f + ((g >> 16) & 15) / 60.0f);
                             float lean = ra, tilt = stemH * 0.06f;
                             float tx = fx0 + cosf(lean) * tilt, ty = fy0 + sinf(lean) * tilt, tz = z + stemH;
-                            if (kind != 0 && kind != 4) blade(gBlades[1], fx0, fy0, stemH, 0.8f, ((g >> 20) & 255) / 256.0f * 3.14159265f, lean, tilt);   // the stem
+                            if (kind != 0 && kind != 4) blade(oB[1], fx0, fy0, stemH, 0.8f, ((g >> 20) & 255) / 256.0f * 3.14159265f, lean, tilt);   // the stem
                             float hs = kind == 0 ? clumpH * 0.65f : kind == 4 ? clumpH * 0.55f : kind == 1 ? 7.0f : kind == 2 ? 6.0f : 6.5f;   // head size
-                            auto& out = gFlowers[kind];
+                            auto& out = oF[kind];
                             float base = kind == 0 || kind == 4 ? z + stemH - hs * 1.6f : tz - hs * 0.5f;
                             float top = kind == 0 || kind == 4 ? z + stemH + hs * 0.4f : tz + hs * 0.5f;
                             float hw = kind == 0 || kind == 4 ? hs * 0.25f : hs * 0.5f;
@@ -4705,11 +4711,11 @@ static void DrawGrass(IDirect3DDevice9* d, float ex, float ey, float yaw) {
                             float mx = lx0 + ux * len * 0.5f * cosf(up * 1.3f), my = ly0 + uy * len * 0.5f * cosf(up * 1.3f), mz = z + 1 + len * 0.5f * sinf(up * 1.3f);
                             wl::Vtx A(lx0, ly0, z + 1, 0.5f, 1), B(mx + px * wd, my + py * wd, mz, 1, 0.5f), Cc(tx, ty, tz, 0.5f, 0), Dd(mx - px * wd, my - py * wd, mz, 0, 0.5f);
                             for (wl::Vtx* q3 : {&A, &B, &Cc, &Dd}) { q3->nx = 0; q3->ny = 0; q3->nz = 1; }
-                            auto& out = gFlowers[5];
+                            auto& out = oF[5];
                             out.push_back(A); out.push_back(B); out.push_back(Cc); out.push_back(A); out.push_back(Cc); out.push_back(Dd);
                         }
                     }
-                    count++;
+                    cnt++;
                     continue;
                 }
                 int tuft = (int)((h >> 20) % (uint32_t)tufts);
@@ -4734,8 +4740,36 @@ static void DrawGrass(IDirect3DDevice9* d, float ex, float ey, float yaw) {
                     for (wl::Vtx* q : {&A, &B, &C, &D}) { q->nx = 0; q->ny = 0; q->nz = 1; }   // lit like the ground
                     v.push_back(A); v.push_back(B); v.push_back(C); v.push_back(A); v.push_back(C); v.push_back(D);
                 }
-                count++;
+                cnt++;
             }
+        } while (0);
+    };
+    struct CellOut { std::vector<wl::Vtx> b[5], f[6], t[4]; size_t n = 0; };
+    static std::vector<CellOut> cellOut;
+    auto gen = [&]() {
+        for (auto& v : gBlades) v.clear();
+        for (auto& v : gFlowers) v.clear();
+        for (auto& v : gTufts) v.clear();
+        int rc = (swayMode == 2 ? (int)swayR + 256 : (int)farR) / 512 + 1;
+        int x0 = std::max(0, cx - rc), x1 = std::min(126, cx + rc), y0 = std::max(0, cy - rc), y1 = std::min(126, cy + rc);
+        if (x1 < x0 || y1 < y0) return;
+        int W = x1 - x0 + 1, H = y1 - y0 + 1, N = W * H;
+        if (!real) { for (int y = y0; y <= y1; y++) for (int x = x0; x <= x1; x++) genCell(x, y, gBlades, gFlowers, gTufts, count); return; }
+        if ((int)cellOut.size() < N) cellOut.resize(N);
+        auto task = [&](int i) {
+            CellOut& o = cellOut[i]; o.n = 0;
+            for (auto& v : o.b) v.clear(); for (auto& v : o.f) v.clear(); for (auto& v : o.t) v.clear();
+            genCell(x0 + i % W, y0 + i / W, o.b, o.f, o.t, o.n);
+        };
+        sky::ParallelRows(N, task);
+        size_t tb[5] = {}, tf[6] = {}, tt[4] = {};
+        for (int i = 0; i < N; i++) { for (int k = 0; k < 5; k++) tb[k] += cellOut[i].b[k].size(); for (int k = 0; k < 6; k++) tf[k] += cellOut[i].f[k].size(); for (int k = 0; k < 4; k++) tt[k] += cellOut[i].t[k].size(); }
+        for (int k = 0; k < 5; k++) gBlades[k].reserve(tb[k]); for (int k = 0; k < 6; k++) gFlowers[k].reserve(tf[k]); for (int k = 0; k < 4; k++) gTufts[k].reserve(tt[k]);
+        for (int i = 0; i < N; i++) {
+            CellOut& o = cellOut[i]; count += o.n;
+            for (int k = 0; k < 5; k++) gBlades[k].insert(gBlades[k].end(), o.b[k].begin(), o.b[k].end());
+            for (int k = 0; k < 6; k++) gFlowers[k].insert(gFlowers[k].end(), o.f[k].begin(), o.f[k].end());
+            for (int k = 0; k < 4; k++) gTufts[k].insert(gTufts[k].end(), o.t[k].begin(), o.t[k].end());
         }
     };
     // 7.40: the swaying ring kept between its updates (made again at most 30 times a second, or when you turn / move)

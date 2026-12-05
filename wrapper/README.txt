@@ -1,4 +1,4 @@
-MM6 DX9 v7.46 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v7.47 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,17 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+GRASS: FASTER, AND LESS SHINY (7.47)
+  - The grass was the largest part of MM6 DX9's own work each frame (5 - 15
+    ms while walking through meadows). It is now made on all the processor's
+    cores at once, each tile of ground on its own, then joined in the same
+    order - the very same grass, made several times faster. The reused lists
+    also mean far fewer memory allocations every frame.
+  - The grass gives back less light: its colours are a quarter darker (the
+    lighter tips and the odd dry blade kept, only deeper), so in sunlight it
+    no longer looks pale and shiny - closer to real grass, which takes in most
+    of the light that falls on it.
 
 NO MORE REBUILDING EVERY 2 SECONDS (7.46)
   The small copy of the world (for MM6's menus and saved games) is drawn on a
