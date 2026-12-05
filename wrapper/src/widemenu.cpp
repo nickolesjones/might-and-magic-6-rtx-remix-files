@@ -445,6 +445,7 @@ bool HsRead() {
                 int dx = atoi(f[6].c_str());
                 std::string s; for (size_t i = 8; i < f.size(); i++) { if (i > 8) s += ' '; s += f[i]; }
                 for (char& c : s) if (c == '\v') c = '\n';
+                s = s.substr(0, s.find('\0'));
                 x.s = Trim(s);
                 if (x.s.empty() || x.y < 0 || x.y >= 352 || (x.x < 462 && dx < 462)) continue;   // (the right-hand panel only)
                 texts.push_back(x);
@@ -460,7 +461,7 @@ bool HsRead() {
         std::sort(d.free.begin(), d.free.end(), byY); for (auto& b : d.btn) std::sort(b.t.begin(), b.t.end(), byY);
         hsD.btn.swap(d.btn); hsD.free.swap(d.free); hsD.screen = d.screen; hsD.hscreen = d.hscreen; hsD.pic = d.pic;
     }
-    return hsD.screen == Screen() && GetTickCount() - hsAt < 1500 && (!hsD.btn.empty() || !hsD.free.empty());
+    return hsD.screen == Screen() && GetTickCount() - hsAt < 1500 && !hsD.btn.empty();   // (8.08: no buttons found - MM6's own panel, 8.05's way)
 }
 std::string Joined(const std::vector<HsText>& v) { std::string s; for (auto& x : v) { if (!s.empty()) s += '\n'; s += x.s; } return s; }
 // the portrait (MM6's icons.lod: NPC%03d), kept by number

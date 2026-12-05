@@ -1817,9 +1817,10 @@ local function hsCatch(d, kind)
 	if str == 0 then return end
 	local dx, dy = 0, 0
 	if dlg ~= 0 then dx, dy = i4[dlg], i4[dlg + 4] end
-	local okS, t = pcall(mem.string, str, 2000, true)
-	if not okS or not t or t == "" then return end
-	t = t:gsub("\f%d%d%d%d%d", ""):gsub("[\r\t]", " ")
+	local okS, t = pcall(mem.string, str)                    -- (up to its end; 8.07 read 2000 bytes past it)
+	if not okS or type(t) ~= "string" or t == "" then return end
+	if #t > 1500 then t = t:sub(1, 1500) end
+	t = t:gsub("\f%d%d%d%d%d", ""):gsub("[\r\t]", " "):gsub("[%z\1-\8\11\12\14-\31\127-\255]", "")
 	local h = font ~= 0 and mem.u1[font + 5] or 12
 	local w = kind == 1 and i4[d.esp + 20] or 0
 	local dw = dlg ~= 0 and i4[dlg + 8] or 640
@@ -1838,12 +1839,20 @@ local function hsHook()
 	rawset(_G, "MM6DX9HouseHooks", n)
 end
 local function hsButtons(o)
-	local cnt = i4[0x4D46BC]
-	if cnt < 0 or cnt > 20 then return end
-	for k = 1, cnt - 1 do                                     -- (0: the adventure screen under everything)
-		local idx = i4[0x4CB5F8 + k * 4] - 1
-		if idx >= 0 and idx < 20 then
-			local dlg = 0x4D48F8 + idx * 0x54
+	-- 8.08: the house's dialogs themselves (0x4D50C0 the person's / topics, 0x4D50C4 the house), then every open one
+	-- (0x4D46BC holds the count less one - 8.07 read it as the count and found none)
+	local dlgs, seen = {}, {}
+	for _, a in ipairs({0x4D50C0, 0x4D50C4}) do local p = u4[a]; if p >= 0x4D48F8 and p < 0x4D48F8 + 20 * 0x54 then dlgs[#dlgs + 1] = p end end
+	local cnt = i4[0x4D46BC] + 1
+	if cnt > 0 and cnt <= 20 then
+		for k = 1, cnt - 1 do
+			local idx = i4[0x4CB5F8 + k * 4] - 1
+			if idx >= 1 and idx < 20 then dlgs[#dlgs + 1] = 0x4D48F8 + idx * 0x54 end
+		end
+	end
+	for k, dlg in ipairs(dlgs) do
+		if not seen[dlg] then
+			seen[dlg] = true
 			local ptr, guard = u4[dlg + 0x4C], 0
 			while ptr ~= 0 and guard < 80 do
 				guard = guard + 1

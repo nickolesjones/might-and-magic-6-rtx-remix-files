@@ -1,4 +1,4 @@
-MM6 DX9 v8.07 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v8.08 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,13 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+HOUSES: THE TOPICS ARE BACK (8.08)
+  - 8.07 showed only the house's name and no topics: it counted MM6's open dialogs one short (MM6 keeps the count
+    less one), so it found none of the house's buttons, and it read MM6's words 2000 bytes at a time, past their end,
+    so all but the first line were lost (and MM6_DX9_dialogs.txt filled with junk). Both fixed: the topics come from
+    the house's own dialogs, the words end where MM6's end.
+  - If no buttons are found, the panel is MM6's own again (8.05's way) rather than empty.
 
 HOUSES, SHOPS AND CONVERSATIONS: THE RIGHT-HAND PANEL DRAWN ANEW (8.07)
   - The panel of every house, shop, temple, tavern, bank, guild, training hall and conversation is now drawn anew:

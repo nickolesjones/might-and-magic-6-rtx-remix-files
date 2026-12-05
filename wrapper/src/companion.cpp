@@ -1409,10 +1409,13 @@ int Mm6RightButtons(std::vector<RECT>& out) {
     out.clear();
     // 8.07: the buttons of every open dialog but the adventure screen (houses keep theirs in the NPC dialog 0x4D50C0,
     // not in 0x4D50CC)
-    int cnt = LgI4(0x4D46BC); if (cnt < 0 || cnt > 20) return 0;
-    for (int k = 1; k < cnt; k++) {
-    int idx = LgI4(0x4CB5F8 + k * 4) - 1; if (idx < 0 || idx >= 20) continue;
-    uint32_t d = 0x4D48F8 + idx * 0x54;
+    // (8.08: 0x4D46BC holds the count less one; the house's own dialogs 0x4D50C0 / 0x4D50C4 first)
+    std::vector<uint32_t> dl;
+    for (uint32_t a : {0x4D50C0u, 0x4D50C4u}) { uint32_t p = (uint32_t)LgI4(a); if (p >= 0x4D48F8 && p < 0x4D48F8 + 20 * 0x54) dl.push_back(p); }
+    int cnt = LgI4(0x4D46BC) + 1;
+    if (cnt > 0 && cnt <= 20) for (int k = 1; k < cnt; k++) { int idx = LgI4(0x4CB5F8 + k * 4) - 1; if (idx >= 1 && idx < 20) dl.push_back(0x4D48F8 + idx * 0x54); }
+    std::sort(dl.begin(), dl.end()); dl.erase(std::unique(dl.begin(), dl.end()), dl.end());
+    for (uint32_t d : dl) {
     if (!LgReadable(d, 0x54)) continue;
     uint32_t ptr = (uint32_t)LgI4(d + 0x4C); int n = 0;
     while (ptr && n++ < 200 && LgReadable(ptr, 0x34)) {
