@@ -325,20 +325,84 @@ void ChooseRow(int i) {
     Mm6Queue(165, i - top);
     Diag("Wide menus: %s - row %d chosen (\"%s\"; MM6's page from %d, its row %d)", Screen() == 11 ? "Save" : "Load", i, LsName(i).c_str(), top, i - top);
 }
+// =============================== MM6's interface screens (character pages, houses and shops, conversations, chests)
+// They are MM6's own screen in two parts: the top (0,0 - 640,352: the page / the house's picture and its right-hand
+// panel - together almost exactly the shape of a 16:9 window) and the bottom band (the portraits and the status
+// line). The top fills the window's width as far as its height allows, the band is laid under it, both scaled the
+// same both ways, the rest new marble; every point maps back to the same spot of MM6's screen, so everything - the
+// inventory and dragging items, the shop's shelves, the topics - is MM6's own and works as it does.
+RECT spTop, spBot; double spK1 = 1, spK2 = 1;
+const int SP_SPLIT = 352;
+bool SplitScreen(int s) { return s == 4 || s == 7 || s == 10 || s == 13 || s == 15; }
+void LayoutSplit(int W, int H) {
+    double botShare = 0.16;                                     // the band's share of the height
+    int hb = (int)(H * botShare), ht = H - hb;
+    spK1 = std::min(W / 640.0, ht / (double)SP_SPLIT);
+    int tw = (int)(640 * spK1), th = (int)(SP_SPLIT * spK1);
+    spTop = RECT{(W - tw) / 2, 0, (W - tw) / 2 + tw, th};
+    spK2 = std::min(W / 640.0, (H - th) / (double)(480 - SP_SPLIT));
+    int bw = (int)(640 * spK2), bh = (int)((480 - SP_SPLIT) * spK2);
+    spBot = RECT{(W - bw) / 2, th + (H - th - bh) / 2, (W - bw) / 2 + bw, th + (H - th - bh) / 2 + bh};
+}
+// bilinear from MM6's 640x480 565 frame: source rows sy0..sy1, into the destination rectangle
+inline uint32_t C565(uint16_t c) { uint32_t r = (c >> 11) & 31, g = (c >> 5) & 63, b = c & 31; return 0xFF000000u | ((r << 3) | (r >> 2)) << 16 | ((g << 2) | (g >> 4)) << 8 | ((b << 3) | (b >> 2)); }
+void Piece(const uint16_t* fr, int sy0, int sy1, const RECT& d) {
+    int dw = d.right - d.left, dh = d.bottom - d.top, sh = sy1 - sy0;
+    if (dw <= 0 || dh <= 0) return;
+    std::vector<int> x0(dw), fx(dw);
+    for (int x = 0; x < dw; x++) { double sx = (x + 0.5) * 640.0 / dw - 0.5; if (sx < 0) sx = 0; int i = std::min(638, (int)sx); x0[x] = i; fx[x] = (int)((sx - i) * 256); }
+    for (int y = 0; y < dh; y++) {
+        int Y = d.top + y; if (Y < 0 || Y >= bmH) continue;
+        double sy = sy0 + (y + 0.5) * sh / (double)dh - 0.5; if (sy < sy0) sy = sy0;
+        int j = std::min(sy1 - 2, (int)sy); int fy = (int)((sy - j) * 256); if (j < 0) j = 0;
+        const uint16_t* r0 = fr + (size_t)j * 640; const uint16_t* r1 = r0 + 640;
+        uint32_t* o = bits + (size_t)Y * bmW + d.left;
+        for (int x = 0; x < dw; x++) {
+            int X = d.left + x; if (X < 0 || X >= bmW) continue;
+            uint32_t a = C565(r0[x0[x]]), b = C565(r0[x0[x] + 1]), c = C565(r1[x0[x]]), e = C565(r1[x0[x] + 1]);
+            int f = fx[x], g = fy; uint32_t out = 0xFF000000u;
+            for (int k = 0; k < 24; k += 8) {
+                int va = (a >> k) & 255, vb = (b >> k) & 255, vc = (c >> k) & 255, ve = (e >> k) & 255;
+                int top = va * (256 - f) + vb * f, bot = vc * (256 - f) + ve * f;
+                out |= (uint32_t)((top * (256 - g) + bot * g) >> 16) << k;
+            }
+            o[x] = out;
+        }
+    }
+}
+void DrawSplit(int W, int H, const uint16_t* fr) {
+    MakeBg(W, H); memcpy(bits, bg.data(), (size_t)W * H * 4);
+    int fw = std::max(2, (int)(3 * (H / 480.0)));
+    GoldFrame(0, 0, W, H, fw);
+    double u = H / 480.0; int uu = std::max(1, (int)lround(u));
+    if (spTop.left > 4) GoldFrame(spTop.left - 3 * uu, spTop.top, spTop.right + 3 * uu, spTop.bottom + 3 * uu, uu);
+    GoldFrame(spBot.left - 3 * uu, spBot.top - 3 * uu, spBot.right + 3 * uu, spBot.bottom + 3 * uu, uu);
+    GdiFlush();
+    Piece(fr, 0, SP_SPLIT, spTop);
+    Piece(fr, SP_SPLIT, 480, spBot);
+}
 DWORD shownAt = 0; int shownScreen = -1; uint64_t lastKey = 0;
 }
 
-static bool Wanted(int s) { return s == 1 || s == 11 || s == 12; }
+static bool Wanted(int s) { return s == 1 || s == 11 || s == 12 || SplitScreen(s); }
 bool WideMenu_Want() {
     static int on = -1; if (on < 0) on = Ini("WideMenus", 1) ? 1 : 0;
     return on && Wanted(Screen());
 }
 bool WideMenu_Active() { return shownAt && GetTickCount() - shownAt < 300 && Wanted(Screen()) && Screen() == shownScreen; }
 // the screen at the window's size (BGRA, top-down) - nullptr: not now
-const uint32_t* WideMenu_Frame(int W, int H) {
+const uint32_t* WideMenu_Frame(int W, int H, const uint16_t* fr) {
     if (!WideMenu_Want() || W < 320 || H < 240 || W > 8192 || H > 8192) return nullptr;
     if (!Surface(W, H)) return nullptr;
     int s = Screen();
+    if (SplitScreen(s)) {   // (7.98: MM6's own screen in two parts, recomposed every frame)
+        if (!fr) return nullptr;
+        if (W != lastW || H != lastH || s != shownScreen) { LayoutSplit(W, H); LayoutGM(W, H); LayoutLS(W, H); lastW = W; lastH = H; lastKey = ~0ull; }
+        DrawSplit(W, H, fr);
+        static int said[32] = {}; if (s < 32 && !said[s]) { said[s] = 1; Diag("Wide menus: MM6's screen %d over the window - its top %ldx%ld, its bottom band %ldx%ld (scaled %.2f / %.2f)", s, spTop.right - spTop.left, spTop.bottom - spTop.top, spBot.right - spBot.left, spBot.bottom - spBot.top, spK1, spK2); }
+        shownAt = GetTickCount(); shownScreen = s; lastKey = ~0ull;
+        return bits;
+    }
     bool resized = W != lastW || H != lastH || s != shownScreen;
     if (resized) { LayoutGM(W, H); LayoutLS(W, H); lastW = W; lastH = H; lastKey = ~0ull; if (s != shownScreen) { lsTop = 0; lsLastSel = -1; } }
     uint64_t key;
@@ -367,6 +431,12 @@ bool WideMenu_Map(POINT c, double& mx, double& my) {
     int fx, fy; Mm6FreeSpot(fx, fy);
     mx = fx; my = fy;
     if (shownScreen == 1) { for (int i = 0; i < 6; i++) if (PtInRect(&gm[i].r, c)) { mx = gm[i].mx; my = gm[i].my; } return true; }
+    if (SplitScreen(shownScreen)) {
+        if (PtInRect(&spTop, c)) { mx = (c.x - spTop.left + 0.5) / spK1; my = (c.y - spTop.top + 0.5) / spK1; }
+        else if (PtInRect(&spBot, c)) { mx = (c.x - spBot.left + 0.5) / spK2; my = SP_SPLIT + (c.y - spBot.top + 0.5) / spK2; }
+        mx = std::max(0.0, std::min(639.0, mx)); my = std::max(0.0, std::min(479.0, my));
+        return true;
+    }
     RECT r;
     if (PtInRect(&lsOk, c) && Mm6ButtonByAction(164, -1, r)) { mx = (r.left + r.right) / 2; my = (r.top + r.bottom) / 2; }
     else if (PtInRect(&lsBack, c) && Mm6ButtonByAction(166, -1, r)) { mx = (r.left + r.right) / 2; my = (r.top + r.bottom) / 2; }
@@ -374,7 +444,7 @@ bool WideMenu_Map(POINT c, double& mx, double& my) {
 }
 // a click (button down) on a redrawn screen that is handled here (true: not passed on)
 bool WideMenu_Click(POINT c, bool down) {
-    if (!WideMenu_Active() || shownScreen == 1) return false;
+    if (!WideMenu_Active() || shownScreen == 1 || SplitScreen(shownScreen)) return false;
     if (PtInRect(&lsUp, c)) { if (down) lsTop = std::max(0, lsTop - std::max(1, lsRows - 1)); return true; }
     if (PtInRect(&lsDown, c)) { if (down) lsTop = std::min(std::max(0, LsCount() - lsRows), lsTop + std::max(1, lsRows - 1)); return true; }
     int i = RowAt(c);
@@ -382,7 +452,7 @@ bool WideMenu_Click(POINT c, bool down) {
     return false;
 }
 bool WideMenu_Wheel(int delta) {
-    if (!WideMenu_Active() || shownScreen == 1) return false;
+    if (!WideMenu_Active() || shownScreen == 1 || SplitScreen(shownScreen)) return false;
     lsTop = std::max(0, std::min(std::max(0, LsCount() - lsRows), lsTop - (delta > 0 ? 3 : -3)));
     return true;
 }

@@ -1,4 +1,4 @@
-MM6 DX9 v7.97 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v7.98 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,14 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+MM6'S SCREENS REDRAWN - 3: CHARACTER PAGES, HOUSES, SHOPS, CONVERSATIONS, CHESTS (7.98)
+  - These screens are MM6's own, with everything on them live (the inventory and dragging items, the shelves, the
+    topics, the chest's grid), so they are laid out anew for the window instead of redrawn: MM6's screen in two parts
+    - its top (the page or the house's picture with its right-hand panel - together almost exactly 16:9) as wide and
+    tall as the window allows, and its bottom band (portraits, status line) under it - both at their own shape, new
+    marble and gold frames round them. Every point maps back to the same spot of MM6's screen, so everything works
+    exactly as in MM6. The render log says how each was laid out ("Wide menus: MM6's screen ...").
 
 THE GAME VIEW'S HUD: MM6'S RIGHT-HAND BUTTONS AND ITS STATUS LINE (7.97)
   - MM6's right-hand panel (its books and round buttons - quests, notes, maps, calendar, cast spell, rest, quick

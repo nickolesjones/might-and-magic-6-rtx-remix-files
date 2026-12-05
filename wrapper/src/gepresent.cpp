@@ -135,7 +135,7 @@ static void NoGeBox(HWND wnd, const RECT& c, RECT& box) {
 static int MenuSidesMode() { static int v = -1; if (v < 0) v = std::max(0, std::min(3, (int)GetPrivateProfileIntA("Display", "MenuSides", 3, (ExeDirPath() + "MM6_DX9.ini").c_str()))); return v; }
 static bool MenuSides() { return MenuSidesMode() != 0; }
 static bool noGeMenuShape = false;           // set by NoGeFrame for the frame being shown
-const uint32_t* WideMenu_Frame(int W, int H);
+const uint32_t* WideMenu_Frame(int W, int H, const uint16_t* fr);
 static void NoGeShowBox(HWND wnd, const RECT& c, RECT& show, RECT& gf) {
     NoGeBox(wnd, c, gf);
     static int fill = -1; if (fill < 0) fill = GetPrivateProfileIntA("Display", "StretchNoEnhancer", 1, (ExeDirPath() + "MM6_DX9.ini").c_str()) ? 1 : 0;
@@ -180,7 +180,7 @@ static bool NoGeFrame(HWND wnd, bool keyView) {
     // 7.94: MM6's screens redrawn for the window's shape (widemenu.cpp) - the whole window, MM6's buttons behind it
     if (!keyView) {
         RECT c; GetClientRect(wnd, &c);
-        const uint32_t* wp = c.right > 0 && c.bottom > 0 ? WideMenu_Frame((int)c.right, (int)c.bottom) : nullptr;
+        const uint32_t* wp = c.right > 0 && c.bottom > 0 ? WideMenu_Frame((int)c.right, (int)c.bottom, fr.data()) : nullptr;
         if (wp) {
             noGeMenuShape = false; regAt = 0;
             struct { BITMAPINFOHEADER h; DWORD m[3]; } wb = {};
