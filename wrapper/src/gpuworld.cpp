@@ -1280,8 +1280,8 @@ static void RemixWaterMod(uint64_t hash) {
         "                uniform asset info:mdl:sourceAsset = @AperturePBR_Translucent.mdl@\n"
         "                uniform token info:mdl:sourceAsset:subIdentifier = \"AperturePBR_Translucent\"\n"
         "                float inputs:ior_constant = 1.33\n"
-        "                color3f inputs:transmittance_color = (0.42, 0.80, 0.80)\n"
-        "                float inputs:transmittance_measurement_distance = 260\n"
+        "                color3f inputs:transmittance_color = (0.34, 0.72, 0.78)\n"
+        "                float inputs:transmittance_measurement_distance = 170\n"
         "                bool inputs:thin_walled = 0\n"
         "            }\n        }\n    }\n}\n";
     std::string old;
@@ -5372,7 +5372,7 @@ static void DrawOneWater(IDirect3DDevice9* d, float ex, float ey, float ez) {
     //  blue, at every distance; in the shallows at the shore the bed itself (above the floor) is still seen.
     //  [Display] RtxWaterFloor = 45 (units down; 0 = none)
     if (!solidW) {
-        static int floorDown = -1; if (floorDown < 0) floorDown = std::max(0, std::min(1000, (int)GetPrivateProfileIntA("Display", "RtxWaterFloor", 45, (ExeDirPath() + "MM6_DX9.ini").c_str())));
+        static int floorDown = -1; if (floorDown < 0) floorDown = std::max(0, std::min(1000, (int)GetPrivateProfileIntA("Display", "RtxWaterFloor", 75, (ExeDirPath() + "MM6_DX9.ini").c_str())));
         Tex* ft = nullptr;
         if (floorDown > 0) {
             auto it = texCache.find("w:floor3");
