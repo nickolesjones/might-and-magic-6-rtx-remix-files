@@ -1,4 +1,4 @@
-MM6 DX9 v8.25 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v8.26 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,15 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+THE SPELL BOOK REDRAWN (8.26)
+  - The spell book is drawn anew: the open school's eleven spells on a parchment spread (with the book's fold), each
+    with MM6's own spell picture from icons.lod (FIRE001..., AIR..., WTR..., EARTH..., SPRT..., MIND..., BODY...,
+    LITE..., DARK...), its name and spell points, the quick spell marked; spells not learnt are a faint empty place.
+  - The panel: the schools the hero has spells in, each with its emblem (the open one marked) - a click opens that
+    school (the hero's own spell book page) - then "Set as Quick Spell", "Cast Spell" (MM6's own buttons) and Leave.
+  - A click on a learnt spell is MM6's click on that spell: choosing it, casting it, as in MM6. The party's cards
+    below switch whose book it is.
 
 QUESTS, AUTO NOTES, MAP, CALENDAR REDRAWN (8.25)
   - MM6's Info screen is drawn anew in the same style: the page's name as the title (Current Quests, Auto Notes, the

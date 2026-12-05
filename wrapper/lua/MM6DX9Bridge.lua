@@ -1170,6 +1170,11 @@ local function command(p)
 			openChest = nil
 			code = 0; return
 		end
+		if op == 16 then                                  -- 8.26: the redrawn spell book: open school a (0..8) of the chosen hero
+			local pc = Party[Game.CurrentPlayer or 0]
+			if pc and a >= 0 and a <= 8 then pcall(function() pc.SpellBookPage = a end); code = 0 else code = 1 end
+			return
+		end
 		if op == 7 then                                   -- X on the backpack page
 			if (Game.CurrentScreen ~= 7 and Game.CurrentScreen ~= 15) or tonumber(Game.CurrentCharScreen) ~= 103 then code = 3; return end
 			code = sortCurrent() and 0 or 1; return
@@ -1942,6 +1947,21 @@ local function houseFeed()
 				local n = Game.GetNPCFromPtr(p)
 				if n then o[#o + 1] = "N\t" .. (n.Pic or 0) .. "\t" .. tostring(n.Name or ""):gsub("[\t\n]", " ") end
 			end
+		end
+	end)
+	-- 8.26: the spell book (8): the chosen hero's page and quick spell (Z), each school's known spells (P2: school,
+	-- count), the page's eleven spells (L: slot, id, name, spell points, known)
+	pcall(function()
+		if i4[0x4BCDD8] ~= 8 then return end
+		local pl = Party[Game.CurrentPlayer or 0]; if not pl then return end
+		local page = pl.SpellBookPage or 0
+		o[#o + 1] = "Z\t" .. page .. "\t" .. (pl.QuickSpell or 0)
+		for sc = 0, 8 do local n = 0; for i = 1, 11 do if pl.Spells[sc * 11 + i] then n = n + 1 end end; o[#o + 1] = "P2\t" .. sc .. "\t" .. n end
+		for i = 1, 11 do
+			local id = page * 11 + i
+			local tx = Game.SpellsTxt[id]
+			local cost = 0; pcall(function() cost = tx.SpellPointsNormal or tx.SpellPoints[1] or 0 end)
+			o[#o + 1] = "L\t" .. (i - 1) .. "\t" .. id .. "\t" .. clean(tx and tx.Name or "") .. "\t" .. cost .. "\t" .. (pl.Spells[id] and 1 or 0)
 		end
 	end)
 	-- 8.26: MM6's Info screen (3): which page (X: 200 quests, 201 auto notes, 202 map, 203 calendar), the quests
