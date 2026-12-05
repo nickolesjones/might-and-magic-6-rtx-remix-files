@@ -565,12 +565,81 @@ static void PerfBoost() {
     SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED);
     Diag("Performance boost: graphics card choice for MM6.exe %s; power throttling %s; priority %s; kept awake", gpu, thr, pr ? "above normal" : "unchanged");
 }
+
+// ---- 7.67: mouse look of MM6 DX9's own. GrayFace's mouse look did not turn the view any more (the cursor did not lock
+// in, the view stayed put). In the game view the mouse now turns the party left / right and looks up / down by itself:
+// raw mouse movement (Windows' raw input - not the cursor, so no edge stops it) goes straight into MM6's party
+// direction and look angle, and the cursor is kept on the middle of MM6's 3D view - a click hits what is straight
+// ahead. Middle mouse button or Caps Lock: mouse look off / on (free cursor); holding the right button frees the cursor
+// while held. Not while a menu, a dialog or the controller is in use, and not while GrayFace's own mouse look has the
+// cursor (hidden). MM6_DX9.ini [Controls] MouseLook=0 turns it off, MouseLookSpeed (100 = normal), MouseLookInvert,
+// MouseLookMaxPitch (MM6's look-angle units, 128 = MM6's own limit).
+static bool RenderRect(RECT& r);
+static volatile LONG mlDx = 0, mlDy = 0; static volatile bool mlRight = false; static volatile LONG mlToggles = 0;
+static LRESULT CALLBACK MlWnd(HWND h, UINT m, WPARAM w, LPARAM l) {
+    if (m == WM_INPUT) {
+        RAWINPUT ri; UINT sz = sizeof ri;
+        if (GetRawInputData((HRAWINPUT)l, RID_INPUT, &ri, &sz, sizeof(RAWINPUTHEADER)) != (UINT)-1 && ri.header.dwType == RIM_TYPEMOUSE) {
+            const RAWMOUSE& rm = ri.data.mouse;
+            if (!(rm.usFlags & MOUSE_MOVE_ABSOLUTE)) { InterlockedExchangeAdd(&mlDx, rm.lLastX); InterlockedExchangeAdd(&mlDy, rm.lLastY); }
+            if (rm.usButtonFlags & RI_MOUSE_MIDDLE_BUTTON_DOWN) InterlockedIncrement(&mlToggles);
+            if (rm.usButtonFlags & RI_MOUSE_RIGHT_BUTTON_DOWN) mlRight = true;
+            if (rm.usButtonFlags & RI_MOUSE_RIGHT_BUTTON_UP) mlRight = false;
+        }
+    }
+    return DefWindowProcA(h, m, w, l);
+}
+static int MlIni(const char* k, int def) { return GetPrivateProfileIntA("Controls", k, def, (ExeDirPath() + "MM6_DX9.ini").c_str()); }
+static void MouseLook_Init() {
+    if (!MlIni("MouseLook", 1)) { Log("mouse look: off (MM6_DX9.ini [Controls] MouseLook=0)"); return; }
+    WNDCLASSA wc = {}; wc.lpfnWndProc = MlWnd; wc.hInstance = GetModuleHandleA(NULL); wc.lpszClassName = "MM6DX9MouseLook";
+    RegisterClassA(&wc);
+    HWND h = CreateWindowExA(0, wc.lpszClassName, "", 0, 0, 0, 0, 0, HWND_MESSAGE, NULL, wc.hInstance, NULL);
+    RAWINPUTDEVICE rid = {0x01, 0x02, RIDEV_INPUTSINK, h};
+    Log("mouse look: %s", h && RegisterRawInputDevices(&rid, 1, sizeof rid) ? "raw mouse input on" : "raw mouse input could not be registered");
+}
+static void MouseLook_Tick() {
+    static int on = -1, speed = 100, invert = 0, maxP = 128; static bool active = false, wasActive = false; static LONG togSeen = 0;
+    if (on < 0) { on = MlIni("MouseLook", 1) ? 1 : 0; speed = std::max(10, std::min(400, MlIni("MouseLookSpeed", 100))); invert = MlIni("MouseLookInvert", 0); maxP = std::max(32, std::min(400, MlIni("MouseLookMaxPitch", 128))); }
+    LONG dx = InterlockedExchange(&mlDx, 0), dy = InterlockedExchange(&mlDy, 0);
+    if (!on) return;
+    LONG tg = mlToggles; if (tg != togSeen) { if (Win_AppActive()) active = !active ? true : false; togSeen = tg; }
+    static bool capsWas = false; bool caps = (GetKeyState(VK_CAPITAL) & 1) != 0;
+    static bool capsInit = false; if (!capsInit) { capsInit = true; capsWas = caps; }
+    if (caps != capsWas) { capsWas = caps; if (Win_AppActive()) active = !active; }
+    static bool first = true; if (first) { first = false; active = true; }
+    auto rdI = [](uint32_t a) { return IsBadReadPtr((void*)(uintptr_t)a, 4) ? INT32_MIN : *(volatile int32_t*)(uintptr_t)a; };
+    int scr = rdI(0x4BCDD8), mm = rdI(0x5F811C), where = rdI(0x6107D4);
+    CURSORINFO ci = {sizeof ci}; bool cursorShown = GetCursorInfo(&ci) && (ci.flags & CURSOR_SHOWING);
+    bool use = active && !mlRight && g_hwnd && Win_AppActive() && !Menu_IsOpen() && !Pad_InUse() && scr == 0 && mm == -1 && (where == 1 || where == 2) && cursorShown;
+    if (use != wasActive) { wasActive = use; Diag("Mouse look: %s", use ? "on (the mouse turns the view; middle button or Caps Lock for a free cursor)" : "free cursor"); }
+    if (!use) return;
+    const uint32_t DIR = 0x908CA4, LOOK = 0x908CA8;
+    if ((dx || dy) && !IsBadWritePtr((void*)(uintptr_t)DIR, 8)) {
+        static float ax = 0, ay = 0;
+        float k = 0.32f * speed / 100.0f;
+        ax += dx * k; ay += dy * k * (invert ? -1.0f : 1.0f);
+        int ix = (int)ax, iy = (int)ay; ax -= ix; ay -= iy;
+        volatile int32_t* d = (volatile int32_t*)(uintptr_t)DIR; volatile int32_t* lk = (volatile int32_t*)(uintptr_t)LOOK;
+        if (ix) *d = ((*d - ix) % 2048 + 2048) % 2048;
+        if (iy) *lk = std::max(-maxP, std::min(maxP, (int)*lk - iy));
+    }
+    // the cursor on the middle of MM6's 3D view (where the window shows it)
+    int x1 = rdI(0x9DE398), y1 = rdI(0x9DE39C), x2 = rdI(0x9DE3A0), y2 = rdI(0x9DE3A4);
+    if (!(x1 >= 0 && x2 > x1 + 50 && x2 < 640 && y1 >= 0 && y2 > y1 + 50 && y2 < 480)) { x1 = 8; y1 = 8; x2 = 468; y2 = 352; }
+    RECT rr; if (!RenderRect(rr) || rr.right <= rr.left) return;
+    POINT c = {rr.left + (LONG)((x1 + x2) * 0.5 * (rr.right - rr.left) / 640), rr.top + (LONG)((y1 + y2) * 0.5 * (rr.bottom - rr.top) / 480)};
+    ClientToScreen(g_hwnd, &c);
+    POINT cur; GetCursorPos(&cur);
+    if (abs(cur.x - c.x) > 1 || abs(cur.y - c.y) > 1) SetCursorPos(c.x, c.y);
+}
 static DWORD WINAPI CompanionThread(LPVOID) {
     companionTid = GetCurrentThreadId();
     PerfBoost();
     kbHook = SetWindowsHookExA(WH_KEYBOARD_LL, LLKeyboard, GetModuleHandleA(NULL), 0);
     msHook = SetWindowsHookExA(WH_MOUSE_LL, LLMouse, GetModuleHandleA(NULL), 0);
     Log("companion thread started, keyboard hook %s, mouse hook %s", kbHook ? "ok" : "failed", msHook ? "ok" : "failed");
+    MouseLook_Init();
     DWORD lastFind = 0;
     // 1 ms timer resolution so the stick is read every ~2 ms: camera turning from the stick then reaches the game
     // in small, even steps every frame instead of a lump every 16 ms (that was the jitter).
@@ -595,6 +664,7 @@ static DWORD WINAPI CompanionThread(LPVOID) {
         Snap_Tick();
         Crash_Tick();
         Hud_Tick();
+        MouseLook_Tick();
         LoadGame_Tick();
         SaveDel_Tick();
         CpRing_Tick();

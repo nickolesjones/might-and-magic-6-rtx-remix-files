@@ -1,4 +1,4 @@
-MM6 DX9 v7.66 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v7.67 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,16 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+MOUSE LOOK OF ITS OWN (7.67)
+  - GrayFace's mouse look no longer turned the view. MM6 DX9 now has its own: in the game view the mouse turns the
+    party left / right and looks up / down (Windows' raw mouse movement, so the screen edge never stops it), and the
+    cursor stays on the middle of the 3D view - a click hits what is straight ahead.
+  - Middle mouse button or Caps Lock: free cursor (for the portraits, buttons, map) and back. Holding the right
+    button frees the cursor while held. Off by itself in menus, dialogs, with the controller, and while GrayFace's own
+    mouse look has the cursor.
+  - MM6_DX9.ini [Controls]: MouseLook=0 (off), MouseLookSpeed=100 (sensitivity, 10 - 400), MouseLookInvert=1,
+    MouseLookMaxPitch=128 (how far up / down, MM6's own limit is 128).
 
 MM6'S OWN 3D DRAWING SKIPPED WITHOUT THE ENHANCER (7.66)
   - Without the Graphics Enhancer MM6 still drew its whole 3D view on the processor every frame - a picture that is
