@@ -1,4 +1,4 @@
-MM6 DX9 v7.76 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v7.77 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,19 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+THE REGULAR DIRECT3D 9 MODE LIKE RTX MODE: WHOLE SCREEN, RIGHT SHAPE (7.77)
+  - Until now the regular mode (Graphics output Direct3D 9, not RTX) always ran with the Graphics Enhancer, which
+    drew the world inside MM6's 640x480 picture, shown at 4:3 with black bars - the world did not scale to the screen.
+  - Now the regular mode works as RTX mode does: without the enhancer ([General] Enhancer = 0, the default), MM6 DX9
+    takes DxWrapper's Direct3D 9 device and shows the picture itself, with one fixed picture at the screen's full
+    resolution:
+      - the game view over the whole screen, the world at the screen's shape with square pixels, MM6 DX9's own HUD
+        over it (7.75), clicks on the world landing on what is under the cursor;
+      - MM6's own screens (menus, character pages, houses) at their 4:3 shape, as large as the screen allows (7.76);
+      - MM6's own drawing of the 3D view skipped indoors and outdoors (7.71 / 7.74).
+  - [Display] NoEnhancerWorld = 0: the regular mode as before (DxWrapper shows MM6's frame). [General] Enhancer = 1:
+    the Graphics Enhancer back in both modes.
 
 MM6'S OWN SCREENS IN THEIR OWN SHAPE; THE GIANT GOLD RING (7.76)
   - Without the Graphics Enhancer, MM6's own 640x480 pictures (menus, character pages, houses, chests) were

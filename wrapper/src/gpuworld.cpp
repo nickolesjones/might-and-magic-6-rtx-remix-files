@@ -6777,7 +6777,7 @@ static bool DrawImpl(IDirect3DDevice9* d, int vx, int vy, int vw, int vh, int fw
     //  down shift (it refuses only a sideways one). Outdoors the clicks (ddraw.dll's picking) use the same view.
     // 7.75: the game view over the whole window (no enhancer, RTX): MM6's view's height fills the window's height (the
     //  same view up and down as MM6's), its horizon at the same height in it, the centre in the middle of the window
-    const bool fullNow = C == &ctxMain && g_fullView && g_cfg.dx9Output == 2 && f > 1;
+    const bool fullNow = C == &ctxMain && g_fullView && f > 1;   // (7.77: the regular Direct3D 9 mode too)
     if (fullNow) {
         int bx1 = Rd<int32_t>(0x9DE398), by1 = Rd<int32_t>(0x9DE39C), bx2 = Rd<int32_t>(0x9DE3A0), by2 = Rd<int32_t>(0x9DE3A4);
         if (!(bx1 >= 0 && bx2 > bx1 + 50 && bx2 < 640 && by1 >= 0 && by2 > by1 + 50 && by2 < 480)) { bx1 = 8; by1 = 8; bx2 = 468; by2 = 351; }

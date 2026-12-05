@@ -52,6 +52,16 @@ FARPROC RealDDraw(const char* name) {
                 Log("RTX Remix: %s %s; d3d9.dll in use: %s; .trex folder %s", rd.c_str(), r ? "loaded" : "NOT found",
                     got[0] ? got : "(none)", GetFileAttributesA((ExeDir() + ".trex").c_str()) != INVALID_FILE_ATTRIBUTES ? "found" : "missing");
                 if (cur) GePresent_HookRemix(cur);
+            } else if (g_cfg.gpuWorld && GetPrivateProfileIntA("General", "Enhancer", 0, (ExeDir() + "MM6_DX9.ini").c_str()) == 0
+                       && GetPrivateProfileIntA("Display", "NoEnhancerWorld", 1, (ExeDir() + "MM6_DX9.ini").c_str()) != 0) {
+                // 7.77: the regular Direct3D 9 mode without the enhancer - DxWrapper's device (Windows' Direct3D 9) is
+                //  taken as in RTX mode, so MM6 DX9 shows the picture itself there too: the game view over the whole
+                //  screen, MM6's own screens at their 4:3 shape
+                char sys[MAX_PATH] = ""; GetSystemDirectoryA(sys, MAX_PATH);
+                HMODULE cur = GetModuleHandleA("d3d9.dll");
+                if (!cur) cur = LoadLibraryA((std::string(sys) + "\\d3d9.dll").c_str());
+                Log("Direct3D 9 mode: Windows' d3d9.dll %s", cur ? "loaded - DxWrapper's device will be taken" : "NOT loaded");
+                if (cur) GePresent_HookRemix(cur);
             }
             std::string w = ExeDir() + "dxwrapper.dll";
             if (GetFileAttributesA(w.c_str()) != INVALID_FILE_ATTRIBUTES) {

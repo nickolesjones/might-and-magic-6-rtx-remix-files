@@ -974,8 +974,13 @@ static void SyncIniFiles(const std::string& dir, bool companion) {
     bool gpuWorld = dxo != 0 && GetPrivateProfileIntA("General", "GpuWorld", 1, ini.c_str()) != 0;
     bool d3dOnly = companion;                 // the enhancer's OpenGL renderer stays off: only Direct3D 9 draws
     if (companion && Exists(dir + "Scripts\\Global")) PatchGeMenuUnused(dir, gpuWorld);   // (7.57)
-    if (companion && remix && gpuWorld) SetEnhancer(dir, GetPrivateProfileIntA("General", "Enhancer", 0, ini.c_str()) != 0);   // (7.58)
-    else if (companion) SetEnhancer(dir, true);                       // (without RTX + GPU world the enhancer draws the world)
+    // (7.77: in the regular Direct3D 9 mode too - MM6 DX9 shows the world without the enhancer there as in RTX mode)
+    const bool noGeWorld = GetPrivateProfileIntA("Display", "NoEnhancerWorld", 1, ini.c_str()) != 0;
+    if (companion && gpuWorld && (remix || noGeWorld)) SetEnhancer(dir, GetPrivateProfileIntA("General", "Enhancer", 0, ini.c_str()) != 0);   // (7.58)
+    else if (companion) SetEnhancer(dir, true);                       // (without the GPU world the enhancer draws the world)
+    // 7.77: MM6 DX9 shows the picture itself (no enhancer): DxWrapper's device gets the same fixed back buffer at the
+    //  screen's size and depth buffer in the regular mode as in RTX mode
+    const bool ownFrame = remix || (companion && gpuWorld && noGeWorld && GetPrivateProfileIntA("General", "Enhancer", 0, ini.c_str()) == 0);
     ch |= KvSet(cfg, "NoGpuRenderer", d3dOnly ? "1" : "0");
     ch |= KvSet(cfg, "Remix", remix ? "1" : "0");
     ch |= KvSet(cfg, "GpuWorld", gpuWorld ? "1" : "0");
@@ -1236,7 +1241,7 @@ static void SyncIniFiles(const std::string& dir, bool companion) {
         // window, the display mode in full screen - at any resolution. (4.3 used the desktop's size: in a smaller window
         // RTX Remix showed only black.) The window is never resized while RTX Remix runs.
         int pw = 0, ph = 0;
-        if (remix) {
+        if (ownFrame) {
             int full = GetPrivateProfileIntA("Display", "GrayFaceFullscreen", -1, ini.c_str());
             std::string gf = dir + "MM6.ini";
             if (full == 0) { pw = GetPrivateProfileIntA("Settings", "WindowWidth", 0, gf.c_str()); ph = GetPrivateProfileIntA("Settings", "WindowHeight", 0, gf.c_str()); }
@@ -1257,19 +1262,19 @@ static void SyncIniFiles(const std::string& dir, bool companion) {
             int rh = GetPrivateProfileIntA("Display", "RenderHeight", 0, ini.c_str());
             if (rh >= 480 && rh != ph) g_syncLog += "RTX mode: Resolution " + std::to_string(rh) + " lines - RTX Remix draws at the " + (full == 0 ? std::string("window's") : std::string("screen's")) + " size; set its render resolution with ALT+X (DLSS)\r\n";
             if (pw < 640 || ph < 480) { pw = ph = 0; }
-            else g_syncLog += "RTX mode: Direct3D 9 picture " + std::to_string(pw) + " x " + std::to_string(ph) + (full == 0 ? " (window)" : " (full screen)") + "\r\n";
+            else g_syncLog += std::string(remix ? "RTX mode" : "Direct3D 9 mode") + ": Direct3D 9 picture " + std::to_string(pw) + " x " + std::to_string(ph) + (full == 0 ? " (window)" : " (full screen)") + "\r\n";
         }
         char nb[16];
-        IniSet(dir + "dxwrapper.ini", "Dd7to9", "DdrawUseNativeResolution", remix && !pw ? "1" : "0");
+        IniSet(dir + "dxwrapper.ini", "Dd7to9", "DdrawUseNativeResolution", ownFrame && !pw ? "1" : "0");
         snprintf(nb, sizeof nb, "%d", pw); IniSet(dir + "dxwrapper.ini", "Dd7to9", "DdrawOverrideWidth", nb);
         snprintf(nb, sizeof nb, "%d", ph); IniSet(dir + "dxwrapper.ini", "Dd7to9", "DdrawOverrideHeight", nb);
         // 4.61: "Stretch to screen" - MM6's 640x480 screens (title, menus GrayFace shows) are scaled up to fill the whole
         // picture at its resolution, as GrayFace's own stretch does (and as its mouse mapping expects)
         bool stretchOn = GetPrivateProfileIntA("Display", "Stretch", 0, ini.c_str()) != 0;
-        IniSet(dir + "dxwrapper.ini", "Dd7to9", "DdrawMaintainAspectRatio", remix && !stretchOn ? "1" : "0");
+        IniSet(dir + "dxwrapper.ini", "Dd7to9", "DdrawMaintainAspectRatio", ownFrame && !stretchOn ? "1" : "0");
         if (remix) g_syncLog += std::string("RTX mode: MM6's 640x480 screens scaled to the full picture") + (stretchOn ? " (stretched to fill)\r\n" : " (4:3 kept)\r\n");
         // the GPU world needs a depth buffer in DxWrapper's device (RTX Remix draws it there): D24S8
-        IniSet(dir + "dxwrapper.ini", "Dd7to9", "DdrawOverrideStencilFormat", remix && gpuWorld ? "75" : "0");
+        IniSet(dir + "dxwrapper.ini", "Dd7to9", "DdrawOverrideStencilFormat", ownFrame && gpuWorld ? "75" : "0");
     }
     // 4. the Graphics Enhancer's ini (read once at start): with Force Full HD on, start straight in the Full HD world
     //    (New HUD, HD textures, graphics card renderer; supersampling off, it does nothing in Full HD)

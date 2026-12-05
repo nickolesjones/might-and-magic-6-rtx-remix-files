@@ -60,9 +60,10 @@ static bool GeInstalled() {
 }
 // 7.59: MM6 DX9 shows MM6's frames itself (RTX mode, no enhancer frames): DxWrapper's own picture of them did not show
 //  in RTX Remix (a plain blue-grey screen: its one textured quad was not taken as the interface)
+static bool remixMode = false;            // DxWrapper's device taken (RTX Remix's, or Windows' Direct3D 9 without the enhancer, 7.77)
 static bool NoGeRoute() {
     static int on = -1; if (on < 0) on = GetPrivateProfileIntA("Display", "NoEnhancerWorld", 1, (ExeDirPath() + "MM6_DX9.ini").c_str()) ? 1 : 0;
-    if (!on || g_cfg.dx9Output != 2 || !GpuWorld_Enabled()) return false;
+    if (!on || !remixMode || g_cfg.dx9Output == 0 || !GpuWorld_Enabled()) return false;   // (7.77: the regular Direct3D 9 mode too)
     if (lastGeFrame && GetTickCount() - lastGeFrame < 1500) return false;
     return true;
 }
@@ -85,7 +86,7 @@ static int noGeBoxMode = -1; static DWORD noGeShownAt = 0; static HWND noGeWnd =
 static DWORD noGeFullAt = 0; static bool noGeFullNow = false;
 static bool NoGeFullWanted() {
     static int cfg = -1; if (cfg < 0) cfg = GetPrivateProfileIntA("Display", "FullView", 1, (ExeDirPath() + "MM6_DX9.ini").c_str()) ? 1 : 0;
-    return cfg == 1 && g_cfg.dx9Output == 2 && g_cfg.ownHud && GpuWorld_Enabled();
+    return cfg == 1 && g_cfg.dx9Output != 0 && g_cfg.ownHud && GpuWorld_Enabled();
 }
 bool GePresent_NoGeFull() { return noGeFullAt && GetTickCount() - noGeFullAt < 400; }
 static void NoGeBox(HWND wnd, const RECT& c, RECT& box) {
@@ -188,8 +189,24 @@ static void NoteForeignDraw(IDirect3DDevice9* d, const char* what) {
 static HRESULT STDMETHODCALLTYPE Hk_DPUP(IDirect3DDevice9* d, D3DPRIMITIVETYPE t, UINT n, const void* v, UINT s) { NoteForeignDraw(d, "DrawPrimitiveUP"); return DropForeign(d) ? D3D_OK : realDPUP(d, t, n, v, s); }
 static HRESULT STDMETHODCALLTYPE Hk_DIPUP(IDirect3DDevice9* d, D3DPRIMITIVETYPE t, UINT a, UINT b, UINT c, const void* i, D3DFORMAT f, const void* v, UINT s) { return DropForeign(d) ? D3D_OK : realDIPUP(d, t, a, b, c, i, f, v, s); }
 static HRESULT STDMETHODCALLTYPE Hk_SR(IDirect3DDevice9* d, IDirect3DSurface9* a, const RECT* b, IDirect3DSurface9* c, const RECT* e, D3DTEXTUREFILTERTYPE f) { return DropForeign(d) ? D3D_OK : realSR(d, a, b, c, e, f); }
+static bool RouteNoGe(HWND w);
 static HRESULT STDMETHODCALLTYPE Hk_Present(IDirect3DDevice9* d, const RECT* a, const RECT* b, HWND w, const RGNDATA* r) {
-    if (!ownPresent) {
+    if (!ownPresent && RouteNoGe(w)) return D3D_OK;
+    if (!ownPresent) g_diag.grayFace++;               // DxWrapper showing MM6's / GrayFace's own frame
+    HRESULT hr = realPresent(d, a, b, w, r);
+    if (FAILED(hr)) Diag_Fail(DR_GDI, hr == D3DERR_DEVICELOST ? "RTX Remix device lost on Present" : "Present into RTX Remix failed");
+    return hr;
+}
+// 7.77: the regular Direct3D 9 mode - DxWrapper may present through Direct3D 9Ex
+typedef HRESULT (STDMETHODCALLTYPE *PresentEx_t)(IDirect3DDevice9Ex*, const RECT*, const RECT*, HWND, const RGNDATA*, DWORD);
+static PresentEx_t realPresentEx;
+static HRESULT STDMETHODCALLTYPE Hk_PresentEx(IDirect3DDevice9Ex* d, const RECT* a, const RECT* b, HWND w, const RGNDATA* r, DWORD f) {
+    if (!ownPresent && RouteNoGe(w)) return D3D_OK;
+    if (!ownPresent) g_diag.grayFace++;
+    return realPresentEx(d, a, b, w, r, f);
+}
+static bool RouteNoGe(HWND w) {
+    {
         bool route = NoGeRoute(), view = route && InGameView();
         HWND wnd = w ? w : devWnd ? devWnd : GetActiveWindow();
         // 7.60: every frame MM6 DX9 shows instead of DxWrapper's has DxWrapper's own draw dropped (from the next frame
@@ -200,14 +217,11 @@ static HRESULT STDMETHODCALLTYPE Hk_Present(IDirect3DDevice9* d, const RECT* a, 
             bool was = noGeActive;
             mine = NoGeFrame(wnd, view);
             noGeActive = mine;
-            if (mine) return D3D_OK;
+            if (mine) return true;
             if (was) { /* (DxWrapper's draws were dropped: what it drew is gone, MM6 DX9 could not show its own) */ }
         } else noGeActive = false;
     }
-    if (!ownPresent) g_diag.grayFace++;               // DxWrapper showing MM6's / GrayFace's own frame
-    HRESULT hr = realPresent(d, a, b, w, r);
-    if (FAILED(hr)) Diag_Fail(DR_GDI, hr == D3DERR_DEVICELOST ? "RTX Remix device lost on Present" : "Present into RTX Remix failed");
-    return hr;
+    return false;
 }
 typedef HRESULT (STDMETHODCALLTYPE *Reset_t)(IDirect3DDevice9*, D3DPRESENT_PARAMETERS*);
 static Reset_t realReset;
@@ -240,7 +254,6 @@ static HRESULT STDMETHODCALLTYPE Hk_Reset(IDirect3DDevice9* d, D3DPRESENT_PARAME
     }
     return hr;
 }
-static bool remixMode = false;
 static bool PatchSlot(void** slot, void* fn, void** old) {
     DWORD op; if (!VirtualProtect(slot, sizeof(void*), PAGE_EXECUTE_READWRITE, &op)) return false;
     if (old) *old = *slot;
@@ -290,10 +303,29 @@ static ULONG STDMETHODCALLTYPE Hk_DevRelease(IDirect3DDevice9* d) {
     return r;
 }
 volatile bool g_privateDeviceCreate = false;   // the private Full HD device (gpuworld.cpp): not DxWrapper's - not taken
+static void TakeDevice(IDirect3DDevice9** out, D3DPRESENT_PARAMETERS* pp);
 static HRESULT STDMETHODCALLTYPE Hk_CreateDevice(IDirect3D9* o, UINT a, D3DDEVTYPE t, HWND w, DWORD fl, D3DPRESENT_PARAMETERS* pp, IDirect3DDevice9** out) {
     if (g_privateDeviceCreate) return realCreateDevice(o, a, t, w, fl, pp, out);
     HRESULT hr = realCreateDevice(o, a, t, w, fl | D3DCREATE_MULTITHREADED, pp, out);
-    if (SUCCEEDED(hr) && out && *out) {
+    if (SUCCEEDED(hr)) TakeDevice(out, pp);
+    return hr;
+}
+typedef HRESULT (STDMETHODCALLTYPE *CreateDeviceEx_t)(IDirect3D9Ex*, UINT, D3DDEVTYPE, HWND, DWORD, D3DPRESENT_PARAMETERS*, D3DDISPLAYMODEEX*, IDirect3DDevice9Ex**);
+static CreateDeviceEx_t realCreateDeviceEx; static CreateDevice_t realCreateDevice2;
+static HRESULT STDMETHODCALLTYPE Hk_CreateDevice2(IDirect3D9* o, UINT a, D3DDEVTYPE t, HWND w, DWORD fl, D3DPRESENT_PARAMETERS* pp, IDirect3DDevice9** out) {
+    if (g_privateDeviceCreate) return realCreateDevice2(o, a, t, w, fl, pp, out);
+    HRESULT hr = realCreateDevice2(o, a, t, w, fl | D3DCREATE_MULTITHREADED, pp, out);
+    if (SUCCEEDED(hr)) TakeDevice(out, pp);
+    return hr;
+}
+static HRESULT STDMETHODCALLTYPE Hk_CreateDeviceEx(IDirect3D9Ex* o, UINT a, D3DDEVTYPE t, HWND w, DWORD fl, D3DPRESENT_PARAMETERS* pp, D3DDISPLAYMODEEX* dm, IDirect3DDevice9Ex** out) {
+    if (g_privateDeviceCreate) return realCreateDeviceEx(o, a, t, w, fl, pp, dm, out);
+    HRESULT hr = realCreateDeviceEx(o, a, t, w, fl | D3DCREATE_MULTITHREADED, pp, dm, out);
+    if (SUCCEEDED(hr)) TakeDevice((IDirect3DDevice9**)out, pp);
+    return hr;
+}
+static void TakeDevice(IDirect3DDevice9** out, D3DPRESENT_PARAMETERS* pp) {
+    if (out && *out) {
         if (sharedTex) { IDirect3DTexture9* t = sharedTex; sharedTex = nullptr; shW = shH = 0; t->Release(); }
         ReleasePrev(); ReleaseSkyTex();
         sharedDev = *out;
@@ -311,8 +343,13 @@ static HRESULT STDMETHODCALLTYPE Hk_CreateDevice(IDirect3D9* o, UINT a, D3DDEVTY
         Diag("RTX Remix device made by DxWrapper: back buffer %ux%u %s", pp ? pp->BackBufferWidth : 0, pp ? pp->BackBufferHeight : 0, pp && pp->Windowed ? "windowed" : "full screen");
         Log("RTX Remix: DxWrapper's device %p, back buffer %ux%u %s - the enhancer's frames go into it", sharedDev,
             pp ? pp->BackBufferWidth : 0, pp ? pp->BackBufferHeight : 0, pp && pp->Windowed ? "windowed" : "full screen");
+        IDirect3DDevice9Ex* ex = nullptr;
+        if (!realPresentEx && SUCCEEDED(sharedDev->QueryInterface(__uuidof(IDirect3DDevice9Ex), (void**)&ex)) && ex) {
+            void** vx = *(void***)ex;
+            PatchSlot(&vx[121], (void*)Hk_PresentEx, (void**)&realPresentEx);
+            ex->Release();
+        }
     }
-    return hr;
 }
 void GePresent_HookRemix(HMODULE m) {
     if (realCreateDevice || !m) return;
@@ -323,6 +360,17 @@ void GePresent_HookRemix(HMODULE m) {
     void** vt = *(void***)o;
     if (PatchSlot(&vt[16], (void*)Hk_CreateDevice, (void**)&realCreateDevice)) remixMode = true;
     o->Release();
+    // (7.77: Windows' Direct3D 9 - DxWrapper may make its device through Direct3D 9Ex)
+    typedef HRESULT (WINAPI *Create9Ex)(UINT, IDirect3D9Ex**);
+    if (Create9Ex fx = g_cfg.dx9Output != 2 ? (Create9Ex)GetProcAddress(m, "Direct3DCreate9Ex") : nullptr) {
+        IDirect3D9Ex* ox = nullptr;
+        if (SUCCEEDED(fx(D3D_SDK_VERSION, &ox)) && ox) {
+            void** vx = *(void***)ox;
+            if (vx[16] != (void*)Hk_CreateDevice) PatchSlot(&vx[16], (void*)Hk_CreateDevice2, (void**)&realCreateDevice2);
+            PatchSlot(&vx[20], (void*)Hk_CreateDeviceEx, (void**)&realCreateDeviceEx);
+            ox->Release();
+        }
+    }
     Log("RTX Remix: CreateDevice %s", remixMode ? "hooked" : "NOT hooked");
 }
 static bool MemOk(uint32_t a, size_t n);

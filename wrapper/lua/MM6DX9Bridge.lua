@@ -1577,7 +1577,7 @@ do
 end
 local function skipState(v) rawset(_G, "MM6DX9SkipState", v) end
 if not skipWorld then skipState(3) elseif not (remix and gpuWorld) then skipState(4) end
-if remix and gpuWorld and skipWorld and type(mem.hookfunction) == "function" then
+if gpuWorld and skipWorld and type(mem.hookfunction) == "function" then
 	local okHead = true
 	for i = 1, #WORLD_DRAW_HEAD do okHead = okHead and mem.u1[WORLD_DRAW + i - 1] == WORLD_DRAW_HEAD[i] end
 	skipState(okHead and 1 or 2)
@@ -1603,7 +1603,7 @@ end
 -- up its camera and works out what is in view (0x433040 - kept: the GPU world takes its indoor camera from there), then
 -- draws every wall, floor and sprite on the processor - that part is skipped when ddraw.dll filled the picking buffer.
 local INDOOR_DRAW, INDOOR_DRAW_HEAD, INDOOR_SETUP = 0x4346E0, {0x51, 0x53, 0x56, 0x57, 0xE8}, 0x433040
-if remix and gpuWorld and skipWorld and type(mem.hookfunction) == "function" and type(mem.call) == "function" then
+if gpuWorld and skipWorld and type(mem.hookfunction) == "function" and type(mem.call) == "function" then
 	local okHead = true
 	for i = 1, #INDOOR_DRAW_HEAD do okHead = okHead and mem.u1[INDOOR_DRAW + i - 1] == INDOOR_DRAW_HEAD[i] end
 	-- (the call in it must still go to 0x433040)
