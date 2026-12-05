@@ -52,6 +52,7 @@ static Present_t realPresent; static bool ownPresent = false;
 static bool MemOk(uint32_t a, size_t n);
 static DWORD lastGeFrame = 0; static bool inOwnDraw = false; static volatile bool noGeActive = false; static bool noGeFrameNow = false;
 static bool BlitShared(const void* bits, const BITMAPINFO* bmi, int sx, int sy, int sw, int sh, int dx, int dy, int dw, int dh, HWND wnd);
+static bool wideOpaqueNow = false;   // (8.24)
 // 7.59: is the Graphics Enhancer installed at all (its loader script there, not renamed .lua.off by launch.exe)
 static bool GeInstalled() {
     static int g = -1;
@@ -204,10 +205,10 @@ static bool NoGeFrame(HWND wnd, bool keyView) {
             wb.h.biSize = sizeof(BITMAPINFOHEADER); wb.h.biWidth = c.right; wb.h.biHeight = -c.bottom; wb.h.biPlanes = 1; wb.h.biBitCount = 32; wb.h.biCompression = BI_RGB;
             if (!csInit) { InitializeCriticalSection(&cs); csInit = true; }
             EnterCriticalSection(&cs);
-            noGeFrameNow = true;
+            noGeFrameNow = true; wideOpaqueNow = true;
             bool ok = BlitShared(wp, (const BITMAPINFO*)&wb, 0, 0, c.right, c.bottom, 0, 0, c.right, c.bottom, wnd);
             if (ok) { noGeShownAt = GetTickCount(); noGeWnd = wnd; }
-            noGeFrameNow = false;
+            noGeFrameNow = false; wideOpaqueNow = false;
             LeaveCriticalSection(&cs);
             if (ok) { g_diag.shownRemix++; Stat_Frame(); return true; }
         }
@@ -629,11 +630,14 @@ static bool BlitShared(const void* bits, const BITMAPINFO* bmi, int sx, int sy, 
     int W = h.biWidth, H = abs(h.biHeight), bpp = h.biBitCount / 8;
     if (sx < 0 || sy < 0 || sx + sw > W || sy + sh > H) return false;
     size_t pitch = ((size_t)W * h.biBitCount + 31) / 32 * 4;
-    bool keyed = !movieFrame && (fmt == D3DFMT_R5G6B5 || fmt == D3DFMT_X8R8G8B8) && GpuWorld_TakeKeyed(W, H);
+    bool keyed = !movieFrame && !wideOpaqueNow && (fmt == D3DFMT_R5G6B5 || fmt == D3DFMT_X8R8G8B8) && GpuWorld_TakeKeyed(W, H);
     // 4.61: a frame without the world key (a menu, the character screen, a paused screen) while in a map: its darkened
     // key colour (the world as the enhancer shows it behind menus) becomes see-through, RTX Remix's world drawn under it
     bool menuKey = false;
-    if (!keyed && !movieFrame && g_cfg.rtxMenuWorld && GpuWorld_Enabled() && (fmt == D3DFMT_R5G6B5 || fmt == D3DFMT_X8R8G8B8)) {
+    // 8.24: a redrawn screen of MM6 DX9's own (houses, shops, rest, the character screen, chests, the game menu...) is
+    //  solid - the menus' see-through key (purple / magenta) is not looked for in it: the purple of a portrait's
+    //  background, of a gown, let the world through
+    if (!keyed && !movieFrame && !wideOpaqueNow && g_cfg.rtxMenuWorld && GpuWorld_Enabled() && (fmt == D3DFMT_R5G6B5 || fmt == D3DFMT_X8R8G8B8)) {
         const uint32_t WHERE = 0x6107D4, MAIN_MENU_CODE = 0x5F811C;    // 1 indoor, 2 outdoor; -1 = in the game
         int where = MemOk(WHERE, 4) ? *(const int32_t*)(uintptr_t)WHERE : 0;
         menuKey = (where == 1 || where == 2) && MemOk(MAIN_MENU_CODE, 4) && *(const int32_t*)(uintptr_t)MAIN_MENU_CODE == -1;
@@ -696,7 +700,7 @@ static bool BlitShared(const void* bits, const BITMAPINFO* bmi, int sx, int sy, 
     // drawn as solid pieces (4.24: RTX Remix did not show the one alpha-blended frame over its world: no HUD)
     int hx0 = sw, hy0 = sh, hx1 = -1, hy1 = -1;
     // 6.52: not keyed while in the game (not the main menu), not a movie: the key colour left in it goes black
-    const bool unkeyBlack = !keyed && !movieFrame && (fmt == D3DFMT_R5G6B5 || fmt == D3DFMT_X8R8G8B8) && MemOk(0x5F811C, 4) && *(const int32_t*)(uintptr_t)0x5F811C == -1;
+    const bool unkeyBlack = !keyed && !movieFrame && !wideOpaqueNow && (fmt == D3DFMT_R5G6B5 || fmt == D3DFMT_X8R8G8B8) && MemOk(0x5F811C, 4) && *(const int32_t*)(uintptr_t)0x5F811C == -1;
     static std::vector<uint32_t> rowBuf;
     if (keyed && (int)rowBuf.size() < sw) rowBuf.resize(sw);
     const bool skyOver = keyed && sx == 0 && sw == W && (GpuWorld_SkyPrepare(sw, sh) || true);   // 5.95 / 5.97 (6.01: menus too; the last one kept a moment)

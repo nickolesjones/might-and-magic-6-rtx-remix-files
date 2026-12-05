@@ -1,4 +1,4 @@
-MM6 DX9 v8.23 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v8.24 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,20 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+NO WORLD THROUGH PORTRAITS; WORDS BELOW THE TOPICS; STABLES; REST WITH MOUNTAINS (8.24)
+  - The world showed through portraits and pictures on every redrawn screen: RTX mode looks for the menus' see-through
+    colour (purple / magenta) in every frame, and a portrait's purple background, a gown, took it. MM6 DX9's own
+    redrawn screens are solid now - nothing in them is see-through.
+  - What a person says is no longer a box like a button at the top: it sits below the topics, down to the gold line,
+    with a thin gold rule above it, and scrolls with the mouse wheel when it is long (a thin gold bar shows where).
+  - MM6's grey text box no longer shows on the picture: talking in the street (no clear picture of the place yet),
+    the picture above the box is shown, enlarged to fill.
+  - Stables and boats: a journey's words ("Travel Cost 25 gold", "2 days to Castle Ironfist") are one row; when the
+    owner is the only person there they are only in the head ("Aaron the Stablemaster" under the house's name).
+  - Rest as MM6's: a sky by the hour - night with stars, warm dawn and dusk, blue day - the sun or the moon on its arc
+    going down behind three ranges of mountains, the time large with the date; it all moves while you rest or wait.
+    No stray portrait in its head any more.
 
 TEMPLES: NAMES IN THE HEAD, HEAL AND DONATE AS THEIR OWN ROWS (8.23)
   - The house's name ("New Sorpigal Temple") and its owner's ("Joshua the Healer") were rows: MM6 writes them on its
