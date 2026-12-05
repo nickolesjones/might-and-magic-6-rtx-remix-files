@@ -1944,6 +1944,11 @@ local function houseFeed()
 			end
 		end
 	end)
+	-- 8.22: the time (R: hour, minute, day, month, year) for the redrawn Rest
+	pcall(function()
+		local t = Game.Time
+		o[#o + 1] = string.format("R\t%d\t%d\t%d\t%d\t%d", math.floor(t / const.Hour) % 24, math.floor(t / const.Minute) % 60, math.floor(t / const.Day) % 28 + 1, math.floor(t / const.Month) % 12 + 1, Game.Year or 0)
+	end)
 	-- 8.18: the shop's own goods (V: slot, picture, name, value) on its Buy pages, the chosen hero's pack (W: x, y, w,
 	-- h cells, picture, name, broken, identified, value) on Sell / Identify / Repair - drawn by ddraw.dll itself
 	pcall(function()

@@ -1,4 +1,4 @@
-MM6 DX9 v8.21 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v8.22 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,15 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+REST AND "ENTER ...?" REDRAWN; THE RING GONE EVERYWHERE (8.22)
+  - Rest drawn anew: the sky at the hour (night with stars, day blue), the sun or the moon on its arc over the ground,
+    the time large with the day, month and year; the panel: Rest & Heal 8 Hours, Wait until Dawn, Wait 1 Hour, Wait 5
+    Minutes, Leave - each tied to MM6's own button (its actions 97, 109, 96, 95, 167), the party's cards below.
+  - MM6's question at a dungeon or place ("Enter Abandoned Temple?") drawn anew: the place's own picture large, its
+    name and description in the panel, "Enter ..." and "Leave" (MM6's actions 411 / 412).
+  - MM6's gold ring round the chosen hero's portrait is off on every screen (its size is ignored by MM6 - it came out
+    huge over the party, in the spell book too).
 
 THE NEXT SCREENS: WHAT MM6 HAS ON THEM, WRITTEN DOWN (8.21)
   - The screens still MM6's own - Quests / Autonotes / Map / Calendar (3), Rest (5), the spell book (8), MM6's

@@ -1646,7 +1646,9 @@ void HouseRing_Apply() {
     if (ok < 0) { ok = LgReadable(J, 2) && (*(volatile uint8_t*)J == 0x74 || *(volatile uint8_t*)J == 0xEB) && *(volatile uint8_t*)(J + 1) == 0x7E ? 1 : 0; Diag("Hero ring in houses: MM6's code at 0x435445 %s", ok ? "as expected - skipped in houses" : "not as expected - left alone"); }
     if (ok != 1) return;
     int sc = LgI4(0x4BCDD8);
-    uint8_t want = (sc == 13 || sc == 4) ? 0xEB : 0x74;
+    // (8.22: everywhere - MM6's size for it is ignored, the ring came out huge over the party on every screen of
+    //  MM6's own, the spell book's too; MM6 DX9's own screens and HUD show the chosen hero themselves)
+    uint8_t want = 0xEB; (void)sc;
     if (*(volatile uint8_t*)J != want) {
         DWORD old; if (VirtualProtect((void*)(uintptr_t)J, 1, PAGE_EXECUTE_READWRITE, &old)) { *(volatile uint8_t*)J = want; VirtualProtect((void*)(uintptr_t)J, 1, old, &old); FlushInstructionCache(GetCurrentProcess(), (void*)(uintptr_t)J, 1); }
     }
