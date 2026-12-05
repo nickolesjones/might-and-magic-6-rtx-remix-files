@@ -412,6 +412,7 @@ void GpuWorld_Snapshot(IDirect3DDevice9* d, IDirect3DSurface9* src, int x0, int 
 }
 static DWORD hdLastOk = 0;                                            // last Full HD world drawn on the card
 static void ShotPrivate();                                            // RTX mode: the menu picture from the private device
+static bool shotPass = false;                                         // (7.44: drawing that small picture - no grass, reeds, clouds, rain in it)
 static bool MenuWorldRtx();
 bool Hud_Active();
 void GpuWorld_PasteShot(int32_t buf, int32_t w, int32_t h, int32_t pitch) {
@@ -575,7 +576,7 @@ static std::string DxcDir() {
 //  processor, the card, RTX Remix) and suggestions that keep the look. [Display] PerfLog = 1 (0 = off).
 namespace perf {
 enum { S_COLLECT, S_SETUP, S_TERRAIN, S_WATER, S_WAVES, S_SPRITES, S_GRASS, S_REEDS, S_SKY, S_REST, S_HDWORLD, S_PICK, S_N };
-static const char* NAMES[S_N] = {"sprites gathered", "map / camera setup", "terrain & buildings", "water (all)", "  of it: moving waves", "sprites, trees, 3D objects", "grass", "reeds", "sky, clouds, weather", "the rest", "Full HD world (private device)", "click picture"};
+static const char* NAMES[S_N] = {"sprites gathered", "map / camera setup", "terrain & buildings", "water (all)", "  of it: moving waves", "sprites, trees, 3D objects", "grass", "reeds", "sky, clouds, weather", "the rest", "Full HD world (private device)", "menu picture (small copy of the world)"};
 static double secMs[S_N]; static LARGE_INTEGER qf, lap; static bool on = false; static int frames = 0;
 static double upBytes = 0, upCalls = 0, dpCalls = 0, prims = 0, texBytes = 0, texCount = 0, frameMsSum = 0, frameMsWorst = 0, drawMsSum = 0;
 static LARGE_INTEGER lastFrame; static DWORD t0 = 0;
@@ -4908,6 +4909,13 @@ static Tex* CloudSheetTex(int q, int var, int layer) {
     const int pal = SkyPal();                                              // (6.11: lit by the hour - glowing, not lit by RTX Remix)
     char key[40]; snprintf(key, sizeof key, "cls2:%d:%d:%d:%d", q, var, layer, pal);
     auto it = texCache.find(key); if (it != texCache.end()) return it->second.ok ? &it->second : nullptr;
+    // 7.44: a new sheet (the hour or the weather changed: 12 of them at once) froze the game for a moment - now at most
+    //  one is made a frame, its rows over the worker threads; until it is there the same sheet of another hour is used
+    static DWORD madeAt = 0; DWORD nowT = GetTickCount();
+    if (madeAt && nowT - madeAt < 40) {
+        for (int op = 0; op < 4; op++) { if (op == pal) continue; char k2[40]; snprintf(k2, sizeof k2, "cls2:%d:%d:%d:%d", q, var, layer, op); auto i2 = texCache.find(k2); if (i2 != texCache.end() && i2->second.ok) return &i2->second; }
+        return nullptr;
+    }
     const int N = 256; wl::Image im; im.w = im.h = N; im.px.resize((size_t)N * N);
     float base = (q >= 3 ? 0.55f : q == 2 ? 0.74f : q == 1 ? 0.88f : 0.97f) * (0.80f + 0.10f * layer);
     int sd = 300 + var * 17 + layer * 5;
@@ -4916,7 +4924,7 @@ static Tex* CloudSheetTex(int q, int var, int layer) {
         float p1 = sky::Puffs(u * 5.0f, v * 5.0f, sd + 7), p2 = sky::Puffs(u * 11.0f + 2.3f, v * 11.0f, sd + 9), p3 = sky::Puffs(u * 23.0f, v * 23.0f, sd + 11);
         return big * 0.42f + p1 * 0.26f + p2 * 0.19f + p3 * 0.11f;   // (6.70: puffier - rounder, more small puffs round the edges)
     };
-    for (int y = 0; y < N; y++) for (int x = 0; x < N; x++) {
+    auto row = [&](int y) { for (int x = 0; x < N; x++) {
         float u = (x + 0.5f) / N, v = (y + 0.5f) / N, dx = u - 0.5f, dy = v - 0.5f;
         float r = sqrtf(dx * dx * 1.0f + dy * dy * 1.8f) * 2.0f;                       // (a longish patch)
         float n0 = field(u, v), shape = n0 - r * (0.55f + 0.1f * layer) + 0.18f;
@@ -4931,8 +4939,9 @@ static Tex* CloudSheetTex(int q, int var, int layer) {
         float l = base * (0.62f + 0.38f * lit) * day;
         int cr = (int)std::min(255.0f, l * 255 * tr), cg = (int)std::min(255.0f, l * 255 * tg), cb = (int)std::min(255.0f, l * 255 * tb);
         im.px[(size_t)y * N + x] = (uint32_t)(a * 255) << 24 | (uint32_t)cr << 16 | (uint32_t)cg << 8 | (uint32_t)cb;
-    }
-    return Upload(key, im);
+    } };
+    sky::ParallelRows(N, row);
+    Tex* made = Upload(key, im); madeAt = GetTickCount(); return made;
 }
 static void DrawClouds3D(IDirect3DDevice9* d, float ex, float ey, float ez) {
     if (!Clouds3DOn()) return;
@@ -6861,13 +6870,13 @@ static bool DrawImpl(IDirect3DDevice9* d, int vx, int vy, int vw, int vh, int fw
         }
     }
     perf::Lap(perf::S_SPRITES);
-    if (where == 2) DrawGrass(d, ex, ey, yaw);
+    if (where == 2 && !shotPass) DrawGrass(d, ex, ey, yaw);
     perf::Lap(perf::S_GRASS);
-    if (where == 2 && skyPassMode != 1) DrawReeds(d, ex, ey);
+    if (where == 2 && skyPassMode != 1 && !shotPass) DrawReeds(d, ex, ey);
     perf::Lap(perf::S_REEDS);           // (6.55)                          // (6.02: in the sky check too - the sky was laid over grass)
-    if (where == 2) DrawClouds3D(d, ex, ey, ez);                       // (5.98: RTX - the clouds as 3D shapes)
+    if (where == 2 && !shotPass) DrawClouds3D(d, ex, ey, ez);                       // (5.98: RTX - the clouds as 3D shapes)
     if (where == 2 && RtxWorldSkyOn()) DrawSkyWorld(d, ex, ey, ez);   // (5.94 / 6.05: the sky as a dome in the world, behind everything)
-    if (where == 2 && g_cfg.realWeather) DrawPrecip(d, ex, ey, ez);
+    if (where == 2 && g_cfg.realWeather && !shotPass) DrawPrecip(d, ex, ey, ez);
     perf::Lap(perf::S_SKY);
     if (fogOn) d->SetRenderState(D3DRS_FOGENABLE, FALSE);
     if (inScene) d->EndScene();
@@ -7369,7 +7378,9 @@ static void ShotPrivate() {
     C = &ctxHD; drawLit = false;
     dev->SetRenderTarget(0, rt); dev->SetDepthStencilSurface(dsS);
     double pkT0 = perf::on ? perf::Now() : 0;
+    shotPass = true;
     bool ok = DrawImpl(dev, 0, 0, 640, 480, 640, 480);
+    shotPass = false;
     if (perf::on) { perf::secMs[perf::S_PICK] += perf::Now() - pkT0; perf::lapAt = perf::Now(); }
     C = oldC; drawLit = oldLit;
     if (!ok || FAILED(dev->GetRenderTargetData(rt, sys))) return;

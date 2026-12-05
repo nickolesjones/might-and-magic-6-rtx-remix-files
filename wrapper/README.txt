@@ -1,4 +1,4 @@
-MM6 DX9 v7.43 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v7.44 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,21 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+FEWER HITCHES (7.44)
+  From your performance log: the game froze for a moment now and then (frames
+  of 1 - 8 seconds, and 55 - 190 ms on average in some stretches). Two causes
+  were in MM6 DX9's own drawing:
+  - The 3D clouds' pictures: when the hour of the day or the weather changed,
+    12 cloud pictures were made at once on the drawing thread. Now at most one
+    is made at a time, spread over all the processor's cores, and until a new
+    one is ready the clouds keep the picture they had - no freeze.
+  - The small copy of the world MM6 keeps for its menus and saved games
+    (drawn every 2 seconds, and twice a second in menus) drew the grass,
+    reeds, 3D clouds and rain too - none of which can be seen at that size.
+    It now leaves them out, so it costs far less. Its line in the performance
+    log is now called "menu picture (small copy of the world)" (it was
+    "click picture").
 
 NO WATER ON DRY GROUND (7.43)
   On the desert (and other maps with low dirt at the edge) square pools of
