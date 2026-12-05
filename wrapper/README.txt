@@ -1,4 +1,4 @@
-MM6 DX9 v7.55 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v7.56 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,21 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+STANDING ALONE, STAGE 1: MM6 DX9'S OWN HD PICTURES (7.56)
+  The first step to not needing the Graphics Enhancer: MM6 DX9 now makes its
+  own HD versions of MM6's textures and sprites. For each picture: the
+  dithering (stray single pixels of MM6's 256 colours) is cleaned, it is
+  enlarged 2 or 4 times with Lanczos-3 (sharp, no blocks; textures still tile
+  without seams, sprites keep a clean edge with no dark fringe), then lightly
+  sharpened. Each picture is made once and kept in MM6DX9Cache.
+  - Now: every texture and sprite the Enhancer has NO HD version of gets ours
+    (before, those were drawn at MM6's original size). Ground tiles keep their
+    "real ground" and shore tiles stay exact.
+  - [Display] OwnHD = 1 uses ours for everything and ignores the Enhancer's HD
+    art completely - the look the game will have without the Enhancer. Try it
+    and compare. (OwnHD = 0, the default: the Enhancer's art where it has some.)
+  - [Display] OwnUpscale = 0 switches our HD pictures off.
 
 LESS FOR RTX REMIX TO DO EVERY FRAME (7.55)
   - Decorations (bushes, rocks, flowers, statues - hundreds of them, standing

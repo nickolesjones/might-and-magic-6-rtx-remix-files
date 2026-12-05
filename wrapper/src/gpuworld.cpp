@@ -19,6 +19,7 @@
 #include "common.h"
 #include "wlod.h"
 #include "proctree.h"
+#include "upscale.h"
 #include <psapi.h>
 #include <cstdarg>
 #include "dxtc.h"
@@ -413,6 +414,7 @@ void GpuWorld_Snapshot(IDirect3DDevice9* d, IDirect3DSurface9* src, int x0, int 
 static DWORD hdLastOk = 0;                                            // last Full HD world drawn on the card
 static void ShotPrivate();                                            // RTX mode: the menu picture from the private device
 static bool shotPass = false;
+static bool g_ownUpscaled = false;                                    // (7.56: the picture just made is ours: no second smoothing)
 static bool pickOnlyPass = false;                                     // (7.52: RTX - the HD world for MM6's mouse only: no picture)                                         // (7.44: drawing that small picture - no grass, reeds, clouds, rain in it)
 static bool MenuWorldRtx();
 bool Hud_Active();
@@ -1142,7 +1144,7 @@ static Tex* Upload(const std::string& key, const wl::Image& srcIn) {
         { pt::Kind tk = pt::KindOf(t.name); if (tk == pt::BROADLEAF || tk == pt::CHERRY) { if (!pt::CrownLeafTex(im, t.shape.crownBot, t.crown)) t.crown = wl::Image(); } }   // (6.69)
     }
     wl::Image smooth;
-    if (!priv && key.compare(0, 2, "s:") == 0 && SmoothSpritesOn() && SmoothSprite(im, smooth)) {
+    if (!priv && !g_ownUpscaled && key.compare(0, 2, "s:") == 0 && SmoothSpritesOn() && SmoothSprite(im, smooth)) {
         pim = &smooth;
         static int nSm = 0; if (++nSm == 1 || nSm % 500 == 0) Diag("GPU world: sprites smoothed - %d (e.g. %s %dx%d -> %dx%d)", nSm, key.c_str() + 2, im.w, im.h, smooth.w, smooth.h);
     }
@@ -1180,6 +1182,43 @@ static Tex* Upload(const std::string& key, const wl::Image& srcIn) {
     return &t;
 }
 // a bitmap of the game (BitmapsLod.Bitmaps[id]) as a texture; nullptr if it can't be had
+// 7.56 (standing alone, stage 1): MM6 DX9's own HD pictures (upscale.h) - for every texture and sprite the Graphics
+//  Enhancer has no HD version of, and for all of them with [Display] OwnHD = 1 (the Enhancer's HD art not used at all:
+//  the game no longer needs it). Each made once and kept on disk (MM6DX9Cache, by the hash of the original picture).
+static int OwnHDMode() { static int v = -1; if (v < 0) v = std::max(0, std::min(1, (int)GetPrivateProfileIntA("Display", "OwnHD", 0, (ExeDirPath() + "MM6_DX9.ini").c_str()))); return v; }
+static bool OwnUpscaleOn() { static int v = -1; if (v < 0) v = GetPrivateProfileIntA("Display", "OwnUpscale", 1, (ExeDirPath() + "MM6_DX9.ini").c_str()) ? 1 : 0; return v == 1; }
+static std::string DxcDir();
+static bool OwnUpscale(const wl::Image& src, wl::Image& out, int f, bool sprite) {
+    uint64_t h = 1469598103934665603ull;
+    auto mix = [&](const void* p, size_t n) { const uint8_t* b = (const uint8_t*)p; for (size_t i = 0; i < n; i++) { h ^= b[i]; h *= 1099511628211ull; } };
+    const uint32_t ver = 756; mix(&ver, 4); mix(&f, 4); uint8_t sp = sprite; mix(&sp, 1); mix(&src.w, 4); mix(&src.h, 4); mix(src.px.data(), src.px.size() * 4);
+    char fn[64]; snprintf(fn, sizeof fn, "%016llx.ups", (unsigned long long)h);
+    std::string path = DxcDir() + fn;
+    if (g_cfg.texDiskCache) {
+        HANDLE fh = CreateFileA(path.c_str(), GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+        if (fh != INVALID_HANDLE_VALUE) {
+            int32_t wh[2] = {}; DWORD rd = 0; bool ok = false;
+            if (ReadFile(fh, wh, 8, &rd, NULL) && rd == 8 && wh[0] == src.w * f && wh[1] == src.h * f) {
+                out.w = wh[0]; out.h = wh[1]; out.px.resize((size_t)wh[0] * wh[1]);
+                ok = ReadFile(fh, out.px.data(), (DWORD)(out.px.size() * 4), &rd, NULL) && rd == out.px.size() * 4;
+            }
+            CloseHandle(fh);
+            if (ok) return true;
+        }
+    }
+    if (!up::Upscale(src, out, f, sprite)) return false;
+    if (g_cfg.texDiskCache) {
+        HANDLE fh = CreateFileA((path + ".tmp").c_str(), GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
+        if (fh != INVALID_HANDLE_VALUE) {
+            int32_t wh[2] = {out.w, out.h}; DWORD wr = 0;
+            bool ok = WriteFile(fh, wh, 8, &wr, NULL) && WriteFile(fh, out.px.data(), (DWORD)(out.px.size() * 4), &wr, NULL) && wr == out.px.size() * 4;
+            CloseHandle(fh);
+            if (ok) MoveFileExA((path + ".tmp").c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING); else DeleteFileA((path + ".tmp").c_str());
+        }
+    }
+    static int nUp = 0; if (++nUp == 1 || nUp % 200 == 0) Diag("GPU world: own HD pictures made - %d (e.g. %dx%d -> %dx%d)", nUp, src.w, src.h, out.w, out.h);
+    return true;
+}
 static Tex* BitmapTex(int id) {
     if (id < 0 || id >= 4096) return nullptr;
     if ((int)bmpById.size() <= id) { bmpById.resize(id + 1, nullptr); bmpName.resize(id + 1); }
@@ -1200,12 +1239,22 @@ static Tex* BitmapTex(int id) {
         wl::Image im; const uint8_t* r; uint32_t sz;
         const uint8_t* hr; uint32_t hs; wl::Image hi;
         bool orig = name[0] && FindBitmap(name, r, sz);
-        if (name[0] && FindBitmapHD(name, hr, hs) && wl::DecodeBitmap(hr, hs, hi)) {
+        if (name[0] && OwnHDMode() == 0 && FindBitmapHD(name, hr, hs) && wl::DecodeBitmap(hr, hs, hi)) {
             // HD: the picture from the enhancer's archive, the repeats by MM6's own size of it
             int ow = orig ? Get<uint16_t>(r + 24) : Rd<int16_t>(e + 0x18), oh = orig ? Get<uint16_t>(r + 26) : Rd<int16_t>(e + 0x1A);
             t = Upload(key, hi);
             if (t->ok && ow > 0 && oh > 0 && ow <= 4096 && oh <= 4096) { t->uw = ow; t->uh = oh; }
-        } else if (orig && wl::DecodeBitmap(r, sz, im)) t = Upload(key, im);
+        } else if (orig && wl::DecodeBitmap(r, sz, im)) {
+            // 7.56: no HD version (or OwnHD = 1) - our own: 4x (2x from 256), not for the ground tiles (made real
+            //  ground on their own) nor the shore tiles (their cyan marks where the water is - kept exact)
+            int big = std::max(im.w, im.h), f = big <= 128 ? 4 : big <= 256 ? 2 : 1;
+            bool shore = false; for (uint32_t c : im.px) if (IsKeyCyan(c)) { shore = true; break; }
+            wl::Image upI;
+            if (f > 1 && OwnUpscaleOn() && !g_groundUp && !shore && OwnUpscale(im, upI, f, false)) {
+                t = Upload(key, upI);
+                if (t->ok) { t->uw = im.w; t->uh = im.h; }
+            } else t = Upload(key, im);
+        }
         else {
             // not in MM6's files (a new texture): the game's own copy in memory (8-bit image, 16-bit 565 palette)
             int w = Rd<int16_t>(e + 0x18), h = Rd<int16_t>(e + 0x1A);
@@ -1299,14 +1348,23 @@ static Tex* SpriteTex(int index, int pal = 0) {
     Tex* t = nullptr;
     auto hk = hdSprites.find(wl::Lower(name));
     const uint8_t* hr; uint32_t hs; wl::Image hi;
-    if (hk != hdSprites.end() && lodSprHD.p && LFind(lodSprHD, name, hr, hs) && wl::DecodeSprite(hr, hs, palLod, hi, pal)) {
+    if (OwnHDMode() == 0 && hk != hdSprites.end() && lodSprHD.p && LFind(lodSprHD, name, hr, hs) && wl::DecodeSprite(hr, hs, palLod, hi, pal)) {
         if (g_monsterSprite) DespeckleSprite(hi);
         t = Upload(key, hi);                                          // HD sprite, MM6's size in the world
         if (t->ok) {
             if (orig && sz >= 32 && Get<int16_t>(r + 16) > 0) { t->uw = Get<int16_t>(r + 16); t->uh = Get<int16_t>(r + 18); }
             else { t->uw = std::max(1, (int)(hi.w * hk->second + 0.5f)); t->uh = std::max(1, (int)(hi.h * hk->second + 0.5f)); }
         }
-    } else t = (orig && wl::DecodeSprite(r, sz, palLod, im, pal)) ? (g_monsterSprite ? (DespeckleSprite(im), Upload(key, im)) : Upload(key, im)) : &texCache[key];
+    } else if (orig && wl::DecodeSprite(r, sz, palLod, im, pal)) {
+        if (g_monsterSprite) DespeckleSprite(im);
+        // 7.56: no HD version (or OwnHD = 1) - our own, as large as the sprite pictures go (512)
+        int big = std::max(im.w, im.h), f = big * 4 <= 512 ? 4 : big * 2 <= 512 ? 2 : 1;
+        wl::Image upI;
+        if (f > 1 && OwnUpscaleOn() && OwnUpscale(im, upI, f, true)) {
+            g_ownUpscaled = true; t = Upload(key, upI); g_ownUpscaled = false;
+            if (t->ok) { t->uw = im.w; t->uh = im.h; }
+        } else t = Upload(key, im);
+    } else t = &texCache[key];
     return t->ok ? t : nullptr;
 }
 
