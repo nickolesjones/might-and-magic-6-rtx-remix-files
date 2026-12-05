@@ -634,7 +634,7 @@ void LayoutHouseNew(int W, int H) {
     int colW = colR - colL, pad = (int)(22 * k);
     hsTitle.clear(); hsSub.clear();
     for (size_t i = 0; i < hsD.free.size(); i++) { if (i == 0) hsTitle = hsD.free[i].s; else { if (!hsSub.empty()) hsSub += "\n"; hsSub += hsD.free[i].s; } }
-    bool face = Portrait(hsD.pic);
+    bool face = Portrait(hsD.pic > 0 ? hsD.pic : hsD.people.empty() ? 0 : hsD.people[0].pic);   // (8.14: choosing whom to talk to: the owner's face)
     std::vector<HsPlate> plates;
     for (double fk = 1.0; fk >= 0.5; fk -= 0.07) {
         plates.clear(); hsFontK = fk;
@@ -824,6 +824,7 @@ const uint32_t* WideMenu_Frame(int W, int H, const uint16_t* fr) {
     if (!WideMenu_Want() || W < 320 || H < 240 || W > 8192 || H > 8192) return nullptr;
     if (!Surface(W, H)) return nullptr;
     int s = Screen();
+    if (HouseScreen(s)) { void HouseRing_Apply(); HouseRing_Apply(); }
     if (HouseScreen(s)) {   // (8.05: houses, shops, conversations laid out anew, recomposed every frame)
         if (!fr) return nullptr;
         if (HsRead()) {     // (8.07: MM6's words and buttons from the bridge script - the panel drawn anew)

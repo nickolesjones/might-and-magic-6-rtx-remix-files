@@ -1637,12 +1637,27 @@ static void SaveDel_Tick() {
     static bool lastPad = false; bool pad = Pad_InUse();
     if (pad != lastPad) { lastPad = pad; InvalidateRect(sdBtn, NULL, FALSE); if (sdAsk) InvalidateRect(sdAsk, NULL, FALSE); }
 }
+// 8.14: in houses and conversations (screens 13, 4 - redrawn, MM6's portraits not shown) MM6's hero ring is not drawn
+//  at all: its drawing (0x4353F0) is skipped by turning its "no hero chosen" jump (0x435445: je +0x7E) into an
+//  unconditional one while such a screen is up. 8.12 set its size to 0, which MM6's sprite drawer ignored.
+void HouseRing_Apply() {
+    const uint32_t J = 0x435445;
+    static int ok = -1;
+    if (ok < 0) { ok = LgReadable(J, 2) && (*(volatile uint8_t*)J == 0x74 || *(volatile uint8_t*)J == 0xEB) && *(volatile uint8_t*)(J + 1) == 0x7E ? 1 : 0; Diag("Hero ring in houses: MM6's code at 0x435445 %s", ok ? "as expected - skipped in houses" : "not as expected - left alone"); }
+    if (ok != 1) return;
+    int sc = LgI4(0x4BCDD8);
+    uint8_t want = (sc == 13 || sc == 4) ? 0xEB : 0x74;
+    if (*(volatile uint8_t*)J != want) {
+        DWORD old; if (VirtualProtect((void*)(uintptr_t)J, 1, PAGE_EXECUTE_READWRITE, &old)) { *(volatile uint8_t*)J = want; VirtualProtect((void*)(uintptr_t)J, 1, old, &old); FlushInstructionCache(GetCurrentProcess(), (void*)(uintptr_t)J, 1); }
+    }
+}
 // 6.88: Create Party's selection ring. MM6 draws it (0x451037: sprite group "aframe1", the gold ring around the chosen
 //  character's portrait - 0x6A5F50 0..3 -> x 45 / 204 / 362 / 521, foot at y 119) with its sprite drawer at scale 1.0
 //  (0x451026: mov [esp+0x58], 0x10000). With a larger picture of the ring (HD sprites) or MM6's doubling of
 //  half-resolution sprites (0x6107E0) it came out 2 - 4 times too big, off to the side of the portrait and cut off. While Create Party is up, that 1.0 is set to original size / loaded size (69 pixels wide originally),
 //  so the ring wraps the portrait again; anything else is left alone.
 static void CpRing_Tick() {
+    HouseRing_Apply();
     static DWORD last = 0; DWORD now = NowMs(); if (now - last < 150) return; last = now;
     const uint32_t IMM = 0x45102A;
     static bool checked = false, ok = false;
@@ -1702,7 +1717,6 @@ static void CpRing_Tick() {
                     static int said2 = -1; if (ew != said2) { said2 = ew; Diag("Hero ring in the game view: its picture is %d pixels wide%s (69 originally) - drawn at %.2f", w, dbl ? ", doubled by MM6" : "", w2 / 65536.0); }
                 }
             }
-            { int sc = LgI4(0x4BCDD8); if (sc == 13 || sc == 4) w2 = 0; }   // (8.12: houses are redrawn - MM6's ring round a portrait it no longer shows poked through the scene)
             if (*(volatile int32_t*)(uintptr_t)IMM2 != w2) {
                 DWORD old; if (VirtualProtect((void*)(uintptr_t)IMM2, 4, PAGE_EXECUTE_READWRITE, &old)) {
                     *(volatile int32_t*)(uintptr_t)IMM2 = w2; VirtualProtect((void*)(uintptr_t)IMM2, 4, old, &old);

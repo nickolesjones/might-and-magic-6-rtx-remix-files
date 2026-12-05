@@ -1,4 +1,4 @@
-MM6 DX9 v8.13 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v8.14 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,12 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+HOUSES: THE RING IS GONE FOR GOOD (8.14)
+  - The white arc over the scene's bottom left was MM6's gold ring round the chosen hero's portrait, drawn huge. 8.12
+    set its size to 0, which MM6's sprite drawer ignored. Now MM6's ring drawing is skipped outright in houses and
+    conversations (its jump at 0x435445 made unconditional while such a screen is up, restored after).
+  - Choosing whom to talk to shows the owner's portrait in the head.
 
 HOUSES: FILL PACKS BACK, THE GREY BOX GONE FROM THE PICTURE (8.13)
   - "Fill Packs" landed in the head under the innkeeper's name: its line fell between two of MM6's buttons. Every
