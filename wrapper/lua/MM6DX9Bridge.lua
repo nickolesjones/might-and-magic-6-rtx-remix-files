@@ -1628,6 +1628,26 @@ if gpuWorld and skipWorld and type(mem.hookfunction) == "function" and type(mem.
 	end
 end
 
+-- ---- 7.85: GrayFace's patch puts its own copy of MM6's picking buffer back after the world is drawn - right before
+-- MM6's "mov ecx, 0x523F48" at 0x4352A5 (outdoors) and 0x4371C3 (indoors). That copy is from the last time MM6 drew
+-- the world itself, so with MM6's drawing skipped every click looked at an old picture. Right there, ddraw.dll's
+-- picking (made for the view on screen) is written back over it.
+if gpuWorld and skipWorld and type(mem.autohook) == "function" then
+	local RESTORE_BYTES = {0xB9, 0x48, 0x3F, 0x52, 0x00}
+	local restoreF
+	for _, site in ipairs({0x4352A5, 0x4371C3}) do
+		local ok = true
+		for i = 1, #RESTORE_BYTES do ok = ok and mem.u1[site + i - 1] == RESTORE_BYTES[i] end
+		if ok then
+			pcall(mem.autohook, site, function()
+				if not ddrawDll then return end
+				if not restoreF then local ok2, f = pcall(function() return ddrawDll.MM6DX9_RestorePick end); if ok2 and f then restoreF = f else return end end
+				pcall(restoreF)
+			end, 5)
+		end
+	end
+end
+
 -- MMExtension's core fires Tick every frame; BeforeDraw is kept as a fallback. The sequence
 -- number makes sure a command is applied only once, whichever event comes first.
 function events.Tick() step() end

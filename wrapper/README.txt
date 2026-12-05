@@ -1,4 +1,4 @@
-MM6 DX9 v7.84 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v7.85 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,14 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+CLICKS USE THE VIEW ON SCREEN, NOT AN OLD PICTURE (7.85)
+  - 7.84's six pictures were all the same view wherever the party stood: GrayFace's patch keeps its own copy of MM6's
+    picking buffer and puts it back right after the world is drawn (MM6 at 0x4352A5 outdoors, 0x4371C3 indoors).
+    That copy is from the last time MM6 drew the world itself, so every click was looking at that old picture and
+    landed on whatever happened to be there. The bridge script now writes ddraw.dll's picking (made for the view on
+    screen) back right after GrayFace's copy, at both places. The render log counts it ("picking put back after
+    GrayFace's old copy N times"); the pick pictures should now change with the view.
 
 PICKING PICTURE ON EVERY CLICK (7.84)
   - 7.83's pictures show MM6's picking buffer now laid out like the screen (the camera it was made with is the

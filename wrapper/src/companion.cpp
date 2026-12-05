@@ -1115,6 +1115,8 @@ extern "C" void* WINAPI MM6DX9_Shared() { return (void*)&g_sh; }
 // 1 = the enhancer's HD world drawn on the card; 2 = not, but the GPU world is what is shown (its CPU effects are not
 // needed); 0 = the enhancer as before
 static volatile LONG hdCalls = 0, hdDone = 0;
+int GpuWorld_RestorePick(); LONG GpuWorld_PickRestored();
+extern "C" int WINAPI MM6DX9_RestorePick() { return GpuWorld_RestorePick(); }   // 7.85 (MM6DX9Bridge.lua)
 extern "C" int WINAPI MM6DX9_HDWorld() {
     InterlockedIncrement(&hdCalls);
     if (GpuWorld_HDWorld(g_sh.hdW, g_sh.hdH, g_sh.hdPitch, (uint32_t)g_sh.hdCol, (uint32_t)g_sh.hdRef)) { InterlockedIncrement(&hdDone); return 1; }
@@ -1128,8 +1130,10 @@ void Gfx_SkipNote() {
     int h = g_sh.skipHook;
     if (h == 0 && hdCalls == 0) return;
     static const char* hs[] = {"not set up by the script (old script?)", "in place", "not in place - MM6's routine starts differently (another mod changed it)", "off ([Display] SkipMM6World=0, or the enhancer installed)", "not in place - no RTX / GPU world"};
-    Diag("MM6's own 3D drawing (outdoors and indoors): hook %s; MM6 asked to draw %d times, %ld times ddraw.dll did MM6's picking instead (%ld asked of ddraw.dll)",
-         hs[h >= 0 && h <= 4 ? h : 0], (int)g_sh.skipCalls, (long)hdDone, (long)hdCalls);
+    static LONG lastRest = 0; LONG rest = GpuWorld_PickRestored();
+    Diag("MM6's own 3D drawing (outdoors and indoors): hook %s; MM6 asked to draw %d times, %ld times ddraw.dll did MM6's picking instead (%ld asked of ddraw.dll); MM6 DX9's picking put back after GrayFace's old copy %ld times",
+         hs[h >= 0 && h <= 4 ? h : 0], (int)g_sh.skipCalls, (long)hdDone, (long)hdCalls, (long)(rest - lastRest));
+    lastRest = rest;
     g_sh.skipCalls = 0; InterlockedExchange(&hdCalls, 0); InterlockedExchange(&hdDone, 0);
 }
 // 4.46: one decoded frame of MM6's full-screen movie (RTX mode): 1 = shown, 0 = MM6 should draw it

@@ -7630,6 +7630,17 @@ static void DrawPickScene(IDirect3DSurface9* rt, int where, int w, int h) {
     dev->SetVertexShader(NULL); dev->SetPixelShader(NULL);
 }
 // draws the outdoor HD world into the enhancer's buffers; false = not done (the enhancer draws it on the CPU)
+static std::vector<uint32_t> g_pickSave; static int g_pickSaveW = 0, g_pickSaveH = 0, g_pickSavePitch = 0; static uint32_t g_pickSaveRef = 0; static DWORD g_pickSaveAt = 0;
+static volatile LONG g_pickRestored = 0;
+int GpuWorld_RestorePick() {
+    uint32_t ref = Rd<uint32_t>(0x9B1090);
+    if (g_pickSave.empty() || !ref || ref != g_pickSaveRef || GetTickCount() - g_pickSaveAt > 400) return 0;
+    if (!Readable((void*)(uintptr_t)ref, (size_t)g_pickSavePitch * 4 * (g_pickSaveH - 1) + g_pickSaveW * 4)) return 0;
+    for (int y = 0; y < g_pickSaveH; y++) memcpy((uint8_t*)(uintptr_t)ref + (size_t)y * g_pickSavePitch * 4, &g_pickSave[(size_t)y * g_pickSaveW], (size_t)g_pickSaveW * 4);
+    InterlockedIncrement(&g_pickRestored);
+    return 1;
+}
+LONG GpuWorld_PickRestored() { return g_pickRestored; }
 bool GpuWorld_HDWorld(int w, int h, int pitch, uint32_t colBuf, uint32_t refBuf) {
     using namespace hdw;
     static DWORD lastDiag = 0;
@@ -7705,6 +7716,13 @@ bool GpuWorld_HDWorld(int w, int h, int pitch, uint32_t colBuf, uint32_t refBuf)
     if (FAILED(dev->GetRenderTargetData(pickRT, pickSys))) return false;
     if (FAILED(pickSys->LockRect(&lr, NULL, D3DLOCK_READONLY))) return false;
     for (int y = 0; y < h; y++) memcpy((uint8_t*)(uintptr_t)refBuf + (size_t)y * pitch * 4, (const uint8_t*)lr.pBits + (size_t)y * lr.Pitch, (size_t)w * 4);
+    // 7.85: kept - GrayFace's patch puts its own copy of MM6's picking buffer back after the world is drawn (MM6 at
+    //  0x4352A5 outdoors, 0x4371C3 indoors: "GrayFace's refs copy"), a copy of the last time MM6 drew the world itself:
+    //  every click looked at that old picture (7.84's pictures: the same view wherever the party stood). The bridge
+    //  script writes ours back right after it (MM6DX9_RestorePick).
+    g_pickSave.resize((size_t)w * h);
+    for (int y = 0; y < h; y++) memcpy(&g_pickSave[(size_t)y * w], (const uint8_t*)lr.pBits + (size_t)y * lr.Pitch, (size_t)w * 4);
+    g_pickSaveW = w; g_pickSaveH = h; g_pickSavePitch = pitch; g_pickSaveRef = refBuf; g_pickSaveAt = GetTickCount();
     pickSys->UnlockRect();
     g_diag.hdGpuFrames++;
     DWORD now = GetTickCount();
