@@ -588,7 +588,7 @@ static void PerfBoost() {
 // ahead. Middle mouse button or Caps Lock: mouse look off / on (free cursor); holding the right button frees the cursor
 // while held. Not while a menu, a dialog or the controller is in use, and not while GrayFace's own mouse look has the
 // cursor (hidden). MM6_DX9.ini [Controls] MouseLook=0 turns it off, MouseLookSpeed (100 = normal), MouseLookInvert,
-// MouseLookMaxPitch (MM6's look-angle units, 128 = MM6's own limit).
+// MouseLookMaxPitch (MM6's look-angle units, 2048 a full turn; 128 = MM6's own keys' limit, 200 by default).
 static bool RenderRect(RECT& r);
 static volatile LONG mlDx = 0, mlDy = 0; static volatile bool mlRight = false; static volatile LONG mlToggles = 0;
 static LRESULT CALLBACK MlWnd(HWND h, UINT m, WPARAM w, LPARAM l) {
@@ -616,7 +616,7 @@ static void MouseLook_Init() {
 }
 static void MouseLook_Tick() {
     static int on = -1, speed = 100, invert = 0, maxP = 128; static bool active = false, wasActive = false; static LONG togSeen = 0;
-    if (on < 0) { on = MlIni("MouseLook", 1) ? 1 : 0; speed = std::max(10, std::min(400, MlIni("MouseLookSpeed", 100))); invert = MlIni("MouseLookInvert", 0); maxP = std::max(32, std::min(400, MlIni("MouseLookMaxPitch", 128))); }
+    if (on < 0) { on = MlIni("MouseLook", 1) ? 1 : 0; speed = std::max(10, std::min(400, MlIni("MouseLookSpeed", 100))); invert = MlIni("MouseLookInvert", 0); maxP = std::max(32, std::min(400, MlIni("MouseLookMaxPitch", 200))); }
     LONG dx = InterlockedExchange(&mlDx, 0), dy = InterlockedExchange(&mlDy, 0);
     if (!on) return;
     LONG tg = mlToggles; if (tg != togSeen) { if (Win_AppActive()) active = !active ? true : false; togSeen = tg; }

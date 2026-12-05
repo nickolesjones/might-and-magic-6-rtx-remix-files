@@ -1,4 +1,4 @@
-MM6 DX9 v7.69 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v7.70 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -90,6 +90,13 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
 
+LOOKING UP AND DOWN (7.70)
+  - The mouse turned the view left and right but not up and down outdoors: MM6 kept the look angle, but the GPU world
+    only used it with the Graphics Enhancer's "True perspective" setting - without the enhancer it was dropped. It is
+    now always used without the enhancer (indoors it already was).
+  - The mouse may look further up and down than MM6's own keys (about 35 degrees instead of 22):
+    MM6_DX9.ini [Controls] MouseLookMaxPitch=200 (128 = MM6's own limit).
+
 MM6'S OWN 3D DRAWING - IS IT SKIPPED? (7.69)
   - 7.67's log showed no sign of 7.66's skip working outdoors (still about 12 frames a second outdoors, 30 indoors).
     The render log now says every 10 s whether the script's hook is in place, how often MM6 asked to draw its 3D view
@@ -109,7 +116,7 @@ MOUSE LOOK OF ITS OWN (7.67)
     button frees the cursor while held. Off by itself in menus, dialogs, with the controller, and while GrayFace's own
     mouse look has the cursor.
   - MM6_DX9.ini [Controls]: MouseLook=0 (off), MouseLookSpeed=100 (sensitivity, 10 - 400), MouseLookInvert=1,
-    MouseLookMaxPitch=128 (how far up / down, MM6's own limit is 128).
+    MouseLookMaxPitch=200 (how far up / down; MM6's own keys stop at 128).
 
 MM6'S OWN 3D DRAWING SKIPPED WITHOUT THE ENHANCER (7.66)
   - Without the Graphics Enhancer MM6 still drew its whole 3D view on the processor every frame - a picture that is

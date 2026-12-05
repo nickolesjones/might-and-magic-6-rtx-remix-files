@@ -6717,7 +6717,9 @@ static bool DrawImpl(IDirect3DDevice9* d, int vx, int vy, int vw, int vh, int fw
     int cx640 = Rd<int32_t>(mm::CENTER_X), cy640 = Rd<int32_t>(mm::CENTER_Y);
     float cx = (cx640 > 0 && cx640 < 640) ? fw * 0.5f + (cx640 - 320) * S : fw * 0.5f;
     float cy = (cy640 > 0 && cy640 < 480) ? cy640 * S : fh * 0.5f;
-    bool truePersp = Gfx_Ready() && Gfx_Get(22) == 1;                  // the enhancer's "True perspective"
+    // the enhancer's "True perspective"; 7.70: without the enhancer always - MM6's look up / down (0x908CA8, the mouse
+    //  look of 7.67) was dropped outdoors (pitch 0, no shear either): the view only turned left and right
+    bool truePersp = Gfx_Ready() ? Gfx_Get(22) == 1 : true;
     // 6.81: indoors MM6 draws - and finds what the mouse is on - with a camera of its own (0x524720, set up at 0x434480
     //  from 0x437107): the eye at the party's eye level (0x524728 x, y, z), a focal length from its 65 degree view and
     //  the view's width (0x524750, 16.16), its own centre (0x524784 / 0x524788) and the look up / down always as a real
