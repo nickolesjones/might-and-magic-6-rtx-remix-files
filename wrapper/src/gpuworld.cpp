@@ -2503,12 +2503,16 @@ static void BuildOutdoor(wl::Geo& g) {
             for (int i = 0; i < 127 && !seaMap; i++) seaMap = cellTex(0, i) == waterTexId || cellTex(126, i) == waterTexId || cellTex(i, 0) == waterTexId || cellTex(i, 126) == waterTexId;
             if (seaMap && waterTexId >= 0 && g_cfg.realWater) {
                 auto filler = [&](int x, int y) {
-                    if (std::min({x, y, 126 - x, 126 - y}) >= 32 || !nameIs(x, y, "dirttyl")) return false;
+                    // 7.43: only dirt at the sea's own level (flat, no higher than the water) within 20 tiles of the edge - a
+                    //  desert's low dirt (outc2) a little above the water was made into pools of water where ground is
+                    if (std::min({x, y, 126 - x, 126 - y}) >= 20 || !nameIs(x, y, "dirttyl")) return false;
                     int a0 = hgt[y * 128 + x], a1 = hgt[y * 128 + x + 1], a2 = hgt[(y + 1) * 128 + x], a3 = hgt[(y + 1) * 128 + x + 1];
-                    return std::max({a0, a1, a2, a3}) - std::min({a0, a1, a2, a3}) <= 3 && std::max({a0, a1, a2, a3}) <= 6;
+                    return std::max({a0, a1, a2, a3}) - std::min({a0, a1, a2, a3}) <= 1 && std::max({a0, a1, a2, a3}) * 32.0f <= seaZ + 8.0f;
                 };
                 std::vector<int> st;
-                for (int y = 0; y < 127; y++) for (int x = 0; x < 127; x++) if ((x == 0 || y == 0 || x == 126 || y == 126) && filler(x, y)) { fillerSea[y * 127 + x] = 1; st.push_back(y * 127 + x); }
+                // (7.43: started only from edge dirt with the map's own water beside it - within 2 tiles)
+                auto nearWater = [&](int x, int y) { for (int j = -2; j <= 2; j++) for (int i = -2; i <= 2; i++) { int xx = x + i, yy = y + j; if (xx >= 0 && yy >= 0 && xx <= 126 && yy <= 126 && cellTex(xx, yy) == waterTexId) return true; } return false; };
+                for (int y = 0; y < 127; y++) for (int x = 0; x < 127; x++) if ((x == 0 || y == 0 || x == 126 || y == 126) && filler(x, y) && nearWater(x, y)) { fillerSea[y * 127 + x] = 1; st.push_back(y * 127 + x); }
                 int n = (int)st.size();
                 while (!st.empty()) {
                     int c = st.back(); st.pop_back(); int x = c % 127, y = c / 127;

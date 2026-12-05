@@ -1,4 +1,4 @@
-MM6 DX9 v7.42 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v7.43 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,14 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+NO WATER ON DRY GROUND (7.43)
+  On the desert (and other maps with low dirt at the edge) square pools of
+  water were drawn on plain ground: the bare dirt at a sea map's edge that is
+  made into sea was flooded inland over ground above the water. Now only dirt
+  that is flat, no higher than the sea, within 20 tiles of the edge and
+  joined to the map's own water at the edge becomes sea; everything else
+  stays ground, as in the original game.
 
 FROM THE PERFORMANCE LOG (7.42)
   Your log: about 20 frames a second, 51 ms a frame - our drawing 14 ms of
