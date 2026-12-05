@@ -4078,7 +4078,11 @@ static void DrawTrees(IDirect3DDevice9* d, const std::vector<Bill>& bl) {
     }
 }
 static bool Is3D(const Bill& b) { return g_cfg.sprites3D && (b.pid & 7) == 5 && b.t && (b.t->mesh || b.t->treeBark || b.t->treeLeaf); }
-static bool Is3DFacing(const Bill& b) { return g_cfg.sprites3D && g_cfg.sprites3DAll && (b.pid & 7) != 5 && b.t && b.t->mesh; }
+// 7.50: monsters (kind 3) are no longer made into a solid slab from their picture's outline: a bat's thin wings became
+//  a lumpy block lit cell by cell (one wing bright, the other dark, patches between) and, front and back almost
+//  touching, RTX Remix's light caught on the inside - speckled, broken-looking. They are flat again, facing you and
+//  lit evenly (as MM6 drew them); items on the ground and spells keep their 3D body.
+static bool Is3DFacing(const Bill& b) { return g_cfg.sprites3D && g_cfg.sprites3DAll && (b.pid & 7) != 5 && (b.pid & 7) != 3 && b.t && b.t->mesh; }
 // the eye-facing body: its front (the picture) towards the eye's place, as wide and tall as the picture
 // 5.84: an item at rest: its body laid flat on the ground - the picture's top pointing along ang, its thickness upwards
 static void DrawSpriteLying(IDirect3DDevice9* d, const Bill& b) {
@@ -6929,7 +6933,7 @@ static bool DrawImpl(IDirect3DDevice9* d, int vx, int vy, int vw, int vh, int fw
                 if (IsBuoy(b)) continue;                                         // (7.36: drawn as its own round body)
                 if (g_cfg.realTrees && TreeMesh(d, b.t)) any3D = true;
                 else if (Sprite3DMesh(d, b.t)) any3D = true;
-            } else if (g_cfg.sprites3DAll && Sprite3DMesh(d, b.t, 1)) any3D = true;
+            } else if (g_cfg.sprites3DAll && (b.pid & 7) != 3 && Sprite3DMesh(d, b.t, 1)) any3D = true;
         }
         for (size_t i = 0; i < bills.size(); i++) {
             const Bill& b = bills[i];

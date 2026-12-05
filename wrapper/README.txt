@@ -1,4 +1,4 @@
-MM6 DX9 v7.49 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v7.50 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,16 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+MONSTERS LIT EVENLY, NO BROKEN PATCHES (7.50)
+  Monsters (the bat in the dungeon, for one) were built into a solid slab
+  from their picture's outline. A bat's thin wings became a lumpy block lit
+  piece by piece - one wing bright orange, the other dark, blotches between -
+  and with its front and back almost touching, RTX Remix's light caught
+  between them: speckled, broken-looking texture. Monsters are flat again,
+  turned to face you and lit evenly, as MM6 draws them. Items lying on the
+  ground and spells keep their 3D body. ([Display] Sprites3DAll still
+  switches the 3D bodies of items off altogether.)
 
 RTX REMIX'S CACHES, AND MORE WORK ON ALL THE CORES (7.49)
   RTX Remix keeps the ray tracing data of every mesh it draws, but by default
