@@ -55,7 +55,7 @@ bool Load() {
 
 // ---- surfaces (offscreen DIBs; drawn in units of the 480-unit-high frame)
 struct HW { HDC dc = 0; HBITMAP bmp = 0; uint32_t* px = nullptr; int w = 0, h2 = 0; double ox = 0, oy = 0; };
-HW wBar, wMap, wBtn, wStat;
+HW wBar, wMap, wBtn, wStat, wPanel, wStatus;
 double gS = 1, gWu = 640;
 bool Surface(HW& w, int pw, int ph) {
     if (w.bmp && w.w == pw && w.h2 == ph) return true;
@@ -341,10 +341,46 @@ void DrawBtn() {
     Opaque(w);
 }
 
+// 7.97: MM6's right-hand panel (its books and round buttons - quests, notes, maps, calendar, spells, rest, quick
+//  reference...) as plates under the minimap, each named with MM6's own hint and doing MM6's own action
+std::vector<Mm6PanelBtn> panel; int panelHot = -1;
+const double PNL_W = 104, PNL_H = 19, PNL_GAP = 4, PNL_T = 182;
+double PanelL() { return gWu - PNL_W - 6; }
+void DrawPanel() {
+    HW& w = wPanel; Begin(w); HDC dc = w.dc;
+    for (size_t i = 0; i < panel.size(); i++) {
+        double t = PNL_T + i * (PNL_H + PNL_GAP), l = PanelL();
+        RR(dc, l, t, l + PNL_W, t + PNL_H, 8, (int)i == panelHot ? RGB(70, 54, 30) : PLATE, GOLD, 1.6);
+        RR(dc, l + 1.6, t + 1.6, l + PNL_W - 1.6, t + PNL_H - 1.6, 6, CLR_INVALID, GOLD_DK, 0.6);
+        Txt(dc, l + 4, t + 2.2, PNL_W - 8, panel[i].hint, 10.5, true, (int)i == panelHot ? GOLD_HI : TXT, DT_CENTER);
+    }
+    Opaque(w);
+}
+// 7.97: MM6's status line (what is under the mouse, its messages) over the portraits
+std::string statusText; DWORD statusMsgAt = 0; std::string statusLastMsg;
+const double STS_W = 420, STS_T = 392, STS_H = 18;
+void DrawStatus() {
+    HW& w = wStatus; Begin(w); HDC dc = w.dc;
+    if (!statusText.empty()) {
+        double l = Margin() + 320 - STS_W / 2;
+        RR(dc, l, STS_T, l + STS_W, STS_T + STS_H, 8, RGB(18, 14, 10), GOLD, 1.4);
+        Txt(dc, l + 6, STS_T + 2, STS_W - 12, statusText, 10.5, false, TXT, DT_CENTER);
+    }
+    Opaque(w);
+}
+std::string ReadStatus() {
+    auto rd = [](uint32_t a) { char b[201] = {}; if (!IsBadReadPtr((void*)(uintptr_t)a, 200)) memcpy(b, (const void*)(uintptr_t)a, 200); for (char& c : b) if (c && (unsigned char)c < 32) c = ' '; return std::string(b); };
+    std::string msg = rd(0x55BC04), hover = rd(0x55BC04 + 200);
+    DWORD now = GetTickCount();
+    if (msg != statusLastMsg) { statusLastMsg = msg; statusMsgAt = msg.empty() ? 0 : now; }
+    if (!msg.empty() && statusMsgAt && now - statusMsgAt < 2500) return msg;
+    return hover;
+}
+
 // ---- the layer the frame gets (frame pixels), swapped in under a lock
 struct Layer { std::vector<uint32_t> px; int x = 0, y = 0, w = 0, h = 0, ver = 0; };
 CRITICAL_SECTION lcs; bool lcsInit = false;
-Layer layers[4]; int layerW = 0, layerH = 0;
+Layer layers[6]; int layerW = 0, layerH = 0;
 volatile bool g_shown = false;
 volatile int frameW = 0, frameH = 0;                     // the keyed frames' size (from Hud_MaskRow)
 void Publish(int idx, const HW& w, int x, int y) {
@@ -431,7 +467,7 @@ static volatile bool g_winMode = false;
 void Hud_WindowMode(bool on) { g_winMode = on; }
 // 4.98: a layer for the window overlay (copied when its version changed); false when there is nothing to draw
 bool Hud_Layer(int i, std::vector<uint32_t>& px, int& x, int& y, int& w, int& h, int& ver, int& refW, int& refH) {
-    if (!lcsInit || i < 0 || i > 3 || !HudInFrame()) return false;
+    if (!lcsInit || i < 0 || i > 5 || !HudInFrame()) return false;
     EnterCriticalSection(&lcs);
     const Layer& L = layers[i];
     bool ok = !L.px.empty() && layerW > 0;
@@ -507,6 +543,10 @@ bool Hud_Mouse(HWND h, UINT m, LPARAM l) {
         else if (in(wu - 92, MAP_CY, MAP_R + 4)) act = 2;
         else act = -1;                                     // on the cluster: nothing, but not through to MM6
     } else if (v < BTN_H + 4 && u < BTN_W + 4) act = 5;
+    else if (u >= wu - PNL_W - 6 && u < wu - 6 && v >= PNL_T && v < PNL_T + panel.size() * (PNL_H + PNL_GAP)) {   // (7.97)
+        int k = (int)((v - PNL_T) / (PNL_H + PNL_GAP));
+        if (k >= 0 && k < (int)panel.size() && v - PNL_T - k * (PNL_H + PNL_GAP) < PNL_H) { act = 6; arg = k; } else act = -1;
+    }
     else if (!GePresent_NoGeFull() && (hClassic || frameClassic) && !(v >= 8 && v < 352 && u >= m0 + 8 && u < m0 + 468)) act = -1;   // (4.89: MM6's hidden old buttons: not clicked)
     else return false;
     if (down && act > 0) { InterlockedExchange(&pendingArg, arg); InterlockedExchange(&pendingAct, act); }
@@ -528,6 +568,10 @@ void Hud_Tick() {
         else if (act == 3) mapSpan = std::max(1500.0, mapSpan / 1.4);
         else if (act == 4) mapSpan = std::min(16000.0, mapSpan * 1.4);
         else if (act == 5) Pad_TapKey(BC_RAWKEY | VK_ESCAPE);
+        else if (act == 6 && arg >= 0 && arg < (int)panel.size()) {   // (7.97: MM6's own action of that button)
+            bool q = Mm6Queue(panel[arg].action, panel[arg].param);
+            Diag("Own HUD: \"%s\" - MM6's action %d (%d) %s", panel[arg].hint.c_str(), panel[arg].action, panel[arg].param, q ? "queued" : "not queued (queue full)");
+        }
     }
     static DWORD last = 0; DWORD now = GetTickCount();
     if (now - last < 50) return;
@@ -558,6 +602,18 @@ void Hud_Tick() {
         } else if (!on && wasOn) { EnterCriticalSection(&lcs); layers[3].px.clear(); layers[3].ver++; LeaveCriticalSection(&lcs); }
         wasOn = on;
     }
+    {   // 7.97: the panel's buttons (MM6's, as they are now), the hover over them, and the status line
+        std::vector<Mm6PanelBtn> pb; Mm6PanelButtons(pb);
+        bool pc = pb.size() != panel.size(); for (size_t i = 0; !pc && i < pb.size(); i++) pc = pb[i].hint != panel[i].hint || pb[i].action != panel[i].action;
+        if (pc) { panel.swap(pb); changed = true; static int said = 0; if (said++ < 3) { std::string l; for (auto& b : panel) l += (l.empty() ? "" : ", ") + b.hint; Diag("Own HUD: MM6's right-hand panel buttons - %s", l.empty() ? "(none found)" : l.c_str()); } }
+        int hot = -1; POINT cp; RECT rc;
+        if (g_hwnd && GetCursorPos(&cp) && ScreenToClient(g_hwnd, &cp) && GetClientRect(g_hwnd, &rc) && rc.bottom > 0) {
+            double s1 = rc.bottom / 480.0, u = cp.x / s1, v = cp.y / s1, wu1 = rc.right / s1;
+            if (u >= wu1 - PNL_W - 6 && u < wu1 - 6 && v >= PNL_T) { int k = (int)((v - PNL_T) / (PNL_H + PNL_GAP)); if (k >= 0 && k < (int)panel.size()) hot = k; }
+        }
+        if (hot != panelHot) { panelHot = hot; changed = true; }
+        std::string st = ReadStatus(); if (st != statusText) { statusText = st; changed = true; }
+    }
     if (!changed && !geo && pad == lastPad) return;
     lastPad = pad;
     double s = H / 480.0, wu = W / s, m = std::max(0.0, (wu - 640) / 2);
@@ -568,5 +624,10 @@ void Hud_Tick() {
     if (Surface(wMap, (int)((MAP_W + 4) * s + 1), (int)((MAP_H + 4) * s + 1))) { DrawMap(); Publish(1, wMap, W - wMap.w, 0); }
     wBtn.ox = 0; wBtn.oy = 0;
     if (Surface(wBtn, (int)((BTN_W + 4) * s + 1), (int)((BTN_H + 4) * s + 1))) { DrawBtn(); Publish(2, wBtn, 0, 0); }
+    wPanel.ox = wu - PNL_W - 8; wPanel.oy = PNL_T - 2;
+    if (!panel.empty() && Surface(wPanel, (int)((PNL_W + 6) * s + 1), (int)((panel.size() * (PNL_H + PNL_GAP) + 4) * s + 1))) { DrawPanel(); Publish(4, wPanel, (int)((wu - PNL_W - 8) * s), (int)((PNL_T - 2) * s)); }
+    else if (panel.empty()) { EnterCriticalSection(&lcs); layers[4].px.clear(); layers[4].ver++; LeaveCriticalSection(&lcs); }
+    wStatus.ox = m + 320 - STS_W / 2 - 2; wStatus.oy = STS_T - 2;
+    if (Surface(wStatus, (int)((STS_W + 4) * s + 1), (int)((STS_H + 4) * s + 1))) { DrawStatus(); Publish(5, wStatus, (int)((m + 320 - STS_W / 2 - 2) * s), (int)((STS_T - 2) * s)); }
     EnterCriticalSection(&lcs); layerW = W; layerH = H; LeaveCriticalSection(&lcs);
 }

@@ -1,4 +1,4 @@
-MM6 DX9 v7.96 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v7.97 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,14 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+THE GAME VIEW'S HUD: MM6'S RIGHT-HAND BUTTONS AND ITS STATUS LINE (7.97)
+  - MM6's right-hand panel (its books and round buttons - quests, notes, maps, calendar, cast spell, rest, quick
+    reference, ...) is now on MM6 DX9's HUD as a column of gold-framed plates under the minimap. They are found on
+    MM6's own panel as it is: each plate carries MM6's own name for the button and does MM6's own action (put into
+    MM6's queue), so nothing is guessed and mods' buttons come along. The render log lists them.
+  - MM6's status line - the name of what is under the mouse or the crosshair, and its messages ("You found 20 gold")
+    - is shown on a plate over the portraits.
 
 MM6'S SCREENS REDRAWN - 2: LOAD GAME AND SAVE GAME (7.96)
   - Load and Save (from the game menu and the title's Load) are redrawn for the whole window: a tall list of every

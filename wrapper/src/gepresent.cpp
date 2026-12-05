@@ -448,7 +448,7 @@ static bool PatchSlot(void** slot, void* fn, void** old) {
     *slot = fn; VirtualProtect(slot, sizeof(void*), op, &op); FlushInstructionCache(GetCurrentProcess(), slot, sizeof(void*));
     return true;
 }
-static IDirect3DTexture9* hudTex[4];
+static IDirect3DTexture9* hudTex[6];
 static ULONG STDMETHODCALLTYPE Hk_DevRelease(IDirect3DDevice9* d) {
     static int depth = 0;                                 // (only the game thread draws into this device)
     if (depth) return realDevRelease(d);                // our own releases below come back through here: pass on
@@ -569,11 +569,11 @@ static bool movieFrame = false;              // a movie frame of our own is goin
 // textures, drawn screen-space over the world and the frame
 bool Hud_Layer(int i, std::vector<uint32_t>& px, int& x, int& y, int& w, int& h, int& ver, int& refW, int& refH);
 void Hud_WindowMode(bool on);
-static int hudTexVer[4] = {-1, -1, -1, -1}, hudTexW[4], hudTexH[4]; static IDirect3DDevice9* hudDev;
-static std::vector<uint32_t> hudPx[4]; static int hudVer[4] = {-2, -2, -2, -2};
+static int hudTexVer[6] = {-1, -1, -1, -1, -1, -1}, hudTexW[6], hudTexH[6]; static IDirect3DDevice9* hudDev;
+static std::vector<uint32_t> hudPx[6]; static int hudVer[6] = {-2, -2, -2, -2, -2, -2};
 static void DrawHudOverlay(IDirect3DDevice9* d, int bbW, int bbH) {
-    if (hudDev != d) { for (auto& t : hudTex) if (t) { t->Release(); t = nullptr; } hudDev = d; for (int i = 0; i < 4; i++) { hudTexVer[i] = -1; hudVer[i] = -2; } }
-    for (int i = 0; i < 4; i++) {
+    if (hudDev != d) { for (auto& t : hudTex) if (t) { t->Release(); t = nullptr; } hudDev = d; for (int i = 0; i < 6; i++) { hudTexVer[i] = -1; hudVer[i] = -2; } }
+    for (int i = 0; i < 6; i++) {
         int x, y, w, h, rw, rh;
         if (!Hud_Layer(i, hudPx[i], x, y, w, h, hudVer[i], rw, rh) || w <= 0 || h <= 0 || rw <= 0 || rh <= 0) continue;
         if (!hudTex[i] || hudTexW[i] != w || hudTexH[i] != h) {

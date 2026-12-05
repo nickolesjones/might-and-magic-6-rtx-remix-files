@@ -1323,6 +1323,29 @@ int Mm6CountButtons(int action) {
     while (ptr && n++ < 200 && LgReadable(ptr, 0x34)) { if (*(const volatile int32_t*)(uintptr_t)(ptr + 32) == action) k++; ptr = (uint32_t)LgI4(ptr + 0x30); }
     return k;
 }
+// 7.97: MM6's buttons of the game view's right-hand panel (the books, the round buttons: spells, rest...) with their
+//  own hint text - for MM6 DX9's HUD, which shows them as plates of its own and puts their action in MM6's queue
+int Mm6PanelButtons(std::vector<Mm6PanelBtn>& out) {
+    out.clear();
+    for (int i = -1; i < 7; i++) {
+        uint32_t d = i < 0 ? (uint32_t)LgI4(0x4D50CC) : 0x4D48F8 + i * 0x54;
+        if (!d || !LgReadable(d, 0x54)) continue;
+        uint32_t ptr = (uint32_t)LgI4(d + 0x4C); int n = 0;
+        while (ptr && n++ < 200 && LgReadable(ptr, 0xB8)) {
+            const volatile int32_t* c = (const volatile int32_t*)(uintptr_t)ptr;
+            int shape = c[6], cx = shape == 2 ? c[0] : c[0] + c[2] / 2, cy = shape == 2 ? c[1] : c[1] + c[3] / 2;
+            char hint[104] = {}; memcpy(hint, (const void*)(uintptr_t)(ptr + 0x51), 103);
+            for (char& ch : hint) if (ch && (unsigned char)ch < 32) ch = ' ';
+            if (cx >= 470 && cx < 640 && cy >= 175 && cy < 480 && hint[0] && c[8] > 0) {
+                bool dup = false; for (auto& b : out) if (b.hint == hint) dup = true;
+                if (!dup && out.size() < 12) out.push_back({hint, c[8], c[9], cx, cy});
+            }
+            ptr = (uint32_t)LgI4(ptr + 0x30);
+        }
+    }
+    std::sort(out.begin(), out.end(), [](const Mm6PanelBtn& a, const Mm6PanelBtn& b) { return a.y != b.y ? a.y < b.y : a.x < b.x; });
+    return (int)out.size();
+}
 bool Mm6FreeSpot(int& x, int& y) {
     static const int cand[][2] = {{320, 4}, {4, 4}, {635, 4}, {320, 476}, {4, 476}, {635, 476}, {320, 240}};
     for (auto& c : cand) { int a, p; MM6ControlAt(c[0], c[1], a, p); if (a < 0) { x = c[0]; y = c[1]; return true; } }

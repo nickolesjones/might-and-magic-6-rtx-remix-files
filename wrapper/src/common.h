@@ -298,3 +298,7 @@ double Disp_WorldRatio();
 void Companion_ResizeWindow();
 DWORD NowMs();
 void Gdi_CaptureFrame(int dx, int dy, int w, int h, int sx, int sy, const void* bits, const BITMAPINFO* bmi);
+// 7.97: MM6's right-hand panel buttons (companion.cpp) for the HUD
+struct Mm6PanelBtn { std::string hint; int action, param, x, y; };
+int Mm6PanelButtons(std::vector<Mm6PanelBtn>& out);
+bool Mm6Queue(int action, int param);
