@@ -132,7 +132,8 @@ static void NoGeBox(HWND wnd, const RECT& c, RECT& box) {
 //  is moved from here into GrayFace's box (companion.cpp)
 // 7.91: MM6's own screens (anything but the game view) at their own 4:3 shape, as tall as the window - stretched over a
 //  wide window their text, faces and pictures came out a third too wide. [Display] MenuAspect = 0: stretched as before.
-static bool MenuSides() { static int v = -1; if (v < 0) v = GetPrivateProfileIntA("Display", "MenuSides", 1, (ExeDirPath() + "MM6_DX9.ini").c_str()) ? 1 : 0; return v == 1; }
+static int MenuSidesMode() { static int v = -1; if (v < 0) v = std::max(0, std::min(2, (int)GetPrivateProfileIntA("Display", "MenuSides", 2, (ExeDirPath() + "MM6_DX9.ini").c_str()))); return v; }
+static bool MenuSides() { return MenuSidesMode() != 0; }
 static bool noGeMenuShape = false;           // set by NoGeFrame for the frame being shown
 static void NoGeShowBox(HWND wnd, const RECT& c, RECT& show, RECT& gf) {
     NoGeBox(wnd, c, gf);
@@ -718,13 +719,34 @@ static bool BlitShared(const void* bits, const BITMAPINFO* bmi, int sx, int sy, 
     d->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP); d->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
     // 7.91: MM6's own screens (menus, houses, character pages...) are shown at their own 4:3 shape, as tall as the
     //  window: the sides beside them get the same screen stretched and darkened, not bare black bars
+    // 7.92: MenuSides = 2 (the default): the screen's own edge - its stone pillars and marble - carried on outwards,
+    //  mirrored strip by strip and a little darker each time, so a wide window is filled in the screen's own style (made
+    //  from the picture the game shows, nothing added); 1: the screen stretched and darkened; 0: black
     if (!keyed && noGeFrameNow && !regFrameNow && MenuSides() && (x0 > 2 || y0 > 2)) {
         float bw = (float)bd.Width - 0.5f, bh = (float)bd.Height - 0.5f;
-        VO qb[4] = {{-0.5f, -0.5f, 0.5f, 0, 0}, {bw, -0.5f, 0.5f, 1, 0}, {-0.5f, bh, 0.5f, 0, 1}, {bw, bh, 0.5f, 1, 1}};
-        d->SetRenderState(D3DRS_TEXTUREFACTOR, D3DCOLOR_ARGB(255, 70, 70, 70));
         d->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_MODULATE); d->SetTextureStageState(0, D3DTSS_COLORARG2, D3DTA_TFACTOR);
         d->SetSamplerState(0, D3DSAMP_MINFILTER, D3DTEXF_LINEAR); d->SetSamplerState(0, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR);
-        d->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, qb, sizeof(VO));
+        if (MenuSidesMode() == 2 && x0 > 2 && sw >= 64) {
+            const float S = 24.0f;                                      // frame columns per strip
+            float k = (x1 - x0) / (float)sw, ws = S * k, us = S / sw;
+            for (int side = 0; side < 2; side++)
+                for (int i = 0; i < 64; i++) {
+                    float a = side == 0 ? x0 - (i + 1) * ws : x1 + i * ws, b = a + ws;   // the strip's screen span
+                    if (side == 0 ? b < -1 : a > bw + 1) break;
+                    bool mir = (i % 2) == 0;                            // (next to the screen: its edge mirrored)
+                    float uA, uB;                                       // u at a (left) and b (right)
+                    if (side == 0) { uA = mir ? us : 0; uB = mir ? 0 : us; }
+                    else { uA = mir ? 1.0f : 1.0f - us; uB = mir ? 1.0f - us : 1.0f; }
+                    int lv = std::max(110, 235 - 28 * i);
+                    d->SetRenderState(D3DRS_TEXTUREFACTOR, D3DCOLOR_ARGB(255, lv, lv, lv));
+                    VO qs[4] = {{a, y0, 0.5f, uA, 0}, {b, y0, 0.5f, uB, 0}, {a, y1, 0.5f, uA, 1}, {b, y1, 0.5f, uB, 1}};
+                    d->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, qs, sizeof(VO));
+                }
+        } else {
+            VO qb[4] = {{-0.5f, -0.5f, 0.5f, 0, 0}, {bw, -0.5f, 0.5f, 1, 0}, {-0.5f, bh, 0.5f, 0, 1}, {bw, bh, 0.5f, 1, 1}};
+            d->SetRenderState(D3DRS_TEXTUREFACTOR, D3DCOLOR_ARGB(255, 70, 70, 70));
+            d->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, qb, sizeof(VO));
+        }
         d->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_SELECTARG1);
         d->SetSamplerState(0, D3DSAMP_MINFILTER, f); d->SetSamplerState(0, D3DSAMP_MAGFILTER, f);
     }

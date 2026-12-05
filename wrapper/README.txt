@@ -1,4 +1,4 @@
-MM6 DX9 v7.91 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v7.92 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,14 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+MM6'S SCREENS CARRIED ON TO THE WINDOW'S EDGES IN THEIR OWN STYLE (7.92)
+  - The sides beside MM6's 4:3 screens are now filled with the screen's own edge - its stone pillars and marble -
+    carried on outwards, mirrored strip by strip and a little darker towards the window's edge, so a wide window is
+    filled in the screen's own style instead of black bars or a stretched copy. It is made live from the picture the
+    game shows (every screen gets its own), so it works for every menu, house, shop and page and with any mod's art;
+    no artwork is copied or shipped. The buttons and text stay where MM6 has them, at their own shape.
+  - [Display] MenuSides=2 (this, the default), 1 = the screen stretched and darkened (7.91), 0 = black.
 
 MM6'S OWN SCREENS AT THEIR OWN SHAPE ON A WIDE DISPLAY (7.91)
   - Menus, the title, Load / Save, the character pages, houses, shops, conversations and chests are MM6's 640x480
