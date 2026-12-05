@@ -2624,7 +2624,10 @@ static void BuildOutdoor(wl::Geo& g) {
                 //  shore, the water there dark, as if in the beach's shadow)
                 // (5.17: as deep as before out in the water (160 - 200), only the first corners off the shore rising to it)
                 float f = d == 1 ? 30.0f : d == 2 ? 120.0f : d == 3 ? 160.0f : 200.0f;
-                if (g_cfg.dx9Output == 2 && d > 4) f = std::min(900.0f, 200.0f + 70.0f * (d - 4));   // (6.38: RTX - deeper and deeper away from land)
+                if (g_cfg.dx9Output == 2 && d > 4) f = std::min(900.0f, 200.0f + 70.0f * (d - 4));
+                // 7.33: the bed lower - it sat high under the clear water (a raised sand floor near the shore): deeper
+                //  everywhere off the shore ([Display] SeaBedDepth, percent, 160)
+                { static float bk = -1; if (bk < 0) bk = std::max(50, std::min(400, (int)GetPrivateProfileIntA("Display", "SeaBedDepth", 160, (ExeDirPath() + "MM6_DX9.ini").c_str()))) / 100.0f; f = std::min(1200.0f, f * bk); }   // (6.38: RTX - deeper and deeper away from land)
                 if (fillerCorner[y * 128 + x] && g_cfg.dx9Output != 2) f = std::min(f, 60.0f);   // (6.22: the dirt made sea a shallow bank; 6.40: in RTX as deep as the rest, so it reads as sea)
                 // (6.25: RTX - never more than 90 under the water: RTX Remix's translucent water takes up the light on its
                 //  way down through deep water and back, and deep water came out dark, the bed showing dimly through)
@@ -2698,7 +2701,7 @@ static void BuildOutdoor(wl::Geo& g) {
                 auto bil = [&](float a, float b, float c, float d2) { return (a * (1 - fx) + b * fx) * (1 - fy) + (d2 * (1 - fx) + c * fx) * fy; };
                 lin = bil(bz[cy0 * 128 + cx0], bz[cy0 * 128 + cx0 + 1], bz[(cy0 + 1) * 128 + cx0 + 1], bz[(cy0 + 1) * 128 + cx0]);
                 float gz = bil(hgt[cy0 * 128 + cx0] * 32.0f, hgt[cy0 * 128 + cx0 + 1] * 32.0f, hgt[(cy0 + 1) * 128 + cx0 + 1] * 32.0f, hgt[(cy0 + 1) * 128 + cx0] * 32.0f);
-                float z = std::max(lin, gz - 1.0f - 0.5f * std::max(0.0f, distAt(i, j) - 4.0f));
+                float z = std::max(lin, gz - 1.0f - 0.9f * std::max(0.0f, distAt(i, j) - 4.0f));   // (7.33: drops away from the shore faster, 0.9 a unit - was 0.5)
                 // (5.24: never above the water where there is water - the bed stood out of it, the water ran under the
                 //  beach's edge. The water is 2 under the ground now (was 6): the bed meets the edge 4 under it)
                 int w = wet[cy0 * 127 + cx0];
@@ -5372,7 +5375,7 @@ static void DrawOneWater(IDirect3DDevice9* d, float ex, float ey, float ez) {
     //  blue, at every distance; in the shallows at the shore the bed itself (above the floor) is still seen.
     //  [Display] RtxWaterFloor = 45 (units down; 0 = none)
     if (!solidW) {
-        static int floorDown = -1; if (floorDown < 0) floorDown = std::max(0, std::min(1000, (int)GetPrivateProfileIntA("Display", "RtxWaterFloor", 45, (ExeDirPath() + "MM6_DX9.ini").c_str())));
+        static int floorDown = -1; if (floorDown < 0) floorDown = std::max(0, std::min(1000, (int)GetPrivateProfileIntA("Display", "RtxWaterFloor", 0, (ExeDirPath() + "MM6_DX9.ini").c_str())));
         Tex* ft = nullptr;
         if (floorDown > 0) {
             auto it = texCache.find("w:floor5");

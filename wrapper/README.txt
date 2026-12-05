@@ -1,4 +1,4 @@
-MM6 DX9 v7.32 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v7.33 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,15 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+THE SEA BED LOWER; THE WATER AS IN 7.31 (7.33)
+  - The water layers back as in 7.31 (no solid layer under the water: see-
+    through, coloured by its depth). [Display] RtxWaterFloor = 0.
+  - The sea bed itself lower: it sat high under the clear water (a raised
+    sand floor by the shore). Now 1.6 times as deep everywhere off the shore
+    (by the shore 48 units under the water, was 30; further out 190 / 260 /
+    320 and on down), and it drops away from the shore line faster (0.9 a
+    unit, was 0.5). [Display] SeaBedDepth = 160 (percent, 50 - 400).
 
 THE DEEP BLUE BACK LOW, A LITTLE SEE-THROUGH (7.32, RTX Remix)
   The deep-teal layer is back where it sat low (45 units under the water,
