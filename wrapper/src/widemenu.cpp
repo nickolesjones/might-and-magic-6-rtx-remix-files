@@ -341,7 +341,7 @@ bool SplitScreen(int s) { return s == 4 || s == 7 || s == 10 || s == 13 || s == 
 //  under them. Each part maps back to its own spot of MM6's screen, so MM6 does what it always does.
 bool HouseScreen(int s) { return s == 13 || s == 4; }
 RECT hsContent, hsBand; double hsKc = 1, hsKb = 1;
-struct HsPlate { RECT src, dst; bool click = true; std::string text; bool piece = true; POINT mp = {-1, -1}; bool leave = false; }; std::vector<HsPlate> hsPlates; SRWLOCK hsLock = SRWLOCK_INIT;
+struct HsPlate { RECT src, dst; bool click = true; std::string text; bool piece = true; POINT mp = {-1, -1}; bool leave = false; bool esc = false; }; std::vector<HsPlate> hsPlates; SRWLOCK hsLock = SRWLOCK_INIT;
 void LayoutHouse(int W, int H, const std::vector<RECT>& btn) {
     double u = H / 480.0;
     int hb = (int)(H * 0.16), ht = H - hb - (int)(8 * u), m = (int)(10 * u);
@@ -522,6 +522,7 @@ bool HsRead() {
     // (8.16: the words of THIS place and THIS page of it only - 8.15 showed the last house's people and faces for a
     //  moment in the next one; until the new words arrive, the panel is empty)
     if (hsD.screen != Screen() || GetTickCount() - hsAt >= 6000) return false;
+    if (hsD.items.empty()) return false;   // (8.17: words without MM6's buttons yet - the topics went into the head; wait)
     if (hsD.screen == 13) {
         int hp = RdI4(0x4D50C4), house = (hp != INT32_MIN && hp != 0 && !IsBadReadPtr((void*)(uintptr_t)(hp + 0x1C), 2)) ? *(volatile int16_t*)(uintptr_t)(hp + 0x1C) : -1;
         if (hsD.house != house || hsD.hscreen != RdI4(0x9DDD8C)) return false;
@@ -719,6 +720,10 @@ void LayoutHouseNew(int W, int H) {
         }
         int moneyH = (int)(34 * k * fk);
         int lb = bot;
+        if (!hasLeave) {                                // (8.17: a page with no exit of MM6's own found: "Back" - Escape, as in MM6)
+            leaveP = HsPlate(); leaveP.text = "Back"; leaveP.leave = true; leaveP.esc = true; leaveP.piece = false; leaveP.click = true;
+            int h = std::max(TextH("Back", fr, colW - 2 * pad), rowMin) + 2 * rp; leaveP.dst = RECT{colL, bot - h, colR, bot}; hasLeave = true;
+        }
         if (hasLeave) { int h = leaveP.dst.bottom - leaveP.dst.top; leaveP.dst = RECT{colL, bot - h, colR, bot}; lb = leaveP.dst.top - gap; plates.push_back(leaveP); }
         hsMoney = RECT{colL, lb - moneyH, colR, lb};
         DeleteObject(ft); DeleteObject(fs); DeleteObject(fr);
@@ -868,6 +873,12 @@ DWORD shownAt = 0; int shownScreen = -1; uint64_t lastKey = 0;
 }
 
 static bool Wanted(int s) { return s == 1 || s == 11 || s == 12 || SplitScreen(s); }
+// 8.17: MM6 shows the game view for a frame or two between a house's pages and when it opens one (its screen 0 while
+//  the house is still up): the last redrawn picture stays for up to 0.25 s instead of the world flashing through
+bool WideMenu_Hold() {
+    return shownAt && HouseScreen(shownScreen) && Screen() == 0 && GetTickCount() - shownAt < 250 && RdI4(0x4D50C4) != 0 && RdI4(0x4D50C4) != INT32_MIN && bits && lastW > 0;
+}
+const uint32_t* WideMenu_Held(int W, int H) { return WideMenu_Hold() && W == lastW && H == lastH ? bits : nullptr; }
 bool WideMenu_Want() {
     static int on = -1; if (on < 0) on = Ini("WideMenus", 1) ? 1 : 0;
     return on && Wanted(Screen());
@@ -974,6 +985,7 @@ bool WideMenu_Map(POINT c, double& mx, double& my) {
 }
 // a click (button down) on a redrawn screen that is handled here (true: not passed on)
 bool WideMenu_Click(POINT c, bool down) {
+    if (WideMenu_Active() && HouseScreen(shownScreen)) { bool e = false; AcquireSRWLockShared(&hsLock); for (auto& p : hsPlates) if (p.esc && PtInRect(&p.dst, c)) e = true; ReleaseSRWLockShared(&hsLock); if (e) { if (down) Pad_TapKey(BC_RAWKEY | VK_ESCAPE); return true; } }
     if (WideMenu_Active() && HouseScreen(shownScreen) && hsD.screen == shownScreen && !hsD.party.empty()) { bool h = false; for (auto& r : hsCards) if (PtInRect(&r, c)) h = true; if (h) { if (down) HouseCardClick(c); return true; } }
     if (!WideMenu_Active() || shownScreen == 1 || SplitScreen(shownScreen)) return false;
     if (PtInRect(&lsUp, c)) { if (down) lsTop = std::max(0, lsTop - std::max(1, lsRows - 1)); return true; }

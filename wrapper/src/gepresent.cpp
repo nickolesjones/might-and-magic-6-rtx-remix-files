@@ -79,7 +79,7 @@ static bool NoGeRoute() {
     static int on = -1; if (on < 0) on = GetPrivateProfileIntA("Display", "NoEnhancerWorld", 1, (ExeDirPath() + "MM6_DX9.ini").c_str()) ? 1 : 0;
     // 8.16: a redrawn screen (houses, shops, the game menu, Load / Save) is always MM6 DX9's own - for a moment while a
     //  house opened MM6's own 4:3 house screen went through over the world (old faces, the huge ring)
-    { bool WideMenu_Want(); if (on && remixMode && g_cfg.dx9Output != 0 && !GeInstalled() && WideMenu_Want()) return true; }
+    { bool WideMenu_Want(); bool WideMenu_Hold(); if (on && remixMode && g_cfg.dx9Output != 0 && !GeInstalled() && (WideMenu_Want() || WideMenu_Hold())) return true; }
     if (!on || !remixMode || g_cfg.dx9Output == 0 || !(GpuWorld_Enabled() || RegularFillWanted())) return false;   // (7.77: the regular Direct3D 9 mode too)
     if (lastGeFrame && GetTickCount() - lastGeFrame < 1500) return false;
     return true;
@@ -182,7 +182,8 @@ static bool NoGeFrame(HWND wnd, bool keyView) {
     noGeMenuShape = !keyView;                                   // (7.91)
     // 7.94: MM6's screens redrawn for the window's shape (widemenu.cpp) - the whole window, MM6's buttons behind it
     bool WideChar_Active();
-    if (!keyView || WideChar_Active()) {   // (8.03: the character screen is up over the game view too - MM6's own was left)
+    bool WideMenu_Hold(); const uint32_t* WideMenu_Held(int W, int H);
+    if (!keyView || WideChar_Active() || WideMenu_Hold()) {   // (8.03: the character screen is up over the game view too - MM6's own was left)
         RECT c; GetClientRect(wnd, &c);
         const uint32_t* wp = nullptr;
         {   // 7.99: the redrawn character screen first
@@ -195,6 +196,7 @@ static bool NoGeFrame(HWND wnd, bool keyView) {
         bool Menu_CharSuppressed(); const uint32_t* WideMenu_Waiting(int W, int H, const char* text);
         if (!wp && g_cfg.charNew && MemOk(0x4BCDD8, 4) && (*(const int32_t*)(uintptr_t)0x4BCDD8 == 7 || *(const int32_t*)(uintptr_t)0x4BCDD8 == 10) && !Menu_CharSuppressed() && c.right > 0 && c.bottom > 0)
             wp = WideMenu_Waiting((int)c.right, (int)c.bottom, *(const int32_t*)(uintptr_t)0x4BCDD8 == 10 ? "Opening the chest..." : "Opening the character screen...");
+        if (!wp && c.right > 0 && c.bottom > 0) wp = WideMenu_Held((int)c.right, (int)c.bottom);   // (8.17)
         if (!wp && c.right > 0 && c.bottom > 0) wp = WideMenu_Frame((int)c.right, (int)c.bottom, fr.data());
         if (wp) {
             noGeMenuShape = false; regAt = 0;

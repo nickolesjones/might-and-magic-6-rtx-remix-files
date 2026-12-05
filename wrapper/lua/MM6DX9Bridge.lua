@@ -1915,7 +1915,11 @@ local function houseFeed()
 			pcall(function() local h = Game.Houses[Game.GetCurrentHouse()]; nm = tostring(h.OwnerName or "") end)
 			o[#o + 1] = "N\t" .. Game.HouseOwnerPic .. "\t" .. nm:gsub("[\t\n]", " ")
 		end
-		for i = 1, 6 do
+		-- (8.17: only the slots MM6 says are filled - the rest still held the last house's people: the tavern's at
+		--  the armour shop)
+		local own = (Game.HouseOwnerPic or 0) ~= 0 and 1 or 0
+		local n = math.min(6, math.max(0, (i4[0x53CB60] or 0) - own))
+		for i = 1, n do
 			local p = Game.HouseNPCs[i]
 			if p and p ~= 0 then
 				local n = Game.GetNPCFromPtr(p)

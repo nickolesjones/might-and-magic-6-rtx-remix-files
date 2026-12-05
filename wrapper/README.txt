@@ -1,4 +1,4 @@
-MM6 DX9 v8.16 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v8.17 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,15 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+HOUSES: NO OTHER PLACES' PEOPLE, NO WORLD BETWEEN PAGES (8.17)
+  - The tavern's Andover and Maria showed at the Knife Shoppe: MM6 leaves the last house's people in its list and
+    only says how many slots are filled (0x53CB60); only those are read now.
+  - On opening a shop its topics (Buy, Sell...) went into the head as small lines for a moment, before MM6's buttons
+    were known: the panel waits for the buttons now.
+  - MM6 shows its game view for a frame or two between a house's pages and as it opens one: the world flashed
+    through. The redrawn picture stays over those frames (up to 0.25 s while the house is still open).
+  - A page with no exit of MM6's own found (the shelves of Buy) gets a "Back" row (Escape, as in MM6).
 
 HOUSES: NO OLD SCREENS OR OTHER PLACES' FACES FLASHING UP (8.16)
   - For a moment while a house opened, MM6's own 4:3 house screen (its party band with the faces, the huge ring) went
