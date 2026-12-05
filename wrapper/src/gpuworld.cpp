@@ -5082,6 +5082,7 @@ static Tex* WaterGradTexT() {
     RemixWaterMod(XXH3_64bits(im.px.data(), im.px.size() * 4));
     return Upload("w:gradT3", im);
 }
+static bool DeepOnly() { static int v = -1; if (v < 0) v = GetPrivateProfileIntA("Display", "RtxWaterFloorDeepOnly", 0, (ExeDirPath() + "MM6_DX9.ini").c_str()) != 0; return v != 0; }   // (7.29: 7.28's "only under deep water" - off)
 static bool RtxWaterSolid() { static int v = -1; if (v < 0) v = GetPrivateProfileIntA("Display", "RtxWaterSolid", 0, (ExeDirPath() + "MM6_DX9.ini").c_str()) != 0; return v != 0; }
 static float WaveRange() { static float v = -1; if (v < 0) v = (float)std::max(2000, std::min(30000, (int)GetPrivateProfileIntA("Display", "WaterWaveRange", 9000, (ExeDirPath() + "MM6_DX9.ini").c_str()))); return v; }
 static Tex* WaterGradTex() {                                             // u: distance, v: depth - the RTX colours
@@ -5371,12 +5372,12 @@ static void DrawOneWater(IDirect3DDevice9* d, float ex, float ey, float ez) {
     //  blue, at every distance; in the shallows at the shore the bed itself (above the floor) is still seen.
     //  [Display] RtxWaterFloor = 45 (units down; 0 = none)
     if (!solidW) {
-        static int floorDown = -1; if (floorDown < 0) floorDown = std::max(0, std::min(1000, (int)GetPrivateProfileIntA("Display", "RtxWaterFloor", 140, (ExeDirPath() + "MM6_DX9.ini").c_str())));
+        static int floorDown = -1; if (floorDown < 0) floorDown = std::max(0, std::min(1000, (int)GetPrivateProfileIntA("Display", "RtxWaterFloor", 45, (ExeDirPath() + "MM6_DX9.ini").c_str())));
         Tex* ft = nullptr;
         if (floorDown > 0) {
-            auto it = texCache.find("w:floor4");
+            auto it = texCache.find("w:floor3");
             if (it != texCache.end()) ft = it->second.ok ? &it->second : nullptr;
-            else { wl::Image im; im.w = im.h = 8; im.px.assign(64, 0xFF1C6E86u); ft = Upload("w:floor4", im); if (ft && !ft->ok) ft = nullptr; }   // (7.22: deep teal, as clear shader-pack water)
+            else { wl::Image im; im.w = im.h = 8; im.px.assign(64, 0xFF154D52u); ft = Upload("w:floor3", im); if (ft && !ft->ok) ft = nullptr; }   // (7.22: deep teal, as clear shader-pack water)
         }
         static std::vector<BedV> fl; static uint32_t flGen = 0xFFFFFFFFu; static size_t flN = 0; static KeptVB flVB; static IDirect3DDevice9* flDev = nullptr;
         if (ft && (flGen != bedGen || flN != base.size() || flDev != d)) {
@@ -5386,7 +5387,7 @@ static void DrawOneWater(IDirect3DDevice9* d, float ex, float ey, float ez) {
             //  edge shows along the shore where the ground slopes under the water
             for (size_t i = 0; i + 2 < base.size(); i += 3) {
                 bool deep = true;
-                for (int k = 0; k < 3; k++) if (((base[i + k].c >> 16) & 255) * (900.0f / 255) < (float)floorDown + 40) deep = false;
+                for (int k = 0; k < 3; k++) if (DeepOnly() && ((base[i + k].c >> 16) & 255) * (900.0f / 255) < (float)floorDown + 40) deep = false;
                 if (!deep) continue;
                 for (int k = 0; k < 3; k++) { BedV q = base[i + k]; q.z -= (float)floorDown; q.c = 0xFFFFFFFFu; q.u = 0.5f; q.v = 0.5f; q.nx = 0; q.ny = 0; q.nz = 1; fl.push_back(q); }
             }

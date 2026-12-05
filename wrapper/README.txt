@@ -1,4 +1,4 @@
-MM6 DX9 v7.28 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v7.29 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,13 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+THE SEA BED BACK AS IT WAS (7.29, RTX Remix)
+  7.28 took the blue from under the shallows - the bed there showed right
+  up to the surface (a raised sand floor). Back as in 7.27: the blue lies
+  45 units under all the water (deep teal), so the bed shows only where it
+  is shallow. The clearer water material of 7.28 stays.
+  [Display] RtxWaterFloor = 45; RtxWaterFloorDeepOnly = 1 for 7.28's way.
 
 CLEAR WATER, CLEAN SHORES (7.28, RTX Remix)
   As clear shader-pack water: the shallows and shores are clear to the bed
