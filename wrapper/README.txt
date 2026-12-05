@@ -1,4 +1,4 @@
-MM6 DX9 v7.65 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v7.66 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,13 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+MM6'S OWN 3D DRAWING SKIPPED WITHOUT THE ENHANCER (7.66)
+  - Without the Graphics Enhancer MM6 still drew its whole 3D view on the processor every frame - a picture that is
+    covered by RTX Remix's world and never seen. Outdoors in the game view that drawing is now skipped; ddraw.dll
+    fills MM6's picking buffer instead (what is under the mouse, which monster is in view), the same way it did for
+    the enhancer's Full HD world. Dialogs, loading screens and the first 3 seconds on a map still go MM6's own way.
+    [Display] SkipMM6World=0 in MM6_DX9.ini turns it off. With the enhancer installed nothing changes.
 
 THE BUILDINGS BACK (7.65)
   - 7.64's log showed it: without the Graphics Enhancer MM6 fills in the map's buildings (their faces) and loads the

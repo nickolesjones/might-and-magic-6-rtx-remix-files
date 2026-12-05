@@ -1560,6 +1560,40 @@ if remix and type(mem.hookfunction) == "function" then
 	end)
 end
 
+-- ---- 7.66: without the Graphics Enhancer (RTX mode, GPU world): MM6's own drawing of the 3D view on the processor is
+-- skipped - RTX Remix draws the world, MM6's picture of it was covered and never seen. ddraw.dll fills MM6's picking
+-- buffer instead (what is under the mouse, which monster is in view), as it did for the enhancer's Full HD world. Only
+-- in the game view and only when ddraw.dll says it drew the picking buffer; everything else (dialogs and loading
+-- screens draw the world through the same routine, the first 3 s on a map) goes MM6's own way.
+-- [Display] SkipMM6World=0 in MM6_DX9.ini turns it off.
+local WORLD_DRAW, WORLD_DRAW_HEAD = 0x469FF0, {0xA1, 0xA8, 0x8C, 0x90, 0x00}
+local skipWorld = true
+do
+	local f = io.open(AppPath .. "MM6_DX9.ini", "r")
+	if f then local t = f:read("*a") or ""; f:close(); if t:match("[\r\n]%s*SkipMM6World%s*=%s*0") then skipWorld = false end end
+	local g = io.open(AppPath .. "Scripts\\General\\MM6GraphicsEnhancer.lua", "r")
+	if g then g:close(); skipWorld = false end            -- (the enhancer installed: its own Full HD hooks this routine)
+end
+if remix and gpuWorld and skipWorld and type(mem.hookfunction) == "function" then
+	local okHead = true
+	for i = 1, #WORLD_DRAW_HEAD do okHead = okHead and mem.u1[WORLD_DRAW + i - 1] == WORLD_DRAW_HEAD[i] end
+	if okHead then
+		local hdF
+		pcall(mem.hookfunction, WORLD_DRAW, 1, 0, function(d, def, moved)
+			local p = Shared()
+			if not (p and ddrawDll) or i4[0x5F811C] ~= -1 or i4[0x4BCDD8] ~= 0 or i4[0x6107D4] ~= 2 then return def(moved) end
+			if not hdF then local ok, f = pcall(function() return ddrawDll.MM6DX9_HDWorld end); if ok and f then hdF = f else return def(moved) end end
+			local u4 = mem.u4
+			local col, ref = u4[0x9B108C], u4[0x9B1090]
+			if col == 0 or ref == 0 then return def(moved) end
+			i4[p + 2532] = 640; i4[p + 2536] = 480; i4[p + 2540] = i4[0x971074]; i4[p + 2544] = col; i4[p + 2548] = ref
+			local ok, r = pcall(hdF)
+			if ok and r == 1 then return 0 end
+			return def(moved)
+		end)
+	end
+end
+
 -- MMExtension's core fires Tick every frame; BeforeDraw is kept as a fallback. The sequence
 -- number makes sure a command is applied only once, whichever event comes first.
 function events.Tick() step() end
