@@ -1371,7 +1371,6 @@ static void CpRing_Tick() {
         ok = LgReadable(IMM - 4, 8) && !memcmp((const void*)(uintptr_t)(IMM - 4), want, 8);
         Diag("Create Party ring: MM6's code at 0x451026 %s", ok ? "as expected - its size will be matched" : "not as expected - left alone");
     }
-    if (!ok) return;
     int32_t want = 0x10000;
     bool GePresent_CpRingOwn();
     if (LgI4(0x4BCDD8) == 21 && LgI4(0x5F811C) != -1 && GePresent_CpRingOwn()) want = 0;   // (6.90: MM6 DX9 draws the ring itself - MM6's is off: size 0 draws nothing)
@@ -1390,10 +1389,44 @@ static void CpRing_Tick() {
             }
         }
     }
-    if (*(volatile int32_t*)(uintptr_t)IMM != want) {
+    if (ok && *(volatile int32_t*)(uintptr_t)IMM != want) {
         DWORD old; if (VirtualProtect((void*)(uintptr_t)IMM, 4, PAGE_EXECUTE_READWRITE, &old)) {
             *(volatile int32_t*)(uintptr_t)IMM = want; VirtualProtect((void*)(uintptr_t)IMM, 4, old, &old);
             FlushInstructionCache(GetCurrentProcess(), (void*)(uintptr_t)IMM, 4);
+        }
+    }
+    // 7.76: the same ring in the game view - MM6 draws it round the chosen hero's portrait (0x4353F0: "aframe1", x 50 /
+    //  163 / 276 / 388, foot at y 467) at size 1.0 (0x435439: mov [esp+0x18], 0x10000). With the larger HD ring
+    //  picture it came out several times too big: a huge gold ring over the bottom left of the screen. Its size is
+    //  set so it is the original 69 pixels wide again.
+    {
+        const uint32_t IMM2 = 0x43543D;
+        static int ok2 = -1;
+        if (ok2 < 0) {
+            const uint8_t want2[8] = {0xC7, 0x44, 0x24, 0x18, 0x00, 0x00, 0x01, 0x00};
+            ok2 = LgReadable(IMM2 - 4, 8) && !memcmp((const void*)(uintptr_t)(IMM2 - 4), want2, 8) ? 1 : 0;
+            Diag("Hero ring in the game view: MM6's code at 0x435439 %s", ok2 ? "as expected - its size will be matched" : "not as expected - left alone");
+        }
+        if (ok2 == 1) {
+            int32_t w2 = 0x10000;
+            int group = LgI4(0x4D59B4), nFrames = LgI4(0x55DD88); uint32_t frames = (uint32_t)LgI4(0x55DD88 + 0xC);
+            if (group > 0 && group < nFrames && frames && LgReadable(frames + group * 56, 56)) {
+                int si = *(const volatile int16_t*)(uintptr_t)(frames + group * 56 + 0x18);
+                uint32_t spr = 0x61AC4C + (uint32_t)si * 40;
+                if (si >= 0 && si < 8000 && LgReadable(spr, 40)) {
+                    int w = *(const volatile int16_t*)(uintptr_t)(spr + 0x10);
+                    bool dbl = LgReadable(0x6107E0, 1) && *(const volatile uint8_t*)0x6107E0 && *(const volatile int16_t*)(uintptr_t)(spr + 0x16);
+                    int ew = dbl ? w * 2 : w;
+                    if (ew > 90 && ew < 4000) w2 = (int32_t)(0x10000LL * 69 / ew);
+                    static int said2 = -1; if (ew != said2) { said2 = ew; Diag("Hero ring in the game view: its picture is %d pixels wide%s (69 originally) - drawn at %.2f", w, dbl ? ", doubled by MM6" : "", w2 / 65536.0); }
+                }
+            }
+            if (*(volatile int32_t*)(uintptr_t)IMM2 != w2) {
+                DWORD old; if (VirtualProtect((void*)(uintptr_t)IMM2, 4, PAGE_EXECUTE_READWRITE, &old)) {
+                    *(volatile int32_t*)(uintptr_t)IMM2 = w2; VirtualProtect((void*)(uintptr_t)IMM2, 4, old, &old);
+                    FlushInstructionCache(GetCurrentProcess(), (void*)(uintptr_t)IMM2, 4);
+                }
+            }
         }
     }
 }

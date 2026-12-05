@@ -997,6 +997,13 @@ static void SyncIniFiles(const std::string& dir, bool companion) {
         std::string gf = dir + "MM6.ini", org = gf + ".orig";
         // (4.19: "Stretch to screen" is one of the Resolution choices and is used as chosen, also with the Full HD world)
         bool st = GetPrivateProfileIntA("Display", "Stretch", 0, ini.c_str()) != 0;
+        // 7.76: without the Graphics Enhancer MM6's own 640x480 pictures (menus, character pages, houses) are shown at
+        //  their own 4:3 shape, as large as the screen's height allows - stretched over a wide screen they were pulled
+        //  out of shape (and its rings with them). The game view itself fills the whole screen (7.75). [Display]
+        //  StretchNoEnhancer = 1 stretches them again.
+        if (st && GetPrivateProfileIntA("General", "Enhancer", 0, ini.c_str()) == 0 && GetPrivateProfileIntA("Display", "StretchNoEnhancer", 0, ini.c_str()) == 0) {
+            st = false; g_syncLog += "Stretch to screen: not used without the Graphics Enhancer - MM6's own pictures keep their 4:3 shape ([Display] StretchNoEnhancer = 1 to stretch)\r\n";
+        }
         // (4.60: kept with the enhancer's Full HD world too - ddraw.dll moves the clicks on its 4:3 screens to match)
         if (st && fullHD) g_syncLog += "Stretch to screen: on - clicks on the Graphics Enhancer's screens are matched by MM6 DX9\r\n";
         static const char* keys[4] = {"StretchWidth", "StretchWidthFull", "StretchHeight", "StretchHeightFull"};

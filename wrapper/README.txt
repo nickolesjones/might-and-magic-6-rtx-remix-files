@@ -1,4 +1,4 @@
-MM6 DX9 v7.75 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v7.76 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,17 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+MM6'S OWN SCREENS IN THEIR OWN SHAPE; THE GIANT GOLD RING (7.76)
+  - Without the Graphics Enhancer, MM6's own 640x480 pictures (menus, character pages, houses, chests) were
+    stretched over the wide screen - pulled out of shape. launch.exe now keeps GrayFace's picture at its 4:3 shape,
+    as large as the screen's height allows, without the enhancer ("Stretch to screen" is for the enhancer's screens).
+    [Display] StretchNoEnhancer = 1 stretches them again. The game view itself fills the whole screen (7.75).
+  - The huge gold ring over the bottom left of the screen: MM6's ring round the chosen hero's portrait ("aframe1"),
+    drawn at size 1.0 with the much larger HD ring picture. It is now drawn at the original ring's size (as Create
+    Party's since 6.88).
+  - If the game view still shows MM6's old interface, the render log now says why ("No Enhancer: game view in MM6's
+    own interface ...").
 
 THE GAME VIEW OVER THE WHOLE SCREEN - THE "DRUNK" LOOK GONE (7.75)
   - Why it still looked drunk in 7.73 / 7.74: MM6's 3D view sits left of the middle of its 640x480 picture (its

@@ -102,7 +102,9 @@ static void NoGeBox(HWND wnd, const RECT& c, RECT& box) {
             Diag("No Enhancer: GrayFace takes the mouse %s - MM6's frame shown there (cursor %ld,%ld, MM6's mouse %d,%d)", m ? "over the whole window" : "in the 4:3 middle of the window", p.x, p.y, mx, my);
         }
     }
-    bool full = noGeBoxMode >= 0 ? noGeBoxMode == 1 : g_cfg.stretch != 0;
+    // (7.76: until measured - without the enhancer launch.exe keeps GrayFace's picture at 4:3 unless StretchNoEnhancer)
+    static int stNoGe = -1; if (stNoGe < 0) stNoGe = g_cfg.stretch && GetPrivateProfileIntA("Display", "StretchNoEnhancer", 0, (ExeDirPath() + "MM6_DX9.ini").c_str()) ? 1 : 0;
+    bool full = noGeBoxMode >= 0 ? noGeBoxMode == 1 : stNoGe == 1;
     box = full ? c : RECT{bl, bt, bl + bw, bt + bh};
 }
 bool GePresent_NoGe() { return noGeActive; }   // 7.74: MM6's own frame shown (no enhancer) - the own HUD is not drawn over it
@@ -146,6 +148,9 @@ static bool NoGeFrame(HWND wnd, bool keyView) {
     GpuWorld_SetFullView(full, box.right > box.left && box.bottom > box.top ? ((box.bottom - box.top) / 480.0f) / ((box.right - box.left) / 640.0f) : 1.0f);
     if (keyView) GpuWorld_KeyNoGE(W, H);
     if (full) noGeFullAt = GetTickCount(); else if (keyView) noGeFullAt = 0;
+    if (keyView && !full) { static DWORD whyAt = 0; if (GetTickCount() - whyAt > 10000) { whyAt = GetTickCount();
+        static int cfgF = -1; if (cfgF < 0) cfgF = GetPrivateProfileIntA("Display", "FullView", 1, (ExeDirPath() + "MM6_DX9.ini").c_str());
+        Diag("No Enhancer: game view in MM6's own interface, not over the whole window - FullView %d, RTX %d, own HUD %d, GPU world %d, right button %d", cfgF, g_cfg.dx9Output == 2, g_cfg.ownHud, (int)GpuWorld_Enabled(), (GetAsyncKeyState(VK_RBUTTON) & 0x8000) ? 1 : 0); } }
     { static int lastFull = -1; if (keyView && lastFull != (int)full) { lastFull = full; Diag("No Enhancer: game view %s", full ? "over the whole window - the world centred on the screen, MM6 DX9's own HUD over it ([Display] FullView=1)" : "in MM6's own interface ([Display] FullView=0)"); } }
     static DWORD lastNote = 0, lastNote2 = 0;
     if (keyView && GetTickCount() - lastNote > 10000) { lastNote = GetTickCount(); Diag("No Enhancer: MM6's own frame with the GPU world in its 3D view (%d,%d - %d,%d of 640x480), shown into RTX Remix (window %ldx%ld)", x1, y1, x2, y2, c.right, c.bottom); }
