@@ -1927,6 +1927,42 @@ local function houseFeed()
 			end
 		end
 	end)
+	-- 8.18: the shop's own goods (V: slot, picture, name, value) on its Buy pages, the chosen hero's pack (W: x, y, w,
+	-- h cells, picture, name, broken, identified, value) on Sell / Identify / Repair - drawn by ddraw.dll itself
+	pcall(function()
+		if i4[0x4BCDD8] ~= 13 then return end
+		local hs = Game.HouseScreen
+		local house = Game.GetCurrentHouse()
+		if (hs == 2 or hs == 6) and house then
+			local arr = hs == 2 and Game.ShopItems[house] or Game.ShopSpecialItems[house]
+			for sl = 0, 11 do
+				local it = arr and arr[sl]
+				if it and it.Number ~= 0 then
+					local tx = Game.ItemsTxt[it.Number]
+					local name = it.Identified and (call(it, "GetIdentifiedName") or tx.Name) or tx.Name
+					o[#o + 1] = "V\t" .. sl .. "\t" .. clean(tx.Picture) .. "\t" .. clean(name) .. "\t" .. (call(it, "GetValue") or tx.Value or 0)
+				end
+			end
+		elseif hs == 3 or hs == 4 or hs == 5 then
+			local pl = Party[Game.CurrentPlayer or 0]
+			if not pl then return end
+			local inv = pl.Inventory
+			for c = 0, 125 do
+				local v = inv[c]
+				if v > 0 then
+					local x0, y0 = c % 14, math.floor(c / 14)
+					local x1, y1 = x0, y0
+					for d = 0, 125 do if inv[d] == -(1 + c) then local dx, dy = d % 14, math.floor(d / 14); if dx > x1 then x1 = dx end; if dy > y1 then y1 = dy end end end
+					local it = pl.Items[v]
+					if it and it.Number ~= 0 then
+						local tx = Game.ItemsTxt[it.Number]
+						local name = it.Identified and (call(it, "GetIdentifiedName") or tx.Name) or tx.NotIdentifiedName
+						o[#o + 1] = table.concat({"W", x0, y0, x1 - x0 + 1, y1 - y0 + 1, clean(tx.Picture), clean(name), it.Broken and 1 or 0, it.Identified and 1 or 0, call(it, "GetValue") or tx.Value or 0}, "\t")
+					end
+				end
+			end
+		end
+	end)
 	for _, l in ipairs(hsTexts) do o[#o + 1] = l end
 	hsTexts = {}; hsSeen = {}
 	local s = table.concat(o, "\n")

@@ -1,4 +1,4 @@
-MM6 DX9 v8.17 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v8.18 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,16 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+SHOPS REBUILT: BUY, SELL, IDENTIFY, REPAIR DRAWN BY MM6 DX9 ITSELF (8.18)
+  - Buy (standard and special): no picture of MM6's shelves any more - the shop's goods as cards (picture and name),
+    read from the game's own shop lists. Each card is tied to the spot MM6 put that item on its shelf (MM6's picking
+    buffer holds the shelf slot under each item, read every frame): pointing at a card shows MM6's price in the panel,
+    a click buys it through MM6's own buying.
+  - Sell, Identify, Repair: the chosen hero's pack as a 14 x 9 grid drawn anew (broken items framed red, unidentified
+    ones violet, the item under the mouse named under the grid). Each cell is tied to MM6's own cell: MM6's price in
+    the panel, a click sells / identifies / repairs as in MM6. A click on a party card switches whose pack it is.
+  - MM6 keeps doing the buying, selling, prices and rules - nothing of them is guessed, so saves stay as MM6 makes them.
 
 HOUSES: NO OTHER PLACES' PEOPLE, NO WORLD BETWEEN PAGES (8.17)
   - The tavern's Andover and Maria showed at the Knife Shoppe: MM6 leaves the last house's people in its list and

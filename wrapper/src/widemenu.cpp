@@ -424,7 +424,9 @@ struct HsText { int x = 0, y = 0, h = 12; std::string s; };
 struct HsItem { std::string text; RECT src = {}; POINT mp = {-1, -1}; int kind = 0; int pic = 0; };   // 0 words, 1 piece, 2 leave
 struct HsHero { std::string name, cond; int face = 0, hp = 0, fhp = 0, sp = 0, fsp = 0; bool cur = false; };
 struct HsPerson { int pic = 0; std::string name; };
-struct HsData { int house = -1; std::string speech; int speechTop = 9999; int screen = -1, hscreen = -9, pic = 0, gold = 0, food = 0; std::vector<HsItem> items; std::vector<HsText> free; std::vector<HsHero> party; std::vector<HsPerson> people; };
+struct HsGood { int slot = 0, value = 0; std::string pic, name; };
+struct HsBag { int x = 0, y = 0, w = 1, h = 1, value = 0; bool broken = false, ident = true; std::string pic, name; };
+struct HsData { std::vector<HsGood> goods; std::vector<HsBag> bag; int house = -1; std::string speech; int speechTop = 9999; int screen = -1, hscreen = -9, pic = 0, gold = 0, food = 0; std::vector<HsItem> items; std::vector<HsText> free; std::vector<HsHero> party; std::vector<HsPerson> people; };
 HsData hsD; int hsSeq = -1; DWORD hsAt = 0;
 std::vector<std::string> SplitT(const std::string& s, char c) { std::vector<std::string> o; size_t a = 0; for (;;) { size_t b = s.find(c, a); o.push_back(s.substr(a, b == std::string::npos ? std::string::npos : b - a)); if (b == std::string::npos) break; a = b + 1; } return o; }
 std::string Trim(std::string s) { while (!s.empty() && (s.back() == ' ' || s.back() == '\n')) s.pop_back(); size_t i = 0; while (i < s.size() && (s[i] == ' ' || s[i] == '\n')) i++; return s.substr(i); }
@@ -438,6 +440,8 @@ bool HsRead() {
             auto f = SplitT(line, '\t');
             if (f[0] == "S" && f.size() >= 5) { d.screen = atoi(f[1].c_str()); d.hscreen = atoi(f[2].c_str()); d.pic = atoi(f[3].c_str()); d.house = f.size() >= 6 ? atoi(f[5].c_str()) : -1; }
             else if (f[0] == "Y" && f.size() >= 10) { HsHero h; h.name = f[2]; h.face = atoi(f[3].c_str()); h.hp = atoi(f[4].c_str()); h.fhp = atoi(f[5].c_str()); h.sp = atoi(f[6].c_str()); h.fsp = atoi(f[7].c_str()); h.cond = f[8]; h.cur = atoi(f[9].c_str()) != 0; d.party.push_back(h); }
+            else if (f[0] == "V" && f.size() >= 5) { HsGood g; g.slot = atoi(f[1].c_str()); g.pic = f[2]; g.name = f[3]; g.value = atoi(f[4].c_str()); d.goods.push_back(g); }
+            else if (f[0] == "W" && f.size() >= 10) { HsBag b; b.x = atoi(f[1].c_str()); b.y = atoi(f[2].c_str()); b.w = std::max(1, atoi(f[3].c_str())); b.h = std::max(1, atoi(f[4].c_str())); b.pic = f[5]; b.name = f[6]; b.broken = f[7] == "1"; b.ident = f[8] == "1"; b.value = atoi(f[9].c_str()); d.bag.push_back(b); }
             else if (f[0] == "G" && f.size() >= 3) { d.gold = atoi(f[1].c_str()); d.food = atoi(f[2].c_str()); }
             else if (f[0] == "N" && f.size() >= 3) { HsPerson q; q.pic = atoi(f[1].c_str()); q.name = f[2]; d.people.push_back(q); }
             else if (f[0] == "B" && f.size() >= 9) {
@@ -517,7 +521,7 @@ bool HsRead() {
         }
         if (exitI >= 0) { HsItem it; it.src = btn[exitI]; it.kind = 2; it.text = "Leave"; it.mp = POINT{(btn[exitI].left + btn[exitI].right) / 2, (btn[exitI].top + btn[exitI].bottom) / 2}; d.items.push_back(it); }
         d.free.erase(std::remove_if(d.free.begin(), d.free.end(), [&](const HsText& x) { for (auto& q : d.people) if (!q.name.empty() && x.s == q.name) return true; return false; }), d.free.end());
-        hsD.items.swap(d.items); hsD.free.swap(d.free); hsD.party.swap(d.party); hsD.people.swap(d.people); hsD.gold = d.gold; hsD.food = d.food; hsD.speech.swap(d.speech); hsD.speechTop = d.speechTop; hsD.screen = d.screen; hsD.hscreen = d.hscreen; hsD.pic = d.pic; hsD.house = d.house;
+        hsD.items.swap(d.items); hsD.free.swap(d.free); hsD.party.swap(d.party); hsD.people.swap(d.people); hsD.gold = d.gold; hsD.food = d.food; hsD.speech.swap(d.speech); hsD.speechTop = d.speechTop; hsD.screen = d.screen; hsD.hscreen = d.hscreen; hsD.pic = d.pic; hsD.house = d.house; hsD.goods.swap(d.goods); hsD.bag.swap(d.bag);
     }
     // (8.16: the words of THIS place and THIS page of it only - 8.15 showed the last house's people and faces for a
     //  moment in the next one; until the new words arrive, the panel is empty)
@@ -669,6 +673,61 @@ void SceneHQ(const uint16_t* src, int pitch, RECT d, const uint16_t* fr) {
     ReleaseSRWLockShared(&scLock);
     if (!ok) PieceSrc(src, pitch, d);
 }
+// ---- 8.18: the shop's pages drawn by MM6 DX9 itself - no picture of MM6's left: the goods of Buy as cards (from
+// the game's own shop lists), the hero's pack of Sell / Identify / Repair as a 14 x 9 grid (from the hero's items).
+// A card is tied to the spot MM6 put that item on its shelf (MM6's picking buffer 0x9B1090 holds slot + 1 under each
+// shelf item - read every frame), a grid cell to MM6's own cell (32 pixels from 15, 18): MM6 does the buying,
+// selling, identifying and repairing, and shows its price - which comes to the panel.
+bool OwnBuy() { return hsD.screen == 13 && (hsD.hscreen == 2 || hsD.hscreen == 6); }
+bool OwnBag() { return hsD.screen == 13 && (hsD.hscreen == 3 || hsD.hscreen == 4 || hsD.hscreen == 5); }
+bool OwnContent() { return OwnBuy() || OwnBag(); }
+POINT shelfAt[12]; bool shelfOk[12];
+void ShelfSpots() {
+    for (int i = 0; i < 12; i++) shelfOk[i] = false;
+    int buf = RdI4(0x9B1090); if (buf == INT32_MIN || buf == 0) return;
+    long sx[12] = {}, sy[12] = {}, n[12] = {};
+    for (int y = 8; y < 352; y += 2) {
+        int row = RdI4(0x4CA718 + y * 4); if (row == INT32_MIN || row < 0) continue;
+        const int32_t* r = (const int32_t*)(uintptr_t)(buf + (uint32_t)row * 4);
+        if (IsBadReadPtr(r + 8, 460 * 4)) continue;
+        for (int x = 8; x < 468; x += 2) { int v = r[x]; if (v >= 1 && v <= 12) { sx[v - 1] += x; sy[v - 1] += y; n[v - 1]++; } }
+    }
+    for (int i = 0; i < 12; i++) if (n[i] > 4) { shelfAt[i] = POINT{(LONG)(sx[i] / n[i]), (LONG)(sy[i] / n[i])}; shelfOk[i] = true; }
+}
+struct HsCard { RECT r; int slot; }; std::vector<HsCard> hsCardsBuy;
+RECT hsGrid = {}; int hsCell = 0;
+void LayoutOwn(double k) {
+    hsCardsBuy.clear(); hsGrid = RECT{}; hsCell = 0;
+    RECT c = hsContent; int m = (int)(16 * k);
+    if (OwnBuy()) {
+        int n = (int)hsD.goods.size(); int cols = 4, rows = std::max(1, (n + cols - 1) / cols); rows = std::max(rows, 2);
+        int cw = (c.right - c.left - m * (cols + 1)) / cols, ch = std::min<int>((c.bottom - c.top - m * (rows + 1)) / rows, (int)(cw * 1.15));
+        for (int i = 0; i < n; i++) { int cx = i % cols, cy = i / cols; RECT r = {c.left + m + cx * (cw + m), c.top + m + cy * (ch + m), 0, 0}; r.right = r.left + cw; r.bottom = r.top + ch; hsCardsBuy.push_back({r, hsD.goods[i].slot}); }
+    } else if (OwnBag()) {
+        hsCell = std::min<int>((c.right - c.left - 2 * m) / 14, (c.bottom - c.top - 2 * m) / 9);
+        int gw = hsCell * 14, gh = hsCell * 9; hsGrid = RECT{c.left + (c.right - c.left - gw) / 2, c.top + (c.bottom - c.top - gh) / 2, 0, 0}; hsGrid.right = hsGrid.left + gw; hsGrid.bottom = hsGrid.top + gh;
+    }
+}
+// the spot of MM6's screen for a point of the redrawn shop page (false: not on a card or cell)
+bool OwnContentMap(POINT p, double& mx, double& my) {
+    if (OwnBuy()) { for (auto& cd : hsCardsBuy) if (PtInRect(&cd.r, p)) { if (cd.slot >= 0 && cd.slot < 12 && shelfOk[cd.slot]) { mx = shelfAt[cd.slot].x; my = shelfAt[cd.slot].y; return true; } return false; } return false; }
+    if (OwnBag() && hsCell > 0 && PtInRect(&hsGrid, p)) { int cx = (p.x - hsGrid.left) / hsCell, cy = (p.y - hsGrid.top) / hsCell; mx = 15 + 32 * cx + 16; my = 18 + 32 * cy + 16; return true; }
+    return false;
+}
+int OwnHot() {
+    POINT p = {hoverX, hoverY};
+    if (OwnBuy()) { for (size_t i = 0; i < hsCardsBuy.size(); i++) if (PtInRect(&hsCardsBuy[i].r, p)) return (int)i; return -1; }
+    if (OwnBag() && hsCell > 0 && PtInRect(&hsGrid, p)) return 100 + ((p.y - hsGrid.top) / hsCell) * 14 + (p.x - hsGrid.left) / hsCell;
+    return -1;
+}
+// an icon with its see-through parts left out, fitted into r keeping its shape
+void BlitIcon(const HIcon* ic, RECT r) {
+    if (!ic) return; int bw = r.right - r.left, bh = r.bottom - r.top; if (bw <= 0 || bh <= 0) return;
+    double kk = std::min((double)bw / ic->w, (double)bh / ic->h); int dw = std::max(1, (int)(ic->w * kk)), dh = std::max(1, (int)(ic->h * kk));
+    int l = r.left + (bw - dw) / 2, t = r.top + (bh - dh) / 2;
+    for (int y = 0; y < dh; y++) { int Y = t + y; if (Y < 0 || Y >= bmH) continue; int sy = std::min(ic->h - 1, (int)((y + 0.5) * ic->h / dh));
+        for (int x = 0; x < dw; x++) { int X = l + x; if (X < 0 || X >= bmW) continue; uint32_t c = ic->px[(size_t)sy * ic->w + std::min(ic->w - 1, (int)((x + 0.5) * ic->w / dw))]; if ((c >> 24) >= 128) bits[(size_t)Y * bmW + X] = c | 0xFF000000u; } }
+}
 // ---- 8.10: houses, shops and conversations built anew, nothing of MM6's panel or party band left: the scene large,
 // the party as the character screen's cards under it, the column of the place's words, topics and people on the right
 void LayoutHouseNew(int W, int H) {
@@ -730,6 +789,7 @@ void LayoutHouseNew(int W, int H) {
         if (y <= hsMoney.top) break;
     }
     AcquireSRWLockExclusive(&hsLock); hsPlates.swap(plates); ReleaseSRWLockExclusive(&hsLock);
+    LayoutOwn(k);
 }
 void HBar(int l, int t, int r, int b, int v, int full, COLORREF c, double k) {
     HRRect(l, t, r, b, (int)(6 * k), RGB(26, 23, 19), RGB(90, 80, 62), 1);
@@ -798,13 +858,48 @@ void DrawHouseNew(int W, int H, const uint16_t* fr, bool panel = true) {
         HBar(bl, bt, br, bt + (int)(16 * k), h.hp, h.fhp, h.hp * 4 < h.fhp ? RGB(210, 70, 60) : RGB(90, 190, 100), k);
         HBar(bl, bt + (int)(24 * k), br, bt + (int)(40 * k), h.sp, h.fsp, RGB(80, 130, 230), k);
     }
+    std::vector<std::pair<const HIcon*, RECT>> items2;
+    if (OwnContent()) {                                     // (8.18: the shop's page itself)
+        HRRect(hsContent.left, hsContent.top, hsContent.right, hsContent.bottom, 0, H_GLASS2, H_GLASS2, 1);
+        int hot = OwnHot();
+        if (OwnBuy()) {
+            if (hsCardsBuy.empty()) HText("Nothing left for sale.", hsContent, fs, H_DIM, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            for (size_t i = 0; i < hsCardsBuy.size() && i < hsD.goods.size(); i++) {
+                const RECT& r = hsCardsBuy[i].r; bool h2 = (int)i == hot; const HsGood& g = hsD.goods[i];
+                HRRect(r.left, r.top, r.right, r.bottom, (int)(18 * k), h2 ? H_SEL : H_GLASS, h2 ? H_GOLD : H_EDGE, h2 ? std::max(2, k1) : 1);
+                int nh = (int)(56 * k);
+                RECT ir = {r.left + (int)(14 * k), r.top + (int)(14 * k), r.right - (int)(14 * k), r.bottom - nh - (int)(6 * k)};
+                items2.push_back({IconPx(g.pic), ir});
+                HText(g.name, RECT{r.left + (int)(10 * k), r.bottom - nh, r.right - (int)(10 * k), r.bottom - (int)(6 * k)}, fSm, h2 ? RGB(255, 248, 230) : H_TEXT, DT_CENTER | DT_WORDBREAK | DT_END_ELLIPSIS);
+            }
+        } else if (hsCell > 0) {
+            for (int y = 0; y < 9; y++) for (int x = 0; x < 14; x++) {
+                RECT r = {hsGrid.left + x * hsCell, hsGrid.top + y * hsCell, hsGrid.left + (x + 1) * hsCell, hsGrid.top + (y + 1) * hsCell};
+                HRRect(r.left, r.top, r.right + 1, r.bottom + 1, 0, RGB(20, 18, 15), RGB(52, 44, 30), 1);
+            }
+            int hc = hot >= 100 ? hot - 100 : -1;
+            for (auto& b : hsD.bag) {
+                RECT r = {hsGrid.left + b.x * hsCell, hsGrid.top + b.y * hsCell, hsGrid.left + (b.x + b.w) * hsCell, hsGrid.top + (b.y + b.h) * hsCell};
+                bool h2 = hc >= 0 && (hc % 14) >= b.x && (hc % 14) < b.x + b.w && (hc / 14) >= b.y && (hc / 14) < b.y + b.h;
+                HRRect(r.left + 2, r.top + 2, r.right - 1, r.bottom - 1, (int)(10 * k), h2 ? H_SEL : RGB(30, 26, 20), b.broken ? RGB(200, 70, 60) : h2 ? H_GOLD : !b.ident ? RGB(110, 90, 150) : H_EDGE, h2 || b.broken ? std::max(2, k1) : 1);
+                items2.push_back({IconPx(b.pic), RECT{r.left + 4, r.top + 4, r.right - 4, r.bottom - 4}});
+            }
+            if (hc >= 0) {                                  // (the item under the mouse, by name, under the grid)
+                for (auto& b : hsD.bag) if ((hc % 14) >= b.x && (hc % 14) < b.x + b.w && (hc / 14) >= b.y && (hc / 14) < b.y + b.h) {
+                    std::string t = b.name + (b.broken ? "  (broken)" : "") + (!b.ident ? "  (not identified)" : "");
+                    HText(t, RECT{hsContent.left, hsGrid.bottom + (int)(4 * k), hsContent.right, hsContent.bottom}, fSm, H_GOLD, DT_CENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+                }
+            }
+        }
+    }
     DeleteObject(ft); DeleteObject(fs); DeleteObject(fr2); DeleteObject(fTab); DeleteObject(fSm);
     GdiFlush();
     if (hsPortrait.right > hsPortrait.left) BlitPx(ptPx, ptW, ptH, hsPortrait);
     for (auto& q : pics) BlitPx(q.ic->px, q.ic->w, q.ic->h, q.r);
+    for (auto& q : items2) BlitIcon(q.first, q.second);
     for (size_t i = 0, n = (size_t)W * H; i < n; i++) bits[i] |= 0xFF000000u;
     }
-    {   // (8.11: the scene - the house's film or picture - denoised and upscaled; behind what the person says, the last
+    if (!OwnContent()) {   // (8.11: the scene - the house's film or picture - denoised and upscaled; behind what the person says, the last
         //  clear picture of this place, since the words are in the panel now)
         bool shop = hsD.hscreen >= 2 && hsD.hscreen <= 8;
         std::string key = hsTitle;
@@ -904,10 +999,12 @@ const uint32_t* WideMenu_Frame(int W, int H, const uint16_t* fr) {
             for (auto& h : hsD.party) { mix(h.name); mix(h.cond); mixi(h.face); mixi(h.hp); mixi(h.fhp); mixi(h.sp); mixi(h.fsp); mixi(h.cur); }
             static uint64_t lastDk = 0, lastPk = 0;
             bool relaid = dk != lastDk || s != shownScreen; if (relaid) { LayoutHouseNew(W, H); lastDk = dk; }
+            if (OwnBuy()) ShelfSpots();
+            for (auto& g : hsD.goods) { mix(g.pic); mix(g.name); } for (auto& b : hsD.bag) { mix(b.pic); mixi(b.x * 100 + b.y); mixi(b.broken * 2 + b.ident); }
             POINT hp = {hoverX, hoverY}; int hot = -1, ci = 0;
             for (auto& p : hsPlates) { if (PtInRect(&p.dst, hp)) hot = ci; ci++; }
             for (int i = 0; i < 4; i++) if (PtInRect(&hsCards[i], hp)) hot = 1000 + i;
-            uint64_t pk = dk ^ ((uint64_t)(hot + 2) * 0x9E3779B97F4A7C15ull);
+            uint64_t pk = dk ^ ((uint64_t)(hot + 2) * 0x9E3779B97F4A7C15ull) ^ ((uint64_t)(OwnHot() + 7) * 0xC2B2AE3D27D4EB4Full);
             bool panel = relaid || pk != lastPk || bits == nullptr; lastPk = pk;
             DrawHouseNew(W, H, fr, panel);
             static int said2[32] = {}; if (s < 32 && !said2[s]) { int nt = 0; for (auto& b : hsD.items) nt += b.kind == 0; said2[s] = 1; Diag("Wide menus: MM6's screen %d drawn anew - %d buttons (%d with MM6's words on new plates), portrait %d%s, %d other lines", s, (int)hsD.items.size(), nt, hsD.pic, ptW ? "" : " (not in icons.lod)", (int)hsD.free.size()); }
@@ -957,7 +1054,8 @@ bool WideMenu_Map(POINT c, double& mx, double& my) {
     if (shownScreen == 1) { for (int i = 0; i < 6; i++) if (PtInRect(&gm[i].r, c)) { mx = gm[i].mx; my = gm[i].my; } return true; }
     if (HouseScreen(shownScreen)) {
         bool hit = false;
-        if (PtInRect(&hsContent, c)) { mx = 8 + (c.x - hsContent.left + 0.5) / hsKc; my = 8 + (c.y - hsContent.top + 0.5) / hsKc; hit = true; }
+        if (PtInRect(&hsContent, c) && OwnContent()) { double ax, ay; if (OwnContentMap(c, ax, ay)) { mx = ax; my = ay; } hit = true; }   // (8.18: a card / a cell - or no button)
+        else if (PtInRect(&hsContent, c)) { mx = 8 + (c.x - hsContent.left + 0.5) / hsKc; my = 8 + (c.y - hsContent.top + 0.5) / hsKc; hit = true; }
         else if (PtInRect(&hsBand, c)) { mx = (c.x - hsBand.left + 0.5) / hsKb; my = 352 + (c.y - hsBand.top + 0.5) / hsKb; hit = true; }
         else {
             AcquireSRWLockShared(&hsLock);
