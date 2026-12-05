@@ -1002,12 +1002,13 @@ static void SyncIniFiles(const std::string& dir, bool companion) {
         std::string gf = dir + "MM6.ini", org = gf + ".orig";
         // (4.19: "Stretch to screen" is one of the Resolution choices and is used as chosen, also with the Full HD world)
         bool st = GetPrivateProfileIntA("Display", "Stretch", 0, ini.c_str()) != 0;
-        // 7.76: without the Graphics Enhancer MM6's own 640x480 pictures (menus, character pages, houses) are shown at
-        //  their own 4:3 shape, as large as the screen's height allows - stretched over a wide screen they were pulled
-        //  out of shape (and its rings with them). The game view itself fills the whole screen (7.75). [Display]
-        //  StretchNoEnhancer = 1 stretches them again.
-        if (st && GetPrivateProfileIntA("General", "Enhancer", 0, ini.c_str()) == 0 && GetPrivateProfileIntA("Display", "StretchNoEnhancer", 0, ini.c_str()) == 0) {
-            st = false; g_syncLog += "Stretch to screen: not used without the Graphics Enhancer - MM6's own pictures keep their 4:3 shape ([Display] StretchNoEnhancer = 1 to stretch)\r\n";
+        // 7.78: without the Graphics Enhancer MM6's own 640x480 pictures (menus, character pages, houses) fill the whole
+        //  screen at its shape, whatever the screen's aspect ratio (7.76 kept them at 4:3 with bars at the sides).
+        //  [Display] StretchNoEnhancer = 0 keeps them at 4:3.
+        if (GetPrivateProfileIntA("General", "Enhancer", 0, ini.c_str()) == 0) {
+            bool want = GetPrivateProfileIntA("Display", "StretchNoEnhancer", 1, ini.c_str()) != 0;
+            if (want != st) g_syncLog += std::string("Without the Graphics Enhancer: MM6's own screens ") + (want ? "fill the whole screen" : "keep their 4:3 shape") + " ([Display] StretchNoEnhancer)\r\n";
+            st = want;
         }
         // (4.60: kept with the enhancer's Full HD world too - ddraw.dll moves the clicks on its 4:3 screens to match)
         if (st && fullHD) g_syncLog += "Stretch to screen: on - clicks on the Graphics Enhancer's screens are matched by MM6 DX9\r\n";
@@ -1271,6 +1272,7 @@ static void SyncIniFiles(const std::string& dir, bool companion) {
         // 4.61: "Stretch to screen" - MM6's 640x480 screens (title, menus GrayFace shows) are scaled up to fill the whole
         // picture at its resolution, as GrayFace's own stretch does (and as its mouse mapping expects)
         bool stretchOn = GetPrivateProfileIntA("Display", "Stretch", 0, ini.c_str()) != 0;
+        if (GetPrivateProfileIntA("General", "Enhancer", 0, ini.c_str()) == 0) stretchOn = GetPrivateProfileIntA("Display", "StretchNoEnhancer", 1, ini.c_str()) != 0;   // (7.78)
         IniSet(dir + "dxwrapper.ini", "Dd7to9", "DdrawMaintainAspectRatio", ownFrame && !stretchOn ? "1" : "0");
         if (remix) g_syncLog += std::string("RTX mode: MM6's 640x480 screens scaled to the full picture") + (stretchOn ? " (stretched to fill)\r\n" : " (4:3 kept)\r\n");
         // the GPU world needs a depth buffer in DxWrapper's device (RTX Remix draws it there): D24S8

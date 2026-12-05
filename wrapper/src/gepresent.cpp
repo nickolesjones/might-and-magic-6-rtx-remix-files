@@ -103,8 +103,8 @@ static void NoGeBox(HWND wnd, const RECT& c, RECT& box) {
             Diag("No Enhancer: GrayFace takes the mouse %s - MM6's frame shown there (cursor %ld,%ld, MM6's mouse %d,%d)", m ? "over the whole window" : "in the 4:3 middle of the window", p.x, p.y, mx, my);
         }
     }
-    // (7.76: until measured - without the enhancer launch.exe keeps GrayFace's picture at 4:3 unless StretchNoEnhancer)
-    static int stNoGe = -1; if (stNoGe < 0) stNoGe = g_cfg.stretch && GetPrivateProfileIntA("Display", "StretchNoEnhancer", 0, (ExeDirPath() + "MM6_DX9.ini").c_str()) ? 1 : 0;
+    // (7.78: until measured - without the enhancer GrayFace's picture fills the screen unless StretchNoEnhancer = 0)
+    static int stNoGe = -1; if (stNoGe < 0) stNoGe = GetPrivateProfileIntA("Display", "StretchNoEnhancer", 1, (ExeDirPath() + "MM6_DX9.ini").c_str()) ? 1 : 0;
     bool full = noGeBoxMode >= 0 ? noGeBoxMode == 1 : stNoGe == 1;
     box = full ? c : RECT{bl, bt, bl + bw, bt + bh};
 }

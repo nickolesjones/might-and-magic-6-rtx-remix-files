@@ -1,4 +1,4 @@
-MM6 DX9 v7.77 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v7.78 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,12 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+MM6'S OWN SCREENS FILL THE SCREEN AT ANY ASPECT RATIO (7.78)
+  - Without the Graphics Enhancer, MM6's own screens (menus, character pages, houses, chests) now fill the whole
+    screen - its full width and height, whatever its shape (16:9, 16:10, 21:9, ...) - instead of a 4:3 box with bars
+    at the sides (7.76). The clicks follow (GrayFace's own stretch, measured by MM6 DX9). The game view itself fills
+    the screen with the world at its true shape (7.75). [Display] StretchNoEnhancer = 0: the 4:3 box again.
 
 THE REGULAR DIRECT3D 9 MODE LIKE RTX MODE: WHOLE SCREEN, RIGHT SHAPE (7.77)
   - Until now the regular mode (Graphics output Direct3D 9, not RTX) always ran with the Graphics Enhancer, which
