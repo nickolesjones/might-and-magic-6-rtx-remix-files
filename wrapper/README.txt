@@ -1,4 +1,4 @@
-MM6 DX9 v7.99 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v8.00 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,13 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+THE REDRAWN CHARACTER SCREEN IS THE ONLY ONE SHOWN (8.00)
+  - MM6's own character screen showed while the redrawn one was not ready yet (it waited for the party from the
+    bridge script) - so the old one was seen. Now MM6's character screen is never shown while the redrawn one is on:
+    until the party data is there (a moment), the marble wall with "Opening the character screen..."; then the
+    redrawn screen. The party is asked for the moment MM6 opens its screen. The render log says when it was shown
+    or what it waited for ("Character screen: ...").
 
 MM6'S SCREENS REDRAWN - 4: THE CHARACTER SCREEN (7.99)
   - MM6's character screen is replaced by MM6 DX9's own, drawn for the window's shape (its layout spreads over any

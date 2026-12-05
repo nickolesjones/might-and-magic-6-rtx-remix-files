@@ -1537,14 +1537,18 @@ static bool CharLoad(int* tabOut = nullptr, int* playerOut = nullptr) {
 void Menu_CharWatch() {
     int scr = Gfx_Screen();
     if (scr != 7) { chSuppressed = false; if (screen != SCR_CHAR) Gfx_CharWant(0); return; }
-    if (!g_companion || !g_cfg.charNew || Menu_IsOpen() || chSuppressed) return;
+    if (!g_companion || !g_cfg.charNew || chSuppressed) return;
+    if (Menu_IsOpen()) { if (screen != SCR_CHAR) { static DWORD w = 0; if (NowMs() - w > 5000) { w = NowMs(); Diag("Character screen: MM6's is up but another MM6 DX9 menu is open - not shown"); } } return; }
+    Gfx_CharWant(1);                                          // (8.00: the party is asked for at once)
     int tab = 0, pl = 0;
-    if (!CharLoad(&tab, &pl)) return;                        // (the script sends the party within half a second)
+    if (!CharLoad(&tab, &pl)) { static DWORD w = 0; if (NowMs() - w > 3000) { w = NowMs(); Diag("Character screen: waiting for the party from the bridge script"); } return; }
     chTab = tab == 101 ? 1 : tab == 103 ? 2 : tab == 102 ? 4 : 0; chStatus.clear(); chPend = 0;
     chHero = (pl >= 0 && pl < 4) ? pl : 0; chScroll = 0; chCx = chCy = 0; chEscOnClose = true;
     Gfx_CharWant(1);
     g_menuNoPause = true; OpenScreen(SCR_CHAR); g_menuNoPause = false;
+    Diag("Character screen: MM6 DX9's own shown in place of MM6's (hero %d, page %d)", chHero, chTab);
 }
+bool Menu_CharSuppressed() { return chSuppressed; }
 static void CharTick() {
     { static DWORD away = 0; if (Gfx_Screen() != 7) { if (!away) away = NowMs(); else if (NowMs() - away > 400) { away = 0; chEscOnClose = false; Menu_Close(); return; } } else away = 0; }
     static DWORD last = 0; DWORD t = NowMs();

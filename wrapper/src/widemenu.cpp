@@ -472,3 +472,17 @@ const uint32_t* WideMenu_Compose(const std::vector<uint32_t>& src, int W, int H)
     lastKey = ~0ull;
     return bits;
 }
+
+// 8.00: the marble wall with a word (while a redrawn screen gets its data)
+const uint32_t* WideMenu_Waiting(int W, int H, const char* text) {
+    if (!Surface(W, H)) return nullptr;
+    MakeBg(W, H); memcpy(bits, bg.data(), (size_t)W * H * 4);
+    double u = H / 480.0; int uu = std::max(1, (int)lround(u));
+    GoldFrame(0, 0, W, H, std::max(2, (int)(3 * u)));
+    HFONT f = MakeFont("Georgia", (int)(24 * u), true);
+    RECT r = {0, H / 2 - (int)(20 * u), W, H / 2 + (int)(20 * u)}; GoldText(text, r, f, false, uu);
+    DeleteObject(f); GdiFlush();
+    for (size_t i = 0, n = (size_t)W * H; i < n; i++) bits[i] |= 0xFF000000u;
+    lastKey = ~0ull;
+    return bits;
+}

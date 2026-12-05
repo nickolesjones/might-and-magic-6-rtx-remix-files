@@ -186,6 +186,11 @@ static bool NoGeFrame(HWND wnd, bool keyView) {
             static std::vector<uint32_t> cp; int cw = 0, ch = 0;
             if (WideChar_Copy(cp, cw, ch) && cw == c.right && ch == c.bottom) wp = WideMenu_Compose(cp, cw, ch);
         }
+        // (8.00: MM6's character screen is never shown while the redrawn one is on - until it is ready, the marble
+        //  wall with a word; then the redrawn screen)
+        bool Menu_CharSuppressed(); const uint32_t* WideMenu_Waiting(int W, int H, const char* text);
+        if (!wp && g_cfg.charNew && MemOk(0x4BCDD8, 4) && *(const int32_t*)(uintptr_t)0x4BCDD8 == 7 && !Menu_CharSuppressed() && c.right > 0 && c.bottom > 0)
+            wp = WideMenu_Waiting((int)c.right, (int)c.bottom, "Opening the character screen...");
         if (!wp && c.right > 0 && c.bottom > 0) wp = WideMenu_Frame((int)c.right, (int)c.bottom, fr.data());
         if (wp) {
             noGeMenuShape = false; regAt = 0;
