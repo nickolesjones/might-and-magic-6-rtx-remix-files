@@ -180,7 +180,13 @@ static bool NoGeFrame(HWND wnd, bool keyView) {
     // 7.94: MM6's screens redrawn for the window's shape (widemenu.cpp) - the whole window, MM6's buttons behind it
     if (!keyView) {
         RECT c; GetClientRect(wnd, &c);
-        const uint32_t* wp = c.right > 0 && c.bottom > 0 ? WideMenu_Frame((int)c.right, (int)c.bottom, fr.data()) : nullptr;
+        const uint32_t* wp = nullptr;
+        {   // 7.99: the redrawn character screen first
+            bool WideChar_Copy(std::vector<uint32_t>& out, int& w, int& h); const uint32_t* WideMenu_Compose(const std::vector<uint32_t>& src, int W, int H);
+            static std::vector<uint32_t> cp; int cw = 0, ch = 0;
+            if (WideChar_Copy(cp, cw, ch) && cw == c.right && ch == c.bottom) wp = WideMenu_Compose(cp, cw, ch);
+        }
+        if (!wp && c.right > 0 && c.bottom > 0) wp = WideMenu_Frame((int)c.right, (int)c.bottom, fr.data());
         if (wp) {
             noGeMenuShape = false; regAt = 0;
             struct { BITMAPINFOHEADER h; DWORD m[3]; } wb = {};

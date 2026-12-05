@@ -456,3 +456,19 @@ bool WideMenu_Wheel(int delta) {
     lsTop = std::max(0, std::min(std::max(0, LsCount() - lsRows), lsTop - (delta > 0 ? 3 : -3)));
     return true;
 }
+
+// 7.99: the redrawn character screen (menu.cpp, drawn with straight alpha) over the marble wall at the window's size
+const uint32_t* WideMenu_Compose(const std::vector<uint32_t>& src, int W, int H) {
+    if ((int)src.size() < W * H || !Surface(W, H)) return nullptr;
+    MakeBg(W, H);
+    for (size_t i = 0, n = (size_t)W * H; i < n; i++) {
+        uint32_t c = src[i], a = c >> 24, b = bg[i];
+        if (a >= 255) { bits[i] = c | 0xFF000000u; continue; }
+        if (a == 0) { bits[i] = b; continue; }
+        uint32_t o = 0xFF000000u;
+        for (int k = 0; k < 24; k += 8) o |= ((((c >> k) & 255) * a + ((b >> k) & 255) * (255 - a)) / 255) << k;
+        bits[i] = o;
+    }
+    lastKey = ~0ull;
+    return bits;
+}

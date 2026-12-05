@@ -190,7 +190,8 @@ void Cfg_Load() {
     c.hiHz = RdI("Display", "HighestRefreshRate", c.hiHz) ? 1 : 0;
     c.gpuWorld = RdI("General", "GpuWorld", c.gpuWorld) ? 1 : 0;
     c.rtxMenuWorld = RdI("General", "RtxMenuWorld", c.rtxMenuWorld) ? 1 : 0;
-    c.escNewMenu = 0; c.charNew = 0; c.hudNew = 0;      // 4.55: the overlay interfaces are removed
+    c.escNewMenu = 0; c.hudNew = 0;      // 4.55: the overlay interfaces are removed
+    c.charNew = GetPrivateProfileIntA("Display", "WideMenus", 1, IniPath().c_str()) && RdI("Display", "WideCharacter", 1) ? 1 : 0;   // 7.99: the character screen redrawn, in the frame
     c.hdGpu = RdI("General", "FullHDOnGraphicsCard", c.hdGpu) ? 1 : 0;
     c.renderH = RdI("Display", "RenderHeight", 0); if (c.renderH < 480 || c.renderH > 4320) c.renderH = 0;
     c.snapDpad = RdI("Controller", "SnapDpadInMenus", c.snapDpad);

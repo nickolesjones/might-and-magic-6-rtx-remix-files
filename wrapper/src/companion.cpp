@@ -258,7 +258,38 @@ static void OvHide() {
     ovPlaced = dimPlaced = RECT{};
 }
 
+// 7.99: the redrawn character screen goes into the game's own picture (any window shape) - not the overlay window
+static CRITICAL_SECTION wcCs; static bool wcInit = false; static std::vector<uint32_t> wcPx; static int wcW = 0, wcH = 0; static volatile DWORD wcAt = 0;
+struct WcMouse { UINT m; int x, y, wheel; }; static WcMouse wcQ[64]; static volatile LONG wcQh = 0, wcQt = 0;
+static void WideChar_Update() {
+    if (!wcInit) { InitializeCriticalSection(&wcCs); wcInit = true; }
+    if (!(Menu_IsOpen() && Menu_IsChar()) || !g_hwnd) { wcAt = 0; return; }
+    while (wcQh != wcQt) { WcMouse e = wcQ[wcQh % 64]; wcQh = wcQh + 1; Menu_Mouse(e.m, e.x, e.y, e.wheel); }
+    RECT cr; if (!GetClientRect(g_hwnd, &cr) || cr.right < 320 || cr.bottom < 240) return;
+    int W = cr.right, H = cr.bottom;
+    Menu_SetLayoutWidth((int)((int64_t)MENU_H * W / H));
+    Menu_SetCanvas(W, H, false, false);
+    bool dirty = false; const uint32_t* px = Menu_Pixels(&dirty);
+    if (!px) return;
+    int pw, ph; Menu_CanvasSize(pw, ph);
+    if (pw != W || ph != H) return;
+    if (dirty || wcW != W || wcH != H) { EnterCriticalSection(&wcCs); wcPx.assign(px, px + (size_t)W * H); wcW = W; wcH = H; LeaveCriticalSection(&wcCs); }
+    wcAt = GetTickCount();
+}
+bool WideChar_Active() { return wcAt && GetTickCount() - wcAt < 400 && Menu_IsOpen() && Menu_IsChar(); }
+// the character screen's picture (straight alpha) - copied under the lock
+bool WideChar_Copy(std::vector<uint32_t>& out, int& w, int& h) {
+    if (!WideChar_Active() || !wcInit) return false;
+    EnterCriticalSection(&wcCs); out = wcPx; w = wcW; h = wcH; LeaveCriticalSection(&wcCs);
+    return !out.empty();
+}
+static void WideChar_Mouse(UINT m, int cx, int cy, int wheel, int H) {
+    int x = (int)((int64_t)cx * MENU_H / std::max(1, H)), y = (int)((int64_t)cy * MENU_H / std::max(1, H));
+    LONG t = wcQt; if (t - wcQh >= 63) return;
+    wcQ[t % 64] = {m, x, y, wheel}; wcQt = t + 1;
+}
 static void OvUpdate() {
+    if (Menu_IsOpen() && Menu_IsChar() && g_cfg.charNew) { OvHide(); return; }   // (7.99: drawn into the picture)
     if (!Menu_IsOpen() || !g_hwnd || !IsWindow(g_hwnd) || IsIconic(g_hwnd) || !Win_AppActive()) { OvHide(); return; }
     if (!OvCreate()) return;
     RECT cr; GetClientRect(g_hwnd, &cr);
@@ -793,6 +824,8 @@ static DWORD WINAPI CompanionThread(LPVOID) {
         Menu_Tick();
         Gfx_Pump();
         CheckPause();
+        if (g_cfg.charNew) Menu_CharWatch();   // (7.99: MM6's character screen -> the redrawn one)
+        WideChar_Update();
         OvUpdate();
     }
     return 0;
@@ -942,6 +975,12 @@ static WNDPROC stretchPrev = nullptr; static HWND stretchWnd = 0;
 static bool LoadInset(RECT& d, RECT& b); static bool LgOnLoad(); static bool RenderRect(RECT& r); static int LgI4(uint32_t a);
 bool GePresent_GfBox(RECT& r); bool GePresent_NoGeFull(); bool GePresent_NoGeBox(RECT& r);
 static LRESULT CALLBACK StretchProc(HWND h, UINT m, WPARAM w, LPARAM l) {
+    if (WideChar_Active() && m >= WM_MOUSEMOVE && m <= WM_MOUSEWHEEL) {   // 7.99: the redrawn character screen takes the mouse
+        RECT cr; GetClientRect(h, &cr);
+        if (m == WM_MOUSEWHEEL) WideChar_Mouse(m, 0, 0, (short)HIWORD(w), cr.bottom);
+        else if (m == WM_MOUSEMOVE || m == WM_LBUTTONDOWN || m == WM_RBUTTONDOWN) WideChar_Mouse(m, (short)LOWORD(l), (short)HIWORD(l), 0, cr.bottom);
+        return 0;
+    }
     if (Hud_Mouse(h, m, l)) return 0;                     // 4.87: MM6 DX9's HUD takes its clicks itself
     // 7.82: the game view over the whole window - a click outside MM6's own 3D view area would press one of MM6's old
     //  interface buttons (hidden under the world there): left out

@@ -259,6 +259,7 @@ int Gfx_Get(int id);
 bool Gfx_Busy();
 void Menu_Refresh();
 void Menu_SetCanvas(int w, int h, bool premultiplied, bool backdrop);
+void Menu_SetLayoutWidth(int lw); bool Menu_IsChar();
 void Menu_CanvasSize(int& w, int& h);
 FARPROC RealDDraw(const char* name);
 void GF_LoadControls();

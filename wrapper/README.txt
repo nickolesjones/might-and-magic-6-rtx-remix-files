@@ -1,4 +1,4 @@
-MM6 DX9 v7.98 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v7.99 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,16 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+MM6'S SCREENS REDRAWN - 4: THE CHARACTER SCREEN (7.99)
+  - MM6's character screen is replaced by MM6 DX9's own, drawn for the window's shape (its layout spreads over any
+    width) into the game's own picture, over the marble: the party down the left (portrait, HP / SP, condition - a
+    click picks the hero), and the pages Stats, Skills, Inventory (the backpack's 14 x 9 grid with every item's
+    picture and a details panel, the worn items beside it), Equipment (the paper doll dressed exactly as MM6 does)
+    and Awards. Wearing, taking off, using (potions, scrolls, books) and mixing go through MM6's own code (the bridge
+    script). Esc closes it (and MM6's), Tab / LT RT the hero, PgUp PgDn / LB RB the page; C / Y shows MM6's own screen
+    instead (laid out as 7.98).
+  - [Display] WideCharacter=0: MM6's own character screen (7.98's layout).
 
 MM6'S SCREENS REDRAWN - 3: CHARACTER PAGES, HOUSES, SHOPS, CONVERSATIONS, CHESTS (7.98)
   - These screens are MM6's own, with everything on them live (the inventory and dragging items, the shelves, the

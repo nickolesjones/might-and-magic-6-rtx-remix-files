@@ -148,7 +148,10 @@ static const COLORREF C_ROW = RGB(18, 16, 13), C_SEL = RGB(66, 56, 38);
 static const COLORREF C_TEXT = RGB(232, 222, 196), C_DIM = RGB(160, 148, 122);
 static const COLORREF C_ACCENT = RGB(232, 196, 110), C_ACCENT_DARK = RGB(26, 20, 10);
 
+static int g_lw = MENU_W;   // 7.99: the character screen's layout width (units at 960 high) follows the window
 bool Menu_IsOpen() { return screen != SCR_NONE; }
+bool Menu_IsChar() { return screen == SCR_CHAR; }
+static int LX() { return screen == SCR_CHAR ? g_lw : (int)MENU_W; }
 static void Changed() { redraw = true; }
 static int RowCount() { if (dRows.empty()) BuildDisplayRows(); return tab == TAB_PAD ? PI_COUNT : tab == TAB_COMBO ? NUM_COMBOS : tab == TAB_KEYS ? g_numActions : tab == TAB_GFX ? GfxCount() : (int)dRows.size(); }
 void Menu_Refresh() { redraw = true; }
@@ -752,6 +755,7 @@ void Menu_SetCanvas(int w, int h, bool premultiplied, bool backdrop) {
     if (premultiplied != canvasPremul || backdrop != canvasBackdrop) { canvasPremul = premultiplied; canvasBackdrop = backdrop; redraw = true; }
 }
 void Menu_CanvasSize(int& w, int& h) { w = canvasW; h = canvasH; }
+void Menu_SetLayoutWidth(int lw) { lw = std::max((int)MENU_W, std::min(4 * (int)MENU_W, lw)); if (lw != g_lw) { g_lw = lw; if (mbmp) { if (mdc && origBmp) SelectObject(mdc, origBmp); DeleteObject(mbmp); mbmp = 0; px = nullptr; } redraw = true; } }
 
 static void InitGdi() {
     if (mdc && mbmp) return;
@@ -763,7 +767,7 @@ static void InitGdi() {
     HGDIOBJ prev = SelectObject(mdc, mbmp);
     if (!origBmp) origBmp = prev;
     SetGraphicsMode(mdc, GM_ADVANCED);
-    XFORM xf = {(float)canvasW / MENU_W, 0, 0, (float)canvasH / MENU_H, 0, 0};
+    XFORM xf = {(float)canvasW / LX(), 0, 0, (float)canvasH / MENU_H, 0, 0};
     SetWorldTransform(mdc, &xf);
     SetBkMode(mdc, TRANSPARENT);
     if (fontsMade) return;
@@ -836,7 +840,7 @@ static int Prompt(int x, int y, const char* button, const char* label) {
 // (companion mode, a separate dim window does it) they become fully transparent.
 static void ApplyAlpha(int l, int t, int r, int b, uint32_t inside, uint32_t outside) {
     if (!canvasBackdrop) outside = 0;
-    int dl = l * canvasW / MENU_W, dr = r * canvasW / MENU_W, dt = t * canvasH / MENU_H, db = b * canvasH / MENU_H;
+    int dl = l * canvasW / LX(), dr = r * canvasW / LX(), dt = t * canvasH / MENU_H, db = b * canvasH / MENU_H;
     for (int y = 0; y < canvasH; y++) {
         uint32_t* row = px + (size_t)y * canvasW;
         bool inY = y >= dt && y < db;
@@ -856,7 +860,7 @@ static void ApplyAlpha(int l, int t, int r, int b, uint32_t inside, uint32_t out
 // ------------------------------------------------------------------ pause screen
 static void DrawPause() {
     { RECT dev = {0, 0, canvasW, canvasH}; ModifyWorldTransform(mdc, NULL, MWT_IDENTITY); FillRect(mdc, &dev, (HBRUSH)GetStockObject(BLACK_BRUSH));
-      XFORM xf = {(float)canvasW / MENU_W, 0, 0, (float)canvasH / MENU_H, 0, 0}; SetWorldTransform(mdc, &xf); }
+      XFORM xf = {(float)canvasW / LX(), 0, 0, (float)canvasH / MENU_H, 0, 0}; SetWorldTransform(mdc, &xf); }
     RECT t0 = TileRect(0);
     Text(t0.left, 92, "Paused", fHuge, C_ACCENT);
     Text(t0.left + 4, 170, "Might and Magic VI", fSmall, C_DIM);
@@ -1052,7 +1056,7 @@ static std::string DisplayHelp(int row) {
 
 static void DrawSettings() {
     { RECT dev = {0, 0, canvasW, canvasH}; ModifyWorldTransform(mdc, NULL, MWT_IDENTITY); FillRect(mdc, &dev, (HBRUSH)GetStockObject(BLACK_BRUSH));
-      XFORM xf = {(float)canvasW / MENU_W, 0, 0, (float)canvasH / MENU_H, 0, 0}; SetWorldTransform(mdc, &xf); }
+      XFORM xf = {(float)canvasW / LX(), 0, 0, (float)canvasH / MENU_H, 0, 0}; SetWorldTransform(mdc, &xf); }
     GlassPanelEarly(PANEL_L, PANEL_T, PANEL_R, PANEL_B);
     Text(PANEL_L + 44, PANEL_T + 30, "Settings", fTitle, C_ACCENT);
     Text(PANEL_R - 44, PANEL_T + 44, settingsFromPause ? "Pause menu  >  Settings" : (g_companion ? "Back opens this menu" : "F11 / Back opens this menu"), fSmall, C_DIM, DT_RIGHT, 600);
@@ -1392,7 +1396,7 @@ static void Wrap(int l, int t, int r, int b, const std::string& s, HFONT f, COLO
 }
 static void Blank() {
     RECT dev = {0, 0, canvasW, canvasH}; ModifyWorldTransform(mdc, NULL, MWT_IDENTITY); FillRect(mdc, &dev, (HBRUSH)GetStockObject(BLACK_BRUSH));
-    XFORM xf = {(float)canvasW / MENU_W, 0, 0, (float)canvasH / MENU_H, 0, 0}; SetWorldTransform(mdc, &xf);
+    XFORM xf = {(float)canvasW / LX(), 0, 0, (float)canvasH / MENU_H, 0, 0}; SetWorldTransform(mdc, &xf);
 }
 static void DrawGame() {
     Blank();
@@ -1618,12 +1622,21 @@ static void CharKey(int vk) {
     }
 }
 // layout (1280x960 units)
-static const int CH_L = 36, CH_R = 1244, CH_T = 24, CH_B = 936;
+static const int CH_L = 36, CH_T = 24, CH_B = 936;
+static int CH_R = 1244;
 static const int CH_PX = 66, CH_PW = 230, CH_PY0 = 150, CH_PH = 176;          // party cards
-static const int CH_CX = 322, CH_CR = 1214, CH_CY = 150, CH_CB = 862;         // content
-static const int CH_TABX = 560, CH_TABW = 132, CH_TABY = 64;
-static const int INV_X = 336, INV_Y = 196, INV_C = 40;                         // 14 x 9 cells
-static const int EQ_X = 930, EQ_Y = 196, EQ_H = 40;
+static const int CH_CX = 322, CH_CY = 150, CH_CB = 862;                       // content
+static int CH_CR = 1214;
+static int CH_TABX = 560; static const int CH_TABW = 132, CH_TABY = 64;
+static int INV_X = 336; static const int INV_Y = 196, INV_C = 40;             // 14 x 9 cells
+static int EQ_X = 930; static const int EQ_Y = 196, EQ_H = 40;
+static int DOLL_LX = 340, DOLL_RX = 950;
+// 7.99: the layout spread over the window's width (the extra width ex over 1280 units)
+static void CharLayout() {
+    int ex = g_lw - MENU_W;
+    CH_R = 1244 + ex; CH_CR = 1214 + ex; CH_TABX = 560 + ex / 2;
+    INV_X = 336 + ex / 4; EQ_X = 930 + ex * 3 / 4; DOLL_LX = 340 + ex / 4; DOLL_RX = 950 + ex * 3 / 4;
+}
 static const char* eqNames[16] = {"Off hand", "Main hand", "Bow", "Armor", "Helm", "Belt", "Cloak", "Gauntlets", "Boots", "Amulet", "Ring", "Ring", "Ring", "Ring", "Ring", "Ring"};
 static const CItem* EqItem(const CHero& h, int slot) { for (auto& it : h.items) if (it.where == 'E' && it.x == slot) return &it; return nullptr; }
 static const CItem* BagItemAt(const CHero& h, int cx, int cy) {
@@ -1631,6 +1644,7 @@ static const CItem* BagItemAt(const CHero& h, int cx, int cy) {
     return nullptr;
 }
 static void CharMouse(UINT msg, int x, int y, int wheel) {
+    CharLayout();
     if (msg == WM_MOUSEWHEEL) { if (chTab != 2) { chScroll = std::max(0, chScroll + (wheel > 0 ? -2 : 2)); Changed(); } return; }
     if (msg == WM_RBUTTONDOWN) {
         if (chTab == 2 && x >= INV_X && x < INV_X + 14 * INV_C && y >= INV_Y && y < INV_Y + 9 * INV_C) { chCx = (x - INV_X) / INV_C; chCy = (y - INV_Y) / INV_C; CharHold(); return; }
@@ -1693,7 +1707,7 @@ static void DrawIcon(const std::string& name, int l, int t, int r, int b, bool f
 // ---- 4.50: equipment - the hero's own body picture (MM6's paper doll body by portrait) with the worn items around it
 // in slots; A / Enter / a click takes the item off (into the backpack). In the backpack A wears the item.
 static const int eqOrder[16] = {1, 0, 2, 3, 4, 6, 5, 7,  8, 9, 10, 11, 12, 13, 14, 15};   // left column, right column
-static const int DOLL_LX = 340, DOLL_RX = 950, DOLL_SW = 250, DOLL_Y0 = 170, DOLL_SH = 78;
+static const int DOLL_SW = 250, DOLL_Y0 = 170, DOLL_SH = 78;
 static RECT EqRect(int k) { int col = k / 8, r = k % 8; int x = col ? DOLL_RX : DOLL_LX, y = DOLL_Y0 + r * DOLL_SH; return RECT{x, y, x + DOLL_SW, y + DOLL_SH - 8}; }
 static int EqHit(int x, int y) { for (int k = 0; k < 16; k++) { RECT r = EqRect(k); if (x >= r.left && x < r.right && y >= r.top && y < r.bottom) return k; } return -1; }
 static void ItemCells(const std::string& pic, int& cw, int& ch) {
@@ -1886,6 +1900,7 @@ static void Bar(int l, int t, int r, int b, int v, int full, COLORREF c) {
 }
 static const char* Mastery(int m) { return m == 2 ? "Expert" : m == 3 ? "Master" : m == 4 ? "Grandmaster" : "Normal"; }
 static void DrawChar() {
+    CharLayout();
     Blank();
     GlassPanel(CH_L, CH_T, CH_R, CH_B);
     const CHero& h = heroes[chHero];
