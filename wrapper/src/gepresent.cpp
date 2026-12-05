@@ -132,7 +132,7 @@ static void NoGeBox(HWND wnd, const RECT& c, RECT& box) {
 //  is moved from here into GrayFace's box (companion.cpp)
 // 7.91: MM6's own screens (anything but the game view) at their own 4:3 shape, as tall as the window - stretched over a
 //  wide window their text, faces and pictures came out a third too wide. [Display] MenuAspect = 0: stretched as before.
-static int MenuSidesMode() { static int v = -1; if (v < 0) v = std::max(0, std::min(2, (int)GetPrivateProfileIntA("Display", "MenuSides", 2, (ExeDirPath() + "MM6_DX9.ini").c_str()))); return v; }
+static int MenuSidesMode() { static int v = -1; if (v < 0) v = std::max(0, std::min(3, (int)GetPrivateProfileIntA("Display", "MenuSides", 3, (ExeDirPath() + "MM6_DX9.ini").c_str()))); return v; }
 static bool MenuSides() { return MenuSidesMode() != 0; }
 static bool noGeMenuShape = false;           // set by NoGeFrame for the frame being shown
 static void NoGeShowBox(HWND wnd, const RECT& c, RECT& show, RECT& gf) {
@@ -335,6 +335,75 @@ static void ReleasePrev() { if (prevTex) { IDirect3DTexture9* t = prevTex; prevT
 // 5.97: RTX - the painted sky laid under the interface (managed: kept over a device reset)
 static IDirect3DTexture9* skyTex; static int skyTW = 0, skyTH = 0; static unsigned skyTSerial = 0;
 static void ReleaseSkyTex() { if (skyTex) { IDirect3DTexture9* t = skyTex; skyTex = nullptr; skyTW = skyTH = 0; t->Release(); } }
+// 7.93: new artwork for the sides beside MM6's 4:3 screens - made here, not taken from the game: a grey veined
+//  marble wall with a fluted marble pillar (capital and base, gold bands) and a gold trim along the screen's edge, in
+//  the style of MM6's own interface. Drawn once for the side's size (left side; the right side is its mirror).
+static IDirect3DTexture9* artTex = nullptr; static int artW = 0, artH = 0;
+namespace art {
+static float Hash(int x, int y, int s) { uint32_t h = (uint32_t)x * 374761393u + (uint32_t)y * 668265263u + (uint32_t)s * 2246822519u; h = (h ^ (h >> 13)) * 1274126177u; return ((h ^ (h >> 16)) & 0xFFFFFF) / 16777215.0f; }
+static float Noise(float x, float y, int s) {
+    int x0 = (int)floorf(x), y0 = (int)floorf(y); float fx = x - x0, fy = y - y0;
+    fx = fx * fx * (3 - 2 * fx); fy = fy * fy * (3 - 2 * fy);
+    float a = Hash(x0, y0, s), b = Hash(x0 + 1, y0, s), c = Hash(x0, y0 + 1, s), d = Hash(x0 + 1, y0 + 1, s);
+    return a * (1 - fx) * (1 - fy) + b * fx * (1 - fy) + c * (1 - fx) * fy + d * fx * fy;
+}
+static float Fbm(float x, float y, int s) { float t = 0, amp = 1, tot = 0, sc = 1.0f / 128; for (int i = 0; i < 6; i++) { t += amp * Noise(x * sc, y * sc, s + i); tot += amp; amp *= 0.5f; sc *= 2; } return t / tot; }
+// marble at (x, y): 0..1 brightness factor (veins dark)
+static float Marble(float x, float y, int s) {
+    float t = Fbm(x, y, s);
+    float v = sinf(x * 0.012f + y * 0.021f + t * 14.0f), v2 = sinf(x * 0.03f - y * 0.008f + Fbm(x, y, s + 50) * 20.0f);
+    float vein = 1 - powf(fabsf(v), 0.22f), vein2 = 1 - powf(fabsf(v2), 0.12f);
+    return (0.86f + 0.18f * t) * (1 - 0.38f * vein) * (1 - 0.18f * vein2);
+}
+}
+static void MakeArt(IDirect3DDevice9* d, int W, int H) {
+    if (artTex && artW == W && artH == H) return;
+    if (artTex) { artTex->Release(); artTex = nullptr; }
+    artW = artH = 0;
+    if (W < 8 || H < 8 || W > 4096 || H > 4096) return;
+    if (FAILED(d->CreateTexture(W, H, 1, 0, D3DFMT_X8R8G8B8, D3DPOOL_MANAGED, &artTex, NULL))) { artTex = nullptr; return; }
+    D3DLOCKED_RECT lr; if (FAILED(artTex->LockRect(0, &lr, NULL, 0))) { artTex->Release(); artTex = nullptr; return; }
+    const float k = H / 1440.0f;                                   // (designed at 1440 rows; scales with the window)
+    const float cx = W * 0.5f, pw = std::min(W * 0.52f, 170.0f * k), top = 150 * k, bot = H - 150 * k;
+    auto px = [&](int x, int y) -> uint32_t {
+        float fx = x / k, fy = y / k;                              // (pattern in design units: the same look at any size)
+        float r, g, b;
+        float m = art::Marble(fx, fy, 1);
+        r = 206 * m; g = 203 * m; b = 196 * m;
+        float u = (x - cx) / (pw * 0.5f);
+        auto block = [&](float y0, float y1, float wid) {
+            if (y < y0 || y >= y1 || fabsf(x - cx) > wid * 0.5f) return false;
+            float t = (y - y0) / (y1 - y0), sh = 0.75f + 0.35f * sinf(t * 3.14159f);
+            float mm = art::Marble(fx, fy, 3);
+            r = 214 * mm * sh; g = 210 * mm * sh; b = 202 * mm * sh; return true;
+        };
+        auto gold = [&](float y0, float y1, float wid) {
+            if (y < y0 || y >= y1 || fabsf(x - cx) > wid * 0.5f) return false;
+            float t = (y - y0) / (y1 - y0), sh = 0.55f + 0.55f * sinf(t * 3.14159f);
+            r = 255 * sh + 40; g = 215 * sh + 20; b = 90 * sh; return true;
+        };
+        bool done = block(top - 110 * k, top - 40 * k, pw * 1.45f) || gold(top - 40 * k, top - 28 * k, pw * 1.24f) || block(top - 28 * k, top, pw * 1.2f)
+                 || block(bot, bot + 28 * k, pw * 1.2f) || gold(bot + 28 * k, bot + 40 * k, pw * 1.24f) || block(bot + 40 * k, bot + 110 * k, pw * 1.45f);
+        if (!done && y >= top && y < bot && fabsf(u) <= 1) {        // the fluted shaft
+            float cyl = sqrtf(std::max(0.0f, 1 - u * u)), light = 0.55f + 0.6f * cyl - 0.12f * u;
+            float flute = 0.82f + 0.18f * fabsf(cosf(u * 3.14159f * 3.5f));
+            float mm = art::Marble(fx, fy, 9);
+            r = 222 * mm * light * flute; g = 219 * mm * light * flute; b = 212 * mm * light * flute;
+        }
+        // the gold trim along the screen's edge (this panel's right side) and a shadow next to the screen
+        float gx = W - 14 * k;
+        if (x >= gx && x < gx + 10 * k) { float t = (x - gx) / (10 * k), sh = 0.5f + 0.6f * sinf(t * 3.14159f); r = 255 * sh; g = 210 * sh; b = 80 * sh; }
+        if (x >= W - 4 * k) { r *= 0.4f; g *= 0.4f; b *= 0.4f; }
+        float vig = 0.55f + 0.45f * x / (float)std::max(1, W - 1);  // (darker towards the window's edge)
+        r *= vig; g *= vig; b *= vig;
+        auto c8 = [](float v) { return (uint32_t)std::max(0.0f, std::min(255.0f, v)); };
+        return 0xFF000000u | c8(r) << 16 | c8(g) << 8 | c8(b);
+    };
+    for (int y = 0; y < H; y++) { uint32_t* row = (uint32_t*)((uint8_t*)lr.pBits + (size_t)y * lr.Pitch); for (int x = 0; x < W; x++) row[x] = px(x, y); }
+    artTex->UnlockRect(0);
+    artW = W; artH = H;
+    Diag("Menus: new side artwork made (%dx%d, marble with a pillar)", W, H);
+}
 static void LogOnce(const char* m) { Diag_Fail(DR_GDI, m); static std::string last; if (last != m) { last = m; Log("%s", m); } }
 // The GPU world gives DxWrapper's device a depth buffer (DdrawOverrideStencilFormat). Direct3D then starts with depth
 // testing on, and DxWrapper's own 2D picture (MM6's 640x480 frames - Full HD off, menus) was tested against a depth
@@ -726,7 +795,17 @@ static bool BlitShared(const void* bits, const BITMAPINFO* bmi, int sx, int sy, 
         float bw = (float)bd.Width - 0.5f, bh = (float)bd.Height - 0.5f;
         d->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_MODULATE); d->SetTextureStageState(0, D3DTSS_COLORARG2, D3DTA_TFACTOR);
         d->SetSamplerState(0, D3DSAMP_MINFILTER, D3DTEXF_LINEAR); d->SetSamplerState(0, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR);
-        if (MenuSidesMode() == 2 && x0 > 2 && sw >= 64) {
+        int sideW = (int)(x0 + 0.5f);
+        if (MenuSidesMode() == 3 && x0 > 2) MakeArt(d, sideW, (int)bd.Height);
+        if (MenuSidesMode() == 3 && x0 > 2 && artTex) {
+            d->SetTexture(0, artTex);
+            d->SetRenderState(D3DRS_TEXTUREFACTOR, D3DCOLOR_ARGB(255, 255, 255, 255));
+            VO ql[4] = {{-0.5f, -0.5f, 0.5f, 0, 0}, {x0, -0.5f, 0.5f, 1, 0}, {-0.5f, bh, 0.5f, 0, 1}, {x0, bh, 0.5f, 1, 1}};
+            VO qr[4] = {{x1, -0.5f, 0.5f, 1, 0}, {bw, -0.5f, 0.5f, 0, 0}, {x1, bh, 0.5f, 1, 1}, {bw, bh, 0.5f, 0, 1}};
+            d->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, ql, sizeof(VO));
+            d->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, qr, sizeof(VO));
+            d->SetTexture(0, sharedTex);
+        } else if (MenuSidesMode() >= 2 && x0 > 2 && sw >= 64) {
             const float S = 24.0f;                                      // frame columns per strip
             float k = (x1 - x0) / (float)sw, ws = S * k, us = S / sw;
             for (int side = 0; side < 2; side++)
