@@ -1,4 +1,4 @@
-MM6 DX9 v7.47 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v7.48 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,21 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+LESS GRAIN ON THE WATER (7.48)
+  The shallow water (and the wet strip of sand at its edge) was covered in
+  bright and dark dots. That is RTX Remix: for every pixel of see-through
+  water it picks EITHER the reflection OR what is seen through the water, and
+  it kept picking the reflection at least 30% of the time even where it is
+  really only 2 - 6% (looking down into shallow water) - a third of the pixels
+  showed sky, the rest the sea bed, and its denoiser cannot smooth that out
+  unless DLSS Ray Reconstruction is on. launch.exe now sets in rtx.conf that a
+  reflection weaker than 12% is left out (and a weak one is picked less often):
+  the shallows are clear and smooth, while the water further away - where the
+  reflection is strong - still mirrors the sky and the shores.
+    rtx.translucentSpecularLobeSamplingProbabilityZeroThreshold = 0.12
+    rtx.minTranslucentSpecularLobeSamplingProbability = 0.1
+  Start the game with launch.exe once so they are written.
 
 GRASS: FASTER, AND LESS SHINY (7.47)
   - The grass was the largest part of MM6 DX9's own work each frame (5 - 15

@@ -1005,6 +1005,14 @@ static void SyncIniFiles(const std::string& dir, bool companion) {
         //  reflections on the surfaces seen (PSRR - off, so water and wet stone mirrored nothing).
         setLine("rtx.bloom.enable", "True");
         setLine("rtx.enablePSRR", "True");
+        // 7.48: the grain on the water (bright and dark dots over the shallows and the wet sand): RTX Remix picks for each
+        //  pixel either the water's reflection or what is seen through it, and keeps the reflection at least 30% of the
+        //  time however faint it really is (looking down into shallow water it is only 2 - 6%) - so a third of the pixels
+        //  showed sky and the rest the bed: salt and pepper the denoiser cannot smooth without Ray Reconstruction. A
+        //  reflection weaker than 12% is now left out there, and a weak one is picked less often; at a low angle (the
+        //  water further off, where the reflection is strong) it is picked as before - the sky and shores still mirrored.
+        setLine("rtx.translucentSpecularLobeSamplingProbabilityZeroThreshold", "0.12");
+        setLine("rtx.minTranslucentSpecularLobeSamplingProbability", "0.1");
         if (GetPrivateProfileIntA("Display", "RtxRealWater", 1, ini.c_str())) {
             std::string uf = dir + "user.conf"; std::vector<char> uc;
             if (ReadFile(uf, uc)) {
