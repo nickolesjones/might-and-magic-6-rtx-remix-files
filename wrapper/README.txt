@@ -1,4 +1,4 @@
-MM6 DX9 v7.70 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v7.71 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,11 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+MM6'S OWN 3D DRAWING NOW REALLY SKIPPED (7.71)
+  - 7.70's log: the script's hook was in place and MM6 asked to draw its outdoor view 112 - 141 times every 10 s,
+    but ddraw.dll refused every time - it waited for [General] FullHDOnGraphicsCard, the Graphics Enhancer's Full HD
+    switch, which is 0 in this MM6_DX9.ini. Without the enhancer only the GPU world has to be on now.
 
 LOOKING UP AND DOWN (7.70)
   - The mouse turned the view left and right but not up and down outdoors: MM6 kept the look angle, but the GPU world

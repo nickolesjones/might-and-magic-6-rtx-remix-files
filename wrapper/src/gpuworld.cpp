@@ -7571,7 +7571,11 @@ bool GpuWorld_HDWorld(int w, int h, int pitch, uint32_t colBuf, uint32_t refBuf)
     static DWORD lastDiag = 0;
     static DWORD whyAt = 0;                                           // 7.69: why not, in the render log (10 s)
     auto no = [&](const char* m) { if (GetTickCount() - whyAt > 10000) { whyAt = GetTickCount(); Diag("Full HD / MM6's picking on the graphics card: not done - %s (%dx%d pitch %d)", m, w, h, pitch); } return false; };
-    if (!GpuWorld_HDOn()) return no("off ([General] FullHDOnGraphicsCard=0, or the GPU world off)");
+    // (7.71: MM6's own 640x480 view, without the enhancer - MM6DX9Bridge.lua skips MM6's drawing of it: needs only the
+    //  GPU world; FullHDOnGraphicsCard is the enhancer's Full HD world's own switch - it was 0 here and every frame went
+    //  back to MM6's drawing on the processor)
+    const bool ownView = w == 640 && h == 480;
+    if (!(ownView ? GpuWorld_Enabled() : GpuWorld_HDOn())) return no(ownView ? "the GPU world is off" : "off ([General] FullHDOnGraphicsCard=0, or the GPU world off)");
     int where = Rd<int32_t>(mm::INDOOR_OR_OUTDOOR);
     static int lastWhere = 0;
     if (where != lastWhere) { lastWhere = where; hdWorldSince = 0; }
