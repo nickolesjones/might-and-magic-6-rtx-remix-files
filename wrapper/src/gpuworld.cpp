@@ -5372,12 +5372,13 @@ static void DrawOneWater(IDirect3DDevice9* d, float ex, float ey, float ez) {
     //  blue, at every distance; in the shallows at the shore the bed itself (above the floor) is still seen.
     //  [Display] RtxWaterFloor = 45 (units down; 0 = none)
     if (!solidW) {
-        static int floorDown = -1; if (floorDown < 0) floorDown = std::max(0, std::min(1000, (int)GetPrivateProfileIntA("Display", "RtxWaterFloor", 0, (ExeDirPath() + "MM6_DX9.ini").c_str())));
+        static int floorDown = -1; if (floorDown < 0) floorDown = std::max(0, std::min(1000, (int)GetPrivateProfileIntA("Display", "RtxWaterFloor", 45, (ExeDirPath() + "MM6_DX9.ini").c_str())));
         Tex* ft = nullptr;
         if (floorDown > 0) {
-            auto it = texCache.find("w:floor3");
+            auto it = texCache.find("w:floor5");
             if (it != texCache.end()) ft = it->second.ok ? &it->second : nullptr;
-            else { wl::Image im; im.w = im.h = 8; im.px.assign(64, 0xFF154D52u); ft = Upload("w:floor3", im); if (ft && !ft->ok) ft = nullptr; }   // (7.22: deep teal, as clear shader-pack water)
+            else { wl::Image im; im.w = im.h = 8; static int fA = -1; if (fA < 0) fA = std::max(10, std::min(100, (int)GetPrivateProfileIntA("Display", "RtxWaterFloorAlpha", 75, (ExeDirPath() + "MM6_DX9.ini").c_str())));
+                   im.px.assign(64, (uint32_t)(fA * 255 / 100) << 24 | 0x154D52u); ft = Upload("w:floor5", im); if (ft && !ft->ok) ft = nullptr; }   // (7.22: deep teal, as clear shader-pack water)
         }
         static std::vector<BedV> fl; static uint32_t flGen = 0xFFFFFFFFu; static size_t flN = 0; static KeptVB flVB; static IDirect3DDevice9* flDev = nullptr;
         if (ft && (flGen != bedGen || flN != base.size() || flDev != d)) {
@@ -5394,7 +5395,10 @@ static void DrawOneWater(IDirect3DDevice9* d, float ex, float ey, float ez) {
             flVB.gen = 0xFFFFFFFFu;
         }
         if (ft && !fl.empty()) {
-            d->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE);
+            // 7.32: back at 45 down (where it sat low) - and see-through a little: blended at [Display] RtxWaterFloorAlpha
+            //  (75 percent), so the bed under it shows faintly while it keeps the deep water's colour
+            static int flA = -1; if (flA < 0) flA = std::max(10, std::min(100, (int)GetPrivateProfileIntA("Display", "RtxWaterFloorAlpha", 75, (ExeDirPath() + "MM6_DX9.ini").c_str())));
+            d->SetRenderState(D3DRS_ALPHABLENDENABLE, flA < 100 ? TRUE : FALSE);
             d->SetTexture(0, ft->t);
             d->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_SELECTARG1); d->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_TEXTURE);
             d->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_SELECTARG1); d->SetTextureStageState(0, D3DTSS_ALPHAARG1, D3DTA_TEXTURE);

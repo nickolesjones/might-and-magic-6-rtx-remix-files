@@ -1,4 +1,4 @@
-MM6 DX9 v7.31 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v7.32 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,13 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+THE DEEP BLUE BACK LOW, A LITTLE SEE-THROUGH (7.32, RTX Remix)
+  The deep-teal layer is back where it sat low (45 units under the water,
+  as in 7.29) - and now a little see-through itself (75%, blended), so the
+  bed under it shows faintly while the water keeps its deep colour.
+  [Display] RtxWaterFloor = 45; RtxWaterFloorAlpha = 75 (percent; lower =
+  more see-through, 100 = solid as before).
 
 DEEP WATER SEE-THROUGH, BLUE BY ITS DEPTH (7.31, RTX Remix)
   The blue in deep water was a solid layer under the water (7.20 - 7.30,
