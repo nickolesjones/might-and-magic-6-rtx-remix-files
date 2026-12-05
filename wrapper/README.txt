@@ -1,4 +1,4 @@
-MM6 DX9 v8.01 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v8.02 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -90,11 +90,19 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
 
+ONE CHARACTER SCREEN, EDGE TO EDGE (8.02)
+  - The character screen is one screen now: it fills the whole window edge to edge (no panel floating over a
+    background), and there is no separate classic screen any more - what it was for, moving items in the backpack,
+    is done here: right click (or M, or X on the controller) holds an item, a click on an empty spot moves it there
+    (a click on a potion mixes a held potion into it). The move is done in MM6's own backpack by the bridge script.
+  - launch.exe installs MM6DX9Bridge.lua into Scripts\General itself whenever it starts (when the copy there differs
+    from the one inside launch.exe) - nothing to copy by hand.
+
 THE CHARACTER SCREEN REPLACED IN THE GAME ITSELF (8.01)
   - MM6's own drawing of its character screen (MM6.exe 0x4173D0) is no longer done while MM6 DX9's character screen
     is on: the bridge script takes that routine over, MM6 DX9's screen is drawn in its place and takes its mouse.
     MM6 still keeps the screen's state (the game stays paused, the chosen hero and page) and does everything asked
-    of it (wear, take off, use, mix) with its own code. Copy the new MM6DX9Bridge.lua from source\lua into Scripts.
+    of it (wear, take off, use, mix) with its own code.
 
 THE REDRAWN CHARACTER SCREEN IS THE ONLY ONE SHOWN (8.00)
   - MM6's own character screen showed while the redrawn one was not ready yet (it waited for the party from the

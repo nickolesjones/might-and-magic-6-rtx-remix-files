@@ -1130,6 +1130,22 @@ local function command(p)
 		end
 		local pl = Party.PlayersArray and Party.PlayersArray[who] or Party[who]
 		if not pl then return end
+		if op == 11 then                                  -- 8.02: move backpack item a so its top left is cell (b, c)
+			local inv = pl.Inventory
+			local at
+			for cc = 0, 125 do if inv[cc] == a then at = cc end end
+			if not at then code = 3; return end
+			local cw, ch = 1, 1
+			for d = 0, 125 do if inv[d] == -(1 + at) then cw = math.max(cw, d % 14 - at % 14 + 1); ch = math.max(ch, math.floor(d / 14) - math.floor(at / 14) + 1) end end
+			if b < 0 or c < 0 or b + cw > 14 or c + ch > 9 then code = 1; return end
+			freeCells(pl, a)
+			local ok = true
+			for yy = c, c + ch - 1 do for xx = b, b + cw - 1 do if inv[yy * 14 + xx] ~= 0 then ok = false end end end
+			local dst = ok and (c * 14 + b) or at
+			for yy = math.floor(dst / 14), math.floor(dst / 14) + ch - 1 do for xx = dst % 14, dst % 14 + cw - 1 do inv[yy * 14 + xx] = -(1 + dst) end end
+			inv[dst] = a
+			code = ok and 0 or 1; return
+		end
 		if op == 2 then code = takeOff(pl, a, b, c)
 		elseif op == 4 then code = useItem(pl, who, a, b)
 		elseif op == 5 then code = mixItems(pl, who, a, b)

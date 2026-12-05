@@ -1035,7 +1035,7 @@ static std::string DisplayHelp(int row) {
     case D_INTRO: return "Takes effect the next time you start the game with launch.exe. Any key or button also skips a video.";
     case D_PAUSEOPT: return "Freezes the game while the pause menu or settings are open.";
     case D_HUDNEW: return "MM6 DX9: MM6 DX9's own party bar, minimap with compass and monsters, clock and menu button, drawn at the window's full resolution over the Graphics Enhancer's New HUD (which stays on underneath: its Full HD world needs it). Click a hero to select, again for the character screen; the minimap opens the map.";
-    case D_CHARNEW: return "MM6 DX9: when MM6 opens a character screen (a portrait, the Inventory key, the pause hub), MM6 DX9's own screen shows instead - stats, skills, inventory, awards; mouse, keyboard and controller, in RTX Remix too. Its Y / C opens the classic screen (moving items).";
+    case D_CHARNEW: return "MM6 DX9: when MM6 opens a character screen (a portrait, the Inventory key, the pause hub), MM6 DX9's own screen shows instead - stats, skills, inventory (hold an item to move it or mix it), equipment, awards; mouse, keyboard and controller, in RTX Remix too.";
     case D_ESCMENU: return "MM6 DX9 game menu: Esc in the game view opens MM6 DX9's own menu (save, load, graphics, controls) - drawn over the game, so it shows in RTX Remix too. Its Classic menu entry still opens MM6's / the enhancer's. F9 opens the graphics settings directly.";
     case D_DX9: return g_cfg.dx9Output == 2
         ? "RTX mode: RTX Remix (its d3d9.dll and .trex folder next to MM6.exe) at any resolution, in a window or full screen. The game restarts to switch."
@@ -1569,7 +1569,6 @@ static void CharClosing() {
     chSuppressed = true;                                    // until MM6's character screen is left
     if (chEscOnClose) Pad_TapKey(BC_RAWKEY | VK_ESCAPE);     // closes MM6's character screen too
 }
-static void CharClassic() { chEscOnClose = false; Menu_Close(); }
 static void CharHero(int d) { chHero = (chHero + d + 4) % 4; chScroll = 0; chStatus.clear(); Changed(); }
 static void CharTab(int d) { chTab = (chTab + d + CH_NTAB) % CH_NTAB; chScroll = 0; chStatus.clear(); Changed(); }
 static void CharMove(int dx, int dy) {
@@ -1600,7 +1599,7 @@ static void CharPad(int a) {
     case MN_HEROPREV: CharHero(-1); break;
     case MN_HERONEXT: CharHero(1); break;
     case MN_RESET: if (chTab == 2) CharHold(); else CharHero(1); break;
-    case MN_ALT: CharClassic(); break;
+    case MN_ALT: break;                                     // (8.02: one character screen - no classic one)
     case MN_BACK: if (chHeld) { chHeld = 0; chStatus = "Let go."; Changed(); } else Menu_Close(); break;
     }
 }
@@ -1618,7 +1617,7 @@ static void CharKey(int vk) {
     case 'K': chTab = 1; Changed(); break;
     case 'I': chTab = 2; Changed(); break;
     case 'A': chTab = 4; Changed(); break;
-    case 'C': CharClassic(); break;
+
     case 'E': chTab = 3; Changed(); break;
     case 'M': CharHold(); break;
     case VK_RETURN: case VK_SPACE: CharAct(); break;
@@ -1669,7 +1668,6 @@ static void CharMouse(UINT msg, int x, int y, int wheel) {
     if (chTab == 2 && x >= INV_X && x < INV_X + 14 * INV_C && y >= INV_Y && y < INV_Y + 9 * INV_C) { chCx = (x - INV_X) / INV_C; chCy = (y - INV_Y) / INV_C; CharAct(); return; }
     if (chTab == 2 && x >= EQ_X && x < CH_CR && y >= EQ_Y && y < EQ_Y + 16 * EQ_H) { chCx = 14; chCy = (y - EQ_Y) / EQ_H; CharAct(); return; }
     if (chTab == 3) { int hit = EqHit(x, y); if (hit >= 0) { chEq = hit; CharAct(); return; } }
-    if (x >= CH_R - 260 && x < CH_R - 40 && y >= CH_B - 62 && y < CH_B - 24) CharClassic();
 }
 
 // item pictures (MM6's icons.lod), premultiplied DIBs, kept by name
@@ -1744,8 +1742,8 @@ static void CharHold() {
     if (chTab != 2 || chCx >= 14) return;
     const CItem* it = BagItemAt(h, chCx, chCy);
     if (chHeld) { chHeld = 0; chStatus = "Let go."; Changed(); return; }
-    if (!it || !Usable(*it)) { chStatus = "Only potions, herbs and bottles can be mixed."; Changed(); return; }
-    chHeld = it->idx; chStatus = "Holding " + it->name + " - choose what to mix it with (A), or B to let go.";
+    if (!it) return;
+    chHeld = it->idx; chStatus = "Holding " + it->name + (Usable(*it) ? " - click an empty spot to move it, or a potion to mix it into." : " - click an empty spot to move it there.");
     Changed();
 }
 static void CharAct() {
@@ -1754,6 +1752,12 @@ static void CharAct() {
     if (chTab == 2) {
         if (chCx == 14) { SendTakeOff(h, chCy); return; }
         const CItem* it = BagItemAt(h, chCx, chCy);
+        if (chHeld && (!it || it->idx == chHeld)) {           // 8.02: the held item moved to this spot
+            const CItem* held = ItemByIdx(h, chHeld);
+            chPend = Gfx_Command(11, chHero, chHeld, chCx, chCy, nullptr);
+            chStatus = "Moving " + (held ? held->name : std::string("it")) + "...";
+            chHeld = 0; Changed(); return;
+        }
         if (!it) return;
         if (chHeld && chHeld != it->idx) {
             const CItem* held = ItemByIdx(h, chHeld);
@@ -1906,7 +1910,7 @@ static const char* Mastery(int m) { return m == 2 ? "Expert" : m == 3 ? "Master"
 static void DrawChar() {
     CharLayout();
     Blank();
-    GlassPanel(CH_L, CH_T, CH_R, CH_B);
+    GlassPanel(0, 0, g_lw, MENU_H);                         // (8.02: the whole window, edge to edge - one screen)
     const CHero& h = heroes[chHero];
     Text(CH_PX, 44, h.ok ? h.name : "...", fTitle, G_GOLD, DT_LEFT, 520);
     if (h.ok) Text(CH_PX + 2, 96, h.cls + "   Level " + std::to_string(h.level), fSmall, G_DIM, DT_LEFT, 520);
@@ -2044,10 +2048,9 @@ static void DrawChar() {
     x = Prompt(x, y + 2, pad ? "LT/RT" : "Tab", "Hero");
     x = Prompt(x, y + 2, pad ? "LB/RB" : "PgUp/Dn", "Page");
     x = Prompt(x, y + 2, pad ? "A" : "Enter", chTab == 2 ? "Wear / use" : chTab == 3 ? "Take off" : "Select");
-    if (chTab == 2) x = Prompt(x, y + 2, pad ? "X" : "M", "Mix");
-    x = Prompt(x, y + 2, pad ? "Y" : "C", "Classic");
+    if (chTab == 2) x = Prompt(x, y + 2, pad ? "X" : "M / right click", "Hold: move / mix");
     Prompt(x, y + 2, pad ? "B" : "Esc", "Close");
-    ApplyAlpha(CH_L, CH_T, CH_R, CH_B, 242, 170);
+    ApplyAlpha(0, 0, g_lw, MENU_H, 255, 255);
 }
 
 const uint32_t* Menu_Pixels(bool* dirty) {
