@@ -3972,7 +3972,11 @@ static bool RtxSkyOverlayOn() { static int on = -1; if (on < 0) on = GetPrivateP
 // 7.75: the game view over the whole window (gepresent.cpp, without the enhancer)
 static volatile bool g_fullView = false; static float g_fullXFix = 1.0f;
 static wl::Mat g_fullV, g_fullP; static DWORD g_fullAt = 0;
-void GpuWorld_SetFullView(bool on, float xFix) { g_fullView = on; g_fullXFix = (xFix > 0.2f && xFix < 5.0f) ? xFix : 1.0f; }
+static RECT g_fullGf = {0, 0, 0, 0}; static int g_fullCW = 0, g_fullCH = 0;
+void GpuWorld_SetFullView(bool on, float xFix, const RECT& gf, int cw, int ch) {
+    g_fullView = on; g_fullXFix = (xFix > 0.2f && xFix < 5.0f) ? xFix : 1.0f;
+    g_fullGf = gf; g_fullCW = cw; g_fullCH = ch;
+}
 void GpuWorld_KeyNoGE(int w, int h) { keyW = w; keyH = h; keyedFrame = true; g_diag.keyCalls++; }
 void GpuWorld_KeyFrame(uint16_t* buf, int w, int h, int pitch) {
     g_diag.keyCalls++;
@@ -7568,11 +7572,14 @@ static void DrawPickScene(IDirect3DSurface9* rt, int where, int w, int h) {
     // 7.75: the game view over the whole window - MM6 looks up what is under its mouse in its own 3D view (8,8 - 468,351):
     //  the whole window's view is laid into that box (the mouse is moved to match, companion.cpp), so a click anywhere
     //  on the world finds what is drawn there
-    if (g_fullView && w == 640 && h == 480 && GetTickCount() - g_fullAt < 500) {
-        int bx1 = Rd<int32_t>(0x9DE398), by1 = Rd<int32_t>(0x9DE39C), bx2 = Rd<int32_t>(0x9DE3A0), by2 = Rd<int32_t>(0x9DE3A4);
-        if (!(bx1 >= 0 && bx2 > bx1 + 50 && bx2 < 640 && by1 >= 0 && by2 > by1 + 50 && by2 < 480)) { bx1 = 8; by1 = 8; bx2 = 468; by2 = 351; }
-        float bw = (float)(bx2 - bx1 + 1), bh = (float)(by2 - by1 + 1);
-        float ax = bw / w, bxo = (2.0f * bx1 + bw) / w - 1, ay = bh / h, byo = 1 - (2.0f * by1 + bh) / h;
+    // 7.82: laid out the way GrayFace hands MM6 its mouse: MM6's point m is the window's point q = GrayFace's box (where
+    //  it takes the mouse) + m scaled to it, and the world drawn at q is what the picking buffer holds at m - so a click
+    //  anywhere on MM6's 3D view area lands on what is drawn under the cursor, with no mouse moved at all (7.75 - 7.81
+    //  squeezed the whole window's view into MM6's 3D view box and moved the mouse to match: GrayFace hands MM6 its
+    //  point its own way, the move never reached MM6 and every click looked at the wrong spot)
+    if (g_fullView && w == 640 && h == 480 && GetTickCount() - g_fullAt < 500 && g_fullCW > 0 && g_fullCH > 0 && g_fullGf.right > g_fullGf.left && g_fullGf.bottom > g_fullGf.top) {
+        float W = (float)g_fullCW, H = (float)g_fullCH, Bw = (float)(g_fullGf.right - g_fullGf.left), Bh = (float)(g_fullGf.bottom - g_fullGf.top);
+        float ax = W / Bw, bxo = (W - 2.0f * g_fullGf.left) / Bw - 1, ay = H / Bh, byo = 1 - (H - 2.0f * g_fullGf.top) / Bh;
         wl::Mat P2 = g_fullP;
         for (int i = 0; i < 4; i++) { P2.m[i][0] = ax * g_fullP.m[i][0] + bxo * g_fullP.m[i][3]; P2.m[i][1] = ay * g_fullP.m[i][1] + byo * g_fullP.m[i][3]; }
         useV = g_fullV; WVP = Mul(g_fullV, P2);

@@ -1,4 +1,4 @@
-MM6 DX9 v7.81 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v7.82 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,17 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+WHAT MM6 FINDS UNDER THE MOUSE NOW MATCHES THE SCREEN (7.82)
+  - 7.81's log: still every click in the middle of the screen came to MM6 as 320,240. GrayFace hands MM6 its mouse its
+    own way, stretched over the whole window (window x / 4, y / 3 here) - moving the cursor's point at MM6's imports
+    never reached it. So the other side is made to match instead: what MM6 looks up under its mouse (its picking
+    buffer, filled by ddraw.dll) is now laid out exactly as GrayFace maps the window to MM6's 640x480 - MM6's point m
+    holds whatever is drawn on the screen at the window point GrayFace gives m. Nothing is moved; at any screen size
+    and aspect ratio the click finds what is under the cursor (the crosshair in the middle with mouse look).
+  - MM6 only acts on clicks inside its own 3D view area of its 640x480 (about the left 73% and top 73% of the screen
+    here). Clicks outside it in the game view would press MM6's old interface buttons hidden under the world - they
+    are left out. MM6 DX9's HUD takes its own clicks as before.
 
 DOORS, ITEMS AND PEOPLE CLICKABLE IN THE WHOLE-SCREEN VIEW (7.81)
   - The render log of 7.80 showed why nothing in the world could be clicked: a click in the middle of the screen came

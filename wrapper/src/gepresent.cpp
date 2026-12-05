@@ -163,7 +163,7 @@ static bool NoGeFrame(HWND wnd, bool keyView) {
     RECT box, gfBox; NoGeShowBox(wnd, c, box, gfBox);
     // (7.75: the frame's pixels are not square when GrayFace stretches 640x480 over a wide window - the world in full
     //  view is drawn with square pixels: its width scaled by this)
-    GpuWorld_SetFullView(full, box.right > box.left && box.bottom > box.top ? ((box.bottom - box.top) / 480.0f) / ((box.right - box.left) / 640.0f) : 1.0f);
+    GpuWorld_SetFullView(full, box.right > box.left && box.bottom > box.top ? ((box.bottom - box.top) / 480.0f) / ((box.right - box.left) / 640.0f) : 1.0f, gfBox, (int)c.right, (int)c.bottom);
     if (keyView) GpuWorld_KeyNoGE(W, H);
     if (full) noGeFullAt = GetTickCount(); else if (keyView) noGeFullAt = 0;
     if (keyView && !full) { static DWORD whyAt = 0; if (GetTickCount() - whyAt > 10000) { whyAt = GetTickCount();

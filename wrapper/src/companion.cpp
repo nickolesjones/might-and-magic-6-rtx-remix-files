@@ -636,13 +636,8 @@ static bool WantMM6(HWND h, POINT c, double& mx, double& my, RECT& B) {
     if (!h || !GetClientRect(h, &cr) || cr.right <= 0 || cr.bottom <= 0 || !GePresent_GfBox(B) || !GePresent_NoGeBox(D) || B.right <= B.left || B.bottom <= B.top || D.right <= D.left || D.bottom <= D.top) return false;
     auto rd = [](uint32_t a) { return IsBadReadPtr((void*)(uintptr_t)a, 4) ? INT32_MIN : *(volatile int32_t*)(uintptr_t)a; };
     int32_t scr = rd(0x4BCDD8), mm = rd(0x5F811C);
-    if (GePresent_NoGeFull() && scr == 0 && mm == -1) {
-        // the game view over the whole window: the window's point into MM6's own 3D view (7.75)
-        int x1 = rd(0x9DE398), y1 = rd(0x9DE39C), x2 = rd(0x9DE3A0), y2 = rd(0x9DE3A4);
-        if (!(x1 >= 0 && x2 > x1 + 50 && x2 < 640 && y1 >= 0 && y2 > y1 + 50 && y2 < 480)) { x1 = 8; y1 = 8; x2 = 468; y2 = 351; }
-        double cxw = std::max(0.0, std::min((double)cr.right - 1, (double)c.x)), cyw = std::max(0.0, std::min((double)cr.bottom - 1, (double)c.y));
-        mx = x1 + (cxw + 0.5) * (x2 - x1 + 1) / cr.right; my = y1 + (cyw + 0.5) * (y2 - y1 + 1) / cr.bottom;
-    } else {
+    (void)scr; (void)mm;   // (7.82: the game view is not moved any more - the picking buffer follows GrayFace's mouse)
+    {
         mx = (c.x - D.left + 0.5) * 640.0 / (D.right - D.left); my = (c.y - D.top + 0.5) * 480.0 / (D.bottom - D.top);
     }
     mx = std::max(0.0, std::min(639.0, mx)); my = std::max(0.0, std::min(479.0, my));
@@ -941,9 +936,22 @@ bool Gfx_Weather(float& cloud, float& rain, float& storm, int& mode, bool& roof,
 // 4:3 middle becomes the point of the whole window that GrayFace's stretched picture has there, so the click reaches
 // what is drawn under the cursor. The game view (the enhancer moves its own HUD clicks there) is left as it is.
 static WNDPROC stretchPrev = nullptr; static HWND stretchWnd = 0;
-static bool LoadInset(RECT& d, RECT& b); static bool LgOnLoad(); static bool RenderRect(RECT& r);
+static bool LoadInset(RECT& d, RECT& b); static bool LgOnLoad(); static bool RenderRect(RECT& r); static int LgI4(uint32_t a);
+bool GePresent_GfBox(RECT& r); bool GePresent_NoGeFull();
 static LRESULT CALLBACK StretchProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     if (Hud_Mouse(h, m, l)) return 0;                     // 4.87: MM6 DX9's HUD takes its clicks itself
+    // 7.82: the game view over the whole window - a click outside MM6's own 3D view area would press one of MM6's old
+    //  interface buttons (hidden under the world there): left out
+    if (m >= WM_LBUTTONDOWN && m <= WM_MBUTTONDBLCLK && GePresent_NoGeFull() && LgI4(0x4BCDD8) == 0 && LgI4(0x5F811C) == -1) {
+        RECT B;
+        if (GePresent_GfBox(B) && B.right > B.left && B.bottom > B.top) {
+            int x = (short)LOWORD(l), y = (short)HIWORD(l);
+            int mx = (int)((x - B.left) * 640LL / (B.right - B.left)), my = (int)((y - B.top) * 480LL / (B.bottom - B.top));
+            int x1 = LgI4(0x9DE398), y1 = LgI4(0x9DE39C), x2 = LgI4(0x9DE3A0), y2 = LgI4(0x9DE3A4);
+            if (!(x1 >= 0 && x2 > x1 + 50 && x2 < 640 && y1 >= 0 && y2 > y1 + 50 && y2 < 480)) { x1 = 8; y1 = 8; x2 = 468; y2 = 351; }
+            if (mx < x1 || mx > x2 || my < y1 || my > y2) return 0;
+        }
+    }
     // 6.71: the main menu's Load Game shown smaller in the enhancer's 16:9 picture: a point on it becomes the point of
     //  the 4:3 box GrayFace maps MM6's 640x480 to, so a click lands on the button drawn under the cursor
     if (m >= WM_MOUSEMOVE && m <= WM_MBUTTONDBLCLK && m != WM_MOUSEWHEEL) {
