@@ -316,6 +316,21 @@ static LRESULT CALLBACK LLKeyboard(int code, WPARAM w, LPARAM l) {
                 if (down) { openPauseRequested = true; swallowF10Up = true; }
                 return 1;
             }
+            // 7.68: Space jumps (MM6's jump is X) and E takes Space's old job, MM6's "use" (doors, people, chests) - in the
+            //  game view only (Space still goes on through dialogs and menus). MM6_DX9.ini [Controls] SpaceJump=0: as MM6 has it
+            {
+                static int sj = -1; if (sj < 0) sj = GetPrivateProfileIntA("Controls", "SpaceJump", 1, (ExeDirPath() + "MM6_DX9.ini").c_str()) ? 1 : 0;
+                static bool heldSp = false, heldE = false;
+                if (sj && (vk == VK_SPACE || vk == 'E')) {
+                    bool& held = vk == VK_SPACE ? heldSp : heldE;
+                    int to = vk == VK_SPACE ? 'X' : VK_SPACE;
+                    if (down) {
+                        auto rd = [](uint32_t a) { return IsBadReadPtr((void*)(uintptr_t)a, 4) ? INT32_MIN : *(volatile int32_t*)(uintptr_t)a; };
+                        int scr = rd(0x4BCDD8), mmc = rd(0x5F811C), wh = rd(0x6107D4);
+                        if (held || (Win_AppActive() && scr == 0 && mmc == -1 && (wh == 1 || wh == 2))) { held = true; Out_Key(to, true); return 1; }
+                    } else if (held) { held = false; Out_Key(to, false); return 1; }
+                }
+            }
             // (4.55: the overlay interfaces of 4.48-4.53 - game menu on Esc, graphics on F9, character screen, HUD - are removed)
             if (!down && vk == VK_ESCAPE && swallowEscUp) { swallowEscUp = false; return 1; }
             if (!down && vk == VK_F9 && swallowF9Up) { swallowF9Up = false; return 1; }

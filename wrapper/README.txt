@@ -1,4 +1,4 @@
-MM6 DX9 v7.67 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v7.68 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,11 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+SPACE JUMPS (7.68)
+  - In the game view Space now jumps (MM6's own jump key is X, which still works too). Space's old job, MM6's "use"
+    (open doors, talk to people, open chests, pick things up), moves to E. In dialogs, menus and houses Space works as
+    before. MM6_DX9.ini [Controls] SpaceJump=0 puts both back as MM6 has them.
 
 MOUSE LOOK OF ITS OWN (7.67)
   - GrayFace's mouse look no longer turned the view. MM6 DX9 now has its own: in the game view the mouse turns the
