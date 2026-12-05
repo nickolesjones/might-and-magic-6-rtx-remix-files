@@ -2638,6 +2638,24 @@ static int TileBmp(const uint8_t* t) {
     }
     return b;
 }
+// 7.65: what the map's geometry is made from, as one number - without the Graphics Enhancer MM6 fills the buildings in
+//  (their facets) and loads the ground and building pictures a while after the map itself: the world was built once
+//  before that and never again - no buildings, the ground's pictures guessed. The models' facet lists and the number
+//  of pictures MM6 has loaded now count too; a change has to hold for 0.4 s (MM6 loads in bursts) before a rebuild.
+static uint32_t MapReadySig() {
+    uint32_t s = Rd<uint32_t>(mm::OUTDOOR + 216) ^ (Rd<uint32_t>(mm::OUTDOOR + 176) << 20) ^ Rd<uint32_t>(mm::OUTDOOR + 180) ^ (uint32_t)Rd<int32_t>(mm::TILEBIN);
+    int nm = Rd<int32_t>(mm::OUTDOOR + 176); uint32_t models = Rd<uint32_t>(mm::OUTDOOR + 216);
+    uint32_t h = 2166136261u;
+    if (nm > 0 && nm <= 1000 && Readable((void*)(uintptr_t)models, (size_t)nm * 0xBC))
+        for (int k = 0; k < nm; k++) { const uint8_t* b = (const uint8_t*)(uintptr_t)models + (size_t)k * 0xBC; h = (h ^ Get<uint32_t>(b + 0x54) ^ (Get<uint32_t>(b + 0x4C) << 8)) * 16777619u; }
+    h = (h ^ (uint32_t)Rd<int32_t>(mm::BITMAPS_LOD + 0x8EDC)) * 16777619u;
+    uint32_t now = s ^ h;
+    static uint32_t settled = 0, pending = 0; static DWORD pendAt = 0;
+    if (now == settled) { pending = now; return settled; }
+    if (now != pending) { pending = now; pendAt = GetTickCount(); if (!settled) settled = now; return settled; }
+    if (GetTickCount() - pendAt >= 400) settled = now;
+    return settled;
+}
 static void BuildOutdoor(wl::Geo& g) {
     g.Clear(); shoreQ.clear(); nearWater.clear();
     uint32_t hm = Rd<uint32_t>(mm::OUTDOOR + 180), tm = Rd<uint32_t>(mm::OUTDOOR + 184);
@@ -4788,7 +4806,7 @@ static void DrawGrass(IDirect3DDevice9* d, float ex, float ey, float yaw) {
     if (!Readable((void*)(uintptr_t)hm, 16384) || !Readable((void*)(uintptr_t)tm, 16384) || nTiles <= 0 || !Readable((void*)(uintptr_t)tiles, (size_t)nTiles * 0x1A)) return;
     const uint8_t* hgt = (const uint8_t*)(uintptr_t)hm; const uint8_t* tl = (const uint8_t*)(uintptr_t)tm;
     // model boxes (houses, bridges): no grass under them
-    uint32_t sig = Rd<uint32_t>(mm::OUTDOOR + 216) ^ (uint32_t)Rd<int32_t>(mm::OUTDOOR + 176);
+    uint32_t sig = MapReadySig();
     if (sig != mapSig) {
         mapSig = sig; boxes.clear();
         int nm = Rd<int32_t>(mm::OUTDOOR + 176); uint32_t models = Rd<uint32_t>(mm::OUTDOOR + 216);
@@ -6776,7 +6794,7 @@ static bool DrawImpl(IDirect3DDevice9* d, int vx, int vy, int vw, int vh, int fw
     // geometry
     static wl::Geo inGeo;
     if (where == 2) {
-        uint32_t sig = Rd<uint32_t>(mm::OUTDOOR + 216) ^ (Rd<uint32_t>(mm::OUTDOOR + 176) << 20) ^ Rd<uint32_t>(mm::OUTDOOR + 180) ^ (uint32_t)Rd<int32_t>(mm::TILEBIN);
+        uint32_t sig = MapReadySig();
         if (sig != outSig) {
             DWORD tb0 = GetTickCount();
             // 7.53: the map's geometry built once and shared - each of the three Direct3D devices (RTX Remix's, the
@@ -7439,7 +7457,7 @@ static void BuildPickIndoor() {
     }
 }
 static void BuildPick() {
-    uint32_t sig = Rd<uint32_t>(mm::OUTDOOR + 216) ^ (Rd<uint32_t>(mm::OUTDOOR + 176) << 20) ^ Rd<uint32_t>(mm::OUTDOOR + 180) ^ (uint32_t)Rd<int32_t>(mm::TILEBIN);
+    uint32_t sig = MapReadySig();
     if (sig == pickSig && !pickTris.empty()) return;
     pickSig = sig; pickTris.clear();
     // terrain: the heights, every cell (no textures needed)

@@ -1,4 +1,4 @@
-MM6 DX9 v7.64 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v7.65 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,14 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+THE BUILDINGS BACK (7.65)
+  - 7.64's log showed it: without the Graphics Enhancer MM6 fills in the map's buildings (their faces) and loads the
+    ground and building pictures a little after the map itself. The GPU world was built once, before that - "85
+    models, none readable" - and never again, so the town had no buildings, the bridge was missing and the ground's
+    pictures were found by name. Once the GPU world was switched off and on, the same map came out whole (85
+    buildings, 2883 faces, every one with its picture). The world is now built again as soon as MM6 has finished
+    loading (the buildings' face lists and MM6's count of loaded pictures are watched; a change has to hold 0.4 s).
 
 THE BUILDINGS, TRACED (7.64)
   - 7.63 put the ground right without the enhancer, but the town's buildings are missing from the GPU world. The render
