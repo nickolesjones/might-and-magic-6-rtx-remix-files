@@ -1688,6 +1688,25 @@ if ((gpuWorld and skipWorld) or regHD) and type(mem.autohook) == "function" then
 	end
 end
 
+-- ---- 8.01: MM6's character screen replaced by MM6 DX9's: MM6's own drawing of it (0x4173D0, thiscall, no stack
+-- arguments) is not done while ddraw.dll says its own character screen is that screen; MM6 keeps the screen's state.
+do
+	local CHAR_DRAW, CHAR_HEAD = 0x4173D0, {0x51, 0x53, 0x55, 0x8B, 0xD9, 0x33, 0xED, 0x57}
+	local ok = type(mem.hookfunction) == "function"
+	for i = 1, #CHAR_HEAD do ok = ok and mem.u1[CHAR_DRAW + i - 1] == CHAR_HEAD[i] end
+	if ok then
+		local repF
+		pcall(mem.hookfunction, CHAR_DRAW, 1, 0, function(d, def, this)
+			if ddrawDll then
+				if not repF then local ok2, f = pcall(function() return ddrawDll.MM6DX9_CharReplaced end); if ok2 and f then repF = f end end
+				if repF then local ok3, r = pcall(repF); if ok3 and r == 1 then return 0 end end
+			end
+			return def(this)
+		end)
+	end
+	rawset(_G, "MM6DX9CharHook", ok and 1 or 0)
+end
+
 -- MMExtension's core fires Tick every frame; BeforeDraw is kept as a fallback. The sequence
 -- number makes sure a command is applied only once, whichever event comes first.
 function events.Tick() step() end

@@ -1193,6 +1193,11 @@ extern "C" void* WINAPI MM6DX9_Shared() { return (void*)&g_sh; }
 static volatile LONG hdCalls = 0, hdDone = 0;
 int GpuWorld_RestorePick(); LONG GpuWorld_PickRestored();
 int RegWorld_RestorePick(); void RegWorld_Note();
+// 8.01: MM6's own drawing of its character screen (0x4173D0) is not done while MM6 DX9's character screen is that
+//  screen (MM6DX9Bridge.lua asks here every frame): MM6 keeps the screen's state (the game stays paused, the hero, the
+//  page), MM6 DX9 draws it and takes its mouse
+bool Menu_CharSuppressed();
+extern "C" int WINAPI MM6DX9_CharReplaced() { return g_cfg.charNew && !Menu_CharSuppressed() ? 1 : 0; }
 extern "C" int WINAPI MM6DX9_RestorePick() { return GpuWorld_RestorePick() | RegWorld_RestorePick(); }   // 7.85 (MM6DX9Bridge.lua)
 extern "C" int WINAPI MM6DX9_HDWorld() {
     InterlockedIncrement(&hdCalls);
