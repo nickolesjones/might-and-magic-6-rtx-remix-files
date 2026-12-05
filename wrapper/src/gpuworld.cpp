@@ -1280,8 +1280,8 @@ static void RemixWaterMod(uint64_t hash) {
         "                uniform asset info:mdl:sourceAsset = @AperturePBR_Translucent.mdl@\n"
         "                uniform token info:mdl:sourceAsset:subIdentifier = \"AperturePBR_Translucent\"\n"
         "                float inputs:ior_constant = 1.33\n"
-        "                color3f inputs:transmittance_color = (0.16, 0.56, 0.74)\n"
-        "                float inputs:transmittance_measurement_distance = 70\n"
+        "                color3f inputs:transmittance_color = (0.30, 0.72, 0.86)\n"
+        "                float inputs:transmittance_measurement_distance = 140\n"
         "                bool inputs:thin_walled = 0\n"
         "            }\n        }\n    }\n}\n";
     std::string old;
@@ -5111,7 +5111,7 @@ static const char* OW_PS =
     "  float3 v = normalize(vd);\n"
     "  float n1 = tex2D(s, uv * 6.0 + tm.x * float2(0.030, 0.018)).g; float n2 = tex2D(s, uv * 9.0 - tm.x * float2(0.021, 0.033)).g;\n"
     "  float nf = 1.0 - smoothstep(3000.0, 9000.0, w.w);\n"
-    "  float3 N = normalize(nv + float3(n1 - 0.62, n2 - 0.62, 0.0) * 0.9 * nf);\n"
+    "  float3 N = normalize(nv + float3(n1 - 0.62, n2 - 0.62, 0.0) * 0.3 * nf);\n"
     "  float k = saturate(t * 1.1 + df * 0.15);\n"
     "  float3 col = lerp(shal.rgb, deep.rgb, k);\n"
     "  float sf = smoothstep(1700.0, 4200.0, w.w);\n"
@@ -5207,10 +5207,12 @@ static void DrawWaterMotion(IDirect3DDevice9* d, const std::vector<BedV>& base) 
 static bool WaterWavesOn() { static int v = -1; if (v < 0) v = GetPrivateProfileIntA("Display", "WaterWaves", 1, (ExeDirPath() + "MM6_DX9.ini").c_str()) != 0; return v != 0; }
 static float WaterWaveScale() { static float v = -1; if (v < 0) v = std::max(0, std::min(400, (int)GetPrivateProfileIntA("Display", "WaterWaveHeight", 100, (ExeDirPath() + "MM6_DX9.ini").c_str()))) / 100.0f; return v; }
 static inline void SeaWave(float x, float y, float ts, float& h, float& gx, float& gy) {
-    static const float A[5] = {7.0f, 5.0f, 3.4f, 2.2f, 1.3f}, L[5] = {980, 690, 470, 340, 250}, D[5] = {0.35f, 1.10f, -0.45f, 2.20f, 0.85f}, P[5] = {0, 1.7f, 3.1f, 4.4f, 5.6f};
+    static const float A[5] = {4.5f, 3.0f, 1.8f, 0.0f, 0.0f}, L[5] = {1400, 980, 700, 340, 250},   // (7.21: long, low swells only - smooth, no shimmer)
+                        D[5] = {0.35f, 1.10f, -0.45f, 2.20f, 0.85f}, P[5] = {0, 1.7f, 3.1f, 4.4f, 5.6f};
     h = 0; gx = 0; gy = 0;
     for (int i = 0; i < 5; i++) {
-        float k = 6.2831853f / L[i], c = 38.0f * sqrtf(L[i] / 400.0f), dx = cosf(D[i]), dy = sinf(D[i]);
+        if (A[i] == 0.0f) continue;
+        float k = 6.2831853f / L[i], c = 26.0f * sqrtf(L[i] / 400.0f), dx = cosf(D[i]), dy = sinf(D[i]);
         float ph = k * (dx * x + dy * y) - k * c * ts + P[i];
         float sn = sinf(ph), cs = cosf(ph);
         float sh = (sn * 0.5f + 0.5f); sh = sh * sh * 2.0f - 0.75f;              // (sharper crests, wider troughs)
@@ -5372,9 +5374,9 @@ static void DrawOneWater(IDirect3DDevice9* d, float ex, float ey, float ez) {
         static int floorDown = -1; if (floorDown < 0) floorDown = std::max(0, std::min(1000, (int)GetPrivateProfileIntA("Display", "RtxWaterFloor", 45, (ExeDirPath() + "MM6_DX9.ini").c_str())));
         Tex* ft = nullptr;
         if (floorDown > 0) {
-            auto it = texCache.find("w:floor1");
+            auto it = texCache.find("w:floor2");
             if (it != texCache.end()) ft = it->second.ok ? &it->second : nullptr;
-            else { wl::Image im; im.w = im.h = 8; im.px.assign(64, 0xFF1A527Eu); ft = Upload("w:floor1", im); if (ft && !ft->ok) ft = nullptr; }
+            else { wl::Image im; im.w = im.h = 8; im.px.assign(64, 0xFF2276A0u); ft = Upload("w:floor2", im); if (ft && !ft->ok) ft = nullptr; }
         }
         static std::vector<BedV> fl; static uint32_t flGen = 0xFFFFFFFFu; static size_t flN = 0; static KeptVB flVB; static IDirect3DDevice9* flDev = nullptr;
         if (ft && (flGen != bedGen || flN != base.size() || flDev != d)) {
@@ -5431,7 +5433,7 @@ static void DrawOneWater(IDirect3DDevice9* d, float ex, float ey, float ez) {
                     float u = a / (float)n, v = b / (float)n, w0 = 1 - u - v;
                     BedV q = A; q.x = A.x * w0 + B.x * u + C.x * v; q.y = A.y * w0 + B.y * u + C.y * v; q.z = A.z * w0 + B.z * u + C.z * v;
                     q.u = A.u * w0 + B.u * u + C.u * v; q.v = A.v * w0 + B.v * u + C.v * v;
-                    float h, gx, gy; SeaWave(q.x, q.y, 0.0f, h, gx, gy); gx *= 0.7f; gy *= 0.7f;
+                    float h, gx, gy; SeaWave(q.x, q.y, 0.0f, h, gx, gy); gx *= 0.35f; gy *= 0.35f;   // (7.21: barely tilted - smooth)
                     float nl = 1.0f / sqrtf(gx * gx + gy * gy + 1); q.nx = -gx * nl; q.ny = -gy * nl; q.nz = nl;
                     g[gi++] = q;
                 }

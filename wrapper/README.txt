@@ -1,4 +1,4 @@
-MM6 DX9 v7.20 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v7.21 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,17 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+SMOOTH, CLEAR WATER WITHOUT SHIMMER (7.21)
+  - Smooth: only long, low swells now (1400 / 980 / 700 units long, at most
+    about 9 high, was five waves down to 250 long) moving slower; the far
+    water barely tilted. The fine, fast slopes were what shimmered as the
+    light and RTX Remix's denoising chased them every frame.
+  - Clearer: RTX Remix's water material lighter and clearer (a light
+    turquoise, colouring over 140 units of water, was 70), the floor under
+    it a lighter blue; in Direct3D 9 the shader's fine ripples a third as
+    strong.
+  (RTX: the water mod is rewritten - start the game twice once more.)
 
 RTX: THE WATER'S COLOUR AT EVERY DISTANCE (7.20)
   The recording showed it: RTX Remix draws the see-through water as nearly
