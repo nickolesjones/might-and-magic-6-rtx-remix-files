@@ -1,4 +1,4 @@
-MM6 DX9 v7.82 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v7.83 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,13 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+WHAT MM6 FINDS UNDER THE MOUSE - SHOWN AS A PICTURE (7.83)
+  - 7.82's log: MM6 now finds something under its mouse, but always the same thing - one face of one building
+    (model 28, face 4: the crate), wherever the crosshair points. The first click in the game view now saves MM6's
+    picking buffer as MM6_DX9_pick.bmp next to MM6.exe (and the second as MM6_DX9_pick2.bmp): every object in its own
+    colour, the ground grey by distance, the mouse marked red. The render log says which camera the buffer was made
+    with and where the party stands, next to each click.
 
 WHAT MM6 FINDS UNDER THE MOUSE NOW MATCHES THE SCREEN (7.82)
   - 7.81's log: still every click in the middle of the screen came to MM6 as 320,240. GrayFace hands MM6 its mouse its

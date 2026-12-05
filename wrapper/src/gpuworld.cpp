@@ -3971,8 +3971,16 @@ static bool RtxSkyOverlayOn() { static int on = -1; if (on < 0) on = GetPrivateP
 //  gepresent.cpp (the interface round it kept): the world is drawn under it as for the enhancer's frames
 // 7.75: the game view over the whole window (gepresent.cpp, without the enhancer)
 static volatile bool g_fullView = false; static float g_fullXFix = 1.0f;
-static wl::Mat g_fullV, g_fullP; static DWORD g_fullAt = 0;
+static wl::Mat g_fullV, g_fullP; static DWORD g_fullAt = 0; static float g_fullEye[4] = {0, 0, 0, 0};
+static volatile int g_pickUsedFull = -1; static float g_pickEye[4] = {0, 0, 0, 0}; static DWORD g_pickAt = 0;
 static RECT g_fullGf = {0, 0, 0, 0}; static int g_fullCW = 0, g_fullCH = 0;
+// 7.83: for the render log on a click - which camera the picking buffer was last made with
+void GpuWorld_PickNote(char* out, size_t n) {
+    snprintf(out, n, "picking made %lu ms ago with the %s camera at %.0f,%.0f,%.0f facing %.0f deg (the screen's camera at %.0f,%.0f,%.0f facing %.0f deg, %lu ms ago; GrayFace's box %ld,%ld-%ld,%ld of %dx%d)",
+             g_pickAt ? (unsigned long)(GetTickCount() - g_pickAt) : 0ul, g_pickUsedFull == 1 ? "whole-screen" : g_pickUsedFull == 0 ? "MM6-view" : "(none yet)",
+             g_pickEye[0], g_pickEye[1], g_pickEye[2], g_pickEye[3] * 57.2958f, g_fullEye[0], g_fullEye[1], g_fullEye[2], g_fullEye[3] * 57.2958f,
+             g_fullAt ? (unsigned long)(GetTickCount() - g_fullAt) : 0ul, g_fullGf.left, g_fullGf.top, g_fullGf.right, g_fullGf.bottom, g_fullCW, g_fullCH);
+}
 void GpuWorld_SetFullView(bool on, float xFix, const RECT& gf, int cw, int ch) {
     g_fullView = on; g_fullXFix = (xFix > 0.2f && xFix < 5.0f) ? xFix : 1.0f;
     g_fullGf = gf; g_fullCW = cw; g_fullCH = ch;
@@ -6826,7 +6834,7 @@ static bool DrawImpl(IDirect3DDevice9* d, int vx, int vy, int vw, int vh, int fw
         }
     }
     wl::Mat P = wl::ProjMatrix(f, cx + eL, cy + eT, (float)fw + eL + eR, (float)fh + eT + eB, 16.0f, 320000.0f);   // (7.05: far 90000 -> 320000: the far water and the sea to the horizon)
-    if (fullNow) { P.m[0][0] *= g_fullXFix; g_fullV = V; g_fullP = P; g_fullAt = GetTickCount(); }
+    if (fullNow) { P.m[0][0] *= g_fullXFix; g_fullV = V; g_fullP = P; g_fullAt = GetTickCount(); g_fullEye[0] = ex; g_fullEye[1] = ey; g_fullEye[2] = ez; g_fullEye[3] = yaw; }
     wl::Mat I = {{{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {0, 0, 0, 1}}};
     lastV = V; lastP = P; lastYaw = yaw; lastEx = ex; lastEy = ey;
     if (C == &ctxMain) { SetFrustum(V, P); g_animYaw = yaw; g_animX = ex; g_animY = ey; }   // (7.38; 7.40)
@@ -7583,7 +7591,9 @@ static void DrawPickScene(IDirect3DSurface9* rt, int where, int w, int h) {
         wl::Mat P2 = g_fullP;
         for (int i = 0; i < 4; i++) { P2.m[i][0] = ax * g_fullP.m[i][0] + bxo * g_fullP.m[i][3]; P2.m[i][1] = ay * g_fullP.m[i][1] + byo * g_fullP.m[i][3]; }
         useV = g_fullV; WVP = Mul(g_fullV, P2);
-    }
+        g_pickUsedFull = 1; memcpy(g_pickEye, g_fullEye, sizeof g_pickEye);
+    } else { g_pickUsedFull = 0; g_pickEye[0] = lastEx; g_pickEye[1] = lastEy; g_pickEye[2] = 0; g_pickEye[3] = lastYaw; }
+    g_pickAt = GetTickCount();
     dev->SetVertexShader(vs); dev->SetPixelShader(ps); dev->SetVertexDeclaration(decl);
     dev->SetVertexShaderConstantF(0, &WVP.m[0][0], 4); dev->SetVertexShaderConstantF(4, &useV.m[0][0], 4);
     float cut0[4] = {0, 0, 0, 0}, cut1[4] = {1, 0, 0, 0};
