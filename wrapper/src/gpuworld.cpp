@@ -3947,8 +3947,16 @@ bool GpuWorld_Enabled() {
 int GpuWorld_Toggle() {
     GpuWorld_Enabled();
     if (!g_companion || gwStartDx9 == 0 || gwStartGw == 0) return -1;
+    // 7.79: not without the Graphics Enhancer - the GPU world is the only world then (MM6's own drawing of it is
+    //  skipped, the game view fills the screen around it): switched off, only a flat or empty picture was left. A press
+    //  of the controller's Select / Back did that unnoticed (render log: "the GPU world is off").
+    if (gwLive && GetFileAttributesA((ExeDirPath() + "Scripts\\General\\MM6GraphicsEnhancer.lua").c_str()) == INVALID_FILE_ATTRIBUTES) {
+        Diag("GPU world: Select / Back pressed - left on (without the Graphics Enhancer it is the only 3D world)");
+        return 1;
+    }
     gwLive = gwLive ? 0 : 1;
     Log("GPU world: switched %s with the controller", gwLive ? "on" : "off");
+    Diag("GPU world: switched %s with the controller's Select / Back", gwLive ? "on" : "off");
     return gwLive;
 }
 // 5.95: RTX Remix mode - the sky. RTX Remix never drew our sky dome (a flat blue in its place, whatever was tried). Now

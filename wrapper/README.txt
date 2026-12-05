@@ -1,4 +1,4 @@
-MM6 DX9 v7.78 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v7.79 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,12 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+THE WORLD NO LONGER SWITCHED OFF BY THE CONTROLLER'S SELECT (7.79)
+  - The render log of 7.78 showed the GPU world switched off 27 seconds in ("the GPU world is off"): from then on only
+    MM6's flat frame came through. The controller's Select / Back button switches the GPU world on and off (5.74) -
+    with the Graphics Enhancer that falls back to the enhancer's picture, without it nothing is left to show the
+    world. Without the enhancer the button now leaves the GPU world on (the render log notes the press).
 
 MM6'S OWN SCREENS FILL THE SCREEN AT ANY ASPECT RATIO (7.78)
   - Without the Graphics Enhancer, MM6's own screens (menus, character pages, houses, chests) now fill the whole
