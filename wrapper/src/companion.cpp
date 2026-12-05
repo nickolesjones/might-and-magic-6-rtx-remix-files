@@ -1390,6 +1390,27 @@ int Mm6PanelButtons(std::vector<Mm6PanelBtn>& out) {
     std::sort(out.begin(), out.end(), [](const Mm6PanelBtn& a, const Mm6PanelBtn& b) { return a.y != b.y ? a.y < b.y : a.x < b.x; });
     return (int)out.size();
 }
+// 8.05: the buttons of MM6's current dialog in its right-hand panel (houses, shops, conversations): their rectangles
+//  in MM6's 640x480 screen, top to bottom
+int Mm6RightButtons(std::vector<RECT>& out) {
+    out.clear();
+    uint32_t d = (uint32_t)LgI4(0x4D50CC);
+    if (!d || !LgReadable(d, 0x54)) return 0;
+    uint32_t ptr = (uint32_t)LgI4(d + 0x4C); int n = 0;
+    while (ptr && n++ < 200 && LgReadable(ptr, 0x34)) {
+        const volatile int32_t* c = (const volatile int32_t*)(uintptr_t)ptr;
+        RECT r = c[6] == 2 ? RECT{c[0] - c[2], c[1] - c[2], c[0] + c[2], c[1] + c[2]} : RECT{c[0], c[1], c[0] + c[2], c[1] + c[3]};
+        int cx = (r.left + r.right) / 2, cy = (r.top + r.bottom) / 2;
+        if (c[2] > 0 && cx >= 468 && cx < 640 && cy >= 0 && cy < 352 && r.right - r.left < 200 && r.bottom - r.top < 200) {
+            r.left = std::max<LONG>(0, r.left); r.top = std::max<LONG>(0, r.top); r.right = std::min<LONG>(640, r.right); r.bottom = std::min<LONG>(352, r.bottom);
+            bool dup = false; for (auto& o : out) if (o.left == r.left && o.top == r.top && o.right == r.right && o.bottom == r.bottom) dup = true;
+            if (!dup && out.size() < 24) out.push_back(r);
+        }
+        ptr = (uint32_t)LgI4(ptr + 0x30);
+    }
+    std::sort(out.begin(), out.end(), [](const RECT& a, const RECT& b) { return a.top != b.top ? a.top < b.top : a.left < b.left; });
+    return (int)out.size();
+}
 bool Mm6FreeSpot(int& x, int& y) {
     static const int cand[][2] = {{320, 4}, {4, 4}, {635, 4}, {320, 476}, {4, 476}, {635, 476}, {320, 240}};
     for (auto& c : cand) { int a, p; MM6ControlAt(c[0], c[1], a, p); if (a < 0) { x = c[0]; y = c[1]; return true; } }

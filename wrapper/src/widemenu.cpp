@@ -125,7 +125,7 @@ void GoldText(const std::string& s, RECT r, HFONT f, bool hot, int u) {
 
 // ---- from companion.cpp: MM6's action queue and its live buttons
 }
-bool Mm6Queue(int action, int param); bool Mm6ButtonByAction(int action, int param, RECT& r); int Mm6CountButtons(int action); bool Mm6FreeSpot(int& x, int& y);
+bool Mm6Queue(int action, int param); bool Mm6ButtonByAction(int action, int param, RECT& r); int Mm6CountButtons(int action); bool Mm6FreeSpot(int& x, int& y); int Mm6RightButtons(std::vector<RECT>& out);
 namespace {
 int Screen() { int s = RdI4(0x4BCDD8); return s; }
 
@@ -334,6 +334,85 @@ void ChooseRow(int i) {
 RECT spTop, spBot; double spK1 = 1, spK2 = 1;
 const int SP_SPLIT = 352;
 bool SplitScreen(int s) { return s == 4 || s == 7 || s == 10 || s == 13 || s == 15; }
+// 8.05: houses, shops and conversations (13, 4) laid out anew: the house's picture (MM6's view - the shop's shelves, the
+//  person's face, their words) large on the left, MM6's right-hand panel taken apart - every button of it (the people,
+//  the topics, Exit) on its own gold-framed marble plate down the right, as large as fits - and the portraits band
+//  under them. Each part maps back to its own spot of MM6's screen, so MM6 does what it always does.
+bool HouseScreen(int s) { return s == 13 || s == 4; }
+RECT hsContent, hsBand; double hsKc = 1, hsKb = 1;
+struct HsPlate { RECT src, dst; }; std::vector<HsPlate> hsPlates; SRWLOCK hsLock = SRWLOCK_INIT;
+void LayoutHouse(int W, int H, const std::vector<RECT>& btn) {
+    double u = H / 480.0;
+    int hb = (int)(H * 0.16), ht = H - hb - (int)(8 * u), m = (int)(10 * u);
+    hsKc = std::min((ht - 2 * m) / 344.0, (W * 0.68) / 460.0);
+    hsContent = RECT{m, m, m + (int)(460 * hsKc), m + (int)(344 * hsKc)};
+    hsKb = std::min(W / 640.0, hb / 128.0);
+    int bw = (int)(640 * hsKb), bh = (int)(128 * hsKb);
+    hsBand = RECT{(W - bw) / 2, H - bh - (int)(4 * u), (W - bw) / 2 + bw, H - (int)(4 * u)};
+    std::vector<HsPlate> plates;
+    int colL = hsContent.right + 3 * m, colR = W - m, colW = colR - colL, top = m, bot = hsBand.top - m;
+    if (colW < 40) { AcquireSRWLockExclusive(&hsLock); hsPlates.swap(plates); ReleaseSRWLockExclusive(&hsLock); return; }
+    // the panel's head (the person's face and name - the name is no button) as one plate, then every button below it
+    std::vector<RECT> parts;
+    int split = 352; for (auto& r : btn) if (r.right - r.left >= 90) split = std::min<int>(split, r.top);
+    if (split > 24 && split < 352) parts.push_back(RECT{468, 0, 640, split - 2});
+    for (auto& r : btn) if (r.top >= split - 4 || split >= 352) parts.push_back(r);
+    if (parts.empty()) parts.push_back(RECT{468, 0, 640, 352});
+    const std::vector<RECT>& btn2 = parts;
+    int maxW = 1, sumH = 0; for (auto& r : btn2) { maxW = std::max<int>(maxW, r.right - r.left); sumH += r.bottom - r.top; }
+    int pad = (int)(8 * u), gap = (int)(6 * u);
+    double k = std::min((colW - 2.0 * pad) / maxW, (bot - top - (double)btn2.size() * (2 * pad + gap)) / std::max(1, sumH));
+    k = std::max(0.5, std::min(k, hsKc * 1.6));
+    int y = top;
+    for (auto& r : btn2) {
+        int w = (int)((r.right - r.left) * k), h = (int)((r.bottom - r.top) * k);
+        int pl = colL + (colW - w) / 2 - pad;
+        plates.push_back({r, RECT{pl, y, pl + w + 2 * pad, y + h + 2 * pad}});
+        y += h + 2 * pad + gap;
+    }
+    AcquireSRWLockExclusive(&hsLock); hsPlates.swap(plates); ReleaseSRWLockExclusive(&hsLock);
+}
+// MM6's 640x480 frame, the source rectangle s scaled into d (bilinear)
+void PieceRect(const uint16_t* fr, RECT s, RECT d) {
+    int dw = d.right - d.left, dh = d.bottom - d.top, sw = s.right - s.left, sh = s.bottom - s.top;
+    if (dw <= 0 || dh <= 0 || sw <= 1 || sh <= 1) return;
+    for (int y = 0; y < dh; y++) {
+        int Y = d.top + y; if (Y < 0 || Y >= bmH) continue;
+        double sy = s.top + (y + 0.5) * sh / dh - 0.5; if (sy < s.top) sy = s.top;
+        int j = std::min((int)s.bottom - 2, (int)sy); int fy = (int)((sy - j) * 256);
+        const uint16_t* r0 = fr + (size_t)j * 640; const uint16_t* r1 = r0 + 640;
+        uint32_t* o = bits + (size_t)Y * bmW;
+        for (int x = 0; x < dw; x++) {
+            int X = d.left + x; if (X < 0 || X >= bmW) continue;
+            double sx = s.left + (x + 0.5) * sw / dw - 0.5; if (sx < s.left) sx = s.left;
+            int i = std::min((int)s.right - 2, (int)sx); int f = (int)((sx - i) * 256);
+            uint32_t a = 0, b = 0, c = 0, e = 0;
+            auto C = [](uint16_t v) { uint32_t r = (v >> 11) & 31, g = (v >> 5) & 63, bb = v & 31; return ((r << 3) | (r >> 2)) << 16 | ((g << 2) | (g >> 4)) << 8 | ((bb << 3) | (bb >> 2)); };
+            a = C(r0[i]); b = C(r0[i + 1]); c = C(r1[i]); e = C(r1[i + 1]);
+            uint32_t out = 0xFF000000u;
+            for (int kk = 0; kk < 24; kk += 8) {
+                int va = (a >> kk) & 255, vb = (b >> kk) & 255, vc = (c >> kk) & 255, ve = (e >> kk) & 255;
+                int t = va * (256 - f) + vb * f, bo = vc * (256 - f) + ve * f;
+                out |= (uint32_t)((t * (256 - fy) + bo * fy) >> 16) << kk;
+            }
+            o[X] = out;
+        }
+    }
+}
+void DrawHouse(int W, int H, const uint16_t* fr) {
+    double u = H / 480.0; int uu = std::max(1, (int)lround(u));
+    MakeBg(W, H); memcpy(bits, bg.data(), (size_t)W * H * 4);
+    GoldFrame(0, 0, W, H, std::max(2, (int)(3 * u)));
+    GoldFrame(hsContent.left - 4 * uu, hsContent.top - 4 * uu, hsContent.right + 4 * uu, hsContent.bottom + 4 * uu, uu);
+    GoldFrame(hsBand.left - 3 * uu, hsBand.top - 3 * uu, hsBand.right + 3 * uu, hsBand.bottom + 3 * uu, uu);
+    POINT hp = {hoverX, hoverY};
+    for (auto& p : hsPlates) Plate(p.dst.left, p.dst.top, p.dst.right, p.dst.bottom, PtInRect(&p.dst, hp) ? 1.15f : 0.7f, uu);
+    GdiFlush();
+    PieceRect(fr, RECT{8, 8, 468, 352}, hsContent);
+    PieceRect(fr, RECT{0, 352, 640, 480}, hsBand);
+    int pad = (int)(8 * u);
+    for (auto& p : hsPlates) PieceRect(fr, p.src, RECT{p.dst.left + pad, p.dst.top + pad, p.dst.right - pad, p.dst.bottom - pad});
+}
 void LayoutSplit(int W, int H) {
     double botShare = 0.16;                                     // the band's share of the height
     int hb = (int)(H * botShare), ht = H - hb;
@@ -395,6 +474,15 @@ const uint32_t* WideMenu_Frame(int W, int H, const uint16_t* fr) {
     if (!WideMenu_Want() || W < 320 || H < 240 || W > 8192 || H > 8192) return nullptr;
     if (!Surface(W, H)) return nullptr;
     int s = Screen();
+    if (HouseScreen(s)) {   // (8.05: houses, shops, conversations laid out anew, recomposed every frame)
+        if (!fr) return nullptr;
+        std::vector<RECT> btn; Mm6RightButtons(btn);
+        LayoutHouse(W, H, btn);
+        DrawHouse(W, H, fr);
+        static int said[32] = {}; if (s < 32 && !said[s]) { said[s] = 1; Diag("Wide menus: MM6's screen %d laid out anew - its picture %ldx%ld, %d buttons of its right-hand panel on plates", s, hsContent.right - hsContent.left, hsContent.bottom - hsContent.top, (int)btn.size()); }
+        shownAt = GetTickCount(); shownScreen = s; lastKey = ~0ull; lastW = W; lastH = H;
+        return bits;
+    }
     if (SplitScreen(s)) {   // (7.98: MM6's own screen in two parts, recomposed every frame)
         if (!fr) return nullptr;
         if (W != lastW || H != lastH || s != shownScreen) { LayoutSplit(W, H); LayoutGM(W, H); LayoutLS(W, H); lastW = W; lastH = H; lastKey = ~0ull; }
@@ -431,6 +519,22 @@ bool WideMenu_Map(POINT c, double& mx, double& my) {
     int fx, fy; Mm6FreeSpot(fx, fy);
     mx = fx; my = fy;
     if (shownScreen == 1) { for (int i = 0; i < 6; i++) if (PtInRect(&gm[i].r, c)) { mx = gm[i].mx; my = gm[i].my; } return true; }
+    if (HouseScreen(shownScreen)) {
+        bool hit = false;
+        if (PtInRect(&hsContent, c)) { mx = 8 + (c.x - hsContent.left + 0.5) / hsKc; my = 8 + (c.y - hsContent.top + 0.5) / hsKc; hit = true; }
+        else if (PtInRect(&hsBand, c)) { mx = (c.x - hsBand.left + 0.5) / hsKb; my = 352 + (c.y - hsBand.top + 0.5) / hsKb; hit = true; }
+        else {
+            AcquireSRWLockShared(&hsLock);
+            for (auto& p : hsPlates) if (PtInRect(&p.dst, c)) {
+                double fx = (c.x - p.dst.left + 0.5) / std::max(1L, p.dst.right - p.dst.left), fy = (c.y - p.dst.top + 0.5) / std::max(1L, p.dst.bottom - p.dst.top);
+                mx = p.src.left + fx * (p.src.right - p.src.left); my = p.src.top + fy * (p.src.bottom - p.src.top); hit = true; break;
+            }
+            ReleaseSRWLockShared(&hsLock);
+        }
+        (void)hit;
+        mx = std::max(0.0, std::min(639.0, mx)); my = std::max(0.0, std::min(479.0, my));
+        return true;
+    }
     if (SplitScreen(shownScreen)) {
         if (PtInRect(&spTop, c)) { mx = (c.x - spTop.left + 0.5) / spK1; my = (c.y - spTop.top + 0.5) / spK1; }
         else if (PtInRect(&spBot, c)) { mx = (c.x - spBot.left + 0.5) / spK2; my = SP_SPLIT + (c.y - spBot.top + 0.5) / spK2; }

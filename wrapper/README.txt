@@ -1,4 +1,4 @@
-MM6 DX9 v8.04 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v8.05 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,14 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+HOUSES, SHOPS AND CONVERSATIONS LAID OUT ANEW (8.05)
+  - The house's picture (the shop's shelves, the person, their words under it, the house's film) is shown large on
+    the left at its own shape; MM6's right-hand panel is taken apart: the person's face and name on one plate, then
+    every one of its buttons - the topics (Buy, Sell, Learn skills, Beg, Threat...), the people in the house, Exit -
+    on its own gold-framed marble plate down the right, as large as the window allows and lit under the mouse; the
+    portraits and status line under them. Every part maps back to its own spot of MM6's screen, so buying, selling,
+    the topics and the people work exactly as in MM6 (the buttons are found on MM6's screen as it is - nothing guessed).
 
 CHESTS ARE A PAGE OF THE ONE SCREEN (8.04)
   - Opening a chest opens MM6 DX9's screen on a new "Chest" page (MM6's chest screen is closed at once, the game
