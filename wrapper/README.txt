@@ -1,4 +1,4 @@
-MM6 DX9 v8.03 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v8.04 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,14 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+CHESTS ARE A PAGE OF THE ONE SCREEN (8.04)
+  - Opening a chest opens MM6 DX9's screen on a new "Chest" page (MM6's chest screen is closed at once, the game
+    paused): the chest's grid at its own size with every item's picture, a details panel (name, value, notes), and
+    "Take all". A click (or Enter / A) on an item puts it straight into the chosen hero's backpack (Tab / LT RT picks
+    the hero; "No room in the backpack." when it does not fit); the other pages - the backpack, the doll - are there
+    too, so taking and wearing are one place. The bridge script moves the items in MM6's own data. Esc closes it and
+    the game goes on.
 
 ONE CHARACTER SCREEN - MM6'S IS CLOSED, NOT HIDDEN (8.03)
   - When MM6 opens its character screen (a portrait, the Inventory key, its right-hand panel), MM6 DX9's character

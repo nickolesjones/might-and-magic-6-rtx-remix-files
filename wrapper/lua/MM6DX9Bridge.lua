@@ -595,6 +595,15 @@ local function condName(pl)
 	end
 	return best or "Good"
 end
+-- 8.04: the chest MM6 has open (its chest screen's dialog parameter), kept while MM6 DX9's screen shows it
+local openChest
+function MM6DX9ChestNow()
+	if Game.CurrentScreen == 10 then
+		local d = mem.u4[0x4D50CC]
+		if d ~= 0 then openChest = mem.i2[d + 0x1C] end
+	end
+	return openChest
+end
 local function dumpParty()
 	local o = {}
 	local function add(...) local t = {...}; for k = 1, select("#", ...) do t[k] = clean(t[k]) end; o[#o + 1] = table.concat(t, "\t") end
@@ -653,6 +662,33 @@ local function dumpParty()
 			end)
 		end
 	end
+	-- 8.04: the chest open (MM6's chest screen 10; kept after MM6 DX9's own screen takes over): C id width height,
+	-- then J item lines (Items index, x, y, w, h cells, picture, name, value, notes, identified)
+	pcall(function()
+		local cid = MM6DX9ChestNow()
+		if not cid then return end
+		local ch = Map.Chests[cid]; if not ch then return end
+		local bin = Game.ChestBin[ch.ChestPicture]
+		local W, H = bin and bin.Width or 9, bin and bin.Height or 9
+		add("C", cid, W, H, ch.ChestPicture)
+		local inv = ch.Inventory
+		for c = 0, W * H - 1 do
+			local v = inv[c]
+			if v and v > 0 then
+				local x0, y0 = c % W, math.floor(c / W)
+				local x1, y1 = x0, y0
+				for d = 0, W * H - 1 do
+					if inv[d] == -(1 + c) then local x, y = d % W, math.floor(d / W); if x > x1 then x1 = x end; if y > y1 then y1 = y end end
+				end
+				local it = ch.Items[v]
+				if it and it.Number ~= 0 then
+					local tx = Game.ItemsTxt[it.Number]
+					local name = it.Identified and (call(it, "GetIdentifiedName") or tx.Name) or tx.NotIdentifiedName
+					add("J", v, x0, y0, x1 - x0 + 1, y1 - y0 + 1, tx.Picture, name, call(it, "GetValue") or tx.Value, tx.Notes, it.Identified and 1 or 0)
+				end
+			end
+		end
+	end)
 	return table.concat(o, "\n")
 end
 local function charDump(p)
@@ -1131,6 +1167,7 @@ local function command(p)
 		end
 		if op == 13 then                                  -- 8.03: ... and going on when it closes
 			if charPaused then pcall(function() Game.Resume() end); charPaused = false end
+			openChest = nil
 			code = 0; return
 		end
 		if op == 7 then                                   -- X on the backpack page
@@ -1139,6 +1176,36 @@ local function command(p)
 		end
 		local pl = Party.PlayersArray and Party.PlayersArray[who] or Party[who]
 		if not pl then return end
+		if op == 14 or op == 15 then                      -- 8.04: take chest item a (15: every item) into this hero's backpack
+			local cid = MM6DX9ChestNow(); local ch = cid and Map.Chests[cid]
+			if not ch then code = 3; return end
+			local bin = Game.ChestBin[ch.ChestPicture]; local W, H = bin and bin.Width or 9, bin and bin.Height or 9
+			local function takeOne(ci)
+				local at
+				for c = 0, W * H - 1 do if ch.Inventory[c] == ci then at = c end end
+				if not at then return 3 end
+				local cw, chh = 1, 1
+				for d = 0, W * H - 1 do if ch.Inventory[d] == -(1 + at) then cw = math.max(cw, d % W - at % W + 1); chh = math.max(chh, math.floor(d / W) - math.floor(at / W) + 1) end end
+				local slot
+				for k = 1, 138 do local it = pl.Items[k]; if it and it.Number == 0 then slot = k; break end end
+				if not slot then return 1 end
+				local src, dst = ch.Items[ci], pl.Items[slot]
+				local size = pl.Items[2]["?ptr"] - pl.Items[1]["?ptr"]
+				mem.copy(dst["?ptr"], src["?ptr"], size)
+				if not placeInBag(pl, slot, cw, chh) then dst.Number = 0; return 1 end
+				ch.Inventory[at] = 0
+				for d = 0, W * H - 1 do if ch.Inventory[d] == -(1 + at) then ch.Inventory[d] = 0 end end
+				src.Number = 0
+				return 0
+			end
+			if op == 14 then code = takeOne(a); return end
+			code = 0
+			for c = 0, W * H - 1 do
+				local v = ch.Inventory[c]
+				if v and v > 0 then local r = takeOne(v); if r ~= 0 then code = r; return end end
+			end
+			return
+		end
 		if op == 11 then                                  -- 8.02: move backpack item a so its top left is cell (b, c)
 			local inv = pl.Inventory
 			local at

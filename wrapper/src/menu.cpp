@@ -1494,8 +1494,11 @@ struct CHero {
 static CHero heroes[4]; static int chGold = 0, chFood = 0, chSeq = -1;
 static int chHero = 0, chTab = 0, chScroll = 0, chCx = 0, chCy = 0; static bool chSuppressed = false, chEscOnClose = true;
 static DWORD chLeftMm6 = 0;                               // 8.03: when MM6's own character screen was left
-static const char* chTabs[5] = {"Stats", "Skills", "Inventory", "Equipment", "Awards"};
-static const int CH_NTAB = 5;
+static const char* chTabs[6] = {"Stats", "Skills", "Inventory", "Equipment", "Awards", "Chest"};
+// 8.04: a chest open in MM6 is a page of this screen ("Chest" - shown only while one is open)
+struct CChestItem { int idx = 0, x = 0, y = 0, w = 1, h = 1, value = 0; bool ident = true; std::string pic, name, notes; };
+static int chChestId = -1, chChestW = 9, chChestH = 9; static std::vector<CChestItem> chChest;
+#define CH_NTAB (chChestId >= 0 ? 6 : 5)
 static int chEq = 1, chPend = 0, chHeld = 0; static std::string chStatus;
 static std::vector<std::string> Split(const std::string& l, char c) {
     std::vector<std::string> v; size_t a = 0;
@@ -1511,10 +1514,13 @@ static bool CharLoad(int* tabOut = nullptr, int* playerOut = nullptr) {
     if (seq == chSeq) return true;
     chSeq = seq;
     for (auto& h : heroes) h = CHero();
+    chChestId = -1; chChest.clear();
     for (const std::string& l : Split(t, '\n')) {
         auto v = Split(l, '\t');
         if (v.empty()) continue;
         if (v[0] == "G") { chGold = I(v, 1); chFood = I(v, 2); continue; }
+        if (v[0] == "C") { chChestId = I(v, 1); chChestW = std::max(1, std::min(20, I(v, 2))); chChestH = std::max(1, std::min(20, I(v, 3))); continue; }
+        if (v[0] == "J") { CChestItem c; c.idx = I(v, 1); c.x = I(v, 2); c.y = I(v, 3); c.w = std::max(1, I(v, 4)); c.h = std::max(1, I(v, 5)); c.pic = S(v, 6); c.name = S(v, 7); c.value = I(v, 8); c.notes = S(v, 9); c.ident = I(v, 10) != 0; chChest.push_back(c); continue; }
         int i = I(v, 1); if (i < 0 || i > 3) continue;
         CHero& h = heroes[i];
         if (v[0] == "P") {
@@ -1537,13 +1543,14 @@ static bool CharLoad(int* tabOut = nullptr, int* playerOut = nullptr) {
 }
 void Menu_CharWatch() {
     int scr = Gfx_Screen();
-    if (scr != 7) { chSuppressed = false; if (screen != SCR_CHAR) Gfx_CharWant(0); return; }
+    if (scr != 7 && scr != 10) { chSuppressed = false; if (screen != SCR_CHAR) Gfx_CharWant(0); return; }   // (8.04: a chest too)
     if (!g_companion || !g_cfg.charNew || chSuppressed) return;
     if (Menu_IsOpen()) { if (screen != SCR_CHAR) { static DWORD w = 0; if (NowMs() - w > 5000) { w = NowMs(); Diag("Character screen: MM6's is up but another MM6 DX9 menu is open - not shown"); } } return; }
     Gfx_CharWant(1);                                          // (8.00: the party is asked for at once)
     int tab = 0, pl = 0;
     if (!CharLoad(&tab, &pl)) { static DWORD w = 0; if (NowMs() - w > 3000) { w = NowMs(); Diag("Character screen: waiting for the party from the bridge script"); } return; }
-    chTab = tab == 101 ? 1 : tab == 103 ? 2 : tab == 102 ? 4 : 0; chStatus.clear(); chPend = 0;
+    if (scr == 10 && chChestId < 0) { static DWORD w = 0; if (NowMs() - w > 3000) { w = NowMs(); Diag("Character screen: waiting for the chest from the bridge script"); } return; }
+    chTab = scr == 10 ? 5 : tab == 101 ? 1 : tab == 103 ? 2 : tab == 102 ? 4 : 0; chStatus.clear(); chPend = 0;
     chHero = (pl >= 0 && pl < 4) ? pl : 0; chScroll = 0; chCx = chCy = 0; chEscOnClose = true;
     Gfx_CharWant(1);
     g_menuNoPause = true; OpenScreen(SCR_CHAR); g_menuNoPause = false;
@@ -1553,7 +1560,7 @@ void Menu_CharWatch() {
     Gfx_Command(12, 0, 0, 0, 0, nullptr);
     Pad_TapKey(BC_RAWKEY | VK_ESCAPE);
     chLeftMm6 = NowMs();
-    Diag("Character screen: MM6 DX9's own is the character screen (hero %d, page %d) - MM6's closed, the game paused", chHero, chTab);
+    Diag("Character screen: MM6 DX9's own is the character screen (hero %d, page %d%s) - MM6's closed, the game paused", chHero, chTab, scr == 10 ? ", a chest" : "");
 }
 bool Menu_CharSuppressed() { return chSuppressed; }
 static void CharTick() {
@@ -1564,7 +1571,7 @@ static void CharTick() {
     last = t;
     int old = chSeq;
     CharLoad();
-    if (chSeq != old) Changed();
+    if (chSeq != old) { if (chTab >= CH_NTAB) chTab = 2; Changed(); }
     int code;
     if (chPend && Gfx_CommandResult(chPend, code)) {
         chPend = 0;
@@ -1585,6 +1592,8 @@ static void CharMove(int dx, int dy) {
         int rows = chCx == 14 ? 16 : 9;
         chCy = ((chCy + dy) % rows + rows) % rows;
         if (chCx == 14 && dx > 0) chCy = std::min(chCy, 15);
+    } else if (chTab == 5) {                                // 8.04: the chest's grid
+        chCx = ((chCx + dx) % chChestW + chChestW) % chChestW; chCy = ((chCy + dy) % chChestH + chChestH) % chChestH;
     } else if (chTab == 3) {
         // the doll's slots: left column 0..7, right column 8..15 (eqOrder)
         int col = chEq / 8, r = chEq % 8;
@@ -1663,6 +1672,19 @@ static void CharMouse(UINT msg, int x, int y, int wheel) {
         Menu_Close(); return;
     }
     if (msg == WM_MOUSEMOVE && chTab == 3) { int hit = EqHit(x, y); if (hit >= 0 && hit != chEq) { chEq = hit; Changed(); } return; }
+    if (chTab == 5) {                                       // 8.04: the chest page
+        int C = std::min(INV_C + 8, (CH_CB - 230 - INV_Y) / std::max(1, chChestH));
+        bool inGrid = x >= INV_X && x < INV_X + chChestW * C && y >= INV_Y && y < INV_Y + chChestH * C;
+        if (msg == WM_MOUSEMOVE) { if (inGrid) { int cx = (x - INV_X) / C, cy = (y - INV_Y) / C; if (cx != chCx || cy != chCy) { chCx = cx; chCy = cy; Changed(); } } return; }
+        if (msg == WM_LBUTTONDOWN) {
+            int bx = INV_X + chChestW * C + 40, by = INV_Y;
+            if (x >= bx && x < bx + 260 && y >= by && y < by + 54 && !chChest.empty() && !chPend) { chPend = Gfx_Command(15, chHero, 0, 0, 0, nullptr); chStatus = "Taking everything..."; Changed(); return; }
+            if (inGrid && !chPend) {
+                int cx = (x - INV_X) / C, cy = (y - INV_Y) / C;
+                for (auto& it : chChest) if (cx >= it.x && cx < it.x + it.w && cy >= it.y && cy < it.y + it.h) { chPend = Gfx_Command(14, chHero, it.idx, 0, 0, nullptr); chStatus = "Taking " + it.name + "..."; Changed(); return; }
+            }
+        }
+    }
     if (msg == WM_MOUSEMOVE && chTab == 2) {
         int cx = -1, cy = -1;
         if (x >= INV_X && x < INV_X + 14 * INV_C && y >= INV_Y && y < INV_Y + 9 * INV_C) { cx = (x - INV_X) / INV_C; cy = (y - INV_Y) / INV_C; }
@@ -1757,6 +1779,10 @@ static void CharHold() {
 static void CharAct() {
     const CHero& h = heroes[chHero];
     if (!h.ok || chPend) return;
+    if (chTab == 5) {                                      // 8.04: Enter / A on a chest item takes it
+        for (auto& it : chChest) if (chCx >= it.x && chCx < it.x + it.w && chCy >= it.y && chCy < it.y + it.h) { chPend = Gfx_Command(14, chHero, it.idx, 0, 0, nullptr); chStatus = "Taking " + it.name + "..."; Changed(); return; }
+        return;
+    }
     if (chTab == 2) {
         if (chCx == 14) { SendTakeOff(h, chCy); return; }
         const CItem* it = BagItemAt(h, chCx, chCy);
@@ -1990,6 +2016,30 @@ static void DrawChar() {
         if (!n) Text(CH_CX + 20, CH_CY + 60, "No skills.", fRow, G_DIM);
     } else if (chTab == 3) {
         DrawDoll(h);
+    } else if (chTab == 5) {                                // 8.04: the chest
+        Text(INV_X, CH_CY + 12, "CHEST  -  click an item to take it into " + (h.ok ? h.name : std::string("the hero")) + "'s backpack", fSmall, G_GOLD, DT_LEFT, 900);
+        int C = std::min(INV_C + 8, (CH_CB - 230 - INV_Y) / std::max(1, chChestH));
+        RRect(INV_X - 6, INV_Y - 6, INV_X + chChestW * C + 6, INV_Y + chChestH * C + 6, 10, G_GLASS2, RGB(92, 76, 48));
+        for (int cy = 0; cy < chChestH; cy++) for (int cx = 0; cx < chChestW; cx++) {
+            int l = INV_X + cx * C, t = INV_Y + cy * C;
+            RRect(l + 1, t + 1, l + C - 1, t + C - 1, 4, RGB(16, 14, 12), RGB(36, 32, 26));
+        }
+        const CChestItem* hot = nullptr;
+        for (auto& it : chChest) {
+            int l = INV_X + it.x * C, t = INV_Y + it.y * C, r = l + it.w * C, b = t + it.h * C;
+            bool sel = chCx >= it.x && chCx < it.x + it.w && chCy >= it.y && chCy < it.y + it.h;
+            if (sel) { hot = &it; RRect(l + 1, t + 1, r - 1, b - 1, 6, G_SEL, G_GOLD, 2); }
+            DrawIcon(it.pic, l + 3, t + 3, r - 3, b - 3);
+        }
+        int bx = INV_X + chChestW * C + 40, by = INV_Y;
+        RRect(bx, by, bx + 260, by + 54, 14, chChest.empty() ? G_GLASS2 : G_SEL, G_GOLD, 2);
+        Text(bx + 130, by + 12, chChest.empty() ? "Empty" : "Take all", fTab, chChest.empty() ? G_DIM : RGB(255, 248, 230), DT_CENTER, 240);
+        int dt = INV_Y + chChestH * C + 20;
+        if (hot) {
+            Text(INV_X + 20, dt + 12, hot->name, fTab, G_GOLD, DT_LEFT, 900);
+            Text(INV_X + 20, dt + 52, "Value " + std::to_string(hot->value) + " gold", fSmall, G_DIM, DT_LEFT, 600);
+            if (!hot->notes.empty()) Text(INV_X + 20, dt + 84, hot->notes, fSmall, G_TEXT, DT_LEFT | DT_WORDBREAK, CH_CR - INV_X - 60);
+        } else Text(INV_X + 20, dt + 20, chChest.empty() ? "Nothing left in the chest." : "Point at an item for its details.", fSmall, G_DIM);
     } else if (chTab == 4) {
         int n = (int)h.awards.size(), per = 17;
         chScroll = std::min(chScroll, std::max(0, n - per));
