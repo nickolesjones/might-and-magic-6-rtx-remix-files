@@ -1,4 +1,4 @@
-MM6 DX9 v8.05 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v8.06 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,11 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+HOUSES, SHOPS AND CONVERSATIONS: MM6'S OWN DATA WRITTEN DOWN FOR THE REDRAW (8.06)
+  - To redraw these screens from MM6's own data (not pieces of its picture), the bridge script writes down what each
+    one holds - the house screen, the person and their topics, every button (action, parameter, place, hint) - to
+    MM6_DX9_dialogs.txt next to MM6.exe, once per new state.
 
 HOUSES, SHOPS AND CONVERSATIONS LAID OUT ANEW (8.05)
   - The house's picture (the shop's shelves, the person, their words under it, the house's film) is shown large on

@@ -1801,5 +1801,46 @@ end
 
 -- MMExtension's core fires Tick every frame; BeforeDraw is kept as a fallback. The sequence
 -- number makes sure a command is applied only once, whichever event comes first.
-function events.Tick() step() end
+-- ---- 8.06: what MM6's houses, shops and conversations hold, written down for redrawing them from MM6's own data
+-- (MM6_DX9_dialogs.txt next to MM6.exe, once per new screen state): the house screen, the person, every button of
+-- the dialog (action, parameter, place, hint) and the person's topics.
+local dlgLastKey, dlgCount = nil, 0
+local function dialogDump()
+	local scr = Game.CurrentScreen
+	if scr ~= 13 and scr ~= 4 then dlgLastKey = nil; return end
+	if dlgCount > 400 then return end
+	local d = mem.u4[0x4D50CC]
+	local hs = Game.HouseScreen
+	local npc = Game.DialogNPC
+	local btns = {}
+	if d ~= 0 then
+		local ptr, guard = mem.u4[d + 0x4C], 0
+		while ptr ~= 0 and guard < 64 do
+			guard = guard + 1
+			local hint = ""
+			pcall(function() hint = mem.string(ptr + 0x51, 103, true) end)
+			btns[#btns + 1] = string.format("%d/%d @%d,%d %dx%d s%d \"%s\"", mem.i4[ptr + 0x20], mem.i4[ptr + 0x24], mem.i4[ptr], mem.i4[ptr + 4], mem.i4[ptr + 8], mem.i4[ptr + 12], mem.i4[ptr + 0x18], hint or "")
+			ptr = mem.u4[ptr + 0x30]
+		end
+	end
+	local key = scr .. ":" .. tostring(hs) .. ":" .. tostring(npc) .. ":" .. table.concat(btns, "|")
+	if key == dlgLastKey then return end
+	dlgLastKey = key; dlgCount = dlgCount + 1
+	local lines = {string.format("screen %d, house screen %s, dialog NPC %s, dialog param %s, house owner pic %s", scr, tostring(hs), tostring(npc), d ~= 0 and tostring(mem.i2[d + 0x1C]) or "-", tostring(Game.HouseOwnerPic))}
+	pcall(function()
+		local n = Game.GetCurrentNPC and Game.GetCurrentNPC()
+		if n then
+			local t = {}
+			for _, k in ipairs({"EventA", "EventB", "EventC", "EventD", "EventE", "EventF"}) do
+				local e = n[k]; if e and e ~= 0 then t[#t + 1] = k .. "=" .. e .. " \"" .. tostring(Game.NPCTopic[e]) .. "\"" end
+			end
+			lines[#lines + 1] = "  person: " .. tostring(n.Name) .. " pic " .. tostring(n.Pic) .. " profession " .. tostring(n.Profession) .. " | " .. table.concat(t, " ")
+		end
+	end)
+	pcall(function() local h = {}; for i = 1, 6 do h[#h + 1] = tostring(Game.HouseNPCs[i]) end; lines[#lines + 1] = "  house people: " .. table.concat(h, " ") .. ", slot " .. tostring(Game.HouseNPCSlot) end)
+	for _, b in ipairs(btns) do lines[#lines + 1] = "  button " .. b end
+	local f = io.open(AppPath .. "MM6_DX9_dialogs.txt", dlgCount == 1 and "w" or "a")
+	if f then f:write(table.concat(lines, "\n") .. "\n"); f:close() end
+end
+function events.Tick() step(); pcall(dialogDump) end
 function events.BeforeDraw() step() end
