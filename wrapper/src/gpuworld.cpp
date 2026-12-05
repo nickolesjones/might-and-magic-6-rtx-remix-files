@@ -3935,7 +3935,9 @@ static IDirect3DVertexBuffer9* MakeVB(IDirect3DDevice9* d, const std::vector<wl:
 //  (each row of the picture its own ring), wrapped in the picture - bobbing on the swell and rocking gently. Before it
 //  was built like other decorations from crossed slices of the picture: it looked like three objects stuck together.
 static bool IsBuoy(const Bill& b) { return b.t && (b.pid & 7) == 5 && b.t->name.size() >= 4 && _strnicmp(b.t->name.c_str(), "bouy", 4) == 0 && b.t->mw > 0 && !b.t->mask.empty(); }
-static void DrawBuoys(IDirect3DDevice9* d, const std::vector<Bill>& bl) {
+template <int SLOT> static void DrawBuoysT(IDirect3DDevice9* d, const std::vector<Bill>& bl);
+static void DrawBuoys(IDirect3DDevice9* d, const std::vector<Bill>& bl) { if (C == &ctxMain) DrawBuoysT<0>(d, bl); else DrawBuoysT<1>(d, bl); }
+template <int SLOT> static void DrawBuoysT(IDirect3DDevice9* d, const std::vector<Bill>& bl) {
     static IDirect3DVertexBuffer9* vb = nullptr; static IDirect3DDevice9* vbDev = nullptr; static UINT tris = 0;
     const Bill* first = nullptr; for (const Bill& b : bl) if (IsBuoy(b)) { first = &b; break; }
     if (!first) return;
@@ -3967,7 +3969,7 @@ static void DrawBuoys(IDirect3DDevice9* d, const std::vector<Bill>& bl) {
         { wl::Vtx top(0, 0, zs[0] + 0.01f, cxm, 1.0f - zs[0]); top.nz = 1;     // (closed on top)
           for (int j = 0; j < SIDES; j++) { v.push_back(P(0, j)); v.push_back(P(0, j + 1)); v.push_back(top); } }
         vb = MakeVB(d, v); tris = (UINT)(v.size() / 3);
-        Diag("GPU world: bell buoy as one smooth round body - %u rings, %u triangles", (unsigned)n, tris);
+        if (SLOT == 0) Diag("GPU world: bell buoy as one smooth round body - %u rings, %u triangles", (unsigned)n, tris);
         if (!vb) return;
     }
     float ts = (float)((double)(GetTickCount() % 3600000u) / 1000.0);
@@ -5522,7 +5524,11 @@ static Tex* WaterRippleTex() {
     }
     return Upload("w:rip1", im);
 }
-static void DrawWaterMotion(IDirect3DDevice9* d, const std::vector<BedV>& base) {
+// 7.46: these keep vertex buffers made for one device; with the small copy of the world drawn on the private device
+//  every 2 seconds they were all made again each time (the waves, the far water, the bell buoy) - now one set a device
+template <int SLOT> static void DrawWaterMotionT(IDirect3DDevice9* d, const std::vector<BedV>& base);
+static void DrawWaterMotion(IDirect3DDevice9* d, const std::vector<BedV>& base) { if (C == &ctxMain) DrawWaterMotionT<0>(d, base); else DrawWaterMotionT<1>(d, base); }
+template <int SLOT> static void DrawWaterMotionT(IDirect3DDevice9* d, const std::vector<BedV>& base) {
     if (!WaterMotionOn() || base.empty()) return;
     Tex* rt = WaterRippleTex(); if (!rt || !rt->t) return;
     static std::vector<BedV> ov; static uint32_t ovGen = 0xFFFFFFFFu; static size_t ovN = 0; static KeptVB ovVB; static IDirect3DDevice9* ovDev = nullptr;
@@ -5619,7 +5625,9 @@ static void BuildWaves(const std::vector<BedV>& src, float ex, float ey, float e
         }
     }
 }
-static void DrawOneWater(IDirect3DDevice9* d, float ex, float ey, float ez) {
+template <int SLOT> static void DrawOneWaterT(IDirect3DDevice9* d, float ex, float ey, float ez);
+static void DrawOneWater(IDirect3DDevice9* d, float ex, float ey, float ez) { if (C == &ctxMain) DrawOneWaterT<0>(d, ex, ey, ez); else DrawOneWaterT<1>(d, ex, ey, ez); }
+template <int SLOT> static void DrawOneWaterT(IDirect3DDevice9* d, float ex, float ey, float ez) {
     if (waterTris.empty()) return;
     const bool haveDep = waterDepth.size() == waterTris.size();
     static std::vector<BedV> base; static uint32_t baseGen = 0xFFFFFFFFu; static size_t baseN = 0; static KeptVB baseVB;

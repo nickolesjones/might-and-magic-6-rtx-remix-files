@@ -1,4 +1,4 @@
-MM6 DX9 v7.45 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v7.46 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,23 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+NO MORE REBUILDING EVERY 2 SECONDS (7.46)
+  The small copy of the world (for MM6's menus and saved games) is drawn on a
+  second, private graphics device every 2 seconds. The moving water, the far
+  water, the water's ripples and the bell buoy kept their geometry for one
+  device only - so every 2 seconds all of it was made again (twice: once for
+  each device), and the render log showed the buoy being built over and over.
+  Each device now keeps its own copy: nothing is rebuilt, the picture is the
+  same.
+
+  About 60 frames a second: your logs show RTX Remix itself takes about
+  45 - 60 ms of each frame (MM6 DX9's own work is 8 - 20 ms of it). Remix is
+  path-tracing every one of the 2560x1440 pixels with no upscaler
+  (rtx.upscalerType = 0). 60 FPS needs a frame in 16.7 ms, which Remix cannot
+  reach that way on any setting MM6 DX9 controls. Turning on DLSS in Remix's
+  own menu (ALT+X - Upscaler: DLSS, Quality) is the step that gets there while
+  keeping the look; MM6 DX9 leaves that choice of yours untouched.
 
 WATER IN WELLS, FOUNTAINS AND PONDS (7.45)
   The water in the map's buildings and objects - wells, fountains, pools and
