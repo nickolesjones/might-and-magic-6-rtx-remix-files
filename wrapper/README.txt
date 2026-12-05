@@ -1,4 +1,4 @@
-MM6 DX9 v8.20 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v8.21 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,11 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+THE NEXT SCREENS: WHAT MM6 HAS ON THEM, WRITTEN DOWN (8.21)
+  - The screens still MM6's own - Quests / Autonotes / Map / Calendar (3), Rest (5), the spell book (8), MM6's
+    questions ("Enter ...?", 18) and messages (19, 22) - have their buttons and words written to MM6_DX9_dialogs.txt
+    next to MM6.exe, as the houses' were, so they can be drawn anew from what MM6 really has on them.
 
 SHOPS LOOK LIKE SHOPS; GIFTS GO INTO THE PACK (8.20)
   - Buy is drawn as the shop itself, in code: a wall of dark upright planks; in a weapon shop the weapons lie on a

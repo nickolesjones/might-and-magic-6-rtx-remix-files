@@ -1809,7 +1809,11 @@ end
 -- anew - MM6's own words on new plates - and each plate still clicks MM6's own button.
 local u4 = mem.u4
 local hsTexts, hsSeen, hsBufP, hsSeq, hsHooked, hsLast = {}, {}, nil, 0, false, nil
-local function hsScreen() local s = i4[0x4BCDD8]; return s == 13 or s == 4 end
+-- (8.21: also MM6's other screens still to be redrawn - Info (quests, notes, map, calendar) 3, Rest 5, the spell book
+--  8, the questions 18, the messages 19 and 22: their buttons and words go to MM6_DX9_dialogs.txt, for drawing them
+--  anew from what MM6 really has on them)
+local hsMore = {[3] = true, [5] = true, [8] = true, [18] = true, [19] = true, [22] = true}
+local function hsScreen() local s = i4[0x4BCDD8]; return s == 13 or s == 4 or hsMore[s] == true end
 local function hsCatch(d, kind)
 	if not hsScreen() or #hsTexts > 200 then return end
 	local dlg, font = d.ecx, d.edx
@@ -1894,7 +1898,7 @@ local function putAwayHeld()
 	pcall(Mouse.ReleaseItem, Mouse)
 end
 local function houseFeed()
-	if hsScreen() then pcall(putAwayHeld) end
+	do local sc = i4[0x4BCDD8]; if sc == 13 or sc == 4 then pcall(putAwayHeld) end end
 	if not hsScreen() then if #hsTexts > 0 then hsTexts = {}; hsSeen = {} end; hsLast = nil; return end
 	hsHook()
 	if #hsTexts == 0 and hsLast then return end                -- (no frame drawn since: the last lines stand)
@@ -1988,7 +1992,7 @@ local function houseFeed()
 	i4[hsBufP] = hsSeq
 	-- (a record of the first states, for fixing what may still be off: MM6_DX9_dialogs.txt)
 	local key = s:gsub("T\t[^\n]*", function(l) return l:sub(1, 60) end)
-	if hsDumpN < 300 and key ~= hsDumpKey then
+	if hsDumpN < 600 and key ~= hsDumpKey then
 		hsDumpKey = key; hsDumpN = hsDumpN + 1
 		local f = io.open(AppPath .. "MM6_DX9_dialogs.txt", hsDumpN == 1 and "w" or "a")
 		if f then f:write(s:gsub("\v", " / "), "\n--\n"); f:close() end
