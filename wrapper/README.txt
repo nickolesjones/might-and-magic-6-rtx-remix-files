@@ -94,8 +94,7 @@ THE CHARACTER SCREEN REPLACED IN THE GAME ITSELF (8.01)
   - MM6's own drawing of its character screen (MM6.exe 0x4173D0) is no longer done while MM6 DX9's character screen
     is on: the bridge script takes that routine over, MM6 DX9's screen is drawn in its place and takes its mouse.
     MM6 still keeps the screen's state (the game stays paused, the chosen hero and page) and does everything asked
-    of it (wear, take off, use, mix) with its own code. MM6 DX9 updates MM6DX9Bridge.lua's copy in Scripts (copy the
-    new one from source\lua).
+    of it (wear, take off, use, mix) with its own code. Copy the new MM6DX9Bridge.lua from source\lua into Scripts.
 
 THE REDRAWN CHARACTER SCREEN IS THE ONLY ONE SHOWN (8.00)
   - MM6's own character screen showed while the redrawn one was not ready yet (it waited for the party from the
