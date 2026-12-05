@@ -86,7 +86,7 @@ static bool PatchSlot(void** slot, void* fn, void** old) {
     *slot = fn; VirtualProtect(slot, sizeof(void*), op, &op); FlushInstructionCache(GetCurrentProcess(), slot, sizeof(void*));
     return true;
 }
-static IDirect3DTexture9* hudTex[3];
+static IDirect3DTexture9* hudTex[4];
 static ULONG STDMETHODCALLTYPE Hk_DevRelease(IDirect3DDevice9* d) {
     static int depth = 0;                                 // (only the game thread draws into this device)
     if (depth) return realDevRelease(d);                // our own releases below come back through here: pass on
@@ -167,11 +167,11 @@ static bool movieFrame = false;              // a movie frame of our own is goin
 // textures, drawn screen-space over the world and the frame
 bool Hud_Layer(int i, std::vector<uint32_t>& px, int& x, int& y, int& w, int& h, int& ver, int& refW, int& refH);
 void Hud_WindowMode(bool on);
-static int hudTexVer[3] = {-1, -1, -1}, hudTexW[3], hudTexH[3]; static IDirect3DDevice9* hudDev;
-static std::vector<uint32_t> hudPx[3]; static int hudVer[3] = {-2, -2, -2};
+static int hudTexVer[4] = {-1, -1, -1, -1}, hudTexW[4], hudTexH[4]; static IDirect3DDevice9* hudDev;
+static std::vector<uint32_t> hudPx[4]; static int hudVer[4] = {-2, -2, -2, -2};
 static void DrawHudOverlay(IDirect3DDevice9* d, int bbW, int bbH) {
-    if (hudDev != d) { for (auto& t : hudTex) if (t) { t->Release(); t = nullptr; } hudDev = d; for (int i = 0; i < 3; i++) { hudTexVer[i] = -1; hudVer[i] = -2; } }
-    for (int i = 0; i < 3; i++) {
+    if (hudDev != d) { for (auto& t : hudTex) if (t) { t->Release(); t = nullptr; } hudDev = d; for (int i = 0; i < 4; i++) { hudTexVer[i] = -1; hudVer[i] = -2; } }
+    for (int i = 0; i < 4; i++) {
         int x, y, w, h, rw, rh;
         if (!Hud_Layer(i, hudPx[i], x, y, w, h, hudVer[i], rw, rh) || w <= 0 || h <= 0 || rw <= 0 || rh <= 0) continue;
         if (!hudTex[i] || hudTexW[i] != w || hudTexH[i] != h) {
@@ -789,7 +789,7 @@ static bool CreatePartyFrame(HWND wnd) {
     if (ok) lastFrame = GetTickCount();
     LeaveCriticalSection(&cs);
     static bool said = false; if (!said && ok) { said = true; Diag("Create Party: MM6's own picture at %d,%d %dx%d of the %ldx%ld window (mode %d; the enhancer's frame not used there)", bx, by, bw, bh, c.right, c.bottom, CpMode()); }
-    if (ok) g_diag.shownRemix++;
+    if (ok) (g_diag.shownRemix++, Stat_Frame());
     return ok;
 }
 // 6.90: Create Party's selection ring drawn by MM6 DX9 itself. MM6's own ring (sprite "aframe", drawn by MM6 at
@@ -875,7 +875,7 @@ static int WINAPI Hk_SetDIBitsToDevice(HDC dc, int xd, int yd, DWORD w, DWORD h,
             EnterCriticalSection(&cs);
             bool ok = BlitShared(bits, bmi, xs, top, (int)w, (int)h, xd, yd, (int)w, (int)h, wnd);
             LeaveCriticalSection(&cs);
-            if (ok) { g_diag.shownRemix++; return (int)lines; }
+            if (ok) { (g_diag.shownRemix++, Stat_Frame()); return (int)lines; }
             g_diag.toGdi++;
             return realSetDIBits(dc, xd, yd, w, h, xs, ys, start, lines, bits, bmi, use);
         }
@@ -883,7 +883,7 @@ static int WINAPI Hk_SetDIBitsToDevice(HDC dc, int xd, int yd, DWORD w, DWORD h,
         bool ok = Ensure(wnd) && Blit(bits, bmi, xs, top, (int)w, (int)h, xd, yd, (int)w, (int)h);
         if (ok) Show();
         LeaveCriticalSection(&cs);
-        if (ok) { g_diag.shownD3D++; return (int)lines; }
+        if (ok) { (g_diag.shownD3D++, Stat_Frame()); return (int)lines; }
         g_diag.toGdi++;
     }
     return realSetDIBits(dc, xd, yd, w, h, xs, ys, start, lines, bits, bmi, use);
@@ -902,7 +902,7 @@ static int WINAPI Hk_StretchDIBits(HDC dc, int xd, int yd, int wd, int hd, int x
             EnterCriticalSection(&cs);
             bool ok = BlitShared(bits, bmi, xs, top, ws, hs, xd, yd, wd, hd, wnd);
             LeaveCriticalSection(&cs);
-            if (ok) { g_diag.shownRemix++; return hs; }
+            if (ok) { (g_diag.shownRemix++, Stat_Frame()); return hs; }
             g_diag.toGdi++;
             return realStretchDIBits(dc, xd, yd, wd, hd, xs, ys, ws, hs, bits, bmi, use, rop);
         }
@@ -910,7 +910,7 @@ static int WINAPI Hk_StretchDIBits(HDC dc, int xd, int yd, int wd, int hd, int x
         bool ok = Ensure(wnd) && Blit(bits, bmi, xs, top, ws, hs, xd, yd, wd, hd);
         if (ok) Show();
         LeaveCriticalSection(&cs);
-        if (ok) g_diag.shownD3D++; else g_diag.toGdi++;
+        if (ok) (g_diag.shownD3D++, Stat_Frame()); else g_diag.toGdi++;
         if (ok) return hs;
     }
     return realStretchDIBits(dc, xd, yd, wd, hd, xs, ys, ws, hs, bits, bmi, use, rop);

@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <map>
 #include <cmath>
+#include <psapi.h>
 
 namespace {
 struct HHero { bool ok = false; std::string name, cond; int cls = 0, hp = 0, fhp = 1, sp = 0, fsp = 0, ready = 1, face = 0, expr = 0, exprT = 0; };
@@ -54,7 +55,7 @@ bool Load() {
 
 // ---- surfaces (offscreen DIBs; drawn in units of the 480-unit-high frame)
 struct HW { HDC dc = 0; HBITMAP bmp = 0; uint32_t* px = nullptr; int w = 0, h2 = 0; double ox = 0, oy = 0; };
-HW wBar, wMap, wBtn;
+HW wBar, wMap, wBtn, wStat;
 double gS = 1, gWu = 640;
 bool Surface(HW& w, int pw, int ph) {
     if (w.bmp && w.w == pw && w.h2 == ph) return true;
@@ -343,7 +344,7 @@ void DrawBtn() {
 // ---- the layer the frame gets (frame pixels), swapped in under a lock
 struct Layer { std::vector<uint32_t> px; int x = 0, y = 0, w = 0, h = 0, ver = 0; };
 CRITICAL_SECTION lcs; bool lcsInit = false;
-Layer layers[3]; int layerW = 0, layerH = 0;
+Layer layers[4]; int layerW = 0, layerH = 0;
 volatile bool g_shown = false;
 volatile int frameW = 0, frameH = 0;                     // the keyed frames' size (from Hud_MaskRow)
 void Publish(int idx, const HW& w, int x, int y) {
@@ -352,6 +353,64 @@ void Publish(int idx, const HW& w, int x, int y) {
 }
 volatile LONG pendingAct = 0;                              // a click's action, carried out on the companion thread
 volatile LONG pendingArg = 0;
+}  // namespace
+
+
+// ---- 7.24: in-game statistics (the game menu's Experimental page: Off / Compact / Full; [Display] Stats)
+// Compact: frames a second and the frame time. Full: also the worst frame, the mode and picture size, what the 3D
+// world draws (triangles, sprites, textures), the game's memory, the processor's threads, the map, the party's place
+// and facing, the game time and the monsters near. A gold-edged plate under the menu button, every half second.
+static volatile LONG stFrames = 0; static volatile LONG stWorstUs = 0; static LARGE_INTEGER stQf, stLast;
+void Stat_Frame() {
+    LARGE_INTEGER n; QueryPerformanceCounter(&n);
+    if (!stQf.QuadPart) QueryPerformanceFrequency(&stQf);
+    if (stLast.QuadPart) { LONG us = (LONG)((n.QuadPart - stLast.QuadPart) * 1000000 / stQf.QuadPart); if (us > stWorstUs) InterlockedExchange(&stWorstUs, us); }
+    stLast = n; InterlockedIncrement(&stFrames);
+}
+static int stMode = -1;
+int Stats_Mode() { if (stMode < 0) stMode = std::max(0, std::min(2, (int)GetPrivateProfileIntA("Display", "Stats", 0, (ExeDirPath() + "MM6_DX9.ini").c_str()))); return stMode; }
+void Stats_Step(int dir) {
+    int m = (Stats_Mode() + (dir < 0 ? 2 : 1)) % 3; stMode = m;
+    char b[8]; snprintf(b, sizeof b, "%d", m); WritePrivateProfileStringA("Display", "Stats", b, (ExeDirPath() + "MM6_DX9.ini").c_str());
+}
+namespace {
+std::vector<std::string> stLines; DWORD stAt = 0; LONG stF0 = 0; double stFps = 0, stMs = 0, stWorst = 0;
+bool StatsUpdate() {
+    DWORD now = GetTickCount();
+    if (stAt && now - stAt < 500) return false;
+    LONG f = stFrames; double dt = stAt ? (now - stAt) / 1000.0 : 0;
+    if (dt > 0) { stFps = (f - stF0) / dt; stMs = stFps > 0 ? 1000.0 / stFps : 0; }
+    stWorst = InterlockedExchange(&stWorstUs, 0) / 1000.0;
+    stAt = now; stF0 = f;
+    stLines.clear();
+    char b[160];
+    snprintf(b, sizeof b, "%.0f FPS   %.1f ms", stFps, stMs); stLines.push_back(b);
+    if (Stats_Mode() >= 2) {
+        snprintf(b, sizeof b, "worst frame  %.1f ms", stWorst); stLines.push_back(b);
+        snprintf(b, sizeof b, "%s  %dx%d", g_cfg.dx9Output == 2 ? "RTX Remix" : "Direct3D 9", (int)frameW, (int)frameH); stLines.push_back(b);
+        snprintf(b, sizeof b, "world  %d tris  %d sprites", g_diag.tris, g_diag.sprites); stLines.push_back(b);
+        snprintf(b, sizeof b, "textures  %d", g_diag.textures); stLines.push_back(b);
+        PROCESS_MEMORY_COUNTERS pm = {}; pm.cb = sizeof pm;
+        typedef BOOL(WINAPI * Gpm)(HANDLE, PROCESS_MEMORY_COUNTERS*, DWORD);
+        static Gpm gpm = (Gpm)GetProcAddress(GetModuleHandleA("kernel32.dll"), "K32GetProcessMemoryInfo");
+        if (gpm && gpm(GetCurrentProcess(), &pm, sizeof pm)) { snprintf(b, sizeof b, "memory  %lu MB", (unsigned long)(pm.WorkingSetSize >> 20)); stLines.push_back(b); }
+        SYSTEM_INFO si; GetSystemInfo(&si); snprintf(b, sizeof b, "CPU threads  %lu", (unsigned long)si.dwNumberOfProcessors); stLines.push_back(b);
+        if (!hMap.empty()) { snprintf(b, sizeof b, "map  %s", hMap.c_str()); stLines.push_back(b); }
+        static const char* dirs[8] = {"E", "NE", "N", "NW", "W", "SW", "S", "SE"};
+        snprintf(b, sizeof b, "at  %d, %d  facing %s", hX, hY, dirs[((hDir + 128) / 256) & 7]); stLines.push_back(b);
+        snprintf(b, sizeof b, "time  %02d:%02d  day %d  month %d", hHour, hMin, hDay, hMonth); stLines.push_back(b);
+        snprintf(b, sizeof b, "monsters near  %d", (int)hMons.size()); stLines.push_back(b);
+    }
+    return true;
+}
+void DrawStats() {
+    HW& w = wStat; Begin(w); HDC dc = w.dc;
+    double lh = 12, hgt = 8 + lh * stLines.size();
+    RR(dc, 2, 2, 186, 2 + hgt, 6, RGB(20, 17, 14), GOLD, 1.4);
+    double y = 5;
+    for (size_t i = 0; i < stLines.size(); i++) { Txt(dc, 9, y, 174, stLines[i], 8.6, i == 0, i == 0 ? GOLD_HI : TXT); y += lh; }
+    Opaque(w);
+}
 }  // namespace
 
 bool Hud_Shown() { return g_shown; }
@@ -372,7 +431,7 @@ static volatile bool g_winMode = false;
 void Hud_WindowMode(bool on) { g_winMode = on; }
 // 4.98: a layer for the window overlay (copied when its version changed); false when there is nothing to draw
 bool Hud_Layer(int i, std::vector<uint32_t>& px, int& x, int& y, int& w, int& h, int& ver, int& refW, int& refH) {
-    if (!lcsInit || i < 0 || i > 2 || !HudInFrame()) return false;
+    if (!lcsInit || i < 0 || i > 3 || !HudInFrame()) return false;
     EnterCriticalSection(&lcs);
     const Layer& L = layers[i];
     bool ok = !L.px.empty() && layerW > 0;
@@ -487,6 +546,17 @@ void Hud_Tick() {
     static int lw = 0, lh = 0; static bool lastPad = false;
     bool geo = W != lw || H != lh, pad = Pad_InUse();
     if (geo) { lw = W; lh = H; for (auto& f : fonts) DeleteObject(f.second); fonts.clear(); }
+    {   // 7.24: the statistics plate (layer 3)
+        bool on = Stats_Mode() > 0, upd = on && StatsUpdate();
+        static bool wasOn = false;
+        if (on && (upd || geo)) {
+            double s0 = H / 480.0; gS = s0; gWu = W / s0;
+            wStat.ox = 0; wStat.oy = -(BTN_H + 6);
+            int hh2 = (int)((14 + 12 * stLines.size()) * s0 + 1);
+            if (Surface(wStat, (int)(190 * s0 + 1), hh2)) { DrawStats(); Publish(3, wStat, 0, (int)((BTN_H + 6) * s0)); }
+        } else if (!on && wasOn) { EnterCriticalSection(&lcs); layers[3].px.clear(); layers[3].ver++; LeaveCriticalSection(&lcs); }
+        wasOn = on;
+    }
     if (!changed && !geo && pad == lastPad) return;
     lastPad = pad;
     double s = H / 480.0, wu = W / s, m = std::max(0.0, (wu - 640) / 2);

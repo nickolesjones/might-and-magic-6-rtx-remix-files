@@ -990,7 +990,6 @@ static void SyncIniFiles(const std::string& dir, bool companion) {
         // 7.22: the shader-pack look (bright sunlit scenes, a soft glow round the light, rich colour): RTX Remix's bloom
         //  and its local tonemapping (bright skies and dark shade both keep their detail), the colours a little richer.
         //  Only written when not there - your own values stay. (Remix's quality presets untouched.)
-        addIfMissing("rtx.bloom.enable", "True");
         addIfMissing("rtx.bloom.burnIntensity", "1.2");
         // 7.23: Remix's colour grading is only used when switched on (7.22's saturation did nothing): on, richer colour,
         //  a touch more contrast, a little warmer; the local tonemapper's local contrast boost on (crisper, deeper light)
@@ -1000,6 +999,31 @@ static void SyncIniFiles(const std::string& dir, bool companion) {
         setLine("rtx.tonemap.colorBalance", "1.04, 1.0, 0.94");
         setLine("rtx.localtonemap.boostLocalContrast", "True");
         addIfMissing("rtx.localtonemap.exposure", "0.85");
+        // 7.24 (the render log): RTX Remix's own saved choices (user.conf) had "Enable enhanced assets" off -
+        //  rtx.enableReplacementAssets = False - so no mod is used: the water's material (rtx-remix\mods\MM6DX9Water)
+        //  was in place but never applied. Switched on there (only that line). And in rtx.conf: bloom on (it was off),
+        //  reflections on the surfaces seen (PSRR - off, so water and wet stone mirrored nothing).
+        setLine("rtx.bloom.enable", "True");
+        setLine("rtx.enablePSRR", "True");
+        if (GetPrivateProfileIntA("Display", "RtxRealWater", 1, ini.c_str())) {
+            std::string uf = dir + "user.conf"; std::vector<char> uc;
+            if (ReadFile(uf, uc)) {
+                std::string ut(uc.begin(), uc.end()); const std::string key = "rtx.enableReplacementAssets";
+                size_t p = 0; bool found = false, uch = false;
+                while ((p = ut.find(key, p)) != std::string::npos) {
+                    if (p == 0 || ut[p - 1] == '\n') {
+                        size_t e = ut.find('\n', p); if (e == std::string::npos) e = ut.size();
+                        std::string line = ut.substr(p, e - p); while (!line.empty() && line.back() == '\r') line.pop_back();
+                        found = true;
+                        if (line.find("False") != std::string::npos || line.find("false") != std::string::npos) { ut.replace(p, line.size(), key + " = True"); uch = true; }
+                        break;
+                    }
+                    p += key.size();
+                }
+                (void)found;
+                if (uch && SaveText(uf, ut)) g_syncLog += "user.conf: rtx.enableReplacementAssets = True (RTX Remix's enhanced assets on - the water's material)\r\n";
+            }
+        }
         // 4.93: the weather's fog (Direct3D 9 fog, set by the GPU world) becomes RTX Remix's volumetric fog
         addIfMissing("rtx.volumetrics.enableFogRemap", "True");
         addIfMissing("rtx.volumetrics.enableFogColorRemap", "True");

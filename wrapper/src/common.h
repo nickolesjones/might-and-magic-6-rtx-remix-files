@@ -203,7 +203,10 @@ bool Gfx_Weather(float& cloud, float& rain, float& storm, int& mode, bool& roof,
 void Gfx_HudWant(int on);
 int Gfx_Command(int op, int player, int a, int b, int c, const int* sizes16);   // returns its sequence number
 bool Gfx_CommandResult(int seq, int& code);
-void Hud_Tick();                 // 4.50: MM6 DX9's own HUD (hud.cpp), companion thread
+void Hud_Tick();
+void Stat_Frame();                // 7.24: a frame shown (for the in-game statistics)
+int Stats_Mode();                 // 7.24: in-game statistics 0 off, 1 compact, 2 full ([Display] Stats)
+void Stats_Step(int dir);                 // 4.50: MM6 DX9's own HUD (hud.cpp), companion thread
 bool Hud_Shown();
 bool Hud_Mouse(HWND h, UINT m, LPARAM l);   // 4.87: a click on MM6 DX9's HUD (true: taken, goes no further)
 void Hud_MaskRow(uint32_t* row, int y, int W, int H);   // see-through where the HUD covers the enhancer's (keyed frames)

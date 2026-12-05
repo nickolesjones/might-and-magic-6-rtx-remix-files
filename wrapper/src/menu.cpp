@@ -2067,6 +2067,9 @@ std::string Menu_SettingsList() {
     head("world", "MM6 DX9");
     row("world", 500, "3D decorations", c.sprites3D ? "On" : "Off", "Trees, bushes, rocks and statues as solid 3D shapes made from their pictures (and real trees).");
     row("world", 501, "3D creatures & items", c.sprites3DAll ? "On" : "Off", "Monsters, people, items and spells as solid 3D bodies made from their pictures - every animation frame, facing you. Needs 3D decorations on.");
+    head("test", "MM6 DX9");
+    row("test", 502, "In-game statistics", Stats_Mode() == 2 ? "Full" : Stats_Mode() == 1 ? "Compact" : "Off",
+        "A plate under the menu button: frames a second and frame time (Compact); Full adds the worst frame, mode and size, what the 3D world draws, memory, CPU threads, map, position, time and monsters near.");
     head("mods", "MM6 DX9");
     for (int d : {D_PAUSEOPT, D_INTRO}) row("mods", d, DisplayLabel(d), DisplayValue(d), DisplayHelp(d));
     for (int d : {D_PAD, D_SPEED, D_DEADZONE, D_SNAPDPAD, D_SNAPMAG}) row("pad", d, DisplayLabel(d), DisplayValue(d), DisplayHelp(d));
@@ -2101,6 +2104,7 @@ void Menu_SettingsStep(int id, int dir) {
     else if (id >= 400 && id < 400 + NUM_COMBOS) CycleCode(g_cfg.combos[id - 400].code, dir);
     else if (id == 500) g_cfg.sprites3D = !g_cfg.sprites3D;
     else if (id == 501) g_cfg.sprites3DAll = !g_cfg.sprites3DAll;
+    else if (id == 502) { Stats_Step(dir); Log("game menu: in-game statistics %d", Stats_Mode()); return; }
     else return;
     ApplyLive();
     Cfg_RebuildKeymap(); Cfg_Save();

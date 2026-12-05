@@ -1,4 +1,4 @@
-MM6 DX9 v7.23 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v7.24 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,21 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+IN-GAME STATISTICS; RTX REMIX'S ENHANCED ASSETS ON (7.24)
+  - In-game statistics: the game menu's Experimental page, "In-game
+    statistics" Off / Compact / Full. A plate under the menu button, every
+    half second: frames a second and frame time (Compact); Full adds the
+    worst frame, RTX Remix or Direct3D 9 and the picture size, what the 3D
+    world draws (triangles, sprites, textures), the game's memory, the
+    processor's threads, the map, the party's place and facing, the game
+    time and the monsters near. [Display] Stats = 0 / 1 / 2.
+  - Your render log showed why the water had no reflections: RTX Remix's
+    own saved choices (user.conf) had "enhanced assets" off
+    (rtx.enableReplacementAssets = False), so no mod is used - the water's
+    material was in place but never applied. The launcher switches that one
+    line on. rtx.conf: reflections on the surfaces seen on (rtx.enablePSRR
+    was False - nothing could mirror anything) and bloom on (it was off).
 
 THE SHADER-PACK LOOK, FOR REAL (7.23, RTX Remix)
   7.22 changed little: RTX Remix's bloom and local tonemapping were already
