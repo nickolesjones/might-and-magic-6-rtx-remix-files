@@ -1702,6 +1702,7 @@ static void CpRing_Tick() {
                     static int said2 = -1; if (ew != said2) { said2 = ew; Diag("Hero ring in the game view: its picture is %d pixels wide%s (69 originally) - drawn at %.2f", w, dbl ? ", doubled by MM6" : "", w2 / 65536.0); }
                 }
             }
+            { int sc = LgI4(0x4BCDD8); if (sc == 13 || sc == 4) w2 = 0; }   // (8.12: houses are redrawn - MM6's ring round a portrait it no longer shows poked through the scene)
             if (*(volatile int32_t*)(uintptr_t)IMM2 != w2) {
                 DWORD old; if (VirtualProtect((void*)(uintptr_t)IMM2, 4, PAGE_EXECUTE_READWRITE, &old)) {
                     *(volatile int32_t*)(uintptr_t)IMM2 = w2; VirtualProtect((void*)(uintptr_t)IMM2, 4, old, &old);

@@ -454,62 +454,72 @@ bool HsRead() {
                 int dx = atoi(f[6].c_str());
                 std::string s; for (size_t i = 8; i < f.size(); i++) { if (i > 8) s += ' '; s += f[i]; }
                 s = s.substr(0, s.find('\0'));
-                for (char& c : s) if (c == '\v') c = ' ';           // (MM6's own line breaks: ours are by width)
-                x.s = Trim(s);
-                if (x.s.empty() || x.y < 0 || x.y >= 352) continue;
-                if (x.x < 462 && dx < 462) {                  // (8.11: words over the scene - what the person says - go to the panel)
-                    if (x.y >= 8 && x.x >= 0) { speech.push_back(x); }
+                if (Trim(s).empty() || x.y < 0 || x.y >= 352) continue;
+                bool scene = x.x < 462 && dx < 462;
+                // 8.12: MM6 writes a list of topics in ONE call, blank lines between them (the tavern's four came out as
+                //  one row): each part between blank lines is a topic of its own, at its own line of MM6's screen
+                std::vector<std::string> parts; std::vector<int> lineAt; { std::string cur; int ln = 0, start = 0;
+                    auto flush = [&]() { std::string t2 = cur; for (char& c : t2) if (c == '\v') c = ' '; t2 = Trim(t2); if (!t2.empty()) { parts.push_back(t2); lineAt.push_back(start); } cur.clear(); };
+                    size_t i = 0; std::vector<std::string> ls = SplitT(s, '\v');
+                    for (auto& l : ls) { if (Trim(l).empty()) { flush(); start = ln + 1; } else { if (cur.empty()) start = ln; else cur += '\v'; cur += l; } ln++; (void)i; }
+                    flush(); }
+                if (scene) {                                   // (8.11: words over the scene - what the person says - go to the panel)
+                    if (x.y >= 8 && x.x >= 0) { HsText q = x; q.s.clear(); for (auto& pp : parts) { if (!q.s.empty()) q.s += "\n\n"; q.s += pp; } speech.push_back(q); }
                     continue;
                 }
-                texts.push_back(x);
+                for (size_t i = 0; i < parts.size(); i++) { HsText q = x; q.s = parts[i]; q.y = x.y + lineAt[i] * std::max(8, x.h - 3); q.x = x.x; texts.push_back(q); }
             }
         }
         std::sort(speech.begin(), speech.end(), [](const HsText& a, const HsText& b) { return a.y != b.y ? a.y < b.y : a.x < b.x; });
         for (auto& x : speech) { if (!d.speech.empty()) d.speech += " "; d.speech += x.s; d.speechTop = std::min(d.speechTop, x.y); }
-        // each line of words to the smallest button it is in (8.07 gave all four tavern topics to one large button)
-        std::vector<int> used(btn.size(), 0);
-        std::vector<HsItem> words;
+        // 8.12: the buttons that are not only an area around others, top to bottom; the lowest one with no words on its
+        //  line is MM6's exit; the people's faces come first, then one button per topic in order (MM6's own order)
+        std::vector<int> nonc;
+        for (size_t i = 0; i < btn.size(); i++) {
+            bool holds = false;
+            for (size_t j = 0; j < btn.size(); j++) if (j != i) { POINT c = {(btn[j].left + btn[j].right) / 2, (btn[j].top + btn[j].bottom) / 2}; if (PtInRect(&btn[i], c) && Area(btn[j]) < Area(btn[i])) holds = true; }
+            if (!holds) nonc.push_back((int)i);
+        }
+        std::sort(nonc.begin(), nonc.end(), [&](int a, int b) { return btn[a].top != btn[b].top ? btn[a].top < btn[b].top : btn[a].left < btn[b].left; });
+        std::sort(texts.begin(), texts.end(), [](const HsText& a, const HsText& b) { return a.y != b.y ? a.y < b.y : a.x < b.x; });
+        // the head's words: above every button (the place, the person); the rest are topics
+        int firstTop = nonc.empty() ? 352 : btn[nonc[0]].top;
+        std::vector<HsText> topics;
         for (auto& x : texts) {
-            int cy = x.y + x.h / 2, best = -1;
-            for (size_t i = 0; i < btn.size(); i++) if (cy >= btn[i].top - 2 && cy <= btn[i].bottom + 2 && (best < 0 || Area(btn[i]) < Area(btn[best]))) best = (int)i;
-            if (best < 0) { d.free.push_back(x); continue; }
-            used[best] = 1;
-            HsItem it; it.text = x.s; it.src = btn[best];
-            it.mp = POINT{(btn[best].left + btn[best].right) / 2, std::max<LONG>(btn[best].top + 1, std::min<LONG>(btn[best].bottom - 1, cy))};
-            // (8.10: every line of MM6's words is its own row - 8.09 joined the tavern's four into one)
-            words.push_back(it);
+            bool inAny = false; int cy = x.y + x.h / 2;
+            for (auto& b : btn) if (cy >= b.top - 2 && cy <= b.bottom + 2) inAny = true;
+            if (!inAny || cy < firstTop - 2) d.free.push_back(x); else topics.push_back(x);
         }
+        int exitI = -1;
+        if (!nonc.empty()) {
+            int last = nonc.back(); bool worded = false;
+            for (auto& x : topics) { int cy = x.y + x.h / 2; if (cy >= btn[last].top - 2 && cy <= btn[last].bottom + 2) worded = true; }
+            if (!worded && btn[last].top >= 200) { exitI = last; nonc.pop_back(); }
+        }
+        int nFaces = (int)nonc.size() - (int)topics.size();
+        if (nFaces >= 0 && nFaces <= (int)d.people.size() + 1) {
+            for (int i = 0; i < (int)nonc.size(); i++) {
+                const RECT& b = btn[nonc[i]];
+                HsItem it; it.src = b; it.mp = POINT{(b.left + b.right) / 2, (b.top + b.bottom) / 2};
+                if (i < nFaces) { it.kind = 1; if (i < (int)d.people.size()) { it.text = d.people[i].name; it.pic = d.people[i].pic; } if (it.text.empty()) it.text = "Talk"; }
+                else { it.kind = 0; it.text = topics[i - nFaces].s; }
+                d.items.push_back(it);
+            }
+        } else {                                          // (counts differ: each topic clicks the spot of its own line)
+            for (int i = 0; i < (int)nonc.size() && i < (int)d.people.size(); i++) { const RECT& b = btn[nonc[i]]; if (b.top >= (topics.empty() ? 352 : topics[0].y)) break; HsItem it; it.src = b; it.kind = 1; it.mp = POINT{(b.left + b.right) / 2, (b.top + b.bottom) / 2}; it.text = d.people[i].name; it.pic = d.people[i].pic; d.items.push_back(it); }
+            for (auto& x : topics) {
+                int cy = x.y + x.h / 2, best = -1;
+                for (size_t i = 0; i < btn.size(); i++) if (cy >= btn[i].top - 2 && cy <= btn[i].bottom + 2 && (best < 0 || Area(btn[i]) < Area(btn[best]))) best = (int)i;
+                HsItem it; it.text = x.s; it.src = best >= 0 ? btn[best] : RECT{468, cy - 5, 640, cy + 5};
+                it.mp = POINT{best >= 0 ? (btn[best].left + btn[best].right) / 2 : 554, cy};
+                d.items.push_back(it);
+            }
+        }
+        if (exitI >= 0) { HsItem it; it.src = btn[exitI]; it.kind = 2; it.text = "Leave"; it.mp = POINT{(btn[exitI].left + btn[exitI].right) / 2, (btn[exitI].top + btn[exitI].bottom) / 2}; d.items.push_back(it); }
         d.free.erase(std::remove_if(d.free.begin(), d.free.end(), [&](const HsText& x) { for (auto& q : d.people) if (!q.name.empty() && x.s == q.name) return true; return false; }), d.free.end());
-        std::sort(d.free.begin(), d.free.end(), [](const HsText& a, const HsText& b) { return a.y != b.y ? a.y < b.y : a.x < b.x; });
-        std::sort(words.begin(), words.end(), [](const HsItem& a, const HsItem& b) { return a.mp.y < b.mp.y; });
-        // buttons without words: a large one holding others is only an area (skipped); the lowest is MM6's exit
-        std::vector<HsItem> pieces; int exitI = -1;
-        for (size_t i = 0; i < btn.size(); i++) {
-            if (used[i]) continue;
-            bool holds = false;
-            for (size_t j = 0; j < btn.size(); j++) if (j != i) { POINT c = {(btn[j].left + btn[j].right) / 2, (btn[j].top + btn[j].bottom) / 2}; if (PtInRect(&btn[i], c) && Area(btn[j]) < Area(btn[i])) holds = true; }
-            for (auto& w : words) if (PtInRect(&btn[i], w.mp)) holds = true;
-            if (holds) continue;
-            if (btn[i].top >= 250 && (exitI < 0 || btn[i].top > btn[exitI].top)) exitI = (int)i;
-        }
-        for (size_t i = 0; i < btn.size(); i++) {
-            if (used[i]) continue;
-            bool holds = false;
-            for (size_t j = 0; j < btn.size(); j++) if (j != i) { POINT c = {(btn[j].left + btn[j].right) / 2, (btn[j].top + btn[j].bottom) / 2}; if (PtInRect(&btn[i], c) && Area(btn[j]) < Area(btn[i])) holds = true; }
-            for (auto& w : words) if (PtInRect(&btn[i], w.mp)) holds = true;
-            if (holds) continue;
-            HsItem it; it.src = btn[i]; it.mp = POINT{(btn[i].left + btn[i].right) / 2, (btn[i].top + btn[i].bottom) / 2};
-            it.kind = (int)i == exitI ? 2 : 1; if (it.kind == 2) it.text = "Leave";
-            pieces.push_back(it);
-        }
-        std::sort(pieces.begin(), pieces.end(), [](const HsItem& a, const HsItem& b) { return a.mp.y != b.mp.y ? a.mp.y < b.mp.y : a.mp.x < b.mp.x; });
-        // the faces to choose first (they come first on MM6's panel), then the words, the exit last
-        { size_t pi = 0; for (auto& p : pieces) if (p.kind == 1) { if (pi < d.people.size()) { p.text = d.people[pi].name; p.pic = d.people[pi].pic; } pi++; if (p.text.empty()) p.text = "Talk"; d.items.push_back(p); } }
-        for (auto& w : words) d.items.push_back(w);
-        for (auto& p : pieces) if (p.kind == 2) d.items.push_back(p);
         hsD.items.swap(d.items); hsD.free.swap(d.free); hsD.party.swap(d.party); hsD.people.swap(d.people); hsD.gold = d.gold; hsD.food = d.food; hsD.speech.swap(d.speech); hsD.speechTop = d.speechTop; hsD.screen = d.screen; hsD.hscreen = d.hscreen; hsD.pic = d.pic;
     }
-    return hsD.screen == Screen() && GetTickCount() - hsAt < 1500 && !hsD.items.empty();   // (none found: MM6's own panel, 8.05's way)
+    return hsD.screen == Screen() && GetTickCount() - hsAt < 6000;   // (8.12: never MM6's own panel again - the last words stand)
 }
 // the portrait (MM6's icons.lod: NPC%03d), kept by number
 std::vector<uint32_t> ptPx; int ptW = 0, ptH = 0, ptPic = -1;
@@ -815,11 +825,10 @@ const uint32_t* WideMenu_Frame(int W, int H, const uint16_t* fr) {
             LayoutHouseNew(W, H);
             DrawHouseNew(W, H, fr);
             static int said2[32] = {}; if (s < 32 && !said2[s]) { int nt = 0; for (auto& b : hsD.items) nt += b.kind == 0; said2[s] = 1; Diag("Wide menus: MM6's screen %d drawn anew - %d buttons (%d with MM6's words on new plates), portrait %d%s, %d other lines", s, (int)hsD.items.size(), nt, hsD.pic, ptW ? "" : " (not in icons.lod)", (int)hsD.free.size()); }
-        } else {
-        std::vector<RECT> btn; Mm6RightButtons(btn);
-        LayoutHouse(W, H, btn);
-        DrawHouse(W, H, fr);
-        static int said[32] = {}; if (s < 32 && !said[s]) { said[s] = 1; Diag("Wide menus: MM6's screen %d laid out anew - its picture %ldx%ld, %d buttons of its right-hand panel on plates (no words from the bridge script yet)", s, hsContent.right - hsContent.left, hsContent.bottom - hsContent.top, (int)btn.size()); }
+        } else {            // (8.12: no words yet - the same screen, the scene and an empty panel; MM6's own layout never)
+            HsData keep; keep.screen = s; hsD = keep;
+            LayoutHouseNew(W, H);
+            DrawHouseNew(W, H, fr);
         }
         shownAt = GetTickCount(); shownScreen = s; lastKey = ~0ull; lastW = W; lastH = H;
         return bits;

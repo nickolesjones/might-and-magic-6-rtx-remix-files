@@ -1,4 +1,4 @@
-MM6 DX9 v8.11 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v8.12 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,15 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+HOUSES: EVERY TOPIC ITS OWN ROW, NO RING, ONE SCREEN (8.12)
+  - MM6 writes a house's list of topics in one go, blank lines between them; 8.11 made one row of the tavern's four.
+    Each topic is its own row now, tied to its own MM6 button in MM6's order (faces of the people first, then the
+    topics, the exit as "Leave").
+  - MM6's gold ring round the chosen hero's portrait (a portrait the redrawn screen no longer shows) poked through the
+    scene as a white arc: it is off in houses and conversations.
+  - The old marble layout of 8.05 never shows any more, not even for a moment while a screen's words arrive: the
+    redrawn screen stays, with the last words or an empty panel.
 
 HOUSES: THE SCENE UPSCALED AND DENOISED, THE WORDS OFF THE PICTURE (8.11)
   - The house's film or picture is no longer simply stretched: it is smoothed first with an edge-keeping filter (the
