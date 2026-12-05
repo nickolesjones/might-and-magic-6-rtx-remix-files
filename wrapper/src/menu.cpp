@@ -1493,6 +1493,7 @@ struct CHero {
 };
 static CHero heroes[4]; static int chGold = 0, chFood = 0, chSeq = -1;
 static int chHero = 0, chTab = 0, chScroll = 0, chCx = 0, chCy = 0; static bool chSuppressed = false, chEscOnClose = true;
+static DWORD chLeftMm6 = 0;                               // 8.03: when MM6's own character screen was left
 static const char* chTabs[5] = {"Stats", "Skills", "Inventory", "Equipment", "Awards"};
 static const int CH_NTAB = 5;
 static int chEq = 1, chPend = 0, chHeld = 0; static std::string chStatus;
@@ -1546,11 +1547,18 @@ void Menu_CharWatch() {
     chHero = (pl >= 0 && pl < 4) ? pl : 0; chScroll = 0; chCx = chCy = 0; chEscOnClose = true;
     Gfx_CharWant(1);
     g_menuNoPause = true; OpenScreen(SCR_CHAR); g_menuNoPause = false;
-    Diag("Character screen: MM6 DX9's own shown in place of MM6's (hero %d, page %d)", chHero, chTab);
+    // 8.03: one character screen - MM6's own is left at once (the game is paused by the bridge script instead), so
+    //  there is nothing of MM6's under this one; it closes with this one's Esc
+    chEscOnClose = false;
+    Gfx_Command(12, 0, 0, 0, 0, nullptr);
+    Pad_TapKey(BC_RAWKEY | VK_ESCAPE);
+    chLeftMm6 = NowMs();
+    Diag("Character screen: MM6 DX9's own is the character screen (hero %d, page %d) - MM6's closed, the game paused", chHero, chTab);
 }
 bool Menu_CharSuppressed() { return chSuppressed; }
 static void CharTick() {
-    { static DWORD away = 0; if (Gfx_Screen() != 7) { if (!away) away = NowMs(); else if (NowMs() - away > 400) { away = 0; chEscOnClose = false; Menu_Close(); return; } } else away = 0; }
+    // (8.03: MM6's screen is left on purpose - closed only when MM6 goes to another screen than the game view)
+    { static DWORD away = 0; int sc = Gfx_Screen(); if (sc != 7 && sc != 0 && NowMs() - chLeftMm6 > 1500) { if (!away) away = NowMs(); else if (NowMs() - away > 400) { away = 0; Menu_Close(); return; } } else away = 0; }
     static DWORD last = 0; DWORD t = NowMs();
     if (t - last < 250) return;
     last = t;
@@ -1566,8 +1574,8 @@ static void CharTick() {
 }
 static void CharClosing() {
     Gfx_CharWant(0);
-    chSuppressed = true;                                    // until MM6's character screen is left
-    if (chEscOnClose) Pad_TapKey(BC_RAWKEY | VK_ESCAPE);     // closes MM6's character screen too
+    Gfx_Command(13, 0, 0, 0, 0, nullptr);                   // (8.03: the game goes on)
+    if (Gfx_Screen() == 7) { chSuppressed = true; Pad_TapKey(BC_RAWKEY | VK_ESCAPE); }   // (MM6's, if it is still up)
 }
 static void CharHero(int d) { chHero = (chHero + d + 4) % 4; chScroll = 0; chStatus.clear(); Changed(); }
 static void CharTab(int d) { chTab = (chTab + d + CH_NTAB) % CH_NTAB; chScroll = 0; chStatus.clear(); Changed(); }

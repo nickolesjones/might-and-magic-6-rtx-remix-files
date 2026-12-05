@@ -1,4 +1,4 @@
-MM6 DX9 v8.02 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v8.03 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,13 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+ONE CHARACTER SCREEN - MM6'S IS CLOSED, NOT HIDDEN (8.03)
+  - When MM6 opens its character screen (a portrait, the Inventory key, its right-hand panel), MM6 DX9's character
+    screen takes over and MM6's own is closed at once - there is nothing of MM6's under it any more. The game is
+    paused by the bridge script (MMExtension's own pause) while MM6 DX9's screen is up and goes on when it closes
+    (Esc). Everything on it - the hero, wearing, taking off, using, mixing, moving items - is done in MM6's own data
+    by the bridge script, so MM6's screen is not needed for any of it.
 
 ONE CHARACTER SCREEN, EDGE TO EDGE (8.02)
   - The character screen is one screen now: it fills the whole window edge to edge (no panel floating over a

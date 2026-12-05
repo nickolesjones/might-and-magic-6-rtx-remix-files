@@ -178,7 +178,8 @@ static bool NoGeFrame(HWND wnd, bool keyView) {
     }
     noGeMenuShape = !keyView;                                   // (7.91)
     // 7.94: MM6's screens redrawn for the window's shape (widemenu.cpp) - the whole window, MM6's buttons behind it
-    if (!keyView) {
+    bool WideChar_Active();
+    if (!keyView || WideChar_Active()) {   // (8.03: the character screen is up over the game view too - MM6's own was left)
         RECT c; GetClientRect(wnd, &c);
         const uint32_t* wp = nullptr;
         {   // 7.99: the redrawn character screen first

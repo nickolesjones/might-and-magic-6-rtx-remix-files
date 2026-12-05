@@ -829,6 +829,7 @@ end
 -- op 1: wear backpack item a (Items index); op 2: take off slot a into the backpack (b x c cells); op 3: select hero;
 -- op 4: use item a on hero b; op 5: mix item a into item b (4: an item is already on the mouse)
 local cmdSeqR
+local charPaused = false
 local SLOT_OF = {[1] = 1, [2] = 1, [3] = 2, [4] = 3, [5] = 0, [6] = 4, [7] = 5, [8] = 6, [9] = 7, [10] = 8, [12] = 9, [13] = 1}
 local function freeCells(pl, idx)
 	local inv = pl.Inventory
@@ -1123,6 +1124,14 @@ local function command(p)
 			for i, v in ipairs(order) do if v == cur then at = i end end
 			Game.CurrentCharScreen = order[(at - 1 + (a < 0 and -1 or 1)) % 4 + 1]
 			refreshKodex(); code = 0; return
+		end
+		if op == 12 then                                  -- 8.03: MM6 DX9's character screen is the character screen: the game paused
+			if not charPaused then pcall(function() Game.Pause() end); charPaused = true end
+			code = 0; return
+		end
+		if op == 13 then                                  -- 8.03: ... and going on when it closes
+			if charPaused then pcall(function() Game.Resume() end); charPaused = false end
+			code = 0; return
 		end
 		if op == 7 then                                   -- X on the backpack page
 			if (Game.CurrentScreen ~= 7 and Game.CurrentScreen ~= 15) or tonumber(Game.CurrentCharScreen) ~= 103 then code = 3; return end
