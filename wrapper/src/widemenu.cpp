@@ -427,7 +427,7 @@ struct HsPerson { int pic = 0; std::string name, alt; };
 struct HsGood { int slot = 0, value = 0, equip = -1; std::string pic, name; };
 struct HsBag { int x = 0, y = 0, w = 1, h = 1, value = 0; bool broken = false, ident = true; std::string pic, name; };
 struct HsRaw { int a = 0, p = 0; RECT r = {}; };
-struct HsData { int hour = -1, minute = 0, day = 0, month = 0, year = 0; std::vector<HsRaw> raw; std::vector<HsGood> goods; std::vector<HsBag> bag; int house = -1; std::string speech; int speechTop = 9999; int screen = -1, hscreen = -9, pic = 0, gold = 0, food = 0; std::vector<HsItem> items; std::vector<HsText> free; std::vector<HsHero> party; std::vector<HsPerson> people; };
+struct HsData { std::string hName, oName, oTitle; int hour = -1, minute = 0, day = 0, month = 0, year = 0; std::vector<HsRaw> raw; std::vector<HsGood> goods; std::vector<HsBag> bag; int house = -1; std::string speech; int speechTop = 9999; int screen = -1, hscreen = -9, pic = 0, gold = 0, food = 0; std::vector<HsItem> items; std::vector<HsText> free; std::vector<HsHero> party; std::vector<HsPerson> people; };
 HsData hsD; int hsSeq = -1; DWORD hsAt = 0; RECT scPlace = {};
 std::vector<std::string> SplitT(const std::string& s, char c) { std::vector<std::string> o; size_t a = 0; for (;;) { size_t b = s.find(c, a); o.push_back(s.substr(a, b == std::string::npos ? std::string::npos : b - a)); if (b == std::string::npos) break; a = b + 1; } return o; }
 std::string Trim(std::string s) { while (!s.empty() && (s.back() == ' ' || s.back() == '\n')) s.pop_back(); size_t i = 0; while (i < s.size() && (s[i] == ' ' || s[i] == '\n')) i++; return s.substr(i); }
@@ -443,6 +443,7 @@ bool HsRead() {
             else if (f[0] == "Y" && f.size() >= 10) { HsHero h; h.name = f[2]; h.face = atoi(f[3].c_str()); h.hp = atoi(f[4].c_str()); h.fhp = atoi(f[5].c_str()); h.sp = atoi(f[6].c_str()); h.fsp = atoi(f[7].c_str()); h.cond = f[8]; h.cur = atoi(f[9].c_str()) != 0; d.party.push_back(h); }
             else if (f[0] == "V" && f.size() >= 5) { HsGood g; g.slot = atoi(f[1].c_str()); g.pic = f[2]; g.name = f[3]; g.value = atoi(f[4].c_str()); g.equip = f.size() >= 6 ? atoi(f[5].c_str()) : -1; d.goods.push_back(g); }
             else if (f[0] == "W" && f.size() >= 10) { HsBag b; b.x = atoi(f[1].c_str()); b.y = atoi(f[2].c_str()); b.w = std::max(1, atoi(f[3].c_str())); b.h = std::max(1, atoi(f[4].c_str())); b.pic = f[5]; b.name = f[6]; b.broken = f[7] == "1"; b.ident = f[8] == "1"; b.value = atoi(f[9].c_str()); d.bag.push_back(b); }
+            else if (f[0] == "Q" && f.size() >= 4) { d.hName = f[1]; d.oName = f[2]; d.oTitle = f[3]; }
             else if (f[0] == "R" && f.size() >= 6) { d.hour = atoi(f[1].c_str()); d.minute = atoi(f[2].c_str()); d.day = atoi(f[3].c_str()); d.month = atoi(f[4].c_str()); d.year = atoi(f[5].c_str()); }
             else if (f[0] == "G" && f.size() >= 3) { d.gold = atoi(f[1].c_str()); d.food = atoi(f[2].c_str()); }
             else if (f[0] == "N" && f.size() >= 3) { HsPerson q; q.pic = atoi(f[1].c_str()); q.name = f[2]; if (f.size() >= 4) q.alt = f[3]; d.people.push_back(q); }
@@ -515,7 +516,12 @@ bool HsRead() {
         for (auto& x : texts) {
             bool inAny = false; int cy = x.y + x.h / 2;
             for (auto& b : btn) if (cy >= b.top - 2 && cy <= b.bottom + 2) inAny = true;
-            if (cy < firstTop - 2 && !inAny) d.free.push_back(x); else topics.push_back(x);   // (8.13: below the first button it is a topic, even between MM6's buttons - Fill Packs went to the head)
+            // (8.23: the house's name and its owner's name / title are the head's, wherever MM6 writes them)
+            auto low = [](std::string a) { for (char& c : a) c = (char)tolower((unsigned char)c); return a; };
+            std::string lx = low(x.s);
+            bool head = (!d.hName.empty() && lx == low(d.hName)) || (!d.oName.empty() && lx == low(d.oName)) || (!d.oTitle.empty() && lx == low(d.oTitle)) ||
+                        (!d.oName.empty() && !d.oTitle.empty() && lx.find(low(d.oName)) != std::string::npos && lx.find(low(d.oTitle)) != std::string::npos);
+            if (head || (cy < firstTop - 2 && !inAny)) d.free.push_back(x); else topics.push_back(x);   // (8.13: below the first button it is a topic, even between MM6's buttons - Fill Packs went to the head)
         }
         int exitI = -1;
         if (!nonc.empty()) {
@@ -550,6 +556,18 @@ bool HsRead() {
                 auto low = [](std::string x) { for (char& c : x) c = (char)tolower((unsigned char)c); return x; };
                 a = low(a); n1 = low(n1); n2 = low(n2);
                 if ((!n1.empty() && (a == n1 || a.find(n1) != std::string::npos)) || (!n2.empty() && (a == n2 || a.find(n2) != std::string::npos))) { it.pic = q.pic; break; }
+            }
+        }
+        // (8.23: MM6's house topics are its buttons with action 405, the topic in the parameter: a row with no words
+        //  of MM6's own - Heal when nobody needs it, a picture button - gets the topic's name)
+        for (auto& it : d.items) {
+            for (auto& rw : d.raw) if (rw.a == 405 && EqualRect(&rw.r, &it.src)) {
+                static const struct { int p; const char* l; } names[] = {{2, "Buy"}, {3, "Sell"}, {4, "Identify"}, {5, "Repair"}, {6, "Buy Special"}, {7, "Deposit"}, {8, "Withdraw"},
+                    {10, "Heal"}, {11, "Donate"}, {15, "Rent Room"}, {16, "Fill Packs"}, {17, "Train"}, {18, "Buy Spells"}, {25, "Have a Drink"}, {26, "Tip"}};
+                const char* l = nullptr; for (auto& nm : names) if (nm.p == rw.p) l = nm.l;
+                if (!l && rw.p >= 36 && rw.p < 70) l = "Learn Skills";
+                if (l && (it.kind == 1 || it.text.empty() || it.text == "Talk")) { it.kind = 0; it.pic = 0; it.text = l; }
+                break;
             }
         }
         if (exitI >= 0) { HsItem it; it.src = btn[exitI]; it.kind = 2; it.text = "Leave"; it.mp = POINT{(btn[exitI].left + btn[exitI].right) / 2, (btn[exitI].top + btn[exitI].bottom) / 2}; d.items.push_back(it); }

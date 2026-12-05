@@ -1944,6 +1944,11 @@ local function houseFeed()
 			end
 		end
 	end)
+	-- 8.23: the house's own name and its owner's (Q: house name, owner name, owner title) - MM6 writes them on its panel
+	pcall(function()
+		local h = Game.Houses[Game.GetCurrentHouse()]
+		if h then o[#o + 1] = "Q\t" .. clean(h.Name) .. "\t" .. clean(h.OwnerName) .. "\t" .. clean(h.OwnerTitle) end
+	end)
 	-- 8.22: the time (R: hour, minute, day, month, year) for the redrawn Rest
 	pcall(function()
 		local t = Game.Time

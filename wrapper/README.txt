@@ -1,4 +1,4 @@
-MM6 DX9 v8.22 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v8.23 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,13 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+TEMPLES: NAMES IN THE HEAD, HEAL AND DONATE AS THEIR OWN ROWS (8.23)
+  - The house's name ("New Sorpigal Temple") and its owner's ("Joshua the Healer") were rows: MM6 writes them on its
+    panel among its buttons. They are recognised by the game's own house list now and go to the head, as title and
+    subtitle; the owner's row is the person with the portrait.
+  - Heal had no row (MM6 writes no words on it when nobody needs healing): MM6's house topics are known by their
+    action and topic number, so a topic without words gets its own name - Heal and Donate are two separate rows.
 
 REST AND "ENTER ...?" REDRAWN; THE RING GONE EVERYWHERE (8.22)
   - The controller's right stick looks around in the game view: left / right turns the party, up / down tilts the view
