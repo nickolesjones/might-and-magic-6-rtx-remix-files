@@ -954,6 +954,15 @@ static LRESULT CALLBACK StretchProc(HWND h, UINT m, WPARAM w, LPARAM l) {
             if (mx < x1 || mx > x2 || my < y1 || my > y2) return 0;
         }
     }
+    // 7.91: MM6's own screens shown at 4:3 in the middle of a wide window: a click beside them does nothing (it would
+    //  land on the screen's edge buttons)
+    if (m >= WM_LBUTTONDOWN && m <= WM_MBUTTONDBLCLK && !GePresent_NoGeFull()) {
+        RECT D;
+        if (GePresent_NoGeBox(D) && (D.left > 0 || D.top > 0)) {
+            int x = (short)LOWORD(l), y = (short)HIWORD(l);
+            if (x < D.left || x >= D.right || y < D.top || y >= D.bottom) return 0;
+        }
+    }
     // 6.71: the main menu's Load Game shown smaller in the enhancer's 16:9 picture: a point on it becomes the point of
     //  the 4:3 box GrayFace maps MM6's 640x480 to, so a click lands on the button drawn under the cursor
     if (m >= WM_MOUSEMOVE && m <= WM_MBUTTONDBLCLK && m != WM_MOUSEWHEEL) {

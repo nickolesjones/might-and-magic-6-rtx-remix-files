@@ -130,10 +130,19 @@ static void NoGeBox(HWND wnd, const RECT& c, RECT& box) {
 // 7.80: where MM6's 640x480 picture is SHOWN - the whole window ([Display] StretchNoEnhancer = 1, the default) whatever
 //  GrayFace does with the mouse (it keeps menus, character pages and houses at 4:3 even with its stretch on); the mouse
 //  is moved from here into GrayFace's box (companion.cpp)
+// 7.91: MM6's own screens (anything but the game view) at their own 4:3 shape, as tall as the window - stretched over a
+//  wide window their text, faces and pictures came out a third too wide. [Display] MenuAspect = 0: stretched as before.
+static bool MenuSides() { static int v = -1; if (v < 0) v = GetPrivateProfileIntA("Display", "MenuSides", 1, (ExeDirPath() + "MM6_DX9.ini").c_str()) ? 1 : 0; return v == 1; }
+static bool noGeMenuShape = false;           // set by NoGeFrame for the frame being shown
 static void NoGeShowBox(HWND wnd, const RECT& c, RECT& show, RECT& gf) {
     NoGeBox(wnd, c, gf);
     static int fill = -1; if (fill < 0) fill = GetPrivateProfileIntA("Display", "StretchNoEnhancer", 1, (ExeDirPath() + "MM6_DX9.ini").c_str()) ? 1 : 0;
+    static int asp = -1; if (asp < 0) asp = GetPrivateProfileIntA("Display", "MenuAspect", 1, (ExeDirPath() + "MM6_DX9.ini").c_str()) ? 1 : 0;
     show = fill ? c : gf;
+    if (asp && noGeMenuShape) {
+        int W = c.right, H = c.bottom, bw = std::min(W, H * 4 / 3), bh = bw * 3 / 4;
+        show = RECT{(W - bw) / 2, (H - bh) / 2, (W - bw) / 2 + bw, (H - bh) / 2 + bh};
+    }
 }
 bool GePresent_GfBox(RECT& r) {
     if (!noGeShownAt || GetTickCount() - noGeShownAt > 400 || !noGeWnd) return false;
@@ -164,7 +173,9 @@ static bool NoGeFrame(HWND wnd, bool keyView) {
     // 7.87: MM6's own world (the GPU world off): its 3D view over the whole window, scaled the same both ways
     if (!GpuWorld_Enabled()) {
         { void GpuWorld_FixSpriteScales(); GpuWorld_FixSpriteScales(); }   // (7.89)
-        if (!keyView) return false;
+    }
+    noGeMenuShape = !keyView;                                   // (7.91)
+    if (!GpuWorld_Enabled() && keyView) {
         RECT c; GetClientRect(wnd, &c); if (c.right <= 0 || c.bottom <= 0) return false;
         RECT box, gfBox; NoGeShowBox(wnd, c, box, gfBox);
         const bool fill = !(GetAsyncKeyState(VK_RBUTTON) & 0x8000);   // (right button held: MM6's frame as it is, for its information boxes)
@@ -301,7 +312,7 @@ static bool RouteNoGe(HWND w) {
         //  on): its screen-space quad, drawn first, started RTX Remix's interface layer before the world was drawn - the
         //  world under a menu came out flat (not path-traced)
         bool mine = false;
-        if (route && (view || (!GeInstalled() && GpuWorld_Enabled())) && wnd) {   // (7.87: the regular world: the game view only)
+        if (route && (view || !GeInstalled()) && wnd) {   // (7.91: MM6's own screens too - shown at their own shape)
             bool was = noGeActive;
             mine = NoGeFrame(wnd, view);
             noGeActive = mine;
@@ -705,6 +716,18 @@ static bool BlitShared(const void* bits, const BITMAPINFO* bmi, int sx, int sy, 
     D3DTEXTUREFILTERTYPE f = ((int)bd.Width == sw && (int)bd.Height == sh) ? D3DTEXF_POINT : D3DTEXF_LINEAR;
     d->SetSamplerState(0, D3DSAMP_MINFILTER, f); d->SetSamplerState(0, D3DSAMP_MAGFILTER, f); d->SetSamplerState(0, D3DSAMP_MIPFILTER, D3DTEXF_NONE);
     d->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP); d->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
+    // 7.91: MM6's own screens (menus, houses, character pages...) are shown at their own 4:3 shape, as tall as the
+    //  window: the sides beside them get the same screen stretched and darkened, not bare black bars
+    if (!keyed && noGeFrameNow && !regFrameNow && MenuSides() && (x0 > 2 || y0 > 2)) {
+        float bw = (float)bd.Width - 0.5f, bh = (float)bd.Height - 0.5f;
+        VO qb[4] = {{-0.5f, -0.5f, 0.5f, 0, 0}, {bw, -0.5f, 0.5f, 1, 0}, {-0.5f, bh, 0.5f, 0, 1}, {bw, bh, 0.5f, 1, 1}};
+        d->SetRenderState(D3DRS_TEXTUREFACTOR, D3DCOLOR_ARGB(255, 70, 70, 70));
+        d->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_MODULATE); d->SetTextureStageState(0, D3DTSS_COLORARG2, D3DTA_TFACTOR);
+        d->SetSamplerState(0, D3DSAMP_MINFILTER, D3DTEXF_LINEAR); d->SetSamplerState(0, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR);
+        d->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, qb, sizeof(VO));
+        d->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_SELECTARG1);
+        d->SetSamplerState(0, D3DSAMP_MINFILTER, f); d->SetSamplerState(0, D3DSAMP_MAGFILTER, f);
+    }
     if (!keyed || (hx1 < 0 && !menuKey)) d->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, qo, sizeof(VO));
     else {
         // 4.27: the interface over the world as a pre-transformed (screen space, XYZRHW) draw, alpha-blended. The render

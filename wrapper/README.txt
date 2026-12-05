@@ -1,4 +1,4 @@
-MM6 DX9 v7.90 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v7.91 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,15 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+MM6'S OWN SCREENS AT THEIR OWN SHAPE ON A WIDE DISPLAY (7.91)
+  - Menus, the title, Load / Save, the character pages, houses, shops, conversations and chests are MM6's 640x480
+    pictures. Stretched over a 16:9 window their text, faces and pictures came out a third too wide. They are now
+    shown at their own 4:3 shape, as tall as the window (any resolution), centred; the sides get the same screen
+    stretched and darkened instead of bare black bars. Clicks map to the same spot of the screen; a click on the
+    darkened sides does nothing. In RTX mode the path-traced world still fills the whole window behind in-game menus.
+    Also with the GPU world off (MM6's own world): its screens now go the same way.
+  - [Display] MenuAspect=0 stretches them over the window as before; MenuSides=0 leaves the sides black.
 
 WALLS AND GROUND AT THE RIGHT SCALE IN MM6'S OWN DRAWING (7.90)
   - The Graphics Enhancer's texture archive (Data\zz_MM6GraphicsEnhancer-Test.bitmaps.lod) holds every texture at 4
