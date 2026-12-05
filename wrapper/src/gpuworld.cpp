@@ -6168,6 +6168,7 @@ static bool DrawImpl(IDirect3DDevice9* d, int vx, int vy, int vw, int vh, int fw
             k *= 1.0f - 0.7f * wx::cur.cloud - 0.15f * wx::cur.storm;           // 4.93: clouds dim the sun
             // 7.22: a warm, golden, stronger sun as in shader packs (and warmer still low in the morning and evening)
             float low = day ? std::max(0.0f, 1.0f - sz / 0.5f) : 0.0f;
+            k *= day ? 1.6f : 1.0f;                                         // (7.23: a strong sun - bright sunlit sides, real shade)
             if (day) L.Diffuse = {1.35f * k, (1.18f - 0.18f * low) * k, (0.92f - 0.30f * low) * k, 1};
             else L.Diffuse = {1.0f * k, 0.95f * k, 0.85f * k, 1};
         } else {
@@ -6194,7 +6195,7 @@ static bool DrawImpl(IDirect3DDevice9* d, int vx, int vy, int vw, int vh, int fw
         //  under clouds: shade is lit from the open sky as outdoors. They stand still (no shimmering).
         //  [Display] RtxSkyFill = 0 ... 200 (percent, 100; 0 = off)
         {
-            static int fillPct = -1; if (fillPct < 0) fillPct = std::max(0, std::min(200, (int)GetPrivateProfileIntA("Display", "RtxSkyFill", 100, (ExeDirPath() + "MM6_DX9.ini").c_str())));
+            static int fillPct = -1; if (fillPct < 0) fillPct = std::max(0, std::min(200, (int)GetPrivateProfileIntA("Display", "RtxSkyFill", 60, (ExeDirPath() + "MM6_DX9.ini").c_str())));
             // 6.77: brighter (0.30 by day, 0.10 at night, a smooth twilight in between) and the four round the compass
             //  come in lower (35 degrees up) so they reach in under the trees' crowns from the side
             float tw = std::max(0.0f, std::min(1.0f, (sinf(a) + 0.15f) / 0.35f));

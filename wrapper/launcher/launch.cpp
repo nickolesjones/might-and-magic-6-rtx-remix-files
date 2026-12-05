@@ -992,9 +992,14 @@ static void SyncIniFiles(const std::string& dir, bool companion) {
         //  Only written when not there - your own values stay. (Remix's quality presets untouched.)
         addIfMissing("rtx.bloom.enable", "True");
         addIfMissing("rtx.bloom.burnIntensity", "1.2");
-        addIfMissing("rtx.tonemappingMode", "1");
-        addIfMissing("rtx.tonemap.saturation", "1.15");
-        addIfMissing("rtx.localtonemap.exposure", "1.1");
+        // 7.23: Remix's colour grading is only used when switched on (7.22's saturation did nothing): on, richer colour,
+        //  a touch more contrast, a little warmer; the local tonemapper's local contrast boost on (crisper, deeper light)
+        setLine("rtx.tonemap.colorGradingEnabled", "True");
+        setLine("rtx.tonemap.saturation", "1.25");
+        setLine("rtx.tonemap.contrast", "1.08");
+        setLine("rtx.tonemap.colorBalance", "1.04, 1.0, 0.94");
+        setLine("rtx.localtonemap.boostLocalContrast", "True");
+        addIfMissing("rtx.localtonemap.exposure", "0.85");
         // 4.93: the weather's fog (Direct3D 9 fog, set by the GPU world) becomes RTX Remix's volumetric fog
         addIfMissing("rtx.volumetrics.enableFogRemap", "True");
         addIfMissing("rtx.volumetrics.enableFogColorRemap", "True");
