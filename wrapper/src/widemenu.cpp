@@ -340,7 +340,7 @@ bool SplitScreen(int s) { return s == 4 || s == 7 || s == 10 || s == 13 || s == 
 //  under them. Each part maps back to its own spot of MM6's screen, so MM6 does what it always does.
 bool HouseScreen(int s) { return s == 13 || s == 4; }
 RECT hsContent, hsBand; double hsKc = 1, hsKb = 1;
-struct HsPlate { RECT src, dst; }; std::vector<HsPlate> hsPlates; SRWLOCK hsLock = SRWLOCK_INIT;
+struct HsPlate { RECT src, dst; bool click = true; std::string text; bool piece = true; }; std::vector<HsPlate> hsPlates; SRWLOCK hsLock = SRWLOCK_INIT;
 void LayoutHouse(int W, int H, const std::vector<RECT>& btn) {
     double u = H / 480.0;
     int hb = (int)(H * 0.16), ht = H - hb - (int)(8 * u), m = (int)(10 * u);
@@ -367,7 +367,7 @@ void LayoutHouse(int W, int H, const std::vector<RECT>& btn) {
     for (auto& r : btn2) {
         int w = (int)((r.right - r.left) * k), h = (int)((r.bottom - r.top) * k);
         int pl = colL + (colW - w) / 2 - pad;
-        plates.push_back({r, RECT{pl, y, pl + w + 2 * pad, y + h + 2 * pad}});
+        { HsPlate hp; hp.src = r; hp.dst = RECT{pl, y, pl + w + 2 * pad, y + h + 2 * pad}; plates.push_back(hp); }
         y += h + 2 * pad + gap;
     }
     AcquireSRWLockExclusive(&hsLock); hsPlates.swap(plates); ReleaseSRWLockExclusive(&hsLock);
@@ -412,6 +412,145 @@ void DrawHouse(int W, int H, const uint16_t* fr) {
     PieceRect(fr, RECT{0, 352, 640, 480}, hsBand);
     int pad = (int)(8 * u);
     for (auto& p : hsPlates) PieceRect(fr, p.src, RECT{p.dst.left + pad, p.dst.top + pad, p.dst.right - pad, p.dst.bottom - pad});
+}
+// ---- 8.07: the right-hand panel drawn anew from MM6's own data (the bridge script: MM6DX9_HouseBuf) - MM6's own
+// words (captions with their prices, names, titles, messages: caught from its text functions with their places) on
+// new gold-framed plates, the person's portrait from MM6's icons.lod, and every plate tied to MM6's own button under
+// it. A button without words (a person's face, a picture button) stays MM6's own piece on its plate.
+struct HsText { int x = 0, y = 0, h = 12; std::string s; };
+struct HsBtn { RECT r; std::vector<HsText> t; };
+struct HsData { int screen = -1, hscreen = -9, pic = 0; std::vector<HsBtn> btn; std::vector<HsText> free; };
+HsData hsD; int hsSeq = -1; DWORD hsAt = 0;
+std::vector<std::string> SplitT(const std::string& s, char c) { std::vector<std::string> o; size_t a = 0; for (;;) { size_t b = s.find(c, a); o.push_back(s.substr(a, b == std::string::npos ? std::string::npos : b - a)); if (b == std::string::npos) break; a = b + 1; } return o; }
+std::string Trim(std::string s) { while (!s.empty() && (s.back() == ' ' || s.back() == '\n')) s.pop_back(); size_t i = 0; while (i < s.size() && (s[i] == ' ' || s[i] == '\n')) i++; return s.substr(i); }
+bool HsRead() {
+    std::string t; int seq;
+    if (Gfx_HouseData(t, seq) && seq != hsSeq) {
+        hsSeq = seq; hsAt = GetTickCount();
+        HsData d; std::vector<HsText> texts;
+        for (auto& line : SplitT(t, '\n')) {
+            auto f = SplitT(line, '\t');
+            if (f[0] == "S" && f.size() >= 5) { d.screen = atoi(f[1].c_str()); d.hscreen = atoi(f[2].c_str()); d.pic = atoi(f[3].c_str()); }
+            else if (f[0] == "B" && f.size() >= 9) {
+                int x = atoi(f[4].c_str()), y = atoi(f[5].c_str()), w = atoi(f[6].c_str()), h = atoi(f[7].c_str()), sh = atoi(f[8].c_str());
+                if (w <= 0) continue;
+                RECT r = sh == 2 ? RECT{x - w, y - w, x + w, y + w} : RECT{x, y, x + w, y + h};
+                int cx = (r.left + r.right) / 2, cy = (r.top + r.bottom) / 2;
+                if (cx < 468 || cx >= 640 || cy < 0 || cy >= 352 || r.right - r.left >= 200 || r.bottom - r.top >= 200) continue;
+                r.left = std::max<LONG>(468, r.left); r.top = std::max<LONG>(0, r.top); r.right = std::min<LONG>(640, r.right); r.bottom = std::min<LONG>(352, r.bottom);
+                bool dup = false; for (auto& o : d.btn) if (EqualRect(&o.r, &r)) dup = true;
+                if (!dup && d.btn.size() < 24) d.btn.push_back({r, {}});
+            } else if (f[0] == "T" && f.size() >= 9) {
+                HsText x; x.x = atoi(f[2].c_str()); x.y = atoi(f[3].c_str()); x.h = std::max(6, atoi(f[4].c_str()));
+                int dx = atoi(f[6].c_str());
+                std::string s; for (size_t i = 8; i < f.size(); i++) { if (i > 8) s += ' '; s += f[i]; }
+                for (char& c : s) if (c == '\v') c = '\n';
+                x.s = Trim(s);
+                if (x.s.empty() || x.y < 0 || x.y >= 352 || (x.x < 462 && dx < 462)) continue;   // (the right-hand panel only)
+                texts.push_back(x);
+            }
+        }
+        std::sort(d.btn.begin(), d.btn.end(), [](const HsBtn& a, const HsBtn& b) { return a.r.top != b.r.top ? a.r.top < b.r.top : a.r.left < b.r.left; });
+        for (auto& x : texts) {
+            int cy = x.y + x.h / 2; HsBtn* in = nullptr;
+            for (auto& b : d.btn) if (cy >= b.r.top - 2 && cy <= b.r.bottom + 2) { in = &b; break; }
+            (in ? in->t : d.free).push_back(x);
+        }
+        auto byY = [](const HsText& a, const HsText& b) { return a.y != b.y ? a.y < b.y : a.x < b.x; };
+        std::sort(d.free.begin(), d.free.end(), byY); for (auto& b : d.btn) std::sort(b.t.begin(), b.t.end(), byY);
+        hsD.btn.swap(d.btn); hsD.free.swap(d.free); hsD.screen = d.screen; hsD.hscreen = d.hscreen; hsD.pic = d.pic;
+    }
+    return hsD.screen == Screen() && GetTickCount() - hsAt < 1500 && (!hsD.btn.empty() || !hsD.free.empty());
+}
+std::string Joined(const std::vector<HsText>& v) { std::string s; for (auto& x : v) { if (!s.empty()) s += '\n'; s += x.s; } return s; }
+// the portrait (MM6's icons.lod: NPC%03d), kept by number
+std::vector<uint32_t> ptPx; int ptW = 0, ptH = 0, ptPic = -1;
+bool Portrait(int pic) {
+    if (pic != ptPic) { ptPic = pic; ptW = ptH = 0; ptPx.clear(); char n[16]; sprintf(n, "NPC%03d", pic); if (pic <= 0 || !GpuWorld_IconPixels(n, ptPx, ptW, ptH)) ptW = ptH = 0; }
+    return ptW > 0 && ptH > 0 && (int)ptPx.size() >= ptW * ptH;
+}
+void BlitPx(const std::vector<uint32_t>& p, int w, int h, RECT d) {
+    int dw = d.right - d.left, dh = d.bottom - d.top; if (dw <= 0 || dh <= 0) return;
+    for (int y = 0; y < dh; y++) { int Y = d.top + y; if (Y < 0 || Y >= bmH) continue; int sy = std::min(h - 1, y * h / dh);
+        for (int x = 0; x < dw; x++) { int X = d.left + x; if (X < 0 || X >= bmW) continue; uint32_t c = p[(size_t)sy * w + std::min(w - 1, x * w / dw)]; if (c >> 24) bits[(size_t)Y * bmW + X] = c | 0xFF000000u; } }
+}
+RECT hsPortrait = {}; std::string hsHead; double hsFontK = 1;
+int TextH(const std::string& s, HFONT f, int w) { SelectObject(dc, f); RECT r = {0, 0, std::max(10, w), 0}; DrawTextA(dc, s.c_str(), -1, &r, DT_CALCRECT | DT_WORDBREAK | DT_CENTER | DT_NOPREFIX); return r.bottom; }
+void LayoutHouseNew(int W, int H) {
+    double u = H / 480.0;
+    int hb = (int)(H * 0.16), ht = H - hb - (int)(8 * u), m = (int)(10 * u);
+    hsKc = std::min((ht - 2 * m) / 344.0, (W * 0.66) / 460.0);
+    hsContent = RECT{m, m, m + (int)(460 * hsKc), m + (int)(344 * hsKc)};
+    hsKb = std::min(W / 640.0, hb / 128.0);
+    int bw = (int)(640 * hsKb), bh = (int)(128 * hsKb);
+    hsBand = RECT{(W - bw) / 2, H - bh - (int)(4 * u), (W - bw) / 2 + bw, H - (int)(4 * u)};
+    int colL = hsContent.right + 3 * m, colR = W - m, colW = colR - colL, top = m, bot = hsBand.top - m;
+    int pad = (int)(9 * u), gap = (int)(6 * u);
+    hsHead = Joined(hsD.free);
+    bool face = Portrait(hsD.pic);
+    std::vector<HsPlate> plates;
+    for (double fk = 1.0; fk >= 0.55; fk -= 0.075) {
+        plates.clear(); hsFontK = fk;
+        HFONT fh = MakeFont("Georgia", (int)(17 * u * fk), true), fb = MakeFont("Georgia", (int)(19 * u * fk), true);
+        int y = top, inner = colW - 2 * pad - 4;
+        if (face || !hsHead.empty()) {
+            int ph = face ? (int)std::min(colW * 0.45, (bot - top) * 0.30 * fk) : 0, pw = face ? ph * ptW / std::max(1, ptH) : 0;
+            int th = hsHead.empty() ? 0 : TextH(hsHead, fh, inner);
+            HsPlate hp; hp.click = false; hp.piece = false; hp.text = hsHead;
+            hp.dst = RECT{colL, y, colR, y + 2 * pad + ph + (ph && th ? gap : 0) + th};
+            hsPortrait = face ? RECT{colL + (colW - pw) / 2, y + pad, colL + (colW - pw) / 2 + pw, y + pad + ph} : RECT{};
+            hp.src = RECT{0, 0, 0, 0}; plates.push_back(hp); y = hp.dst.bottom + gap * 2;
+        } else hsPortrait = RECT{};
+        int maxW = 1; for (auto& b : hsD.btn) if (b.t.empty()) maxW = std::max<int>(maxW, b.r.right - b.r.left);
+        double k = std::max(0.6, std::min({(colW - 2.0 * pad) / maxW, hsKc * 1.5 * fk}));
+        for (auto& b : hsD.btn) {
+            HsPlate hp; hp.src = b.r;
+            if (!b.t.empty()) {
+                hp.piece = false; hp.text = Joined(b.t);
+                int th = std::max(TextH(hp.text, fb, inner), (int)(22 * u * fk));
+                hp.dst = RECT{colL, y, colR, y + th + 2 * pad};
+            } else {
+                int w = (int)((b.r.right - b.r.left) * k), h = (int)((b.r.bottom - b.r.top) * k);
+                int pl = colL + (colW - w) / 2 - pad;
+                hp.dst = RECT{pl, y, pl + w + 2 * pad, y + h + 2 * pad};
+            }
+            plates.push_back(hp); y = hp.dst.bottom + gap;
+        }
+        DeleteObject(fh); DeleteObject(fb);
+        if (y <= bot) break;
+    }
+    AcquireSRWLockExclusive(&hsLock); hsPlates.swap(plates); ReleaseSRWLockExclusive(&hsLock);
+}
+void DrawHouseNew(int W, int H, const uint16_t* fr) {
+    double u = H / 480.0; int uu = std::max(1, (int)lround(u));
+    MakeBg(W, H); memcpy(bits, bg.data(), (size_t)W * H * 4);
+    GoldFrame(0, 0, W, H, std::max(2, (int)(3 * u)));
+    GoldFrame(hsContent.left - 4 * uu, hsContent.top - 4 * uu, hsContent.right + 4 * uu, hsContent.bottom + 4 * uu, uu);
+    GoldFrame(hsBand.left - 3 * uu, hsBand.top - 3 * uu, hsBand.right + 3 * uu, hsBand.bottom + 3 * uu, uu);
+    POINT hp = {hoverX, hoverY};
+    int pad = (int)(9 * u);
+    for (auto& p : hsPlates) Plate(p.dst.left, p.dst.top, p.dst.right, p.dst.bottom, !p.click ? 0.85f : PtInRect(&p.dst, hp) ? 1.18f : 0.72f, uu);
+    HFONT fh = MakeFont("Georgia", (int)(17 * u * hsFontK), true), fb = MakeFont("Georgia", (int)(19 * u * hsFontK), true);
+    for (auto& p : hsPlates) {
+        if (p.piece || p.text.empty()) continue;
+        RECT r = {p.dst.left + pad + 2, p.dst.top + pad, p.dst.right - pad - 2, p.dst.bottom - pad};
+        if (!p.click && hsPortrait.bottom > hsPortrait.top) r.top = hsPortrait.bottom + (int)(6 * u);
+        HFONT f = p.click ? fb : fh;
+        int th = TextH(p.text, f, r.right - r.left);
+        RECT q = r; q.top += std::max<LONG>(0, ((r.bottom - r.top) - th) / 2); q.bottom = q.top + th;
+        bool hot = p.click && PtInRect(&p.dst, hp);
+        SelectObject(dc, f);
+        UINT fl = DT_CENTER | DT_WORDBREAK | DT_NOPREFIX;
+        SetTextColor(dc, RGB(20, 12, 4)); RECT sh = q; OffsetRect(&sh, uu, uu); DrawTextA(dc, p.text.c_str(), -1, &sh, fl);
+        SetTextColor(dc, hot ? RGB(255, 150, 90) : p.click ? RGB(255, 222, 120) : RGB(240, 236, 220)); DrawTextA(dc, p.text.c_str(), -1, &q, fl);
+    }
+    DeleteObject(fh); DeleteObject(fb);
+    GdiFlush();
+    PieceRect(fr, RECT{8, 8, 468, 352}, hsContent);
+    PieceRect(fr, RECT{0, 352, 640, 480}, hsBand);
+    for (auto& p : hsPlates) if (p.piece && p.click) PieceRect(fr, p.src, RECT{p.dst.left + pad, p.dst.top + pad, p.dst.right - pad, p.dst.bottom - pad});
+    if (hsPortrait.right > hsPortrait.left) { GoldFrame(hsPortrait.left - 3 * uu, hsPortrait.top - 3 * uu, hsPortrait.right + 3 * uu, hsPortrait.bottom + 3 * uu, uu); GdiFlush(); BlitPx(ptPx, ptW, ptH, hsPortrait); }
+    for (size_t i = 0, n = (size_t)W * H; i < n; i++) bits[i] |= 0xFF000000u;
 }
 void LayoutSplit(int W, int H) {
     double botShare = 0.16;                                     // the band's share of the height
@@ -476,10 +615,16 @@ const uint32_t* WideMenu_Frame(int W, int H, const uint16_t* fr) {
     int s = Screen();
     if (HouseScreen(s)) {   // (8.05: houses, shops, conversations laid out anew, recomposed every frame)
         if (!fr) return nullptr;
+        if (HsRead()) {     // (8.07: MM6's words and buttons from the bridge script - the panel drawn anew)
+            LayoutHouseNew(W, H);
+            DrawHouseNew(W, H, fr);
+            static int said2[32] = {}; if (s < 32 && !said2[s]) { int nt = 0; for (auto& b : hsD.btn) nt += !b.t.empty(); said2[s] = 1; Diag("Wide menus: MM6's screen %d drawn anew - %d buttons (%d with MM6's words on new plates), portrait %d%s, %d other lines", s, (int)hsD.btn.size(), nt, hsD.pic, ptW ? "" : " (not in icons.lod)", (int)hsD.free.size()); }
+        } else {
         std::vector<RECT> btn; Mm6RightButtons(btn);
         LayoutHouse(W, H, btn);
         DrawHouse(W, H, fr);
-        static int said[32] = {}; if (s < 32 && !said[s]) { said[s] = 1; Diag("Wide menus: MM6's screen %d laid out anew - its picture %ldx%ld, %d buttons of its right-hand panel on plates", s, hsContent.right - hsContent.left, hsContent.bottom - hsContent.top, (int)btn.size()); }
+        static int said[32] = {}; if (s < 32 && !said[s]) { said[s] = 1; Diag("Wide menus: MM6's screen %d laid out anew - its picture %ldx%ld, %d buttons of its right-hand panel on plates (no words from the bridge script yet)", s, hsContent.right - hsContent.left, hsContent.bottom - hsContent.top, (int)btn.size()); }
+        }
         shownAt = GetTickCount(); shownScreen = s; lastKey = ~0ull; lastW = W; lastH = H;
         return bits;
     }
@@ -525,7 +670,7 @@ bool WideMenu_Map(POINT c, double& mx, double& my) {
         else if (PtInRect(&hsBand, c)) { mx = (c.x - hsBand.left + 0.5) / hsKb; my = 352 + (c.y - hsBand.top + 0.5) / hsKb; hit = true; }
         else {
             AcquireSRWLockShared(&hsLock);
-            for (auto& p : hsPlates) if (PtInRect(&p.dst, c)) {
+            for (auto& p : hsPlates) if (p.click && PtInRect(&p.dst, c)) {
                 double fx = (c.x - p.dst.left + 0.5) / std::max(1L, p.dst.right - p.dst.left), fy = (c.y - p.dst.top + 0.5) / std::max(1L, p.dst.bottom - p.dst.top);
                 mx = p.src.left + fx * (p.src.right - p.src.left); my = p.src.top + fy * (p.src.bottom - p.src.top); hit = true; break;
             }

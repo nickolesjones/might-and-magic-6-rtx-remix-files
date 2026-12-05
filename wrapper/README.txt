@@ -1,4 +1,4 @@
-MM6 DX9 v8.06 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v8.07 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,16 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+HOUSES, SHOPS AND CONVERSATIONS: THE RIGHT-HAND PANEL DRAWN ANEW (8.07)
+  - The panel of every house, shop, temple, tavern, bank, guild, training hall and conversation is now drawn anew:
+    MM6's own words - every topic with its price, the person's name and title, MM6's messages - are caught from MM6's
+    text functions as it writes them and set in new gold lettering on new gold-framed plates, the person's portrait
+    comes from MM6's icons.lod, and each plate still clicks MM6's own button, so everything works as before.
+  - A button with no words (a person's face to choose, a picture button) keeps MM6's own picture on its plate.
+  - The house's scene (the shelves, the person) stays large on the left, the party band below.
+  - 8.06's record was empty because houses keep their buttons in another dialog than the one it read; fixed. The
+    record (MM6_DX9_dialogs.txt) now holds the buttons and words of each new state, for fixing what may still be off.
 
 HOUSES, SHOPS AND CONVERSATIONS: MM6'S OWN DATA WRITTEN DOWN FOR THE REDRAW (8.06)
   - To redraw these screens from MM6's own data (not pieces of its picture), the bridge script writes down what each

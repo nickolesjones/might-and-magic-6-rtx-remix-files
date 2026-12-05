@@ -1801,46 +1801,106 @@ end
 
 -- MMExtension's core fires Tick every frame; BeforeDraw is kept as a fallback. The sequence
 -- number makes sure a command is applied only once, whichever event comes first.
--- ---- 8.06: what MM6's houses, shops and conversations hold, written down for redrawing them from MM6's own data
--- (MM6_DX9_dialogs.txt next to MM6.exe, once per new screen state): the house screen, the person, every button of
--- the dialog (action, parameter, place, hint) and the person's topics.
-local dlgLastKey, dlgCount = nil, 0
-local function dialogDump()
-	local scr = Game.CurrentScreen
-	if scr ~= 13 and scr ~= 4 then dlgLastKey = nil; return end
-	if dlgCount > 400 then return end
-	local d = mem.u4[0x4D50CC]
-	local hs = Game.HouseScreen
-	local npc = Game.DialogNPC
-	local btns = {}
-	if d ~= 0 then
-		local ptr, guard = mem.u4[d + 0x4C], 0
-		while ptr ~= 0 and guard < 64 do
-			guard = guard + 1
-			local hint = ""
-			pcall(function() hint = mem.string(ptr + 0x51, 103, true) end)
-			btns[#btns + 1] = string.format("%d/%d @%d,%d %dx%d s%d \"%s\"", mem.i4[ptr + 0x20], mem.i4[ptr + 0x24], mem.i4[ptr], mem.i4[ptr + 4], mem.i4[ptr + 8], mem.i4[ptr + 12], mem.i4[ptr + 0x18], hint or "")
-			ptr = mem.u4[ptr + 0x30]
+-- ---- 8.07: houses, shops and conversations redrawn from MM6's own data. MM6 writes every caption, name, price and
+-- line of speech of these screens with its three text functions (0x4435F0 Draw, 0x443210 DrawLimited, 0x443B40
+-- DrawCentered: ecx = dialog or 0, edx = font, then x, y, colour, text on the stack); they are caught here with their
+-- place on MM6's 640x480 screen and handed to ddraw.dll (MM6DX9_HouseBuf: sequence, length, lines) once a frame,
+-- with the portrait shown and every live button (from all open dialogs), so ddraw.dll draws the right-hand panel
+-- anew - MM6's own words on new plates - and each plate still clicks MM6's own button.
+local u4 = mem.u4
+local hsTexts, hsSeen, hsBufP, hsSeq, hsHooked, hsLast = {}, {}, nil, 0, false, nil
+local function hsScreen() local s = i4[0x4BCDD8]; return s == 13 or s == 4 end
+local function hsCatch(d, kind)
+	if not hsScreen() or #hsTexts > 200 then return end
+	local dlg, font = d.ecx, d.edx
+	local x, y, str = i4[d.esp + 4], i4[d.esp + 8], u4[d.esp + 16]
+	if str == 0 then return end
+	local dx, dy = 0, 0
+	if dlg ~= 0 then dx, dy = i4[dlg], i4[dlg + 4] end
+	local okS, t = pcall(mem.string, str, 2000, true)
+	if not okS or not t or t == "" then return end
+	t = t:gsub("\f%d%d%d%d%d", ""):gsub("[\r\t]", " ")
+	local h = font ~= 0 and mem.u1[font + 5] or 12
+	local w = kind == 1 and i4[d.esp + 20] or 0
+	local dw = dlg ~= 0 and i4[dlg + 8] or 640
+	local key = kind .. ":" .. (dx + x) .. ":" .. (dy + y) .. ":" .. t
+	if hsSeen[key] then return end
+	hsSeen[key] = true
+	hsTexts[#hsTexts + 1] = string.format("T\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%s", kind, dx + x, dy + y, h, w, dx, dw, t:gsub("\n", "\v"))
+end
+local function hsHook()
+	if hsHooked or type(mem.autohook) ~= "function" then return end
+	hsHooked = true
+	local n = 0
+	for kind, at in ipairs({0x4435F0, 0x443210, 0x443B40}) do
+		if pcall(mem.autohook, at, function(d) pcall(hsCatch, d, kind - 1) end) then n = n + 1 end
+	end
+	rawset(_G, "MM6DX9HouseHooks", n)
+end
+local function hsButtons(o)
+	local cnt = i4[0x4D46BC]
+	if cnt < 0 or cnt > 20 then return end
+	for k = 1, cnt - 1 do                                     -- (0: the adventure screen under everything)
+		local idx = i4[0x4CB5F8 + k * 4] - 1
+		if idx >= 0 and idx < 20 then
+			local dlg = 0x4D48F8 + idx * 0x54
+			local ptr, guard = u4[dlg + 0x4C], 0
+			while ptr ~= 0 and guard < 80 do
+				guard = guard + 1
+				o[#o + 1] = string.format("B\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d", k, i4[ptr + 0x20], i4[ptr + 0x24], i4[ptr], i4[ptr + 4], i4[ptr + 8], i4[ptr + 12], i4[ptr + 0x18])
+				ptr = u4[ptr + 0x30]
+			end
 		end
 	end
-	local key = scr .. ":" .. tostring(hs) .. ":" .. tostring(npc) .. ":" .. table.concat(btns, "|")
-	if key == dlgLastKey then return end
-	dlgLastKey = key; dlgCount = dlgCount + 1
-	local lines = {string.format("screen %d, house screen %s, dialog NPC %s, dialog param %s, house owner pic %s", scr, tostring(hs), tostring(npc), d ~= 0 and tostring(mem.i2[d + 0x1C]) or "-", tostring(Game.HouseOwnerPic))}
+end
+local function hsPortrait()
+	local pic = 0
 	pcall(function()
-		local n = Game.GetCurrentNPC and Game.GetCurrentNPC()
-		if n then
-			local t = {}
-			for _, k in ipairs({"EventA", "EventB", "EventC", "EventD", "EventE", "EventF"}) do
-				local e = n[k]; if e and e ~= 0 then t[#t + 1] = k .. "=" .. e .. " \"" .. tostring(Game.NPCTopic[e]) .. "\"" end
+		local slot = Game.HouseNPCSlot or 0
+		local own = (Game.HouseOwnerPic or 0) ~= 0 and 1 or 0
+		if Game.CurrentScreen == 4 or slot > own then
+			local n = Game.GetCurrentNoHouseNPC and Game.GetCurrentNoHouseNPC()
+			if Game.CurrentScreen == 13 and slot > own then
+				local p = Game.HouseNPCs[slot - own]
+				if p and p ~= 0 then n = Game.GetNPCFromPtr(p) end
 			end
-			lines[#lines + 1] = "  person: " .. tostring(n.Name) .. " pic " .. tostring(n.Pic) .. " profession " .. tostring(n.Profession) .. " | " .. table.concat(t, " ")
+			if n then pic = n.Pic or 0 end
+		elseif own == 1 and slot >= 1 then
+			pic = Game.HouseOwnerPic
 		end
 	end)
-	pcall(function() local h = {}; for i = 1, 6 do h[#h + 1] = tostring(Game.HouseNPCs[i]) end; lines[#lines + 1] = "  house people: " .. table.concat(h, " ") .. ", slot " .. tostring(Game.HouseNPCSlot) end)
-	for _, b in ipairs(btns) do lines[#lines + 1] = "  button " .. b end
-	local f = io.open(AppPath .. "MM6_DX9_dialogs.txt", dlgCount == 1 and "w" or "a")
-	if f then f:write(table.concat(lines, "\n") .. "\n"); f:close() end
+	return pic
 end
-function events.Tick() step(); pcall(dialogDump) end
+local hsDumpN, hsDumpKey = 0, nil
+local function houseFeed()
+	if not hsScreen() then if #hsTexts > 0 then hsTexts = {}; hsSeen = {} end; hsLast = nil; return end
+	hsHook()
+	if #hsTexts == 0 and hsLast then return end                -- (no frame drawn since: the last lines stand)
+	if not hsBufP then
+		local ok, f = pcall(function() return ddrawDll.MM6DX9_HouseBuf end)
+		if not (ok and f) then return end
+		hsBufP = f()
+		if not hsBufP or hsBufP == 0 then hsBufP = nil; return end
+	end
+	local o = {string.format("S\t%d\t%d\t%d\t%d", i4[0x4BCDD8], Game.HouseScreen or -9, hsPortrait(), Game.HouseNPCSlot or 0)}
+	hsButtons(o)
+	for _, l in ipairs(hsTexts) do o[#o + 1] = l end
+	hsTexts = {}; hsSeen = {}
+	local s = table.concat(o, "\n")
+	if #s >= 32000 then return end
+	hsLast = s
+	i4[hsBufP] = 0
+	mem.copy(hsBufP + 8, s, #s)
+	i4[hsBufP + 4] = #s
+	hsSeq = hsSeq % 1000000 + 1
+	i4[hsBufP] = hsSeq
+	-- (a record of the first states, for fixing what may still be off: MM6_DX9_dialogs.txt)
+	local key = s:gsub("T\t[^\n]*", function(l) return l:sub(1, 60) end)
+	if hsDumpN < 300 and key ~= hsDumpKey then
+		hsDumpKey = key; hsDumpN = hsDumpN + 1
+		local f = io.open(AppPath .. "MM6_DX9_dialogs.txt", hsDumpN == 1 and "w" or "a")
+		if f then f:write(s:gsub("\v", " / "), "\n--\n"); f:close() end
+	end
+end
+function events.Tick() step(); pcall(houseFeed) end
 function events.BeforeDraw() step() end

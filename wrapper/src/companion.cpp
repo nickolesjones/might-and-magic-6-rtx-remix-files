@@ -936,6 +936,19 @@ bool Gfx_CharData(std::string& out, int& seq, int& tab, int& player) {
 }
 void Gfx_CharWant(int on) { g_sh.charWant = on; }
 static_assert(offsetof(GfxShared, hudLen) == 2588 && offsetof(GfxShared, xOp) == 2600 && offsetof(GfxShared, xSizes) == 2632, "layout must match MM6DX9Bridge.lua");
+// 8.07: houses, shops, conversations - MM6's buttons, words and portrait, written by the bridge script once a frame
+// (MM6DX9_HouseBuf: [0] sequence, [4] length, [8] the lines)
+static char houseBuf[32768 + 16];
+extern "C" void* WINAPI MM6DX9_HouseBuf() { return houseBuf; }
+bool Gfx_HouseData(std::string& out, int& seq) {
+    volatile int32_t* h = (volatile int32_t*)houseBuf;
+    int s1 = h[0], n = h[1];
+    if (s1 == 0 || n <= 0 || n > 32768) return false;
+    std::string t(houseBuf + 8, (size_t)n);
+    if (h[0] != s1) return false;
+    out.swap(t); seq = s1;
+    return true;
+}
 static char hudBuf[16384];
 static char setBuf[32768];
 extern "C" void* WINAPI MM6DX9_SetBuf() { return setBuf; }
@@ -1394,8 +1407,13 @@ int Mm6PanelButtons(std::vector<Mm6PanelBtn>& out) {
 //  in MM6's 640x480 screen, top to bottom
 int Mm6RightButtons(std::vector<RECT>& out) {
     out.clear();
-    uint32_t d = (uint32_t)LgI4(0x4D50CC);
-    if (!d || !LgReadable(d, 0x54)) return 0;
+    // 8.07: the buttons of every open dialog but the adventure screen (houses keep theirs in the NPC dialog 0x4D50C0,
+    // not in 0x4D50CC)
+    int cnt = LgI4(0x4D46BC); if (cnt < 0 || cnt > 20) return 0;
+    for (int k = 1; k < cnt; k++) {
+    int idx = LgI4(0x4CB5F8 + k * 4) - 1; if (idx < 0 || idx >= 20) continue;
+    uint32_t d = 0x4D48F8 + idx * 0x54;
+    if (!LgReadable(d, 0x54)) continue;
     uint32_t ptr = (uint32_t)LgI4(d + 0x4C); int n = 0;
     while (ptr && n++ < 200 && LgReadable(ptr, 0x34)) {
         const volatile int32_t* c = (const volatile int32_t*)(uintptr_t)ptr;
@@ -1407,6 +1425,7 @@ int Mm6RightButtons(std::vector<RECT>& out) {
             if (!dup && out.size() < 24) out.push_back(r);
         }
         ptr = (uint32_t)LgI4(ptr + 0x30);
+    }
     }
     std::sort(out.begin(), out.end(), [](const RECT& a, const RECT& b) { return a.top != b.top ? a.top < b.top : a.left < b.left; });
     return (int)out.size();

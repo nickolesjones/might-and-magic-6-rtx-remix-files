@@ -196,6 +196,7 @@ bool GpuWorld_IconPixels(const std::string& name, std::vector<uint32_t>& px, int
 bool GpuWorld_IconFile(const std::string& name, std::string& out);
 // 4.49: the character screen's data from the bridge script (text, see menu.cpp); seq changes with every new copy
 bool Gfx_CharData(std::string& out, int& seq, int& tab, int& player);
+bool Gfx_HouseData(std::string& out, int& seq);
 void Gfx_CharWant(int on);
 void Menu_CharWatch();
 bool Companion_CursorGame(int& gx, int& gy);
