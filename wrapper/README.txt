@@ -1,4 +1,4 @@
-MM6 DX9 v7.51 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v7.52 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,18 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+THE GAME'S OWN WORK LIGHTER (7.52)
+  MM6 needs to know what is under the mouse (the monster's name, what a click
+  hits): it reads a "picking picture" of the world. With the Graphics
+  Enhancer's Full HD this is made on the graphics card, on a second, private
+  Direct3D 9 device. In RTX mode that pass drew the whole world in full -
+  water, grass, trees, sky - at 1920x1080 every third frame, on the very card
+  RTX Remix path-traces with, and then threw that picture away: only the
+  picking picture was ever read. Now only the camera and the sprites are
+  worked out for it, and the simple picking picture is drawn - the same
+  objects under the mouse, a large piece of work less for both the graphics
+  card and the processor every third frame.
 
 MONSTERS 3D AGAIN, THEIR PICTURES CLEANED (7.51)
   Monsters have their 3D bodies back (7.50 made them flat). The broken look

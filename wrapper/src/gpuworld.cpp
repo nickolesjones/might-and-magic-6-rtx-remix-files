@@ -412,7 +412,8 @@ void GpuWorld_Snapshot(IDirect3DDevice9* d, IDirect3DSurface9* src, int x0, int 
 }
 static DWORD hdLastOk = 0;                                            // last Full HD world drawn on the card
 static void ShotPrivate();                                            // RTX mode: the menu picture from the private device
-static bool shotPass = false;                                         // (7.44: drawing that small picture - no grass, reeds, clouds, rain in it)
+static bool shotPass = false;
+static bool pickOnlyPass = false;                                     // (7.52: RTX - the HD world for MM6's mouse only: no picture)                                         // (7.44: drawing that small picture - no grass, reeds, clouds, rain in it)
 static bool MenuWorldRtx();
 bool Hud_Active();
 void GpuWorld_PasteShot(int32_t buf, int32_t w, int32_t h, int32_t pitch) {
@@ -6567,6 +6568,7 @@ static bool DrawImpl(IDirect3DDevice9* d, int vx, int vy, int vw, int vh, int fw
     g_diag.tris = (int)(where == 2 ? outGeo.count : inGeo.count); g_diag.sprites = (int)bills.size(); g_diag.textures = (int)texCache.size();
     if (where == 2 && !outGeo.count) Diag_Fail(DR_WORLD, "drawn, but the outdoor map gave no triangles (map data not read)");
     if (where == 1 && !inGeo.count) Diag_Fail(DR_WORLD, "drawn, but the dungeon gave no triangles (map data not read)");
+    if (pickOnlyPass) return true;                                    // (7.52: only the camera and the sprites wanted)
 
     // states
     D3DVIEWPORT9 vp = {(DWORD)vx, (DWORD)vy, (DWORD)vw, (DWORD)vh, 0.0f, 1.0f};
@@ -7287,7 +7289,14 @@ bool GpuWorld_HDWorld(int w, int h, int pitch, uint32_t colBuf, uint32_t refBuf)
     C = &ctxHD; drawLit = false;
     dev->SetRenderTarget(0, colRT); dev->SetDepthStencilSurface(ds);
     double hdT0 = perf::on ? perf::Now() : 0;
+    // 7.52: RTX mode - this picture was drawn in full (the whole world: water, grass, trees, sky - on the same graphics
+    //  card RTX Remix path-traces with) every third frame and then never used: only MM6's picking picture is read.
+    //  Now only the camera and the sprites are worked out here, and the picking picture (simple, untextured but for the
+    //  sprites' cut-outs) is drawn - the same objects under the mouse, a large piece of work less for the card and the
+    //  processor.
+    pickOnlyPass = rtx;
     bool ok = DrawImpl(dev, 0, 0, w, h, w, h);
+    pickOnlyPass = false;
     if (perf::on) { perf::secMs[perf::S_HDWORLD] += perf::Now() - hdT0; perf::lapAt = perf::Now(); }
     if (!ok) { C = oldC; drawLit = oldLit; return false; }
     // 2. object reference + depth of every pixel
