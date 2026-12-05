@@ -1219,14 +1219,23 @@ static bool OwnUpscale(const wl::Image& src, wl::Image& out, int f, bool sprite)
     static int nUp = 0; if (++nUp == 1 || nUp % 200 == 0) Diag("GPU world: own HD pictures made - %d (e.g. %dx%d -> %dx%d)", nUp, src.w, src.h, out.w, out.h);
     return true;
 }
+// 7.63: pictures MM6 has not loaded into its bitmap list (without the Graphics Enhancer MM6 loads only the road tiles
+//  there - the grass, dirt, sand and water tiles are drawn by its own terrain code): taken from BITMAPS.LOD by name,
+//  under numbers of our own from 0x8000 on
+static std::vector<std::string> g_synthBmp; static const int SYNTH0 = 0x8000;
 static Tex* BitmapTex(int id) {
-    if (id < 0 || id >= 4096) return nullptr;
+    const bool synth = id >= SYNTH0 && id < SYNTH0 + (int)g_synthBmp.size();
+    if (id < 0 || (id >= 4096 && !synth)) return nullptr;
     if ((int)bmpById.size() <= id) { bmpById.resize(id + 1, nullptr); bmpName.resize(id + 1); }
-    int n = Rd<int32_t>(mm::BITMAPS_LOD + 0x8EDC);
-    if (id >= n) return nullptr;
-    char name[17] = {}; uint32_t e = mm::BITMAPS_LOD + 0x23C + id * 0x48;
-    if (!Readable((void*)(uintptr_t)e, 16)) return nullptr;
-    memcpy(name, (void*)(uintptr_t)e, 16);
+    char name[17] = {}; uint32_t e = 0;
+    if (synth) strncpy(name, g_synthBmp[id - SYNTH0].c_str(), 16);
+    else {
+        int n = Rd<int32_t>(mm::BITMAPS_LOD + 0x8EDC);
+        if (id >= n) return nullptr;
+        e = mm::BITMAPS_LOD + 0x23C + id * 0x48;
+        if (!Readable((void*)(uintptr_t)e, 16)) return nullptr;
+        memcpy(name, (void*)(uintptr_t)e, 16);
+    }
     // 4.43: MM6 loads the bitmaps of each map anew - the same id is another texture on the next map (house walls on
     // the hills after travelling): the id's texture is kept only while the game still has the same name there
     if (bmpById[id] && bmpName[id] == name) return bmpById[id]->ok ? bmpById[id] : nullptr;
@@ -1241,7 +1250,7 @@ static Tex* BitmapTex(int id) {
         bool orig = name[0] && FindBitmap(name, r, sz);
         if (name[0] && OwnHDMode() == 0 && FindBitmapHD(name, hr, hs) && wl::DecodeBitmap(hr, hs, hi)) {
             // HD: the picture from the enhancer's archive, the repeats by MM6's own size of it
-            int ow = orig ? Get<uint16_t>(r + 24) : Rd<int16_t>(e + 0x18), oh = orig ? Get<uint16_t>(r + 26) : Rd<int16_t>(e + 0x1A);
+            int ow = orig ? Get<uint16_t>(r + 24) : e ? Rd<int16_t>(e + 0x18) : 0, oh = orig ? Get<uint16_t>(r + 26) : e ? Rd<int16_t>(e + 0x1A) : 0;
             t = Upload(key, hi);
             if (t->ok && ow > 0 && oh > 0 && ow <= 4096 && oh <= 4096) { t->uw = ow; t->uh = oh; }
         } else if (orig && wl::DecodeBitmap(r, sz, im)) {
@@ -1255,7 +1264,7 @@ static Tex* BitmapTex(int id) {
                 if (t->ok) { t->uw = im.w; t->uh = im.h; }
             } else t = Upload(key, im);
         }
-        else {
+        else if (e) {
             // not in MM6's files (a new texture): the game's own copy in memory (8-bit image, 16-bit 565 palette)
             int w = Rd<int16_t>(e + 0x18), h = Rd<int16_t>(e + 0x1A);
             uint32_t img = Rd<uint32_t>(e + 0x30), pal = Rd<uint32_t>(e + 0x40);
@@ -1266,6 +1275,7 @@ static Tex* BitmapTex(int id) {
             }
             t = Upload(key, im);
         }
+        else t = Upload(key, im);                                     // (7.63: an empty picture - not ok)
     }
     // 4.41: texture repeats. The enhancer's own 3D objects (crates, barrels, wells, ships ...) get coordinates made for
     // the size in their data files (MM6GE_36_*3DData.lua: GEBrlSide = {256, 128}) - their only pictures are the HD ones
@@ -1274,7 +1284,7 @@ static Tex* BitmapTex(int id) {
     if (t && t->ok) {
         auto gs = geTexSize.find(wl::Lower(name));
         if (gs != geTexSize.end()) { t->uw = gs->second.first; t->uh = gs->second.second; }
-        else if (const uint8_t* rr = nullptr; [&]{ uint32_t zz; return !FindBitmap(name, rr, zz); }()) {
+        else if (const uint8_t* rr = nullptr; e && [&]{ uint32_t zz; return !FindBitmap(name, rr, zz); }()) {
             int mw = Rd<int16_t>(e + 0x18), mh = Rd<int16_t>(e + 0x1A);
             if (mw >= 4 && mh >= 4 && mw <= 4096 && mh <= 4096) { t->uw = mw; t->uh = mh; }
         }
@@ -2613,6 +2623,15 @@ static int TileBmp(const uint8_t* t) {
     int id = -1;
     if (it != found.end()) id = it->second;
     else { for (int i = 0; i < n; i++) if (nameAt(i, nm) && _stricmp(nm, tn) == 0) { id = i; break; } found[key] = id; }
+    if (id < 0) {                                                    // 7.63: not loaded by MM6 at all - from the file
+        const uint8_t* fr; uint32_t fs;
+        if (FindBitmap(tn, fr, fs)) {
+            int k = -1; for (size_t i = 0; i < g_synthBmp.size(); i++) if (_stricmp(g_synthBmp[i].c_str(), tn) == 0) { k = (int)i; break; }
+            if (k < 0 && g_synthBmp.size() < 4000) { g_synthBmp.push_back(tn); k = (int)g_synthBmp.size() - 1; }
+            if (k >= 0) id = SYNTH0 + k;
+        }
+        found[key] = id;
+    }
     if (id >= 0 && id != b) {
         if (++tileFixed <= 6) { char ex[96]; char was[17] = "-"; if (b >= 0 && b < n) nameAt(b, was); snprintf(ex, sizeof ex, "%s%s (number %d held %s -> %d)", tileFixEx.empty() ? "" : ", ", tn, b, was, id); tileFixEx += ex; }
         return id;

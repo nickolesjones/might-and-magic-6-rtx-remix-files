@@ -1,4 +1,4 @@
-MM6 DX9 v7.62 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v7.63 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,12 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+THE GROUND FROM BITMAPS.LOD ITSELF (7.63)
+  - 7.62's log showed why the ground was water: without the Graphics Enhancer MM6 loads only the road tiles into its
+    list of pictures (drsrCROS, drsrNS ...); every grass, dirt, sand and water tile pointed at the first of them, and
+    that number was taken for the map's water - the whole ground became RTX Remix's water. Tiles whose picture MM6 has
+    not loaded now take it straight from BITMAPS.LOD by the tile's own name.
 
 THE GROUND'S OWN PICTURES (7.62)
   - Without the Graphics Enhancer the ground came out as water (RTX Remix's translucent water over the town) with
