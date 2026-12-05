@@ -1,4 +1,4 @@
-MM6 DX9 v7.89 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v7.90 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,14 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+WALLS AND GROUND AT THE RIGHT SCALE IN MM6'S OWN DRAWING (7.90)
+  - The Graphics Enhancer's texture archive (Data\zz_MM6GraphicsEnhancer-Test.bitmaps.lod) holds every texture at 4
+    times MM6's size, and the enhancer changes MM6's own drawing to match. The game loads that archive whether the
+    enhancer runs or not: without it, every wall and ground tile showed a quarter of its 4x picture - blown up and
+    glitchy. While the enhancer is off ([General] Enhancer=0) launch.exe now keeps the archive from the game, renamed
+    to ...bitmaps.lod.mm6dx9 (nothing deleted; MM6 DX9's GPU / RTX world still reads it from there), so MM6 draws its
+    own textures at their own scale. Switched back on, the archive gets its name back.
 
 TREES, PLANTS AND PEOPLE AT MM6'S SIZE IN ITS OWN DRAWING (7.89)
   - The HD sprite archive in Data is loaded by the game too: its pictures are 2 - 4 times MM6's size, and MM6 draws a

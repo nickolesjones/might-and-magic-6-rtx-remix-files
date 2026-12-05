@@ -193,13 +193,15 @@ static void OpenFiles() {
     }
     if (hdOn) {
         std::vector<std::string> names;
-        WIN32_FIND_DATAA fd; HANDLE h = FindFirstFileA((ExeDirPath() + "Data\\*.bitmaps.lod").c_str(), &fd);
-        if (h != INVALID_HANDLE_VALUE) {
-            do {
-                std::string n = wl::Lower(fd.cFileName);
-                if (n != "bitmaps.lod" && n != "00 patch.bitmaps.lod") names.push_back(fd.cFileName);
-            } while (FindNextFileA(h, &fd));
-            FindClose(h);
+        for (const char* pat : {"Data\\*.bitmaps.lod", "Data\\*.bitmaps.lod.mm6dx9"}) {   // (7.90: kept from the game as .mm6dx9 while the enhancer is off)
+            WIN32_FIND_DATAA fd; HANDLE h = FindFirstFileA((ExeDirPath() + pat).c_str(), &fd);
+            if (h != INVALID_HANDLE_VALUE) {
+                do {
+                    std::string n = wl::Lower(fd.cFileName);
+                    if (n != "bitmaps.lod" && n != "00 patch.bitmaps.lod" && (n.size() < 12 || n.compare(n.size() - 11, 11, "bitmaps.lod") == 0 || n.compare(n.size() - 7, 7, ".mm6dx9") == 0)) names.push_back(fd.cFileName);
+                } while (FindNextFileA(h, &fd));
+                FindClose(h);
+            }
         }
         std::sort(names.begin(), names.end(), [](const std::string& a, const std::string& b) { return wl::Lower(a) > wl::Lower(b); });
         for (auto& n : names) { MappedLod* L = new MappedLod; OpenLod(*L, n.c_str()); if (L->p) hdBmp.push_back(L); else delete L; }

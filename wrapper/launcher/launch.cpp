@@ -714,6 +714,23 @@ static void SetEnhancer(const std::string& dir, bool on) {
     std::string f = dir + "Scripts\\General\\MM6GraphicsEnhancer.lua", off = f + ".off";
     if (on && !Exists(f) && Exists(off)) { if (MoveFileExA(off.c_str(), f.c_str(), 0)) g_syncLog += "Graphics Enhancer: switched on ([General] Enhancer = 1)\r\n"; }
     else if (!on && Exists(f)) { DeleteFileA(off.c_str()); if (MoveFileExA(f.c_str(), off.c_str(), 0)) g_syncLog += "Graphics Enhancer: switched off - MM6 DX9 draws without it ([General] Enhancer = 0; its loader kept as MM6GraphicsEnhancer.lua.off)\r\n"; }
+    // 7.90: the enhancer's texture archive holds every texture at 4 times MM6's size, and the enhancer changes MM6's own
+    //  drawing to match. The game loads the archive whether the enhancer runs or not: without it MM6's drawing put a
+    //  quarter of each 4x picture on every wall and every ground tile - walls and ground blown up, glitchy. While the
+    //  enhancer is off the archive is kept as <name>.mm6dx9 (the game does not load it; MM6 DX9's GPU world still reads
+    //  it from there); back under its own name when the enhancer is switched on.
+    WIN32_FIND_DATAA fd;
+    HANDLE h = FindFirstFileA((dir + (on ? "Data\\*.bitmaps.lod.mm6dx9" : "Data\\*.bitmaps.lod")).c_str(), &fd);
+    if (h != INVALID_HANDLE_VALUE) {
+        std::vector<std::string> names;
+        do { std::string n = fd.cFileName, l = n; for (auto& c : l) c = (char)tolower((unsigned char)c); if (l.find("graphicsenhancer") != std::string::npos) names.push_back(n); } while (FindNextFileA(h, &fd));
+        FindClose(h);
+        for (auto& n : names) {
+            std::string a = dir + "Data\\" + n, b = on ? a.substr(0, a.size() - 7) : a + ".mm6dx9";
+            if (Exists(b)) continue;
+            if (MoveFileExA(a.c_str(), b.c_str(), 0)) g_syncLog += std::string("Graphics Enhancer's 4x texture archive ") + (on ? "back for the game: " : "kept from the game while the enhancer is off (MM6's own drawing would show it 4x too big): ") + n + "\r\n";
+        }
+    }
 }
 
 // 7.57: the Graphics Enhancer's menu without the settings that do nothing while MM6 DX9 draws the world (its own
