@@ -1,4 +1,4 @@
-MM6 DX9 v7.94 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v7.95 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,12 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+THE REDRAWN GAME MENU'S BUTTONS WORK (7.95)
+  - 7.94's buttons did nothing and did not light up: MM6 takes its menus' mouse position from the window's mouse
+    messages, and only its GetCursorPos was moved. Now every mouse message over a redrawn screen carries the point of
+    MM6's own button under the new one (or a spot with no button), and the hover is followed from the messages as
+    well. The render log names each click ("Wide menus: click at ... -> MM6's ...").
 
 MM6'S SCREENS REDRAWN FOR ANY SCREEN SHAPE - 1: THE GAME MENU (7.94)
   - MM6's screens are fixed 640x480 pictures with their buttons where MM6's code has them, so they are being redrawn

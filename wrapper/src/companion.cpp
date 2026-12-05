@@ -955,6 +955,26 @@ static LRESULT CALLBACK StretchProc(HWND h, UINT m, WPARAM w, LPARAM l) {
             if (mx < x1 || mx > x2 || my < y1 || my > y2) return 0;
         }
     }
+    // 7.95: a redrawn screen (widemenu.cpp): MM6 takes its menus' mouse from the mouse messages, not from GetCursorPos -
+    //  so every mouse message gets the point of GrayFace's box that is MM6's own button under the new one (or a spot
+    //  with none), and the hover is followed here
+    {
+        bool WideMenu_Map(POINT c, double& mx, double& my);
+        if (m >= WM_MOUSEMOVE && m <= WM_MBUTTONDBLCLK && m != WM_MOUSEWHEEL) {
+            POINT c = {(short)LOWORD(l), (short)HIWORD(l)}; double mx, my;
+            if (WideMenu_Map(c, mx, my)) {
+                RECT B, cr; GetClientRect(h, &cr);
+                if (!GePresent_GfBox(B) || B.right <= B.left || B.bottom <= B.top) {   // (GrayFace keeps menus in the 4:3 middle)
+                    int bw = std::min(cr.right, cr.bottom * 4 / 3), bh = bw * 3 / 4; B = RECT{(cr.right - bw) / 2, (cr.bottom - bh) / 2, (cr.right - bw) / 2 + bw, (cr.bottom - bh) / 2 + bh};
+                }
+                LONG qx = B.left + (LONG)((mx + 0.5) * (B.right - B.left) / 640.0), qy = B.top + (LONG)((my + 0.5) * (B.bottom - B.top) / 480.0);
+                s2cOutX = qx; s2cOutY = qy; s2cOutAt = GetTickCount();
+                l = MAKELPARAM((WORD)(short)qx, (WORD)(short)qy);
+                static int said = 0; if (m == WM_LBUTTONDOWN && said < 20) { said++; Diag("Wide menus: click at %ld,%ld of the window -> MM6's %d,%d (its point %ld,%ld)", c.x, c.y, (int)mx, (int)my, qx, qy); }
+                return stretchPrev ? CallWindowProcA(stretchPrev, h, m, w, l) : DefWindowProcA(h, m, w, l);
+            }
+        }
+    }
     // 7.91: MM6's own screens shown at 4:3 in the middle of a wide window: a click beside them does nothing (it would
     //  land on the screen's edge buttons)
     if (m >= WM_LBUTTONDOWN && m <= WM_MBUTTONDBLCLK && !GePresent_NoGeFull()) {
