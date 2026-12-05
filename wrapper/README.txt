@@ -1,4 +1,4 @@
-MM6 DX9 v7.71 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v7.72 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,13 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+NO MORE SWAYING VIEW (7.72)
+  - Looking up or down tilted the horizon to one side ("like being drunk"). RTX Remix takes no off-centre camera, so
+    since 7.61 the camera is turned a little to put MM6's view centre (x 238 of 640) in the middle of the picture.
+    That turn was made round the camera's own up direction - level when looking straight ahead, but with the view
+    tilted up or down it rolled the world sideways. It is now made round the world's up direction (the party simply
+    faces a little to one side), so the horizon stays level at any look angle.
 
 MM6'S OWN 3D DRAWING NOW REALLY SKIPPED (7.71)
   - 7.70's log: the script's hook was in place and MM6 asked to draw its outdoor view 112 - 141 times every 10 s,

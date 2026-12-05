@@ -6779,10 +6779,10 @@ static bool DrawImpl(IDirect3DDevice9* d, int vx, int vy, int vw, int vh, int fw
     if (C == &ctxMain && g_cfg.dx9Output == 2 && f > 1) {
         float cxC = ((float)fw + eL + eR) * 0.5f - eL, dx = cxC - cx;
         if (fabsf(dx) > 0.25f) {
-            float th = atanf(dx / f), c = cosf(th), sn = sinf(th);
-            wl::Mat R = {{{c, 0, sn, 0}, {0, 1, 0, 0}, {-sn, 0, c, 0}, {0, 0, 0, 1}}}, Vr = {};
-            for (int i = 0; i < 4; i++) for (int j = 0; j < 4; j++) { float a = 0; for (int k = 0; k < 4; k++) a += V.m[i][k] * R.m[k][j]; Vr.m[i][j] = a; }
-            V = Vr; cx = cxC;
+            // 7.72: turned round the world's up axis (the party's facing), not the camera's own up: with the view
+            //  tilted up or down, a turn round the camera's up rolled the horizon - the world swayed like drunk
+            float th = atanf(dx / f);
+            V = wl::ViewMatrix(ex, ey, ez, yaw - th, truePersp ? pitch : 0.0f); cx = cxC;
             static DWORD said = 0;
             if (GetTickCount() - said > 30000) { said = GetTickCount(); Diag("RTX camera: MM6's view centre %.0f of %d - picture centred, camera turned %.1f degrees (RTX Remix takes no off-centre camera)", cxC - dx, fw, th * 57.29578f); }
         }
