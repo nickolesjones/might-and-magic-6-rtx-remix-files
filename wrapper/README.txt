@@ -1,4 +1,4 @@
-MM6 DX9 v8.10 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v8.11 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,14 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+HOUSES: THE SCENE UPSCALED AND DENOISED, THE WORDS OFF THE PICTURE (8.11)
+  - The house's film or picture is no longer simply stretched: it is smoothed first with an edge-keeping filter (the
+    film's block noise and dithering softened, edges kept), then enlarged with a bicubic (Catmull-Rom) filter to the
+    window. Redone only when the picture changes.
+  - What the person says (a topic's answer, the town hall's news) no longer sits over the picture in MM6's grey box:
+    it is in the panel under the person's name, in the character screen's lettering, and the scene behind it shows the
+    last clear picture of the place. In shops the shelves stay live (you pick the items there).
 
 HOUSES BUILT ANEW - NOTHING OF MM6'S PANEL OR BAND LEFT (8.10)
   - Nothing of MM6's own house layout is shown any more: no caption pictures, no exit arrow, no party band.

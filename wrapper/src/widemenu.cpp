@@ -424,7 +424,7 @@ struct HsText { int x = 0, y = 0, h = 12; std::string s; };
 struct HsItem { std::string text; RECT src = {}; POINT mp = {-1, -1}; int kind = 0; int pic = 0; };   // 0 words, 1 piece, 2 leave
 struct HsHero { std::string name, cond; int face = 0, hp = 0, fhp = 0, sp = 0, fsp = 0; bool cur = false; };
 struct HsPerson { int pic = 0; std::string name; };
-struct HsData { int screen = -1, hscreen = -9, pic = 0, gold = 0, food = 0; std::vector<HsItem> items; std::vector<HsText> free; std::vector<HsHero> party; std::vector<HsPerson> people; };
+struct HsData { std::string speech; int speechTop = 9999; int screen = -1, hscreen = -9, pic = 0, gold = 0, food = 0; std::vector<HsItem> items; std::vector<HsText> free; std::vector<HsHero> party; std::vector<HsPerson> people; };
 HsData hsD; int hsSeq = -1; DWORD hsAt = 0;
 std::vector<std::string> SplitT(const std::string& s, char c) { std::vector<std::string> o; size_t a = 0; for (;;) { size_t b = s.find(c, a); o.push_back(s.substr(a, b == std::string::npos ? std::string::npos : b - a)); if (b == std::string::npos) break; a = b + 1; } return o; }
 std::string Trim(std::string s) { while (!s.empty() && (s.back() == ' ' || s.back() == '\n')) s.pop_back(); size_t i = 0; while (i < s.size() && (s[i] == ' ' || s[i] == '\n')) i++; return s.substr(i); }
@@ -433,7 +433,7 @@ bool HsRead() {
     std::string t; int seq;
     if (Gfx_HouseData(t, seq) && seq != hsSeq) {
         hsSeq = seq; hsAt = GetTickCount();
-        HsData d; std::vector<HsText> texts; std::vector<RECT> btn;
+        HsData d; std::vector<HsText> texts, speech; std::vector<RECT> btn;
         for (auto& line : SplitT(t, '\n')) {
             auto f = SplitT(line, '\t');
             if (f[0] == "S" && f.size() >= 5) { d.screen = atoi(f[1].c_str()); d.hscreen = atoi(f[2].c_str()); d.pic = atoi(f[3].c_str()); }
@@ -456,10 +456,16 @@ bool HsRead() {
                 s = s.substr(0, s.find('\0'));
                 for (char& c : s) if (c == '\v') c = ' ';           // (MM6's own line breaks: ours are by width)
                 x.s = Trim(s);
-                if (x.s.empty() || x.y < 0 || x.y >= 352 || (x.x < 462 && dx < 462)) continue;   // (the right-hand panel only)
+                if (x.s.empty() || x.y < 0 || x.y >= 352) continue;
+                if (x.x < 462 && dx < 462) {                  // (8.11: words over the scene - what the person says - go to the panel)
+                    if (x.y >= 8 && x.x >= 0) { speech.push_back(x); }
+                    continue;
+                }
                 texts.push_back(x);
             }
         }
+        std::sort(speech.begin(), speech.end(), [](const HsText& a, const HsText& b) { return a.y != b.y ? a.y < b.y : a.x < b.x; });
+        for (auto& x : speech) { if (!d.speech.empty()) d.speech += " "; d.speech += x.s; d.speechTop = std::min(d.speechTop, x.y); }
         // each line of words to the smallest button it is in (8.07 gave all four tavern topics to one large button)
         std::vector<int> used(btn.size(), 0);
         std::vector<HsItem> words;
@@ -501,7 +507,7 @@ bool HsRead() {
         { size_t pi = 0; for (auto& p : pieces) if (p.kind == 1) { if (pi < d.people.size()) { p.text = d.people[pi].name; p.pic = d.people[pi].pic; } pi++; if (p.text.empty()) p.text = "Talk"; d.items.push_back(p); } }
         for (auto& w : words) d.items.push_back(w);
         for (auto& p : pieces) if (p.kind == 2) d.items.push_back(p);
-        hsD.items.swap(d.items); hsD.free.swap(d.free); hsD.party.swap(d.party); hsD.people.swap(d.people); hsD.gold = d.gold; hsD.food = d.food; hsD.screen = d.screen; hsD.hscreen = d.hscreen; hsD.pic = d.pic;
+        hsD.items.swap(d.items); hsD.free.swap(d.free); hsD.party.swap(d.party); hsD.people.swap(d.people); hsD.gold = d.gold; hsD.food = d.food; hsD.speech.swap(d.speech); hsD.speechTop = d.speechTop; hsD.screen = d.screen; hsD.hscreen = d.hscreen; hsD.pic = d.pic;
     }
     return hsD.screen == Screen() && GetTickCount() - hsAt < 1500 && !hsD.items.empty();   // (none found: MM6's own panel, 8.05's way)
 }
@@ -539,7 +545,7 @@ HFONT PFont(int h, bool italic, bool bold = false) { return CreateFontA(-h, 0, 0
 void HText(const std::string& s, RECT r, HFONT f, COLORREF c, UINT fl) { SelectObject(dc, f); SetTextColor(dc, c); DrawTextA(dc, s.c_str(), -1, &r, fl | DT_NOPREFIX); }
 int TextH(const std::string& s, HFONT f, int w) { SelectObject(dc, f); RECT r = {0, 0, std::max(10, w), 0}; DrawTextA(dc, s.c_str(), -1, &r, DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX); return r.bottom; }
 RECT hsPortrait = {}, hsColumn = {}; std::string hsTitle, hsSub; double hsFontK = 1; int hsHeadB = 0;
-RECT hsCards[4] = {}; RECT hsMoney = {};
+RECT hsCards[4] = {}; RECT hsMoney = {}; RECT hsSpeech = {};
 // icons from MM6's icons.lod (faces, portraits), kept by name
 struct HIcon { std::vector<uint32_t> px; int w = 0, h = 0; };
 std::map<std::string, HIcon> hIcons;
@@ -554,6 +560,51 @@ std::string HeroFace(const HsHero& h) {
     if (h.cond == "Dead") return "dead"; if (h.cond == "Eradicated") return "eradcate";
     if (h.face < 0 || h.face >= 12) return "";
     char n[16]; snprintf(n, sizeof n, h.face < 8 ? "male%c01" : "girl%c01", h.face < 8 ? 'a' + h.face : 'a' + h.face - 8); return n;
+}
+// ---- 8.11: the scene upscaled and denoised: an edge-keeping smoothing of MM6's 460x344 picture (its film's block noise
+// and dithering softened, edges kept), then a Catmull-Rom (bicubic) enlargement to the window - redone only when the
+// picture changes
+std::vector<uint16_t> scClean; std::string scKey;
+std::vector<uint32_t> scOut; int scW = 0, scH = 0; uint64_t scHash = 0;
+void SceneHQ(const uint16_t* src, int pitch, RECT d) {
+    const int SW = 460, SH = 344;
+    int dw = d.right - d.left, dh = d.bottom - d.top; if (dw <= 0 || dh <= 0) return;
+    uint64_t h = 1469598103934665603ull ^ (uint64_t)dw * 31 ^ (uint64_t)dh * 131;
+    for (int y = 0; y < SH; y += 2) for (int x = 0; x < SW; x += 3) h = (h ^ src[(size_t)y * pitch + x]) * 1099511628211ull;
+    if (h != scHash || dw != scW || dh != scH) {
+        scHash = h; scW = dw; scH = dh;
+        static float lut[766]; static bool lutOk = false;
+        if (!lutOk) { for (int i = 0; i < 766; i++) lut[i] = expf(-(i / 46.0f) * (i / 46.0f)); lutOk = true; }
+        std::vector<uint8_t> rgb((size_t)SW * SH * 3);
+        for (int y = 0; y < SH; y++) for (int x = 0; x < SW; x++) { uint16_t v = src[(size_t)y * pitch + x]; uint8_t* o = &rgb[((size_t)y * SW + x) * 3];
+            int r = (v >> 11) & 31, g = (v >> 5) & 63, b = v & 31; o[0] = (uint8_t)((r << 3) | (r >> 2)); o[1] = (uint8_t)((g << 2) | (g >> 4)); o[2] = (uint8_t)((b << 3) | (b >> 2)); }
+        std::vector<float> den((size_t)SW * SH * 3);
+        static const float sw[3][3] = {{0.45f, 0.7f, 0.45f}, {0.7f, 1.0f, 0.7f}, {0.45f, 0.7f, 0.45f}};
+        for (int y = 0; y < SH; y++) for (int x = 0; x < SW; x++) {
+            const uint8_t* c = &rgb[((size_t)y * SW + x) * 3]; float a0 = 0, a1 = 0, a2 = 0, wt = 0;
+            for (int j = -1; j <= 1; j++) { int yy = std::max(0, std::min(SH - 1, y + j));
+                for (int i = -1; i <= 1; i++) { int xx = std::max(0, std::min(SW - 1, x + i)); const uint8_t* q = &rgb[((size_t)yy * SW + xx) * 3];
+                    float w = sw[j + 1][i + 1] * lut[abs(q[0] - c[0]) + abs(q[1] - c[1]) + abs(q[2] - c[2])];
+                    a0 += q[0] * w; a1 += q[1] * w; a2 += q[2] * w; wt += w; } }
+            float* o = &den[((size_t)y * SW + x) * 3]; o[0] = a0 / wt; o[1] = a1 / wt; o[2] = a2 / wt;
+        }
+        auto cr = [](float t, float* w) { float t2 = t * t, t3 = t2 * t; w[0] = -0.5f * t3 + t2 - 0.5f * t; w[1] = 1.5f * t3 - 2.5f * t2 + 1; w[2] = -1.5f * t3 + 2 * t2 + 0.5f * t; w[3] = 0.5f * t3 - 0.5f * t2; };
+        std::vector<int> xi((size_t)dw * 4); std::vector<float> xw((size_t)dw * 4);
+        for (int x = 0; x < dw; x++) { float sx = (x + 0.5f) * SW / dw - 0.5f; int i = (int)floorf(sx); cr(sx - i, &xw[(size_t)x * 4]); for (int k = 0; k < 4; k++) xi[(size_t)x * 4 + k] = std::max(0, std::min(SW - 1, i - 1 + k)); }
+        std::vector<float> tmp((size_t)dw * SH * 3);
+        for (int y = 0; y < SH; y++) { const float* row = &den[(size_t)y * SW * 3]; float* o = &tmp[(size_t)y * dw * 3];
+            for (int x = 0; x < dw; x++) { const int* ii = &xi[(size_t)x * 4]; const float* ww = &xw[(size_t)x * 4]; float a = 0, b = 0, c = 0;
+                for (int k = 0; k < 4; k++) { const float* q = row + ii[k] * 3; a += q[0] * ww[k]; b += q[1] * ww[k]; c += q[2] * ww[k]; }
+                o[x * 3] = a; o[x * 3 + 1] = b; o[x * 3 + 2] = c; } }
+        scOut.assign((size_t)dw * dh, 0);
+        for (int y = 0; y < dh; y++) { float sy = (y + 0.5f) * SH / dh - 0.5f; int j = (int)floorf(sy); float w[4]; cr(sy - j, w);
+            const float* r4[4]; for (int k = 0; k < 4; k++) r4[k] = &tmp[(size_t)std::max(0, std::min(SH - 1, j - 1 + k)) * dw * 3];
+            uint32_t* o = &scOut[(size_t)y * dw];
+            for (int x = 0; x < dw; x++) { float a = 0, b = 0, c = 0; for (int k = 0; k < 4; k++) { a += r4[k][x * 3] * w[k]; b += r4[k][x * 3 + 1] * w[k]; c += r4[k][x * 3 + 2] * w[k]; }
+                auto cl = [](float v) { return (uint32_t)(v < 0 ? 0 : v > 255 ? 255 : v + 0.5f); };
+                o[x] = 0xFF000000u | cl(a) << 16 | cl(b) << 8 | cl(c); } }
+    }
+    for (int y = 0; y < dh; y++) { int Y = d.top + y; if (Y < 0 || Y >= bmH) continue; int x0 = std::max(0, -(int)d.left), x1 = std::min(dw, bmW - (int)d.left); if (x1 > x0) memcpy(bits + (size_t)Y * bmW + d.left + x0, &scOut[(size_t)y * dw + x0], (size_t)(x1 - x0) * 4); }
 }
 // ---- 8.10: houses, shops and conversations built anew, nothing of MM6's panel or party band left: the scene large,
 // the party as the character screen's cards under it, the column of the place's words, topics and people on the right
@@ -586,6 +637,13 @@ void LayoutHouseNew(int W, int H) {
         y += std::max(ph, th + (sh2 ? (int)(8 * k) + sh2 : 0));
         hsHeadB = y + (int)(18 * k);
         y = hsHeadB + (int)(26 * k);
+        if (!hsD.speech.empty()) {                              // (8.11: what the person says, in the panel)
+            HFONT fq = PFont((int)(25 * k * fk), true);
+            int qh = TextH(hsD.speech, fq, colW - 2 * pad);
+            hsSpeech = RECT{colL, y, colR, y + qh + 2 * (int)(16 * k)};
+            y = hsSpeech.bottom + (int)(20 * k);
+            DeleteObject(fq);
+        } else hsSpeech = RECT{};
         int rowMin = (int)(30 * k * fk), rp = (int)(14 * k * fk), facePx = (int)(70 * k * fk);
         HsPlate leaveP; bool hasLeave = false;
         for (auto& it : hsD.items) {
@@ -626,6 +684,13 @@ void DrawHouseNew(int W, int H, const uint16_t* fr) {
     if (!hsTitle.empty()) { int th = TextH(hsTitle, ft, colR - tx); HText(hsTitle, RECT{tx, y, colR, y + th}, ft, H_GOLD, DT_WORDBREAK); y += th + (int)(8 * k); }
     if (!hsSub.empty()) { int sh = TextH(hsSub, fs, colR - tx); HText(hsSub, RECT{tx, y, colR, y + sh}, fs, H_DIM, DT_WORDBREAK); }
     HRRect(colL, hsHeadB, colR, hsHeadB + std::max(2, (int)(2 * k)), 2, H_GOLD_DIM, H_GOLD_DIM, 1);
+    if (hsSpeech.bottom > hsSpeech.top) {
+        HRRect(hsSpeech.left, hsSpeech.top, hsSpeech.right, hsSpeech.bottom, (int)(18 * k), RGB(22, 19, 14), H_GOLD_DIM, 1);
+        HFONT fq = PFont((int)(25 * k * fk), true);
+        int qp = (int)(22 * k);
+        HText(hsD.speech, RECT{hsSpeech.left + qp, hsSpeech.top + (int)(16 * k), hsSpeech.right - qp, hsSpeech.bottom}, fq, H_TEXT, DT_WORDBREAK);
+        DeleteObject(fq);
+    }
     // rows
     int pad = (int)(22 * k), facePx = (int)(70 * k * fk);
     for (auto& p : hsPlates) {
@@ -667,7 +732,16 @@ void DrawHouseNew(int W, int H, const uint16_t* fr) {
     }
     DeleteObject(ft); DeleteObject(fs); DeleteObject(fr2); DeleteObject(fTab); DeleteObject(fSm);
     GdiFlush();
-    PieceRect(fr, RECT{8, 8, 468, 352}, hsContent);
+    {   // (8.11: the scene - the house's film or picture - denoised and upscaled; behind what the person says, the last
+        //  clear picture of this place, since the words are in the panel now)
+        bool shop = hsD.hscreen >= 2 && hsD.hscreen <= 8;
+        std::string key = hsTitle;
+        if (key != scKey) { scKey = key; scClean.clear(); }
+        const uint16_t* src = fr + 8 * 640 + 8; int pitch = 640;
+        if (hsD.speech.empty() || shop) { scClean.resize(460 * 344); for (int y2 = 0; y2 < 344; y2++) memcpy(&scClean[(size_t)y2 * 460], fr + (size_t)(8 + y2) * 640 + 8, 460 * 2); }
+        else if (!scClean.empty()) { src = scClean.data(); pitch = 460; }
+        SceneHQ(src, pitch, hsContent);
+    }
     if (hsPortrait.right > hsPortrait.left) BlitPx(ptPx, ptW, ptH, hsPortrait);
     for (auto& q : pics) BlitPx(q.ic->px, q.ic->w, q.ic->h, q.r);
     for (size_t i = 0, n = (size_t)W * H; i < n; i++) bits[i] |= 0xFF000000u;
