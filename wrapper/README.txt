@@ -1,4 +1,4 @@
-MM6 DX9 v7.74 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v7.75 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,26 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+THE GAME VIEW OVER THE WHOLE SCREEN - THE "DRUNK" LOOK GONE (7.75)
+  - Why it still looked drunk in 7.73 / 7.74: MM6's 3D view sits left of the middle of its 640x480 picture (its
+    buttons are on the right). RTX Remix only takes a camera whose centre is the middle of the screen, so the camera
+    was turned about 12 degrees to bring MM6's view centre to the middle. The part of the picture you saw was then
+    an off-centre slice of a wide view: its left side stretched far more than its right, and while turning or looking
+    up and down everything swam towards one side.
+  - Without the Graphics Enhancer (RTX mode) the game view now fills the whole window: the world is centred on the
+    screen with square pixels, no turn, nothing leans. MM6's old 640x480 interface is not shown in the game view;
+    MM6 DX9's own HUD is drawn over the world instead: the party's portraits with HP / SP along the bottom (click
+    one to choose that hero, again for the character screen), food and gold, the minimap with compass and clock top
+    right (click it for the map, + / - to zoom), the menu top left.
+  - Clicks on the world: MM6 looks up what is under its mouse in its own small 3D view. The whole screen's view is
+    laid into that view for MM6, and the mouse is moved to match, so a click anywhere on the world lands on what is
+    drawn there.
+  - Holding the right mouse button shows MM6's own picture as before, so its information boxes can be read.
+  - Mouse look keeps the cursor in the middle of the screen.
+  - [Display] FullView = 0 in MM6_DX9.ini: MM6's own interface as in 7.74.
+  - Not yet in MM6 DX9's HUD: MM6's status line (names under the cursor, messages) and its right-hand buttons
+    (spellbook, quests, notes, rest, time) - their keys still work.
 
 MM6'S INDOOR DRAWING SKIPPED TOO; GAME DATA WITHOUT THE ENHANCER (7.74)
   - Indoors MM6 still drew every wall, floor and sprite of its 3D view on the processor each frame, under RTX Remix's

@@ -606,6 +606,45 @@ static LRESULT CALLBACK MlWnd(HWND h, UINT m, WPARAM w, LPARAM l) {
 }
 static int MlIni(const char* k, int def) { return GetPrivateProfileIntA("Controls", k, def, (ExeDirPath() + "MM6_DX9.ini").c_str()); }
 void Gfx_SkipNote();
+// 7.75: the game view over the whole window (no enhancer): MM6 takes its mouse through its ScreenToClient import (the
+//  enhancer's Full HD did the same, 0x4B9224). In the game view the window's point is moved to the matching point of
+//  MM6's own 3D view (the whole window's world is laid into that box for MM6's picking, gpuworld.cpp): what is under the
+//  cursor on screen is what MM6 finds under its mouse; MM6's hidden old buttons are never hit.
+bool GePresent_NoGeFull();
+typedef BOOL (WINAPI* S2C_t)(HWND, LPPOINT);
+static S2C_t prevS2C = nullptr; static volatile LONG s2cMoved = 0;
+static bool RenderRect(RECT& r);
+static BOOL WINAPI Hk_S2C(HWND h, LPPOINT p) {
+    if (p && h && GePresent_NoGeFull()) {
+        auto rd = [](uint32_t a) { return IsBadReadPtr((void*)(uintptr_t)a, 4) ? INT32_MIN : *(volatile int32_t*)(uintptr_t)a; };
+        int32_t scr = rd(0x4BCDD8), mm = rd(0x5F811C);
+        RECT cr, B;
+        if (scr == 0 && mm == -1 && GetClientRect(h, &cr) && cr.right > 0 && cr.bottom > 0 && RenderRect(B) && B.right > B.left && B.bottom > B.top) {
+            POINT c = *p; ::ScreenToClient(h, &c);
+            int x1 = rd(0x9DE398), y1 = rd(0x9DE39C), x2 = rd(0x9DE3A0), y2 = rd(0x9DE3A4);
+            if (!(x1 >= 0 && x2 > x1 + 50 && x2 < 640 && y1 >= 0 && y2 > y1 + 50 && y2 < 480)) { x1 = 8; y1 = 8; x2 = 468; y2 = 351; }
+            double cxw = std::max(0.0, std::min((double)cr.right - 1, (double)c.x)), cyw = std::max(0.0, std::min((double)cr.bottom - 1, (double)c.y));
+            double mx = x1 + (cxw + 0.5) * (x2 - x1 + 1) / cr.right, my = y1 + (cyw + 0.5) * (y2 - y1 + 1) / cr.bottom;
+            POINT q = {B.left + (LONG)(mx * (B.right - B.left) / 640.0), B.top + (LONG)(my * (B.bottom - B.top) / 480.0)};
+            ClientToScreen(h, &q); *p = q;
+            InterlockedIncrement(&s2cMoved);
+        }
+    }
+    return prevS2C ? prevS2C(h, p) : ::ScreenToClient(h, p);
+}
+static void FullViewMouse_Init() {                         // (called again every second: if another hook replaced ours, ours goes on top)
+    const uintptr_t SLOT = 0x4B9224;
+    if (IsBadReadPtr((void*)SLOT, 4)) return;
+    void* cur = *(void**)SLOT;
+    if (!cur || cur == (void*)&Hk_S2C) return;
+    prevS2C = (S2C_t)cur;
+    DWORD op; if (!VirtualProtect((void*)SLOT, 4, PAGE_READWRITE, &op)) { Diag("Whole-window view: MM6's mouse import could not be taken - clicks on the world use MM6's own 3D view box"); return; }
+    *(void**)SLOT = (void*)&Hk_S2C; VirtualProtect((void*)SLOT, 4, op, &op);
+    HMODULE m = nullptr; char nm[MAX_PATH] = "?";
+    if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCSTR)cur, &m)) GetModuleFileNameA(m, nm, MAX_PATH);
+    const char* b = strrchr(nm, '\\');
+    Diag("Whole-window view: MM6's mouse taken at its ScreenToClient import (was %s) - in the game view the cursor's point is moved into MM6's 3D view", b ? b + 1 : nm);
+}
 static void MouseLook_Init() {
     if (!MlIni("MouseLook", 1)) { Log("mouse look: off (MM6_DX9.ini [Controls] MouseLook=0)"); return; }
     WNDCLASSA wc = {}; wc.lpfnWndProc = MlWnd; wc.hInstance = GetModuleHandleA(NULL); wc.lpszClassName = "MM6DX9MouseLook";
@@ -645,6 +684,7 @@ static void MouseLook_Tick() {
     if (!(x1 >= 0 && x2 > x1 + 50 && x2 < 640 && y1 >= 0 && y2 > y1 + 50 && y2 < 480)) { x1 = 8; y1 = 8; x2 = 468; y2 = 352; }
     RECT rr; if (!RenderRect(rr) || rr.right <= rr.left) return;
     POINT c = {rr.left + (LONG)((x1 + x2) * 0.5 * (rr.right - rr.left) / 640), rr.top + (LONG)((y1 + y2) * 0.5 * (rr.bottom - rr.top) / 480)};
+    if (GePresent_NoGeFull()) { RECT cr; if (GetClientRect(g_hwnd, &cr)) c = {cr.right / 2, cr.bottom / 2}; }   // (7.75: the world over the whole window: its middle)
     ClientToScreen(g_hwnd, &c);
     POINT cur; GetCursorPos(&cur);
     if (abs(cur.x - c.x) > 1 || abs(cur.y - c.y) > 1) SetCursorPos(c.x, c.y);
@@ -681,6 +721,7 @@ static DWORD WINAPI CompanionThread(LPVOID) {
         Crash_Tick();
         Hud_Tick();
         MouseLook_Tick();
+        { static DWORD fvAt = 0; if (now - fvAt > 1000) { fvAt = now; FullViewMouse_Init(); } }
         Gfx_SkipNote();
         LoadGame_Tick();
         SaveDel_Tick();

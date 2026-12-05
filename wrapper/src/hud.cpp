@@ -489,7 +489,7 @@ void Hud_MaskRow(uint32_t* row, int y, int W, int H) {
 // clicks in the game window (its procedure, before GrayFace / the enhancer / MM6): on this HUD they act here and go no
 // further - MM6's old interface never gets them
 bool Hud_Mouse(HWND h, UINT m, LPARAM l) {
-    if (!HudInFrame() || m < WM_LBUTTONDOWN || m > WM_MBUTTONDBLCLK) return false;
+    if (!HudInFrame() || !g_shown || m < WM_LBUTTONDOWN || m > WM_MBUTTONDBLCLK) return false;
     // 5.54: only in the game view. On every other screen (chests, houses, character pages ...) this HUD is not shown,
     // but its places still took the clicks: the bottom band (the chest window's Loot All / Close), the map corner (the
     // chest grid's top right cells) - they never reached the game
@@ -507,7 +507,7 @@ bool Hud_Mouse(HWND h, UINT m, LPARAM l) {
         else if (in(wu - 92, MAP_CY, MAP_R + 4)) act = 2;
         else act = -1;                                     // on the cluster: nothing, but not through to MM6
     } else if (v < BTN_H + 4 && u < BTN_W + 4) act = 5;
-    else if ((hClassic || frameClassic) && !(v >= 8 && v < 352 && u >= m0 + 8 && u < m0 + 468)) act = -1;   // (4.89: MM6's hidden old buttons: not clicked)
+    else if (!GePresent_NoGeFull() && (hClassic || frameClassic) && !(v >= 8 && v < 352 && u >= m0 + 8 && u < m0 + 468)) act = -1;   // (4.89: MM6's hidden old buttons: not clicked)
     else return false;
     if (down && act > 0) { InterlockedExchange(&pendingArg, arg); InterlockedExchange(&pendingAct, act); }
     return true;                                           // (every button message on the HUD stays here)
@@ -534,7 +534,7 @@ void Hud_Tick() {
     static double lastSpan = 0;
     bool changed = Load() || lastSpan != mapSpan;
     lastSpan = mapSpan;
-    g_shown = !GePresent_NoGe() && Gfx_Alive() && hIngame && now - hLastData < 2000 && Gfx_Screen() == 0;
+    g_shown = (!GePresent_NoGe() || GePresent_NoGeFull()) && Gfx_Alive() && hIngame && now - hLastData < 2000 && Gfx_Screen() == 0;
     { static DWORD lastD = 0;                                 // 4.89: why the HUD is (not) drawn, in the render log
       if (now - lastD > 10000) { lastD = now; Diag("Own HUD: %s (bridge %s, in game %d, data %lu ms old, screen %d, frame %dx%d, %s HUD under it)", g_shown ? "drawn" : "not drawn",
           Gfx_Alive() ? "ready" : "not ready", (int)hIngame, hLastData ? (unsigned long)(now - hLastData) : 0ul, Gfx_Screen(), (int)frameW, (int)frameH, hClassic ? "MM6's original" : "the enhancer's New"); } }

@@ -173,7 +173,9 @@ void Companion_OnMenuClose();
 void Companion_Invalidate();
 bool Gfx_Ready();
 bool Gfx_Alive();
-bool GePresent_NoGe();   // 7.74: the bridge script running (with or without the enhancer)
+bool GePresent_NoGe();
+bool GePresent_NoGeFull();   // 7.75: the game view over the whole window (no enhancer)
+void GpuWorld_SetFullView(bool on, float xFix);   // 7.74: the bridge script running (with or without the enhancer)
 int Snap_Screen();             // MM6 screen (0 = game view) while snapping targets are available, else -1
 bool Snap_Dir(int dir);         // 0 up, 1 down, 2 left, 3 right
 void Snap_Magnet(float radius); // game pixels

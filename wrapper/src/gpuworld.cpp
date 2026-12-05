@@ -3961,6 +3961,10 @@ static bool RtxSkyOverlayOn() { static int on = -1; if (on < 0) on = GetPrivateP
 // the interface the enhancer lays over it stays
 // 7.58: without the Graphics Enhancer - MM6's own 640x480 frame, its 3D view already made the key colour by
 //  gepresent.cpp (the interface round it kept): the world is drawn under it as for the enhancer's frames
+// 7.75: the game view over the whole window (gepresent.cpp, without the enhancer)
+static volatile bool g_fullView = false; static float g_fullXFix = 1.0f;
+static wl::Mat g_fullV, g_fullP; static DWORD g_fullAt = 0;
+void GpuWorld_SetFullView(bool on, float xFix) { g_fullView = on; g_fullXFix = (xFix > 0.2f && xFix < 5.0f) ? xFix : 1.0f; }
 void GpuWorld_KeyNoGE(int w, int h) { keyW = w; keyH = h; keyedFrame = true; g_diag.keyCalls++; }
 void GpuWorld_KeyFrame(uint16_t* buf, int w, int h, int pitch) {
     g_diag.keyCalls++;
@@ -6771,6 +6775,19 @@ static bool DrawImpl(IDirect3DDevice9* d, int vx, int vy, int vw, int vh, int fw
     //  picture's centre; RTX Remix's picture centre is not MM6's view centre (7.61), so in MM6's view they leaned to
     //  one side, more the further one looked up or down - the world looked rolled, "drunk". RTX Remix takes this up /
     //  down shift (it refuses only a sideways one). Outdoors the clicks (ddraw.dll's picking) use the same view.
+    // 7.75: the game view over the whole window (no enhancer, RTX): MM6's view's height fills the window's height (the
+    //  same view up and down as MM6's), its horizon at the same height in it, the centre in the middle of the window
+    const bool fullNow = C == &ctxMain && g_fullView && g_cfg.dx9Output == 2 && f > 1;
+    if (fullNow) {
+        int bx1 = Rd<int32_t>(0x9DE398), by1 = Rd<int32_t>(0x9DE39C), bx2 = Rd<int32_t>(0x9DE3A0), by2 = Rd<int32_t>(0x9DE3A4);
+        if (!(bx1 >= 0 && bx2 > bx1 + 50 && bx2 < 640 && by1 >= 0 && by2 > by1 + 50 && by2 < 480)) { bx1 = 8; by1 = 8; bx2 = 468; by2 = 351; }
+        float fe = extL + extR, ft = extT, fb = extB;
+        float Wt = (float)fw + fe, Ht = (float)fh + ft + fb, bh = (by2 - by1 + 1) * S;
+        float hv = (cy - by1 * S) / bh; if (hv < 0.1f || hv > 0.9f) hv = 0.5f;
+        f = f * Ht / bh; cx = Wt * 0.5f - extL; cy = -ft + hv * Ht;
+        static DWORD said = 0;
+        if (GetTickCount() - said > 30000) { said = GetTickCount(); Diag("RTX camera (whole window): focal %.0f, centre %.0f,%.0f of %.0fx%.0f (MM6's view %d,%d-%d,%d; horizon %.0f%% down), width x%.3f for square pixels", f, cx + extL, cy + ft, Wt, Ht, bx1, by1, bx2, by2, hv * 100, g_fullXFix); }
+    }
     float vPitch = truePersp ? pitch : 0.0f;
     if (!Gfx_Ready() && f > 1 && (where == 2 || g_cfg.dx9Output == 2)) {   // (7.74: RTX indoors the picking too - MM6's indoor drawing is skipped there now)
         cy += f * tanf(pitch); vPitch = 0;
@@ -6797,6 +6814,7 @@ static bool DrawImpl(IDirect3DDevice9* d, int vx, int vy, int vw, int vh, int fw
         }
     }
     wl::Mat P = wl::ProjMatrix(f, cx + eL, cy + eT, (float)fw + eL + eR, (float)fh + eT + eB, 16.0f, 320000.0f);   // (7.05: far 90000 -> 320000: the far water and the sea to the horizon)
+    if (fullNow) { P.m[0][0] *= g_fullXFix; g_fullV = V; g_fullP = P; g_fullAt = GetTickCount(); }
     wl::Mat I = {{{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {0, 0, 0, 1}}};
     lastV = V; lastP = P; lastYaw = yaw; lastEx = ex; lastEy = ey;
     if (C == &ctxMain) { SetFrustum(V, P); g_animYaw = yaw; g_animX = ex; g_animY = ey; }   // (7.38; 7.40)
@@ -7538,9 +7556,21 @@ static void DrawPickScene(IDirect3DSurface9* rt, int where, int w, int h) {
     dev->SetRenderTarget(0, rt);
     D3DVIEWPORT9 vp = {0, 0, (DWORD)w, (DWORD)h, 0.0f, 1.0f}; dev->SetViewport(&vp);
     dev->Clear(0, NULL, D3DCLEAR_TARGET | D3DCLEAR_ZBUFFER, D3DCOLOR_ARGB(255, 255, 0, 0), 1.0f, 0);   // nothing: depth 65535, ref 0
-    wl::Mat WVP = Mul(lastV, lastP);
+    wl::Mat useV = lastV, WVP = Mul(lastV, lastP);
+    // 7.75: the game view over the whole window - MM6 looks up what is under its mouse in its own 3D view (8,8 - 468,351):
+    //  the whole window's view is laid into that box (the mouse is moved to match, companion.cpp), so a click anywhere
+    //  on the world finds what is drawn there
+    if (g_fullView && w == 640 && h == 480 && GetTickCount() - g_fullAt < 500) {
+        int bx1 = Rd<int32_t>(0x9DE398), by1 = Rd<int32_t>(0x9DE39C), bx2 = Rd<int32_t>(0x9DE3A0), by2 = Rd<int32_t>(0x9DE3A4);
+        if (!(bx1 >= 0 && bx2 > bx1 + 50 && bx2 < 640 && by1 >= 0 && by2 > by1 + 50 && by2 < 480)) { bx1 = 8; by1 = 8; bx2 = 468; by2 = 351; }
+        float bw = (float)(bx2 - bx1 + 1), bh = (float)(by2 - by1 + 1);
+        float ax = bw / w, bxo = (2.0f * bx1 + bw) / w - 1, ay = bh / h, byo = 1 - (2.0f * by1 + bh) / h;
+        wl::Mat P2 = g_fullP;
+        for (int i = 0; i < 4; i++) { P2.m[i][0] = ax * g_fullP.m[i][0] + bxo * g_fullP.m[i][3]; P2.m[i][1] = ay * g_fullP.m[i][1] + byo * g_fullP.m[i][3]; }
+        useV = g_fullV; WVP = Mul(g_fullV, P2);
+    }
     dev->SetVertexShader(vs); dev->SetPixelShader(ps); dev->SetVertexDeclaration(decl);
-    dev->SetVertexShaderConstantF(0, &WVP.m[0][0], 4); dev->SetVertexShaderConstantF(4, &lastV.m[0][0], 4);
+    dev->SetVertexShaderConstantF(0, &WVP.m[0][0], 4); dev->SetVertexShaderConstantF(4, &useV.m[0][0], 4);
     float cut0[4] = {0, 0, 0, 0}, cut1[4] = {1, 0, 0, 0};
     dev->SetPixelShaderConstantF(0, cut0, 1);
     dev->SetRenderState(D3DRS_ZENABLE, D3DZB_TRUE); dev->SetRenderState(D3DRS_ZWRITEENABLE, TRUE); dev->SetRenderState(D3DRS_ZFUNC, D3DCMP_LESSEQUAL);
