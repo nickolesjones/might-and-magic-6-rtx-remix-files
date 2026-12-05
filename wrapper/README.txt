@@ -1,4 +1,4 @@
-MM6 DX9 v7.44 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v7.45 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,14 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+WATER IN WELLS, FOUNTAINS AND PONDS (7.45)
+  The water in the map's buildings and objects - wells, fountains, pools and
+  ponds - had gone missing (you saw the ground through an empty basin). Since
+  the sea became one water surface, only the ground's own water was drawn;
+  the water faces of 3D objects were left out. They are back, and drawn as the
+  same real water as the sea: clear turquoise, moving, and in RTX mode with
+  RTX Remix's translucent water material and its reflections.
 
 FEWER HITCHES (7.44)
   From your performance log: the game froze for a moment now and then (frames

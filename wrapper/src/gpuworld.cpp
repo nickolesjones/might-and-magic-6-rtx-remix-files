@@ -3255,6 +3255,7 @@ static void BuildOutdoor(wl::Geo& g) {
     if (g_cfg.tessellate > 0 && Readable((void*)(uintptr_t)hm, 16384)) Tessellate(g, (const uint8_t*)(uintptr_t)hm, 1 << g_cfg.tessellate);
     int nm = Rd<int32_t>(mm::OUTDOOR + 176); uint32_t models = Rd<uint32_t>(mm::OUTDOOR + 216);
     if (nm <= 0 || nm > 1000 || !Readable((void*)(uintptr_t)models, (size_t)nm * 0xBC)) return;
+    std::map<int, size_t> preModel; for (auto& kv : g.tris) preModel[kv.first] = kv.second.size();   // (7.45, below)
     for (int k = 0; k < nm; k++) {
         const uint8_t* b = (const uint8_t*)(uintptr_t)models + (size_t)k * 0xBC;
         int nv = Get<int32_t>(b + 0x44), nf = Get<int32_t>(b + 0x4C);
@@ -3263,6 +3264,27 @@ static void BuildOutdoor(wl::Geo& g) {
         if (!Readable((void*)(uintptr_t)vp, (size_t)nv * 12) || !Readable((void*)(uintptr_t)fp, (size_t)nf * 0x134)) continue;
         wl::AddModel(g, (const uint8_t*)(uintptr_t)fp, nf, (const uint8_t*)(uintptr_t)vp, nv, sizeOfId,
                      [](int, const uint8_t* f) { return (int)Get<int16_t>(f + 0x110); });
+    }
+    // 7.45: the water in the map's 3D objects (wells, fountains, ponds, pools) - its faces carry the map's water picture,
+    //  and since 7.03 that picture's triangles were left to the one water surface, which is the ground's water only:
+    //  the wells and fountains were empty. Their faces are now kept apart (key 2 << 20 | picture) and drawn as the
+    //  same real water as the sea (RTX Remix: its translucent water material)
+    {
+        std::vector<std::pair<int, std::vector<wl::Vtx>>> moved;
+        for (auto& kv : g.tris) {
+            int id = kv.first; if (id < 0 || id >= (1 << 20) || kv.second.empty()) continue;
+            bool water = id == waterTexId;
+            if (!water && id < (int)bmpName.size()) { std::string n = wl::Lower(bmpName[id]); water = (n.compare(0, 3, "wtr") == 0 || n.compare(0, 5, "water") == 0) && !geFlow.count(n); }
+            if (!water) continue;
+            size_t from = 0; auto pi = preModel.find(id); if (pi != preModel.end()) from = pi->second;
+            if (kv.second.size() <= from) continue;
+            moved.push_back({(2 << 20) | id, std::vector<wl::Vtx>(kv.second.begin() + from, kv.second.end())});
+            kv.second.resize(from);
+        }
+        size_t n = 0;
+        for (auto& m : moved) { n += m.second.size() / 3; auto& dst = g.tris[m.first]; dst.insert(dst.end(), m.second.begin(), m.second.end()); }
+        for (auto it = g.tris.begin(); it != g.tris.end();) { if (it->second.empty()) it = g.tris.erase(it); else ++it; }
+        static size_t lastN = (size_t)-1; if (n != lastN) { lastN = n; Diag("GPU world: %u triangles of water in wells, fountains and pools - drawn as real water", (unsigned)n); }
     }
     static int lastStreak = -1;
     if (wl::g_streakFixed != lastStreak) { lastStreak = wl::g_streakFixed; Diag("GPU world: %d building faces with streaked texture positions made again from their corners", wl::g_streakFixed); }
@@ -6693,10 +6715,16 @@ static bool DrawImpl(IDirect3DDevice9* d, int vx, int vy, int vw, int vh, int fw
         if (outVB) {
             d->SetStreamSource(0, outVB, 0, sizeof(wl::Vtx));
             for (auto& r : outRanges) {
-                const bool rib = r.first >= (1 << 20);                          // (5.28: a beach's edge ribbon - its picture, no cut-out)
-                Tex* t = BitmapTex(rib ? r.first - (1 << 20) : r.first); if (!t) continue;
-                bool realW = !rib && r.first == waterTexId && g_cfg.realWater;
-                if (realW) {
+                const bool rib = (r.first >> 20) == 1;                          // (5.28: a beach's edge ribbon - its picture, no cut-out)
+                const bool objW = (r.first >> 20) == 2;                         // (7.45: water in wells, fountains, pools)
+                Tex* t = BitmapTex(r.first & ((1 << 20) - 1)); if (!t) continue;
+                bool realW = !rib && !objW && r.first == waterTexId && g_cfg.realWater;
+                if (objW) {
+                    if (g_cfg.realWater) { Tex* w = WaterTex(); if (w) t = w; }
+                    d->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE); d->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA); d->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
+                    realW = true;   // (moving, the sky mirrored in it, blending ended after - as the sea)
+                }
+                if (realW && !objW) {
                     Tex* w = WaterTex(); if (w) t = w;
                     // 4.93: clear water - a sandy, pebbled bed a little below, seen through the water
                     Tex* bed = SeabedTex();
@@ -6716,7 +6744,7 @@ static bool DrawImpl(IDirect3DDevice9* d, int vx, int vy, int vw, int vh, int fw
                 if (t->cut) { d->SetRenderState(D3DRS_ALPHAREF, 0x80); d->SetRenderState(D3DRS_ALPHAFUNC, D3DCMP_GREATEREQUAL); }
                 // 4.44: the water moves (its texture drifts slowly, as the enhancer's waves did); RTX Remix keeps the
                 // texture transform, and with the water texture marked "Animated Water" in ALT+X it makes it reflect
-                bool moving = r.first == waterTexId;
+                bool moving = r.first == waterTexId || objW;
                 // 5.08: running water (the fountain's streams): their texture runs down as the enhancer scrolls it
                 float flowSp = 0;
                 if (!geFlow.empty() && r.first >= 0 && r.first < (int)bmpName.size()) { auto fi = geFlow.find(wl::Lower(bmpName[r.first])); if (fi != geFlow.end()) flowSp = fi->second; }
@@ -6793,7 +6821,7 @@ static bool DrawImpl(IDirect3DDevice9* d, int vx, int vy, int vw, int vh, int fw
                 d->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE); d->SetRenderState(D3DRS_ZWRITEENABLE, TRUE);
                 d->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_WRAP); d->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_WRAP);
             }
-        } else for (auto& kv : outGeo.tris) { bool rib = kv.first >= (1 << 20); Tex* t = BitmapTex(rib ? kv.first - (1 << 20) : kv.first); if (t) { d->SetTexture(0, t->t); d->SetRenderState(D3DRS_ALPHATESTENABLE, t->cut && !rib ? TRUE : FALSE); d->SetRenderState(D3DRS_ALPHAREF, 0x80); d->SetRenderState(D3DRS_ALPHAFUNC, D3DCMP_GREATEREQUAL); DrawTris(d, kv.second); } }
+        } else for (auto& kv : outGeo.tris) { bool rib = (kv.first >> 20) == 1; Tex* t = BitmapTex(kv.first & ((1 << 20) - 1)); if (t) { d->SetTexture(0, t->t); d->SetRenderState(D3DRS_ALPHATESTENABLE, t->cut && !rib ? TRUE : FALSE); d->SetRenderState(D3DRS_ALPHAREF, 0x80); d->SetRenderState(D3DRS_ALPHAFUNC, D3DCMP_GREATEREQUAL); DrawTris(d, kv.second); } }
         d->SetRenderState(D3DRS_ALPHATESTENABLE, FALSE);
     } else { d->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_WRAP); d->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_WRAP);
              // 6.66: the dungeon kept on the graphics card (a vertex buffer, made again only when the dungeon changes - a
