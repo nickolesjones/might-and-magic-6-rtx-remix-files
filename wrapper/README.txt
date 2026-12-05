@@ -1,4 +1,4 @@
-MM6 DX9 v7.35 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v7.36 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,19 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+BELL BUOY AS ONE BODY; ALL-BLADE LAWN GRASS (7.36)
+  - The bell buoy (MM6's "bouy" pictures) is one smooth, round 3D body:
+    turned like a lathe from its picture's outline (each row a ring, 24
+    sides), wrapped in its own animated picture, closed on top, sitting a
+    little in the water - bobbing on the swell and rocking gently. Before it
+    was built from crossed slices like other decorations and looked like
+    three objects stuck together.
+  - Grass as in the lawn picture: the old painted tuft cards, flowers and
+    leafy plants are gone near you - the grass there is real blades only,
+    many more of them (18 / 12 / 6 a clump by distance), thin, in rich green
+    with lighter tips. Painted tufts only stay far off (past 40% of the
+    grass range), where single blades would be too fine to see.
 
 GRASS LIKE A REAL LAWN / MEADOW TURF (7.35, real grass)
   As in the picture: dense, short, lush green grass covering the ground.

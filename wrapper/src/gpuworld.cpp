@@ -3724,6 +3724,72 @@ static IDirect3DVertexBuffer9* MakeVB(IDirect3DDevice9* d, const std::vector<wl:
     memcpy(p, v.data(), v.size() * sizeof(wl::Vtx)); vb->Unlock();
     return vb;
 }
+// 7.36: the bell buoy (MM6's "bouy" pictures) as one smooth, round 3D body - a lathe turned from its picture's outline
+//  (each row of the picture its own ring), wrapped in the picture - bobbing on the swell and rocking gently. Before it
+//  was built like other decorations from crossed slices of the picture: it looked like three objects stuck together.
+static bool IsBuoy(const Bill& b) { return b.t && (b.pid & 7) == 5 && b.t->name.size() >= 4 && _strnicmp(b.t->name.c_str(), "bouy", 4) == 0 && b.t->mw > 0 && !b.t->mask.empty(); }
+static void DrawBuoys(IDirect3DDevice9* d, const std::vector<Bill>& bl) {
+    static IDirect3DVertexBuffer9* vb = nullptr; static IDirect3DDevice9* vbDev = nullptr; static UINT tris = 0;
+    const Bill* first = nullptr; for (const Bill& b : bl) if (IsBuoy(b)) { first = &b; break; }
+    if (!first) return;
+    if (vbDev != d) { vb = nullptr; vbDev = d; tris = 0; }
+    if (!vb) {
+        // the outline from the first picture's solid cells, row by row (smoothed), as rings
+        const Tex* t = first->t; int mw = t->mw, mh = t->mh;
+        std::vector<float> cxs, rs, zs;
+        for (int cy = 0; cy < mh; cy++) {
+            int x0 = -1, x1 = -1; for (int cx = 0; cx < mw; cx++) if (t->mask[(size_t)cy * mw + cx]) { if (x0 < 0) x0 = cx; x1 = cx; }
+            if (x0 < 0) continue;
+            cxs.push_back((x0 + x1 + 1) * 0.5f * t->mcu); rs.push_back((x1 - x0 + 1) * 0.5f * t->mcu); zs.push_back(1.0f - (cy + 0.5f) * t->mcv);
+        }
+        size_t n = rs.size(); if (n < 3) return;
+        std::vector<float> sr(n); for (size_t i = 0; i < n; i++) { float a = 0, w = 0; for (int k = -1; k <= 1; k++) { size_t j = std::min(n - 1, (size_t)std::max(0, (int)i + k)); a += rs[j]; w++; } sr[i] = a / w; }
+        float cxm = 0; for (float c : cxs) cxm += c; cxm /= n;
+        const int SIDES = 24; std::vector<wl::Vtx> v;
+        auto P = [&](size_t i, int j) {
+            float az = 6.2831853f * j / SIDES, ca = cosf(az), sa = sinf(az), rr = sr[i];
+            float dr = (i + 1 < n ? sr[i + 1] : sr[i]) - (i > 0 ? sr[i - 1] : sr[i]), dz = (i + 1 < n ? zs[i + 1] : zs[i]) - (i > 0 ? zs[i - 1] : zs[i]);
+            wl::Vtx q(ca * rr, sa * rr, zs[i], cxm + rr * sa, 1.0f - zs[i]);     // (the picture wrapped round: seen from the front as itself)
+            float nx = -dz, nz = dr, l = sqrtf(nx * nx + nz * nz) + 1e-6f; nx /= l; nz /= l;
+            q.nx = ca * fabsf(nx); q.ny = sa * fabsf(nx); q.nz = -nz; return q;
+        };
+        for (size_t i = 0; i + 1 < n; i++) for (int j = 0; j < SIDES; j++) {
+            wl::Vtx a = P(i, j), b2 = P(i, j + 1), c = P(i + 1, j + 1), e = P(i + 1, j);
+            v.push_back(a); v.push_back(b2); v.push_back(c); v.push_back(a); v.push_back(c); v.push_back(e);
+        }
+        { wl::Vtx top(0, 0, zs[0] + 0.01f, cxm, 1.0f - zs[0]); top.nz = 1;     // (closed on top)
+          for (int j = 0; j < SIDES; j++) { v.push_back(P(0, j)); v.push_back(P(0, j + 1)); v.push_back(top); } }
+        vb = MakeVB(d, v); tris = (UINT)(v.size() / 3);
+        Diag("GPU world: bell buoy as one smooth round body - %u rings, %u triangles", (unsigned)n, tris);
+        if (!vb) return;
+    }
+    float ts = (float)((double)(GetTickCount() % 3600000u) / 1000.0);
+    DWORD at, ar, cm; d->GetRenderState(D3DRS_ALPHATESTENABLE, &at); d->GetRenderState(D3DRS_ALPHAREF, &ar); d->GetRenderState(D3DRS_CULLMODE, &cm);
+    d->SetRenderState(D3DRS_ALPHATESTENABLE, TRUE); d->SetRenderState(D3DRS_ALPHAREF, 0x80); d->SetRenderState(D3DRS_ALPHAFUNC, D3DCMP_GREATEREQUAL);
+    d->SetRenderState(D3DRS_CULLMODE, D3DCULL_NONE);
+    d->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP); d->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
+    d->SetFVF(D3DFVF_XYZ | D3DFVF_NORMAL | D3DFVF_TEX1);
+    d->SetStreamSource(0, vb, 0, sizeof(wl::Vtx));
+    for (const Bill& b : bl) if (IsBuoy(b)) {
+        float ph = (float)(((int)b.x * 7 + (int)b.y * 13) % 628) / 100.0f;
+        float rx = 0.06f * sinf(ts * 1.05f + ph), ry = 0.05f * sinf(ts * 0.83f + ph * 1.7f), bob = 6.0f * sinf(ts * 1.3f + ph);
+        float cx = cosf(rx), sx = sinf(rx), cy = cosf(ry), sy = sinf(ry), w = b.w, h = b.h;
+        // R = Rx * Ry (rows), then scaled: x, y by the width, z by the height
+        float R[3][3] = {{cy, 0, -sy}, {sx * sy, cx, sx * cy}, {cx * sy, -sx, cx * cy}};
+        D3DMATRIX W = {};
+        W._11 = R[0][0] * w; W._12 = R[0][1] * w; W._13 = R[0][2] * w;
+        W._21 = R[1][0] * w; W._22 = R[1][1] * w; W._23 = R[1][2] * w;
+        W._31 = R[2][0] * h; W._32 = R[2][1] * h; W._33 = R[2][2] * h;
+        W._41 = b.x; W._42 = b.y; W._43 = b.z + bob - h * 0.06f; W._44 = 1;   // (sitting a little in the water)
+        d->SetTransform(D3DTS_WORLD, &W);
+        d->SetTexture(0, b.t->t);
+        d->DrawPrimitive(D3DPT_TRIANGLELIST, 0, tris);
+    }
+    D3DMATRIX I = {}; I._11 = I._22 = I._33 = I._44 = 1; d->SetTransform(D3DTS_WORLD, &I);
+    d->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_WRAP); d->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_WRAP);
+    d->SetRenderState(D3DRS_ALPHATESTENABLE, at); d->SetRenderState(D3DRS_ALPHAREF, ar); d->SetRenderState(D3DRS_CULLMODE, cm);
+    d->SetStreamSource(0, NULL, 0, 0);
+}
 static bool TreeMesh(IDirect3DDevice9* d, Tex* t) {
     if (t->treeBark || t->treeLeaf) return true;
     if (t->treeTried || !t->shapeOk) return false;
@@ -4326,7 +4392,7 @@ static void DrawGrass(IDirect3DDevice9* d, float ex, float ey, float yaw) {
                     // 4.89 / 4.90: real grass - a knee-high meadow: clumps of thin, tapering, bending blades (geometry,
                     // not pictures), now and then a seed plume, lupine spikes, campions, dandelions and daisies
                     float d2 = dx * dx + dy * dy;
-                    int nb = d2 < 700.0f * 700.0f ? 10 : d2 < r2 * 0.25f ? 6 : d2 < r2 * 0.55f ? 2 : 0;   // (7.35: more, finer blades a clump)   // (7.12: fewer blades a clump)     // (4.92: most of the grass is in the tufts below; 6.85: a fuller clump close by)
+                    int nb = d2 < 700.0f * 700.0f ? 18 : d2 < r2 * 0.25f ? 12 : d2 < r2 * 0.55f ? 6 : 0;   // (7.36: real blades only near - no painted tufts there)   // (7.12: fewer blades a clump)     // (4.92: most of the grass is in the tufts below; 6.85: a fuller clump close by)
                     float sway = rtxStill ? 0.0f : sinf(tsec * 1.3f + wx * 0.004f + wy * 0.003f) * 0.6f + sinf(tsec * 2.9f + wx * 0.011f) * 0.25f;
                     float clumpH = 26.0f + ((h >> 26) & 15) * 1.2f;           // (7.35: ankle to shin high, as a real lawn / meadow turf)      // knee high (MM6's eye is about 160 above the ground)
                     int shade = (int)((h >> 6) % 5u); if (shade == 4 && ((h >> 3) & 3)) shade = (int)((h >> 9) & 3);   // (dry blades: fewer)
@@ -4358,7 +4424,7 @@ static void DrawGrass(IDirect3DDevice9* d, float ex, float ey, float yaw) {
                     }
                     // 4.92: Skyrim-like tufts - each clump three crossed cards of a painted tuft (70 thin blades fanning out
                     // from the root, dark below, light and partly dry at the tips): thick, soft, swaying grass
-                    {
+                    if (d2 >= r2 * 0.40f) {                                          // (7.36: painted tufts only far off, where blades would be too fine to see)
                         int nt = 2;                                                       // (7.12: two crossed cards a clump)
                         float th = clumpH * 1.05f * (0.8f + ((h >> 3) & 7) / 17.0f), tw = th * 0.55f, a0 = ((h >> 11) & 255) / 256.0f * 3.14159265f;
                         auto& out = gTufts[(h >> 17) & 3];
@@ -4375,7 +4441,7 @@ static void DrawGrass(IDirect3DDevice9* d, float ex, float ey, float yaw) {
                     uint32_t f = Hash(h ^ 0x51ed270bu);
                     int kind = -1; float fr = (f & 1023) / 1024.0f;
                     if (fr < 0.10f) kind = 4; else if (fr < 0.15f) kind = 0; else if (fr < 0.22f) kind = 1; else if (fr < 0.28f) kind = 2; else if (fr < 0.36f) kind = 3;
-                    if (kind >= 0 && ((f >> 27) & 3) == 0 && d2 < r2 * 0.60f) {   // (7.35: a lawn - few flowers)                     // (7.12: half as often a clump - as many as before)
+                    if (false && kind >= 0) {                                    // (7.36: no flowers - a lawn)                     // (7.12: half as often a clump - as many as before)
                         int nf = kind == 0 ? 1 + (int)((f >> 10) & 1) : kind == 4 ? 2 + (int)((f >> 10) & 1) : 2 + (int)((f >> 10) & 3);
                         for (int k2 = 0; k2 < nf; k2++) {
                             uint32_t g = Hash(f + 0x7f4a7c15u * (uint32_t)(k2 + 1));
@@ -4407,7 +4473,7 @@ static void DrawGrass(IDirect3DDevice9* d, float ex, float ey, float yaw) {
                     }
                     // 4.91: leafy plants among the grass (broad leaves fanning out from the root): a lusher, bushier floor
                     uint32_t lf = Hash(h ^ 0x2545f491u);
-                    if ((lf & 1023) < 90 && d2 < r2 * 0.70f) {
+                    if (false) {                                                 // (7.36: no leafy plants)
                         int nl = 5 + (int)((lf >> 10) % 4u);
                         float lx0 = wx + (((lf >> 14) & 63) - 32) * 0.4f, ly0 = wy + (((lf >> 20) & 63) - 32) * 0.4f;
                         float ls = 12.0f + ((lf >> 26) & 15) * 1.2f;                    // leaf length
@@ -6548,13 +6614,14 @@ static bool DrawImpl(IDirect3DDevice9* d, int vx, int vy, int vw, int vh, int fw
         meshBudget = 6;
         if (g_cfg.sprites3D) for (const Bill& b : bills) if (b.t) {
             if ((b.pid & 7) == 5) {
+                if (IsBuoy(b)) continue;                                         // (7.36: drawn as its own round body)
                 if (g_cfg.realTrees && TreeMesh(d, b.t)) any3D = true;
                 else if (Sprite3DMesh(d, b.t)) any3D = true;
             } else if (g_cfg.sprites3DAll && Sprite3DMesh(d, b.t, 1)) any3D = true;
         }
         for (size_t i = 0; i < bills.size(); i++) {
             const Bill& b = bills[i];
-            if (!Is3D(b) && !Is3DFacing(b)) {
+            if (!Is3D(b) && !Is3DFacing(b) && !(g_cfg.sprites3D && IsBuoy(b))) {
                 float hw = b.w * 0.5f, u0 = b.mirror ? 1.0f : 0.0f, u1 = 1 - u0;
                 float bx = rx, by = ry, nx = -cosf(yaw), ny = -sinf(yaw);
                 if (g_cfg.steadySprites) { float fx = b.x - ex, fy = b.y - ey, l = sqrtf(fx * fx + fy * fy); if (l > 1) { fx /= l; fy /= l; bx = fy; by = -fx; nx = -fx; ny = -fy; } }
@@ -6565,8 +6632,9 @@ static bool DrawImpl(IDirect3DDevice9* d, int vx, int vy, int vw, int vh, int fw
             }
             if ((i + 1 == bills.size() || bills[i + 1].t != b.t) && !q.empty()) { d->SetTexture(0, b.t->t); DrawTris(d, q); q.clear(); }
         }
+        if (g_cfg.sprites3D) DrawBuoys(d, bills);                          // (7.36)
         if (any3D) {
-            for (const Bill& b : bills) if (Is3D(b) && !IsTree(b)) { d->SetTexture(0, b.t->t); DrawSprite3D(d, b); }
+            for (const Bill& b : bills) if (Is3D(b) && !IsTree(b) && !IsBuoy(b)) { d->SetTexture(0, b.t->t); DrawSprite3D(d, b); }
             for (const Bill& b : bills) if (Is3DFacing(b)) { d->SetTexture(0, b.t->t); DrawSpriteFacing(d, b, ex, ey); }
             DrawTrees(d, bills);
             d->SetStreamSource(0, NULL, 0, 0);
