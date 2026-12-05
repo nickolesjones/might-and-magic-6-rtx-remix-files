@@ -6766,7 +6766,16 @@ static bool DrawImpl(IDirect3DDevice9* d, int vx, int vy, int vw, int vh, int fw
                  x1, y1, x2, y2, frac, ifoc, icx, icy, vOk ? "" : " - VIEW NOT SANE, outdoor focal kept", ex, ey, ez, eyeOk ? "camera block" : "from the party", px, py, pz, fw, fh, S, mul, cx640, cy640);
         }
     }
-    wl::Mat V = wl::ViewMatrix(ex, ey, ez, yaw, truePersp ? pitch : 0.0f);
+    // 7.73: without the enhancer, looking up and down as MM6 itself does it outdoors - the horizon moves up and down,
+    //  upright things stay upright - not as a real tilt. A real tilt makes upright lines meet far below or above the
+    //  picture's centre; RTX Remix's picture centre is not MM6's view centre (7.61), so in MM6's view they leaned to
+    //  one side, more the further one looked up or down - the world looked rolled, "drunk". RTX Remix takes this up /
+    //  down shift (it refuses only a sideways one). Outdoors the clicks (ddraw.dll's picking) use the same view.
+    float vPitch = truePersp ? pitch : 0.0f;
+    if (!Gfx_Ready() && f > 1 && (where == 2 || (C == &ctxMain && g_cfg.dx9Output == 2))) {
+        cy += f * tanf(pitch); vPitch = 0;
+    }
+    wl::Mat V = wl::ViewMatrix(ex, ey, ez, yaw, vPitch);
     // 4.98: any screen shape - the world drawn over the whole window, past the frame's own sides (the frame's 4:3 /
     // 16:9 picture stays where the enhancer puts it, the view simply goes on beyond it: no black bars)
     float eL = 0, eT = 0, eR = 0, eB = 0;
@@ -6782,7 +6791,7 @@ static bool DrawImpl(IDirect3DDevice9* d, int vx, int vy, int vw, int vh, int fw
             // 7.72: turned round the world's up axis (the party's facing), not the camera's own up: with the view
             //  tilted up or down, a turn round the camera's up rolled the horizon - the world swayed like drunk
             float th = atanf(dx / f);
-            V = wl::ViewMatrix(ex, ey, ez, yaw - th, truePersp ? pitch : 0.0f); cx = cxC;
+            V = wl::ViewMatrix(ex, ey, ez, yaw - th, vPitch); cx = cxC;
             static DWORD said = 0;
             if (GetTickCount() - said > 30000) { said = GetTickCount(); Diag("RTX camera: MM6's view centre %.0f of %d - picture centred, camera turned %.1f degrees (RTX Remix takes no off-centre camera)", cxC - dx, fw, th * 57.29578f); }
         }
