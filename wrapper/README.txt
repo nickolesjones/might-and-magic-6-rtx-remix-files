@@ -1,4 +1,4 @@
-MM6 DX9 v7.36 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v7.37 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,19 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+BUSHIER GRASS OVER ALL THE GRASS GROUND, BLENDED IN (7.37)
+  - More and bushier: more blades a clump (24 / 15 / 8 / 4 by distance),
+    spread wider and bending out softly (not straight spikes) - full, soft
+    clumps.
+  - Covers the grass areas: real blades out to the whole grass range (5000
+    with the enhancer's Grass at its highest), the painted tufts only past
+    it. [Display] GrassRange = a number to reach further (0 = the
+    enhancer's setting).
+  - Blended with the ground: the grass ground beneath is a richer, deeper
+    green and calmer (no pale, white-streaked look), so the blades grow out
+    of it instead of standing on a pale floor.
+  Heavier on the graphics card (by request).
 
 BELL BUOY AS ONE BODY; ALL-BLADE LAWN GRASS (7.36)
   - The bell buoy (MM6's "bouy" pictures) is one smooth, round 3D body:

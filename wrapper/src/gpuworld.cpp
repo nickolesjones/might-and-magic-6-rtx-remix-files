@@ -808,10 +808,10 @@ static void GroundEnhance(const wl::Image& src, wl::Image& out, bool cut) {
                 }
                 float fine = VNoise(u, v, 192, 192, 6);
                 float patch = Fbm(u, v, 4, 4, 7, 3);
-                hh = 0.4f + 0.35f * blades + 0.15f * fine;
-                k = 0.92f + 0.16f * blades + 0.06f * (fine - 0.5f);   // (7.34: softer - the blades read as grass, not white scratches)
+                hh = 0.45f + 0.2f * blades + 0.15f * fine;
+                k = 0.95f + 0.1f * blades + 0.05f * (fine - 0.5f);   // (7.34: softer; 7.37: calmer still - the grass layer the real blades grow from)
                 float dry = Smooth(0.58f, 0.8f, patch) * blades * 0.25f;          // (lighter, yellower tips here and there)
-                tr = 1 + 0.30f * dry; tg = 1 + 0.10f * dry; tb = 1 - 0.15f * dry;
+                tr = (1 + 0.30f * dry) * 0.78f; tg = (1 + 0.10f * dry) * 0.92f; tb = (1 - 0.15f * dry) * 0.72f;   // (7.37: a richer, deeper green - the blades blend into it)
                 break; }
             case 2: {   // sand: grain, ripples, specks
                 float grain = GHash(x, y, 11) - 0.5f, g2 = VNoise(u, v, 256, 256, 12) - 0.5f;
@@ -868,7 +868,7 @@ static void GroundEnhance(const wl::Image& src, wl::Image& out, bool cut) {
         for (size_t i = 0; i < out.px.size(); i += 5) { uint32_t c = out.px[i]; so += ((c >> 16) & 255) + ((c >> 8) & 255) + (c & 255); }
         for (size_t i = 0; i < src.px.size(); i++) { uint32_t c = src.px[i]; ss += ((c >> 16) & 255) + ((c >> 8) & 255) + (c & 255); }
         so /= std::max<size_t>(1, (out.px.size() + 4) / 5); ss /= std::max<size_t>(1, src.px.size());
-        float f = so > 1 ? (float)(ss / so) : 1.0f;
+        float f = so > 1 && mat != 1 ? (float)(ss / so) : 1.0f;              // (7.37: not grass - its deeper green stays)
         if (f > 0.7f && f < 1.5f && fabsf(f - 1) > 0.01f)
             for (uint32_t& c : out.px) { auto m = [&](int sft) { return (uint32_t)std::min(255.0f, ((c >> sft) & 255) * f + 0.5f); }; c = (c & 0xFF000000u) | m(16) << 16 | m(8) << 8 | m(0); }
     }
@@ -3921,6 +3921,9 @@ static void Load() {
     if (g < 0) g = 2;
     static const int R[5] = {0, 1500, 2500, 4000, 5000};
     range = R[std::max(0, std::min(4, g))];
+    // 7.37: the real grass covers the grass areas round you further - [Display] GrassRange (8000 by default; 0 = the
+    //  enhancer's Grass setting as before)
+    { int gr = (int)GetPrivateProfileIntA("Display", "GrassRange", 0, (ExeDirPath() + "MM6_DX9.ini").c_str()); if (gr > 0 && range > 0) range = std::max(range, std::min(20000, gr)); }
     if (!range) { Diag("GPU world: grass off (the enhancer's Grass setting)"); return; }
     file = CreateFileA((ExeDirPath() + "Data\\MM6GraphicsEnhancer-Grass.bin").c_str(), GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_FLAG_RANDOM_ACCESS, NULL);
     if (file == INVALID_HANDLE_VALUE) { if (!g_cfg.realGrass) range = 0; else Diag("GPU world: real grass, range %d", range); return; }
@@ -4392,7 +4395,7 @@ static void DrawGrass(IDirect3DDevice9* d, float ex, float ey, float yaw) {
                     // 4.89 / 4.90: real grass - a knee-high meadow: clumps of thin, tapering, bending blades (geometry,
                     // not pictures), now and then a seed plume, lupine spikes, campions, dandelions and daisies
                     float d2 = dx * dx + dy * dy;
-                    int nb = d2 < 700.0f * 700.0f ? 18 : d2 < r2 * 0.25f ? 12 : d2 < r2 * 0.55f ? 6 : 0;   // (7.36: real blades only near - no painted tufts there)   // (7.12: fewer blades a clump)     // (4.92: most of the grass is in the tufts below; 6.85: a fuller clump close by)
+                    int nb = d2 < 700.0f * 700.0f ? 24 : d2 < r2 * 0.25f ? 15 : d2 < r2 * 0.6f ? 8 : d2 <= r2 ? 4 : 0;   // (7.37: bushier - many blades a clump, out to the whole grass range)   // (7.12: fewer blades a clump)     // (4.92: most of the grass is in the tufts below; 6.85: a fuller clump close by)
                     float sway = rtxStill ? 0.0f : sinf(tsec * 1.3f + wx * 0.004f + wy * 0.003f) * 0.6f + sinf(tsec * 2.9f + wx * 0.011f) * 0.25f;
                     float clumpH = 26.0f + ((h >> 26) & 15) * 1.2f;           // (7.35: ankle to shin high, as a real lawn / meadow turf)      // knee high (MM6's eye is about 160 above the ground)
                     int shade = (int)((h >> 6) % 5u); if (shade == 4 && ((h >> 3) & 3)) shade = (int)((h >> 9) & 3);   // (dry blades: fewer)
@@ -4414,9 +4417,9 @@ static void DrawGrass(IDirect3DDevice9* d, float ex, float ey, float yaw) {
                     };
                     for (int bl = 0; bl < nb; bl++) {
                         uint32_t g = Hash(h + 0x9e3779b9u * (uint32_t)(bl + 1));
-                        float ra = (g & 255) / 256.0f * 6.2831853f, rr = sqrtf(((g >> 8) & 255) / 256.0f) * 30.0f;
+                        float ra = (g & 255) / 256.0f * 6.2831853f, rr = sqrtf(((g >> 8) & 255) / 256.0f) * 42.0f;
                         float hgt = clumpH * (0.45f + ((g >> 16) & 63) / 100.0f);
-                        float bend = hgt * (0.10f + ((g >> 28) & 15) / 45.0f);
+                        float bend = hgt * (0.22f + ((g >> 28) & 15) / 32.0f);         // (7.37: bending out more - a bushy, soft clump, not straight spikes)
                         int sh = bl % 4 == 3 ? (int)((g >> 24) % 5u) : shade;
                         // (6.85: each blade swaying a little on its own as well, finer)
                         float own = (sway != 0.0f) ? sinf(tsec * (2.2f + ((g >> 4) & 7) * 0.25f) + (g & 63) * 0.1f) * 0.12f : 0.0f;
@@ -4424,7 +4427,7 @@ static void DrawGrass(IDirect3DDevice9* d, float ex, float ey, float yaw) {
                     }
                     // 4.92: Skyrim-like tufts - each clump three crossed cards of a painted tuft (70 thin blades fanning out
                     // from the root, dark below, light and partly dry at the tips): thick, soft, swaying grass
-                    if (d2 >= r2 * 0.40f) {                                          // (7.36: painted tufts only far off, where blades would be too fine to see)
+                    if (d2 > r2) {                                                   // (7.37: painted tufts only past the grass range, the far ring)
                         int nt = 2;                                                       // (7.12: two crossed cards a clump)
                         float th = clumpH * 1.05f * (0.8f + ((h >> 3) & 7) / 17.0f), tw = th * 0.55f, a0 = ((h >> 11) & 255) / 256.0f * 3.14159265f;
                         auto& out = gTufts[(h >> 17) & 3];
