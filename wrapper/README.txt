@@ -1,4 +1,4 @@
-MM6 DX9 v7.24 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v7.25 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,13 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+THE WATER A LITTLE MORE SEE-THROUGH (7.25, RTX Remix)
+  The blue under the water lies deeper (80 units down, was 45) and the
+  water's own colour builds up over more water (190 units, was 140): more
+  of the bed shows through in the shallows and along the shore, the deep
+  water still blue. [Display] RtxWaterFloor = 80. (The water mod is
+  rewritten - start the game twice.)
 
 IN-GAME STATISTICS; RTX REMIX'S ENHANCED ASSETS ON (7.24)
   - In-game statistics: the game menu's Experimental page, "In-game
