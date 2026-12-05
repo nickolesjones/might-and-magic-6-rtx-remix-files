@@ -749,6 +749,23 @@ static bool SmoothSprite(const wl::Image& src, wl::Image& im) { return CpuAvx2()
 //  small stones, lit from above, a dry crack or two; rock - grit and fine cracks; snow - soft crust sparkle. The detail
 //  repeats with the tile (no seams), keeps the tile's own colours and its pattern, and is lit a little from above
 //  (relief). A shore tile keeps its see-through water part. [Display] RealGround = 0 for the tiles as they were.
+// 7.38: only what is in view is animated - the view's six planes (from the camera of this frame's world draw); a thing
+//  (a sphere) entirely outside them is not moved, built or drawn this frame. A margin so nothing pops at the edges.
+static bool AnimInViewOnly() { static int v = -1; if (v < 0) v = GetPrivateProfileIntA("Display", "AnimateInViewOnly", 1, (ExeDirPath() + "MM6_DX9.ini").c_str()) != 0; return v != 0; }   // ([Display] AnimateInViewOnly)
+static float g_fr[6][4]; static bool g_frOk = false;
+static void SetFrustum(const wl::Mat& V, const wl::Mat& P) {
+    float M[4][4]; for (int i = 0; i < 4; i++) for (int j = 0; j < 4; j++) { float a = 0; for (int k = 0; k < 4; k++) a += V.m[i][k] * P.m[k][j]; M[i][j] = a; }
+    auto col = [&](int j, float* o) { for (int i = 0; i < 4; i++) o[i] = M[i][j]; };
+    float c0[4], c1[4], c2[4], c3[4]; col(0, c0); col(1, c1); col(2, c2); col(3, c3);
+    for (int i = 0; i < 4; i++) { g_fr[0][i] = c3[i] + c0[i]; g_fr[1][i] = c3[i] - c0[i]; g_fr[2][i] = c3[i] + c1[i]; g_fr[3][i] = c3[i] - c1[i]; g_fr[4][i] = c2[i]; g_fr[5][i] = c3[i] - c2[i]; }
+    for (auto& pl : g_fr) { float l = sqrtf(pl[0] * pl[0] + pl[1] * pl[1] + pl[2] * pl[2]); if (l > 1e-9f) for (float& v : pl) v /= l; }
+    g_frOk = true;
+}
+static bool InView(float x, float y, float z, float r) {
+    if (!g_frOk || !AnimInViewOnly()) return true;
+    for (int i = 0; i < 5; i++) if (g_fr[i][0] * x + g_fr[i][1] * y + g_fr[i][2] * z + g_fr[i][3] < -(r + 120.0f)) return false;   // (not the far plane)
+    return true;
+}
 static bool g_groundUp = false;                                         // (set while BuildOutdoor loads the ground tiles)
 static bool RealGroundOn() { static int v = -1; if (v < 0) v = GetPrivateProfileIntA("Display", "RealGround", 1, (ExeDirPath() + "MM6_DX9.ini").c_str()) != 0; return v != 0; }
 static inline float GHash(int x, int y, uint32_t s) { uint32_t h = (uint32_t)x * 374761393u + (uint32_t)y * 668265263u + s * 2246822519u; h = (h ^ (h >> 13)) * 1274126177u; return ((h ^ (h >> 16)) & 0xFFFF) / 65535.0f; }
@@ -4165,6 +4182,7 @@ static void DrawReeds3D(IDirect3DDevice9* d, float ex, float ey) {
     auto H1 = [](uint32_t h) { h ^= h >> 16; h *= 0x7feb352dU; h ^= h >> 15; h *= 0x846ca68bU; h ^= h >> 16; return (h & 0xFFFFFF) / 16777216.0f; };
     for (const ReedC& r : reeds) {
         float dx = r.x - ex, dy = r.y - ey, dd = dx * dx + dy * dy; if (dd > RANGE * RANGE) continue;
+        if (!InView(r.x, r.y, r.z + SIZE * r.s * 0.5f, SIZE * r.s)) continue;   // (7.38: only the reeds in view are built and swayed)
         bool nearC = dd < NEAR_ * NEAR_;
         // the gust over this clump: a slow wave across the map along the wind, and a quicker flutter
         float gust = sinf(tsec * 1.1f - (r.x * 30 + r.y * 12) * 0.00009f + r.ph * 0.3f) * 0.5f + 0.5f;
@@ -4390,6 +4408,7 @@ static void DrawGrass(IDirect3DDevice9* d, float ex, float ey, float yaw) {
                 for (size_t m = 0; m + 3 < boxes.size() && !blocked; m += 4) blocked = wx > boxes[m] && wx < boxes[m + 2] && wy > boxes[m + 1] && wy < boxes[m + 3];
                 for (size_t m = 0; m + 2 < decs.size() && !blocked; m += 3) { float ddx = wx - decs[m], ddy = wy - decs[m + 1]; blocked = ddx * ddx + ddy * ddy < decs[m + 2] * decs[m + 2]; }
                 if (blocked) continue;
+                if (swayMode == 2 && !InView(wx, wy, a + 30, 90)) continue;          // (7.38: the swaying grass only where you look)
                 float z = fx >= fy ? a + (bq - a) * fx + (c - bq) * fy : a + (c - dq) * fx + (dq - a) * fy;
                 if (real) {
                     // 4.89 / 4.90: real grass - a knee-high meadow: clumps of thin, tapering, bending blades (geometry,
@@ -5129,6 +5148,7 @@ static void DrawSeaLife(IDirect3DDevice9* d, bool ghost = false) {
         static std::vector<wl::Vtx> fv; fv.clear();
         for (const FishSchool& fs : fishSchools) {
             if ((fs.x - lastEx) * (fs.x - lastEx) + (fs.y - lastEy) * (fs.y - lastEy) > 6000.0f * 6000.0f) continue;
+            if (!InView(fs.x, fs.y, fs.z, fs.r + 80)) continue;                  // (7.38: only the schools in view swim)
             for (int i = 0; i < fs.n; i++) {
                 float ang = fs.ph + tsec * fs.sp + i * 0.32f, rr = fs.r * (0.8f + 0.2f * sinf(i * 1.7f + tsec * 0.6f));
                 float fx = fs.x + cosf(ang) * rr, fy = fs.y + sinf(ang) * rr, fz = fs.z + 6.0f * sinf(i * 2.1f + tsec);
@@ -5353,6 +5373,8 @@ static void BuildWaves(const std::vector<BedV>& src, float ex, float ey, float e
     std::vector<BedV> g((N + 1) * (N + 2) / 2);
     for (size_t i = 0; i + 2 < src.size(); i += 3) {
         const BedV &A = src[i], &B = src[i + 1], &C = src[i + 2];
+        { float mx = (A.x + B.x + C.x) / 3, my = (A.y + B.y + C.y) / 3, mz = (A.z + B.z + C.z) / 3, rr2 = std::max(fabsf(A.x - mx), std::max(fabsf(B.x - mx), fabsf(C.x - mx))) + std::max(fabsf(A.y - my), std::max(fabsf(B.y - my), fabsf(C.y - my)));
+          if (!InView(mx, my, mz, rr2 + 30)) continue; }                     // (7.38: only the waves in view are moved and made)
         float dA = ((A.c >> 16) & 255) * (900.0f / 255), dB = ((B.c >> 16) & 255) * (900.0f / 255), dC = ((C.c >> 16) & 255) * (900.0f / 255);
         int gi = 0;
         for (int a = 0; a <= N; a++) for (int b = 0; a + b <= N; b++) {
@@ -6199,6 +6221,7 @@ static bool DrawImpl(IDirect3DDevice9* d, int vx, int vy, int vw, int vh, int fw
     wl::Mat P = wl::ProjMatrix(f, cx + eL, cy + eT, (float)fw + eL + eR, (float)fh + eT + eB, 16.0f, 320000.0f);   // (7.05: far 90000 -> 320000: the far water and the sea to the horizon)
     wl::Mat I = {{{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {0, 0, 0, 1}}};
     lastV = V; lastP = P; lastYaw = yaw; lastEx = ex; lastEy = ey;
+    if (C == &ctxMain) SetFrustum(V, P);                               // (7.38)
     if (C == &ctxMain && drawLit) { rxV = V; rxP = P; rxVX = vx; rxVY = vy; rxVW = vw; rxVH = vh; rxAt = GetTickCount(); }   // (6.03: the RTX sky drawn to match)
 
     // geometry

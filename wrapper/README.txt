@@ -1,4 +1,4 @@
-MM6 DX9 v7.37 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v7.38 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,15 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+ONLY WHAT YOU SEE IS ANIMATED (7.38, performance)
+  The things rebuilt and moved every frame are now only worked on where you
+  are looking (inside the view, with a margin so nothing pops in at the
+  edges): the swaying grass round you, the reeds and cattails, the moving
+  waves and the fish. Behind you and off to the sides nothing is built or
+  moved - much less work each frame, more frames a second. (The still
+  parts - the far grass, terrain, trees, buildings - are unchanged.)
+  [Display] AnimateInViewOnly = 0 to animate everything as before.
 
 BUSHIER GRASS OVER ALL THE GRASS GROUND, BLENDED IN (7.37)
   - More and bushier: more blades a clump (24 / 15 / 8 / 4 by distance),
