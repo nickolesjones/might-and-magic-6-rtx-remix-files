@@ -515,7 +515,8 @@ bool Hud_Mouse(HWND h, UINT m, LPARAM l) {
 
 void Hud_Tick() {
     if (!lcsInit) { InitializeCriticalSection(&lcs); lcsInit = true; }
-    bool want = g_companion && g_cfg.ownHud && g_cfg.dx9Output != 0 && GpuWorld_Enabled();
+    bool GePresent_RegularFillWanted();
+    bool want = g_companion && g_cfg.ownHud && g_cfg.dx9Output != 0 && (GpuWorld_Enabled() || GePresent_RegularFillWanted());   // (7.87: MM6's own world over the window too)
     Gfx_HudWant(want ? 1 : 0);
     g_want = want;
     if (!want) { g_shown = false; return; }

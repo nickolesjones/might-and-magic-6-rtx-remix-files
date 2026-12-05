@@ -937,14 +937,14 @@ bool Gfx_Weather(float& cloud, float& rain, float& storm, int& mode, bool& roof,
 // what is drawn under the cursor. The game view (the enhancer moves its own HUD clicks there) is left as it is.
 static WNDPROC stretchPrev = nullptr; static HWND stretchWnd = 0;
 static bool LoadInset(RECT& d, RECT& b); static bool LgOnLoad(); static bool RenderRect(RECT& r); static int LgI4(uint32_t a);
-bool GePresent_GfBox(RECT& r); bool GePresent_NoGeFull();
+bool GePresent_GfBox(RECT& r); bool GePresent_NoGeFull(); bool GePresent_NoGeBox(RECT& r);
 static LRESULT CALLBACK StretchProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     if (Hud_Mouse(h, m, l)) return 0;                     // 4.87: MM6 DX9's HUD takes its clicks itself
     // 7.82: the game view over the whole window - a click outside MM6's own 3D view area would press one of MM6's old
     //  interface buttons (hidden under the world there): left out
     if (m >= WM_LBUTTONDOWN && m <= WM_MBUTTONDBLCLK && GePresent_NoGeFull() && LgI4(0x4BCDD8) == 0 && LgI4(0x5F811C) == -1) {
-        RECT B;
-        if (GePresent_GfBox(B) && B.right > B.left && B.bottom > B.top) {
+        RECT B;   // (7.87: where MM6's frame is shown - the regular world's box is not GrayFace's)
+        if (GePresent_NoGeBox(B) && B.right > B.left && B.bottom > B.top) {
             int x = (short)LOWORD(l), y = (short)HIWORD(l);
             int mx = (int)((x - B.left) * 640LL / (B.right - B.left)), my = (int)((y - B.top) * 480LL / (B.bottom - B.top));
             int x1 = LgI4(0x9DE398), y1 = LgI4(0x9DE39C), x2 = LgI4(0x9DE3A0), y2 = LgI4(0x9DE3A4);

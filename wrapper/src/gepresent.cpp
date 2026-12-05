@@ -61,9 +61,20 @@ static bool GeInstalled() {
 // 7.59: MM6 DX9 shows MM6's frames itself (RTX mode, no enhancer frames): DxWrapper's own picture of them did not show
 //  in RTX Remix (a plain blue-grey screen: its one textured quad was not taken as the interface)
 static bool remixMode = false;            // DxWrapper's device taken (RTX Remix's, or Windows' Direct3D 9 without the enhancer, 7.77)
+// 7.87: MM6's own (regular) 3D world - the GPU world switched off - over the whole window at the right proportions. MM6
+//  draws its world into a 4:3 box of its 640x480 frame; stretched over a 16:9 screen, people and buildings came out
+//  a third too wide. Now its 3D view is scaled the same both ways to cover the window (a little of its top and bottom
+//  left out instead of everything pulled sideways), MM6 DX9's own HUD over it as in RTX mode, and the mouse mapped to
+//  the same spot of MM6's view. [Display] RegularWorldFill = 0: MM6's own interface, stretched, as before.
+static bool RegularFillWanted() {
+    static int cfg = -1; if (cfg < 0) cfg = GetPrivateProfileIntA("Display", "RegularWorldFill", 1, (ExeDirPath() + "MM6_DX9.ini").c_str()) ? 1 : 0;
+    return cfg == 1 && g_cfg.dx9Output != 0 && g_cfg.ownHud && g_companion && !GpuWorld_Enabled();
+}
+bool GePresent_RegularFillWanted() { return RegularFillWanted(); }
+static RECT regBox = {0, 0, 0, 0}; static DWORD regAt = 0;   // where MM6's whole 640x480 frame would lie for that view
 static bool NoGeRoute() {
     static int on = -1; if (on < 0) on = GetPrivateProfileIntA("Display", "NoEnhancerWorld", 1, (ExeDirPath() + "MM6_DX9.ini").c_str()) ? 1 : 0;
-    if (!on || !remixMode || g_cfg.dx9Output == 0 || !GpuWorld_Enabled()) return false;   // (7.77: the regular Direct3D 9 mode too)
+    if (!on || !remixMode || g_cfg.dx9Output == 0 || !(GpuWorld_Enabled() || RegularFillWanted())) return false;   // (7.77: the regular Direct3D 9 mode too)
     if (lastGeFrame && GetTickCount() - lastGeFrame < 1500) return false;
     return true;
 }
@@ -83,7 +94,7 @@ static int noGeBoxMode = -1; static DWORD noGeShownAt = 0; static HWND noGeWnd =
 //  no off-centre camera, so the camera had to be turned (7.61) and everything upright leaned and swam towards one side
 //  when turning or looking up and down - the "drunk" look. With the world filling the screen its centre is the
 //  screen's centre: no turn, nothing leans. [Display] FullView = 0: MM6's own interface as before.
-static DWORD noGeFullAt = 0; static bool noGeFullNow = false;
+static DWORD noGeFullAt = 0; static bool noGeFullNow = false; static bool regFrameNow = false;
 static bool NoGeFullWanted() {
     static int cfg = -1; if (cfg < 0) cfg = GetPrivateProfileIntA("Display", "FullView", 1, (ExeDirPath() + "MM6_DX9.ini").c_str()) ? 1 : 0;
     return cfg == 1 && g_cfg.dx9Output != 0 && g_cfg.ownHud && GpuWorld_Enabled();
@@ -128,6 +139,7 @@ bool GePresent_GfBox(RECT& r) {
 bool GePresent_NoGe() { return noGeActive; }   // 7.74: MM6's own frame shown (no enhancer) - the own HUD is not drawn over it
 bool GePresent_NoGeBox(RECT& r) {
     if (!noGeShownAt || GetTickCount() - noGeShownAt > 400 || !noGeWnd) return false;
+    if (regAt && GetTickCount() - regAt < 400) { r = regBox; return r.right > r.left; }   // (7.87)
     RECT c; if (!GetClientRect(noGeWnd, &c) || c.right <= 0) return false;
     RECT gf; NoGeShowBox(noGeWnd, c, r, gf); return true;
 }
@@ -145,6 +157,40 @@ static bool NoGeFrame(HWND wnd, bool keyView) {
         const int32_t* v = (const int32_t*)(uintptr_t)VIEW;
         if (v[0] >= 0 && v[1] >= 0 && v[2] > v[0] + 100 && v[3] > v[1] + 100 && v[2] < W && v[3] < H) { x1 = v[0]; y1 = v[1]; x2 = v[2]; y2 = v[3]; }
     }
+    // 7.87: MM6's own world (the GPU world off): its 3D view over the whole window, scaled the same both ways
+    if (!GpuWorld_Enabled()) {
+        if (!keyView) return false;
+        RECT c; GetClientRect(wnd, &c); if (c.right <= 0 || c.bottom <= 0) return false;
+        RECT box, gfBox; NoGeShowBox(wnd, c, box, gfBox);
+        const bool fill = !(GetAsyncKeyState(VK_RBUTTON) & 0x8000);   // (right button held: MM6's frame as it is, for its information boxes)
+        int sx = 0, sy = 0, sw = W, sh = H, dx = box.left, dy = box.top, dw = box.right - box.left, dh = box.bottom - box.top;
+        if (fill) {
+            int vw = x2 - x1 + 1, vh = y2 - y1 + 1;
+            double k = std::max(c.right / (double)vw, c.bottom / (double)vh);
+            sw = std::max(16, std::min(vw, (int)(c.right / k + 0.5))); sh = std::max(16, std::min(vh, (int)(c.bottom / k + 0.5)));
+            sx = x1 + (vw - sw) / 2; sy = y1 + (vh - sh) / 2;
+            dx = 0; dy = 0; dw = c.right; dh = c.bottom;
+            double kx = c.right / (double)sw, ky = c.bottom / (double)sh;
+            regBox = RECT{(LONG)(-sx * kx), (LONG)(-sy * ky), (LONG)((640 - sx) * kx), (LONG)((480 - sy) * ky)};
+            regAt = GetTickCount(); noGeFullAt = regAt;
+        } else { regAt = 0; noGeFullAt = 0; }
+        GpuWorld_SetFullView(false, 1.0f, gfBox, (int)c.right, (int)c.bottom);
+        { static int lastF = -1; if (lastF != (int)fill) { lastF = fill; Diag("Regular world (GPU world off): %s", fill ? "MM6's own 3D view over the whole window at its own proportions (part of its top and bottom left out), MM6 DX9's own HUD over it ([Display] RegularWorldFill=1)" : "MM6's frame as it is while the right button is held"); } }
+        { static DWORD n = 0; if (fill && GetTickCount() - n > 10000) { n = GetTickCount(); Diag("Regular world: MM6's view %d,%d - %d,%d, shown part %d,%d %dx%d -> window %ldx%ld (x%.2f)", x1, y1, x2, y2, sx, sy, sw, sh, c.right, c.bottom, c.right / (double)sw); } }
+        struct { BITMAPINFOHEADER h; DWORD m[3]; } bi = {};
+        bi.h.biSize = sizeof(BITMAPINFOHEADER); bi.h.biWidth = W; bi.h.biHeight = -H; bi.h.biPlanes = 1; bi.h.biBitCount = 16; bi.h.biCompression = BI_BITFIELDS;
+        bi.m[0] = 0xF800; bi.m[1] = 0x07E0; bi.m[2] = 0x001F;
+        if (!csInit) { InitializeCriticalSection(&cs); csInit = true; }
+        EnterCriticalSection(&cs);
+        noGeFrameNow = true; noGeFullNow = fill; regFrameNow = fill;
+        bool ok = BlitShared(fr.data(), (const BITMAPINFO*)&bi, sx, sy, sw, sh, dx, dy, dw, dh, wnd);
+        if (ok) { noGeShownAt = GetTickCount(); noGeWnd = wnd; }
+        noGeFrameNow = false; noGeFullNow = false; regFrameNow = false;
+        LeaveCriticalSection(&cs);
+        if (ok) (g_diag.shownRemix++, Stat_Frame());
+        return ok;
+    }
+    regAt = 0;
     // (MM6's right-click information boxes are drawn into its own frame in the game view: while the right button is
     //  held MM6's frame is shown as before, so they can be read)
     const bool full = keyView && NoGeFullWanted() && !(GetAsyncKeyState(VK_RBUTTON) & 0x8000);
@@ -230,7 +276,7 @@ static bool RouteNoGe(HWND w) {
         //  on): its screen-space quad, drawn first, started RTX Remix's interface layer before the world was drawn - the
         //  world under a menu came out flat (not path-traced)
         bool mine = false;
-        if (route && (view || !GeInstalled()) && wnd) {
+        if (route && (view || (!GeInstalled() && GpuWorld_Enabled())) && wnd) {   // (7.87: the regular world: the game view only)
             bool was = noGeActive;
             mine = NoGeFrame(wnd, view);
             noGeActive = mine;
@@ -677,7 +723,7 @@ static bool BlitShared(const void* bits, const BITMAPINFO* bmi, int sx, int sy, 
         if (lastBox != bx0 + by0 * 7 + bx1 * 13 + by1 * 17) { lastBox = bx0 + by0 * 7 + bx1 * 13 + by1 * 17; Diag("RTX: interface over the world as a screen-space draw (world box %d,%d - %d,%d of %dx%d)", bx0, by0, bx1, by1, sw, sh); }
     }
     (void)q;
-    if (keyed && !menuKey && (!noGeFrameNow || noGeFullNow)) DrawHudOverlay(d, (int)bd.Width, (int)bd.Height);   // (7.58: not over MM6's own interface)   // 4.98: MM6 DX9's HUD over the whole window
+    if (((keyed && !menuKey) || regFrameNow) && (!noGeFrameNow || noGeFullNow)) DrawHudOverlay(d, (int)bd.Width, (int)bd.Height);   // (7.58: not over MM6's own interface)   // 4.98: MM6 DX9's HUD over the whole window
     // 4.79: the old picture fading out on top (screen space, like the interface)
     if (prevTex) {
         float t = (GetTickCount() - fadeAt) / 250.0f;
