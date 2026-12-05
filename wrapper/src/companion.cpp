@@ -213,7 +213,7 @@ static LRESULT CALLBACK OvProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     switch (m) {
     case WM_MOUSEACTIVATE: return MA_NOACTIVATE;
     case WM_SETCURSOR: SetCursor(LoadCursor(NULL, IDC_ARROW)); return TRUE;
-    case WM_MOUSEMOVE: case WM_LBUTTONDOWN: case WM_RBUTTONDOWN:
+    case WM_MOUSEMOVE: case WM_LBUTTONDOWN: case WM_LBUTTONUP: case WM_RBUTTONDOWN:
         if (h == ov) { int x, y; OvToCanvas(l, x, y); Menu_Mouse(m, x, y, 0); }
         return 0;
     case WM_MOUSEWHEEL: Menu_Mouse(m, 0, 0, (short)HIWORD(w)); return 0;
@@ -991,7 +991,7 @@ static LRESULT CALLBACK StretchProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     if (WideChar_Active() && m >= WM_MOUSEMOVE && m <= WM_MOUSEWHEEL) {   // 7.99: the redrawn character screen takes the mouse
         RECT cr; GetClientRect(h, &cr);
         if (m == WM_MOUSEWHEEL) WideChar_Mouse(m, 0, 0, (short)HIWORD(w), cr.bottom);
-        else if (m == WM_MOUSEMOVE || m == WM_LBUTTONDOWN || m == WM_RBUTTONDOWN) WideChar_Mouse(m, (short)LOWORD(l), (short)HIWORD(l), 0, cr.bottom);
+        else if (m == WM_MOUSEMOVE || m == WM_LBUTTONDOWN || m == WM_LBUTTONUP || m == WM_RBUTTONDOWN) WideChar_Mouse(m, (short)LOWORD(l), (short)HIWORD(l), 0, cr.bottom);
         return 0;
     }
     if (Hud_Mouse(h, m, l)) return 0;                     // 4.87: MM6 DX9's HUD takes its clicks itself

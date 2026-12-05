@@ -1,4 +1,4 @@
-MM6 DX9 v8.26 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v8.27 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,14 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+CHESTS: CHEST AND BACKPACK SIDE BY SIDE; GOLD TO THE GOLD (8.27)
+  - The chest page shows the chest and the hero's backpack side by side. Drag an item from one to the other (or
+    within the backpack to move it); a click moves an item across - a chest item into the backpack, a backpack item
+    into the chest (the first place it fits). The dragged item follows the mouse.
+  - Controller: X on the chest page takes everything ("Take all (X)").
+  - Gold taken from a chest (one item or Take all) goes to the party's gold, not into the backpack as an item; the
+    same for gold someone gives you in a house (it used to be put away into the pack).
 
 THE SPELL BOOK REDRAWN (8.26)
   - The spell book is drawn anew: the open school's eleven spells on a parchment spread (with the book's fold), each

@@ -1615,7 +1615,7 @@ static void CharPad(int a) {
     case MN_TABNEXT: CharTab(1); break;
     case MN_HEROPREV: CharHero(-1); break;
     case MN_HERONEXT: CharHero(1); break;
-    case MN_RESET: if (chTab == 2) CharHold(); else CharHero(1); break;
+    case MN_RESET: if (chTab == 5) { if (!chChest.empty() && !chPend) { chPend = Gfx_Command(15, chHero, 0, 0, 0, nullptr); chStatus = "Taking everything..."; Changed(); } } else if (chTab == 2) CharHold(); else CharHero(1); break;   // (8.27: X on the chest: take all)
     case MN_ALT: break;                                     // (8.02: one character screen - no classic one)
     case MN_BACK: if (chHeld) { chHeld = 0; chStatus = "Let go."; Changed(); } else Menu_Close(); break;
     }
@@ -1663,6 +1663,18 @@ static const CItem* BagItemAt(const CHero& h, int cx, int cy) {
     for (auto& it : h.items) if (it.where == 'B' && cx >= it.x && cx < it.x + it.w && cy >= it.y && cy < it.y + it.h) return &it;
     return nullptr;
 }
+// 8.27: the chest page - the chest's grid and the hero's backpack side by side, items dragged between them
+struct ChGeom { int C, cx, cy, bx, by, tx, ty; };
+static ChGeom ChestGeom() {
+    ChGeom g; int avail = CH_CR - INV_X, gap = 44;
+    g.C = std::min({INV_C, (avail - gap) / std::max(1, chChestW + 14), (CH_CB - 150 - INV_Y) / std::max(9, chChestH)});
+    g.cx = INV_X; g.cy = INV_Y; g.bx = INV_X + chChestW * g.C + gap; g.by = INV_Y;
+    g.tx = INV_X; g.ty = INV_Y + std::max(chChestH, 9) * g.C + 20;
+    return g;
+}
+static int chDragFrom = 0, chDragIdx = 0, chDragX = 0, chDragY = 0;   // (1 chest, 2 backpack)
+static int chHoverGrid = 0;
+static const CItem* ItemByIdx(const CHero& h, int idx);
 static void CharMouse(UINT msg, int x, int y, int wheel) {
     CharLayout();
     if (msg == WM_MOUSEWHEEL) { if (chTab != 2) { chScroll = std::max(0, chScroll + (wheel > 0 ? -2 : 2)); Changed(); } return; }
@@ -1672,18 +1684,38 @@ static void CharMouse(UINT msg, int x, int y, int wheel) {
         Menu_Close(); return;
     }
     if (msg == WM_MOUSEMOVE && chTab == 3) { int hit = EqHit(x, y); if (hit >= 0 && hit != chEq) { chEq = hit; Changed(); } return; }
-    if (chTab == 5) {                                       // 8.04: the chest page
-        int C = std::min(INV_C + 8, (CH_CB - 230 - INV_Y) / std::max(1, chChestH));
-        bool inGrid = x >= INV_X && x < INV_X + chChestW * C && y >= INV_Y && y < INV_Y + chChestH * C;
-        if (msg == WM_MOUSEMOVE) { if (inGrid) { int cx = (x - INV_X) / C, cy = (y - INV_Y) / C; if (cx != chCx || cy != chCy) { chCx = cx; chCy = cy; Changed(); } } return; }
-        if (msg == WM_LBUTTONDOWN) {
-            int bx = INV_X + chChestW * C + 40, by = INV_Y;
-            if (x >= bx && x < bx + 260 && y >= by && y < by + 54 && !chChest.empty() && !chPend) { chPend = Gfx_Command(15, chHero, 0, 0, 0, nullptr); chStatus = "Taking everything..."; Changed(); return; }
-            if (inGrid && !chPend) {
-                int cx = (x - INV_X) / C, cy = (y - INV_Y) / C;
-                for (auto& it : chChest) if (cx >= it.x && cx < it.x + it.w && cy >= it.y && cy < it.y + it.h) { chPend = Gfx_Command(14, chHero, it.idx, 0, 0, nullptr); chStatus = "Taking " + it.name + "..."; Changed(); return; }
-            }
+    if (chTab == 5) {                                       // 8.04 / 8.27: the chest page
+        ChGeom g = ChestGeom(); const CHero& hh = heroes[chHero];
+        bool inChest = x >= g.cx && x < g.cx + chChestW * g.C && y >= g.cy && y < g.cy + chChestH * g.C;
+        bool inBag = x >= g.bx && x < g.bx + 14 * g.C && y >= g.by && y < g.by + 9 * g.C;
+        int ccx = inChest ? (x - g.cx) / g.C : -1, ccy = inChest ? (y - g.cy) / g.C : -1, bcx = inBag ? (x - g.bx) / g.C : -1, bcy = inBag ? (y - g.by) / g.C : -1;
+        if (msg == WM_MOUSEMOVE) {
+            int grid = inChest ? 1 : inBag ? 2 : 0, cx = inChest ? ccx : bcx, cy = inChest ? ccy : bcy;
+            if (grid != chHoverGrid || (grid && (cx != chCx || cy != chCy)) || chDragFrom) { chHoverGrid = grid; if (grid) { chCx = cx; chCy = cy; } chDragX = x; chDragY = y; Changed(); }
+            return;
         }
+        if (msg == WM_LBUTTONDOWN) {
+            if (x >= g.tx && x < g.tx + 300 && y >= g.ty && y < g.ty + 54 && !chChest.empty() && !chPend) { chPend = Gfx_Command(15, chHero, 0, 0, 0, nullptr); chStatus = "Taking everything..."; Changed(); return; }
+            if (inChest) for (auto& it : chChest) if (ccx >= it.x && ccx < it.x + it.w && ccy >= it.y && ccy < it.y + it.h) { chDragFrom = 1; chDragIdx = it.idx; chDragX = x; chDragY = y; Changed(); return; }
+            if (inBag) if (const CItem* it = BagItemAt(hh, bcx, bcy)) { chDragFrom = 2; chDragIdx = it->idx; chDragX = x; chDragY = y; Changed(); return; }
+        }
+        if (msg == WM_LBUTTONUP && chDragFrom) {
+            int from = chDragFrom, idx = chDragIdx; chDragFrom = 0; chDragIdx = 0; Changed();
+            if (chPend) return;
+            if (from == 1 && (inBag || inChest)) {         // (a chest item dropped on the backpack - or just clicked: into the backpack)
+                for (auto& it : chChest) if (it.idx == idx) { chPend = Gfx_Command(14, chHero, idx, 0, 0, nullptr); chStatus = "Taking " + it.name + "..."; break; }
+                return;
+            }
+            if (from == 2 && inBag) {                      // (a backpack item moved in the backpack - or just clicked: into the chest)
+                const CItem* it = ItemByIdx(hh, idx); const CItem* at = BagItemAt(hh, bcx, bcy);
+                if (at && at->idx == idx) { chPend = Gfx_Command(17, chHero, idx, 0, 0, nullptr); chStatus = "Putting " + (it ? it->name : std::string("it")) + " into the chest..."; }
+                else if (!at) { chPend = Gfx_Command(11, chHero, idx, bcx, bcy, nullptr); chStatus = "Moving " + (it ? it->name : std::string("it")) + "..."; }
+                return;
+            }
+            if (from == 2 && inChest) { const CItem* it = ItemByIdx(hh, idx); chPend = Gfx_Command(17, chHero, idx, 0, 0, nullptr); chStatus = "Putting " + (it ? it->name : std::string("it")) + " into the chest..."; return; }
+            return;
+        }
+        if (msg == WM_LBUTTONUP) return;
     }
     if (msg == WM_MOUSEMOVE && chTab == 2) {
         int cx = -1, cy = -1;
@@ -2016,30 +2048,42 @@ static void DrawChar() {
         if (!n) Text(CH_CX + 20, CH_CY + 60, "No skills.", fRow, G_DIM);
     } else if (chTab == 3) {
         DrawDoll(h);
-    } else if (chTab == 5) {                                // 8.04: the chest
-        Text(INV_X, CH_CY + 12, "CHEST  -  click an item to take it into " + (h.ok ? h.name : std::string("the hero")) + "'s backpack", fSmall, G_GOLD, DT_LEFT, 900);
-        int C = std::min(INV_C + 8, (CH_CB - 230 - INV_Y) / std::max(1, chChestH));
-        RRect(INV_X - 6, INV_Y - 6, INV_X + chChestW * C + 6, INV_Y + chChestH * C + 6, 10, G_GLASS2, RGB(92, 76, 48));
-        for (int cy = 0; cy < chChestH; cy++) for (int cx = 0; cx < chChestW; cx++) {
-            int l = INV_X + cx * C, t = INV_Y + cy * C;
-            RRect(l + 1, t + 1, l + C - 1, t + C - 1, 4, RGB(16, 14, 12), RGB(36, 32, 26));
-        }
-        const CChestItem* hot = nullptr;
+    } else if (chTab == 5) {                                // 8.04 / 8.27: the chest and the backpack side by side
+        ChGeom g = ChestGeom();
+        Text(g.cx, CH_CY + 12, "CHEST", fSmall, G_GOLD, DT_LEFT, 400);
+        Text(g.bx, CH_CY + 12, "BACKPACK", fSmall, G_GOLD, DT_LEFT, 600);
+        Text(CH_CR, CH_CY + 12, "drag items between them - a click moves one across", fSmall, G_DIM, DT_RIGHT, 640);
+        RRect(g.cx - 6, g.cy - 6, g.cx + chChestW * g.C + 6, g.cy + chChestH * g.C + 6, 10, G_GLASS2, RGB(92, 76, 48));
+        RRect(g.bx - 6, g.by - 6, g.bx + 14 * g.C + 6, g.by + 9 * g.C + 6, 10, G_GLASS2, RGB(92, 76, 48));
+        for (int cy = 0; cy < chChestH; cy++) for (int cx = 0; cx < chChestW; cx++) { int l = g.cx + cx * g.C, t = g.cy + cy * g.C; RRect(l + 1, t + 1, l + g.C - 1, t + g.C - 1, 4, RGB(16, 14, 12), RGB(36, 32, 26)); }
+        for (int cy = 0; cy < 9; cy++) for (int cx = 0; cx < 14; cx++) { int l = g.bx + cx * g.C, t = g.by + cy * g.C; RRect(l + 1, t + 1, l + g.C - 1, t + g.C - 1, 4, RGB(16, 14, 12), RGB(36, 32, 26)); }
+        std::string hotName; int hotValue = -1;
         for (auto& it : chChest) {
-            int l = INV_X + it.x * C, t = INV_Y + it.y * C, r = l + it.w * C, b = t + it.h * C;
-            bool sel = chCx >= it.x && chCx < it.x + it.w && chCy >= it.y && chCy < it.y + it.h;
-            if (sel) { hot = &it; RRect(l + 1, t + 1, r - 1, b - 1, 6, G_SEL, G_GOLD, 2); }
+            if (chDragFrom == 1 && chDragIdx == it.idx) continue;
+            int l = g.cx + it.x * g.C, t = g.cy + it.y * g.C, r = l + it.w * g.C, b = t + it.h * g.C;
+            bool sel = chHoverGrid == 1 && chCx >= it.x && chCx < it.x + it.w && chCy >= it.y && chCy < it.y + it.h;
+            if (sel) { hotName = it.name; hotValue = it.value; RRect(l + 1, t + 1, r - 1, b - 1, 6, G_SEL, G_GOLD, 2); }
             DrawIcon(it.pic, l + 3, t + 3, r - 3, b - 3);
         }
-        int bx = INV_X + chChestW * C + 40, by = INV_Y;
-        RRect(bx, by, bx + 260, by + 54, 14, chChest.empty() ? G_GLASS2 : G_SEL, G_GOLD, 2);
-        Text(bx + 130, by + 12, chChest.empty() ? "Empty" : "Take all", fTab, chChest.empty() ? G_DIM : RGB(255, 248, 230), DT_CENTER, 240);
-        int dt = INV_Y + chChestH * C + 20;
-        if (hot) {
-            Text(INV_X + 20, dt + 12, hot->name, fTab, G_GOLD, DT_LEFT, 900);
-            Text(INV_X + 20, dt + 52, "Value " + std::to_string(hot->value) + " gold", fSmall, G_DIM, DT_LEFT, 600);
-            if (!hot->notes.empty()) Text(INV_X + 20, dt + 84, hot->notes, fSmall, G_TEXT, DT_LEFT | DT_WORDBREAK, CH_CR - INV_X - 60);
-        } else Text(INV_X + 20, dt + 20, chChest.empty() ? "Nothing left in the chest." : "Point at an item for its details.", fSmall, G_DIM);
+        for (auto& it : h.items) if (it.where == 'B') {
+            if (chDragFrom == 2 && chDragIdx == it.idx) continue;
+            int l = g.bx + it.x * g.C, t = g.by + it.y * g.C, r = l + it.w * g.C, b = t + it.h * g.C;
+            bool sel = chHoverGrid == 2 && chCx >= it.x && chCx < it.x + it.w && chCy >= it.y && chCy < it.y + it.h;
+            if (sel) { hotName = it.name; hotValue = it.value; RRect(l + 1, t + 1, r - 1, b - 1, 6, G_SEL, G_GOLD, 2); }
+            DrawIcon(it.pic, l + 3, t + 3, r - 3, b - 3, false);
+        }
+        RRect(g.tx, g.ty, g.tx + 300, g.ty + 54, 14, chChest.empty() ? G_GLASS2 : G_SEL, G_GOLD, 2);
+        Text(g.tx + 150, g.ty + 12, chChest.empty() ? "Empty" : (Pad_InUse() ? "Take all  (X)" : "Take all"), fTab, chChest.empty() ? G_DIM : RGB(255, 248, 230), DT_CENTER, 280);
+        if (!hotName.empty()) {
+            Text(g.tx + 330, g.ty + 4, hotName, fTab, G_GOLD, DT_LEFT, CH_CR - g.tx - 340);
+            if (hotValue >= 0) Text(g.tx + 330, g.ty + 38, "Value " + std::to_string(hotValue) + " gold", fSmall, G_DIM, DT_LEFT, 400);
+        } else Text(g.tx + 330, g.ty + 16, chChest.empty() ? "Nothing left in the chest." : "Point at an item for its details.", fSmall, G_DIM, DT_LEFT, 700);
+        if (chDragFrom) {                                     // (the dragged item under the mouse)
+            std::string pic; int w = 1, hgt = 1;
+            if (chDragFrom == 1) { for (auto& it : chChest) if (it.idx == chDragIdx) { pic = it.pic; w = it.w; hgt = it.h; } }
+            else { for (auto& it : h.items) if (it.where == 'B' && it.idx == chDragIdx) { pic = it.pic; w = it.w; hgt = it.h; } }
+            if (!pic.empty()) DrawIcon(pic, chDragX - w * g.C / 2, chDragY - hgt * g.C / 2, chDragX + w * g.C / 2, chDragY + hgt * g.C / 2);
+        }
     } else if (chTab == 4) {
         int n = (int)h.awards.size(), per = 17;
         chScroll = std::min(chScroll, std::max(0, n - per));

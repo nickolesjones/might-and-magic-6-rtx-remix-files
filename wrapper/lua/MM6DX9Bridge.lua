@@ -1191,6 +1191,18 @@ local function command(p)
 				if not at then return 3 end
 				local cw, chh = 1, 1
 				for d = 0, W * H - 1 do if ch.Inventory[d] == -(1 + at) then cw = math.max(cw, d % W - at % W + 1); chh = math.max(chh, math.floor(d / W) - math.floor(at / W) + 1) end end
+				-- (8.27: gold goes to the party's gold, not into the pack as an item - MM6 keeps its amount in Bonus2)
+				do
+					local g = ch.Items[ci]; local tx = g and g.Number > 0 and Game.ItemsTxt[g.Number]
+					if tx and tx.EquipStat + 1 == const.ItemType.Gold then
+						local amount = g.Bonus2 or 0
+						if amount > 0 then if Party.AddGold then pcall(Party.AddGold, amount, 0) else Party.Gold = Party.Gold + amount end end
+						ch.Inventory[at] = 0
+						for d = 0, W * H - 1 do if ch.Inventory[d] == -(1 + at) then ch.Inventory[d] = 0 end end
+						g.Number = 0
+						return 0
+					end
+				end
 				local slot
 				for k = 1, 138 do local it = pl.Items[k]; if it and it.Number == 0 then slot = k; break end end
 				if not slot then return 1 end
@@ -1210,6 +1222,35 @@ local function command(p)
 				if v and v > 0 then local r = takeOne(v); if r ~= 0 then code = r; return end end
 			end
 			return
+		end
+		if op == 17 then                                  -- 8.27: put backpack item a into the open chest (the first place it fits)
+			local cid = MM6DX9ChestNow(); local ch = cid and Map.Chests[cid]
+			if not ch then code = 3; return end
+			local bin = Game.ChestBin[ch.ChestPicture]; local W, H = bin and bin.Width or 9, bin and bin.Height or 9
+			local it = pl.Items[a]; if not it or it.Number == 0 then code = 3; return end
+			local inv = pl.Inventory; local at
+			for c2 = 0, 125 do if inv[c2] == a then at = c2 end end
+			if not at then code = 3; return end
+			local cw, chh = 1, 1
+			for d = 0, 125 do if inv[d] == -(1 + at) then cw = math.max(cw, d % 14 - at % 14 + 1); chh = math.max(chh, math.floor(d / 14) - math.floor(at / 14) + 1) end end
+			local slot; for k = 1, 140 do local ci = ch.Items[k]; if ci and ci.Number == 0 then slot = k; break end end
+			if not slot then code = 1; return end
+			local function fits(x, y)
+				if x + cw > W or y + chh > H then return false end
+				for yy = y, y + chh - 1 do for xx = x, x + cw - 1 do if ch.Inventory[yy * W + xx] ~= 0 then return false end end end
+				return true
+			end
+			local px, py
+			for y = 0, H - 1 do for x = 0, W - 1 do if not px and fits(x, y) then px, py = x, y end end end
+			if not px then code = 1; return end
+			local size = pl.Items[2]["?ptr"] - pl.Items[1]["?ptr"]
+			mem.copy(ch.Items[slot]["?ptr"], it["?ptr"], size)
+			local c0 = py * W + px
+			for yy = py, py + chh - 1 do for xx = px, px + cw - 1 do local cc = yy * W + xx; ch.Inventory[cc] = cc == c0 and slot or -(1 + c0) end end
+			inv[at] = 0
+			for d = 0, 125 do if inv[d] == -(1 + at) then inv[d] = 0 end end
+			it.Number = 0
+			code = 0; return
 		end
 		if op == 11 then                                  -- 8.02: move backpack item a so its top left is cell (b, c)
 			local inv = pl.Inventory
@@ -1900,6 +1941,12 @@ local function putAwayHeld()
 	heldSince = heldSince or os.clock()
 	if os.clock() - heldSince < 0.4 then return end
 	heldSince = nil
+	local isGold = false
+	pcall(function() local tx = Game.ItemsTxt[Mouse.Item.Number]; isGold = tx and tx.EquipStat + 1 == const.ItemType.Gold end)
+	if isGold then                                     -- (8.27: gold to the party's gold)
+		pcall(function() local amount = Mouse.Item.Bonus2 or 0; if Party.AddGold then Party.AddGold(amount, 0) else Party.Gold = Party.Gold + amount end; Mouse.Item.Number = 0 end)
+		return
+	end
 	pcall(Mouse.ReleaseItem, Mouse)
 end
 local function houseFeed()
