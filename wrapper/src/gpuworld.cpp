@@ -808,9 +808,9 @@ static void GroundEnhance(const wl::Image& src, wl::Image& out, bool cut) {
                 }
                 float fine = VNoise(u, v, 192, 192, 6);
                 float patch = Fbm(u, v, 4, 4, 7, 3);
-                hh = 0.3f + 0.55f * blades + 0.15f * fine;
-                k = 0.84f + 0.34f * blades + 0.08f * (fine - 0.5f);
-                float dry = Smooth(0.58f, 0.8f, patch) * blades * 0.5f;          // (lighter, yellower tips here and there)
+                hh = 0.4f + 0.35f * blades + 0.15f * fine;
+                k = 0.92f + 0.16f * blades + 0.06f * (fine - 0.5f);   // (7.34: softer - the blades read as grass, not white scratches)
+                float dry = Smooth(0.58f, 0.8f, patch) * blades * 0.25f;          // (lighter, yellower tips here and there)
                 tr = 1 + 0.30f * dry; tg = 1 + 0.10f * dry; tb = 1 - 0.15f * dry;
                 break; }
             case 2: {   // sand: grain, ripples, specks
@@ -4065,7 +4065,7 @@ static Tex* ReedTex(int pose, float& aw, float& ah, float& ax, float& ay) {
 // whole clump sways with gusts running over the bank. Seen from any side, lit and shadowed as real geometry in RTX.
 // [Display] Reeds3D = 0: the enhancer's pictures as in 6.55.
 static Tex* Reed3DTex(int which) {                                       // 0 blade, 1 cattail head
-    const char* key = which ? "rd3:head" : "rd3:blade";
+    const char* key = which ? "rd3:head2" : "rd3:blade2";
     auto it = texCache.find(key); if (it != texCache.end()) return it->second.ok ? &it->second : nullptr;
     wl::Image im; im.w = 64; im.h = 256; im.px.resize((size_t)im.w * im.h);
     for (int y = 0; y < im.h; y++) for (int x = 0; x < im.w; x++) {
@@ -4074,15 +4074,15 @@ static Tex* Reed3DTex(int which) {                                       // 0 bl
         if (!which) {
             // green, yellower and lighter towards the tip, darker and bluer at the foot; a pale midrib, fine veins
             float t = v;
-            r = 96 - 40 * t; g = 128 - 34 * t; b = 46 - 6 * t;
+            r = 88 - 36 * t; g = 124 - 30 * t; b = 62 - 8 * t;                 // (7.34: a cooler, blue-green reed leaf)
             float tipDry = std::max(0.0f, 0.18f - v) / 0.18f; r += 70 * tipDry; g += 40 * tipDry; b += 12 * tipDry;
             float mid = expf(-powf((u - 0.5f) * 14.0f, 2)); r += 22 * mid; g += 26 * mid; b += 10 * mid;
             float vein = 0.5f + 0.5f * sinf(u * 70.0f); r *= 0.92f + 0.08f * vein; g *= 0.92f + 0.08f * vein;
             float n = sky::Fbm(u * 6, v * 40, 3, 71); r *= 0.85f + 0.3f * n; g *= 0.88f + 0.24f * n; b *= 0.9f + 0.2f * n;
         } else {
-            float n = sky::Fbm(u * 10, v * 30, 4, 73);                     // a velvety brown spike
-            r = 92 + 40 * n; g = 58 + 26 * n; b = 30 + 14 * n;
-            float sh = 0.75f + 0.25f * sinf(u * 6.2831853f); r *= sh; g *= sh; b *= sh;
+            float n = sky::Fbm(u * 10, v * 30, 4, 73), f2 = sky::Fbm(u * 60, v * 120, 2, 74);   // (7.34: dense velvet - fine fluff, darker chocolate brown)
+            r = 78 + 34 * n + 26 * (f2 - 0.5f); g = 50 + 20 * n + 16 * (f2 - 0.5f); b = 30 + 10 * n + 8 * (f2 - 0.5f);
+            float sh = 0.82f + 0.18f * sinf(u * 6.2831853f); r *= sh; g *= sh; b *= sh;
         }
         im.px[(size_t)y * im.w + x] = 0xFF000000u | (uint32_t)std::min(255.0f, std::max(0.0f, r)) << 16 | (uint32_t)std::min(255.0f, std::max(0.0f, g)) << 8 | (uint32_t)std::min(255.0f, std::max(0.0f, b));
     }
@@ -4139,13 +4139,30 @@ static void DrawReeds3D(IDirect3DDevice9* d, float ex, float ey) {
             }
             // a cattail head on some of the upright stems: an eight-sided brown spike below the tip
             if (!leaf && nearC && H1(seed + k * 11 + 6) < 0.35f) {
-                float hx0, hy0, hz0, hx1, hy1, hz1; at(0.70f, hx0, hy0, hz0); at(0.88f, hx1, hy1, hz1);
-                float hr = S * 0.026f;
-                for (int q = 0; q < 8; q++) {
-                    float a0 = q * 0.785398f, a1 = (q + 1) * 0.785398f;
+                // 7.34: a real cattail - a slim, round, velvety spike (12 sides, rounded at both ends), the bare stalk tip
+                //  going on above it as a thin spike
+                float hx0, hy0, hz0, hx1, hy1, hz1; at(0.66f, hx0, hy0, hz0); at(0.86f, hx1, hy1, hz1);
+                float hr = S * 0.020f;
+                {   float tx, ty, tz; at(1.0f, tx, ty, tz);                   // (the spike above the head)
+                    float sw2 = S * 0.004f; wl::Vtx a1(hx1 - sw2, hy1, hz1, 0.5f, 0.02f), a2(hx1 + sw2, hy1, hz1, 0.5f, 0.02f), a3(tx, ty, tz, 0.5f, 0.0f);
+                    wl::Vtx b1(hx1, hy1 - sw2, hz1, 0.5f, 0.02f), b2(hx1, hy1 + sw2, hz1, 0.5f, 0.02f);
+                    for (wl::Vtx* v : {&a1, &a2, &a3, &b1, &b2}) { v->nx = 0.7f; v->ny = 0.0f; v->nz = 0.7f; }
+                    vh.push_back(a1); vh.push_back(a2); vh.push_back(a3); vh.push_back(b1); vh.push_back(b2); vh.push_back(a3); }
+                for (int cap = 0; cap < 2; cap++) {                           // (rounded ends)
+                    float cx = cap ? hx1 : hx0, cy = cap ? hy1 : hy0, cz = cap ? hz1 : hz0, sx2, sy2, sz2;
+                    if (cap) at(0.90f, sx2, sy2, sz2); else at(0.62f, sx2, sy2, sz2);
+                    for (int q = 0; q < 12; q++) {
+                        float a0 = q * 0.5235988f, a1 = (q + 1) * 0.5235988f;
+                        wl::Vtx c0(cx + cosf(a0) * hr, cy + sinf(a0) * hr, cz, q / 12.0f, cap ? 0.0f : 1.0f), c1(cx + cosf(a1) * hr, cy + sinf(a1) * hr, cz, (q + 1) / 12.0f, cap ? 0.0f : 1.0f), ct(sx2, sy2, sz2, 0.5f, cap ? 0.0f : 1.0f);
+                        c0.nx = cosf(a0); c0.ny = sinf(a0); c0.nz = cap ? 0.6f : -0.6f; c1.nx = cosf(a1); c1.ny = sinf(a1); c1.nz = c0.nz; ct.nx = 0; ct.ny = 0; ct.nz = cap ? 1.0f : -1.0f;
+                        vh.push_back(c0); vh.push_back(c1); vh.push_back(ct);
+                    }
+                }
+                for (int q = 0; q < 12; q++) {
+                    float a0 = q * 0.5235988f, a1 = (q + 1) * 0.5235988f;
                     float c0 = cosf(a0), s0 = sinf(a0), c1 = cosf(a1), s1 = sinf(a1);
-                    wl::Vtx p00(hx0 + c0 * hr, hy0 + s0 * hr, hz0, q / 8.0f, 1), p01(hx0 + c1 * hr, hy0 + s1 * hr, hz0, (q + 1) / 8.0f, 1);
-                    wl::Vtx p10(hx1 + c0 * hr, hy1 + s0 * hr, hz1, q / 8.0f, 0), p11(hx1 + c1 * hr, hy1 + s1 * hr, hz1, (q + 1) / 8.0f, 0);
+                    wl::Vtx p00(hx0 + c0 * hr, hy0 + s0 * hr, hz0, q / 12.0f, 1), p01(hx0 + c1 * hr, hy0 + s1 * hr, hz0, (q + 1) / 12.0f, 1);
+                    wl::Vtx p10(hx1 + c0 * hr, hy1 + s0 * hr, hz1, q / 12.0f, 0), p11(hx1 + c1 * hr, hy1 + s1 * hr, hz1, (q + 1) / 12.0f, 0);
                     p00.nx = p10.nx = c0; p00.ny = p10.ny = s0; p01.nx = p11.nx = c1; p01.ny = p11.ny = s1;
                     p00.nz = p01.nz = p10.nz = p11.nz = 0;
                     vh.push_back(p00); vh.push_back(p01); vh.push_back(p11); vh.push_back(p00); vh.push_back(p11); vh.push_back(p10);
@@ -4896,7 +4913,38 @@ static void LifeMeshes(float ex, float ey, float range) {
         float rot = H(seed, 1, 2) * 6.2831853f;
         if (kind == 5) { Blob(wx, wy, bz - 3, sz * 0.5f, sz * 0.4f, sz * 0.28f, rot, seed, H(seed, 3, 4) < 0.6f ? 4 : 5); return; }
         int cell = (int)(H(seed, 5, 6) * 4.0f) & 3;
-        if (H(seed, 7, 8) < 0.45f) { Blob(wx, wy, bz - 2, sz * 0.45f, sz * 0.45f, sz * 0.3f, rot, seed, cell); return; }
+        float pick = H(seed, 7, 8);
+        // 7.34: a real reef's corals - table corals (a broad, thin, slightly cupped plate with a wavy rim on a short stalk,
+        //  in tiers), brain corals (wide low domes), branching staghorn (branches forking twice)
+        if (pick < 0.35f) {
+            int tiers = 1 + (int)(H(seed, 21, 22) * 2.2f);
+            Tube(wx, wy, bz - 2, 0, 0, 1, sz * 0.25f, sz * 0.09f, sz * 0.06f, 0, cell);
+            for (int t = 0; t < tiers; t++) {
+                float R = sz * (1.0f - 0.25f * t) * (0.8f + 0.4f * H(seed, t, 23)), zc = bz - 2 + sz * (0.22f + 0.12f * t);
+                float ox = (H(seed, t, 24) - 0.5f) * sz * 0.4f * t, oy = (H(seed, t, 25) - 0.5f) * sz * 0.4f * t;
+                const int RINGS = 4, SEC = 18; wl::Vtx g[RINGS + 1][SEC + 1];
+                for (int i = 0; i <= RINGS; i++) for (int j = 0; j <= SEC; j++) {
+                    float rr = R * i / RINGS, a = 6.2831853f * j / SEC + rot, wav = 1.0f + 0.12f * sinf(a * 5 + seed) * (i / (float)RINGS);
+                    float z = zc + 0.10f * R * (i / (float)RINGS) * (i / (float)RINGS) + sz * 0.03f * sinf(a * 3 + t);
+                    g[i][j] = V3(wx + ox + cosf(a) * rr * wav, wy + oy + sinf(a) * rr * wav, z, -cosf(a) * 0.15f * (i / (float)RINGS), -sinf(a) * 0.15f * (i / (float)RINGS), 1, cell, j / (float)SEC, i / (float)RINGS);
+                }
+                for (int i = 0; i < RINGS; i++) for (int j = 0; j < SEC; j++) { tri3(g[i][j], g[i][j + 1], g[i + 1][j + 1]); tri3(g[i][j], g[i + 1][j + 1], g[i + 1][j]); }
+            }
+            return;
+        }
+        if (pick < 0.62f) { Blob(wx, wy, bz - 2, sz * 0.55f, sz * 0.5f, sz * 0.32f, rot, seed, cell); return; }
+        if (pick < 0.85f) {                                                  // (staghorn: a branch forking twice)
+            int nb = 4 + (int)(H(seed, 9, 10) * 3);
+            for (int b = 0; b < nb; b++) {
+                float a = rot + b * 6.2831853f / nb + H(seed, b, 11) * 0.6f, tilt = 0.35f + 0.4f * H(seed, b, 12), L1 = sz * (0.35f + 0.2f * H(seed, b, 13));
+                float dx = cosf(a) * tilt, dy = sinf(a) * tilt, dl = sqrtf(dx * dx + dy * dy + 1);
+                Tube(wx, wy, bz - 2, dx, dy, 1.0f, L1, sz * 0.06f, sz * 0.045f, 0, cell);
+                float ex2 = wx + dx / dl * L1, ey2 = wy + dy / dl * L1, ez2 = bz - 2 + L1 / dl;
+                for (int c = 0; c < 2; c++) { float a2 = a + (c ? 0.6f : -0.6f), t2 = tilt * 0.8f;
+                    Tube(ex2, ey2, ez2, cosf(a2) * t2, sinf(a2) * t2, 1.0f, L1 * 0.7f, sz * 0.045f, sz * 0.025f, sz * 0.04f, cell); }
+            }
+            return;
+        }
         int nb = 5 + (int)(H(seed, 9, 10) * 4);
         for (int b = 0; b < nb; b++) { float a = rot + b * 6.2831853f / nb + H(seed, b, 11) * 0.5f, tilt = 0.4f + 0.5f * H(seed, b, 12);
             Tube(wx, wy, bz - 2, cosf(a) * tilt, sinf(a) * tilt, 1.0f, sz * (0.35f + 0.25f * H(seed, b, 13)), sz * 0.07f, sz * 0.035f, sz * 0.08f, cell); }
@@ -4934,13 +4982,17 @@ static void LifeMeshes(float ex, float ey, float range) {
 // 6 seaweed green, 7 kelp olive; 8-15 the fish's skins (u: tail 0 .. head 1, v: back 0 .. belly 1) - clown, blue tang,
 // yellow tang, angel, parrot, grouper, barracuda, sardine
 static Tex* SeaLife3DTex() {
-    auto it = texCache.find("w:life3d"); if (it != texCache.end()) return it->second.ok ? &it->second : nullptr;
+    auto it = texCache.find("w:life3d2"); if (it != texCache.end()) return it->second.ok ? &it->second : nullptr;
     const int C2 = 64, N = C2 * 4; wl::Image im; im.w = im.h = N; im.px.resize((size_t)N * N);
-    const float base[8][3] = {{240, 120, 150}, {250, 140, 70}, {170, 90, 200}, {225, 210, 90}, {140, 136, 128}, {125, 100, 80}, {60, 150, 70}, {120, 120, 50}};
+    const float base[8][3] = {{196, 178, 140}, {150, 120, 92}, {132, 112, 150}, {120, 160, 150}, {140, 136, 128}, {125, 100, 80}, {70, 120, 64}, {112, 108, 56}};   // (7.34: a real reef's colours - sandy beige, tan brown, dusty purple, sea green; stones; seaweed, kelp)
     for (int cell = 0; cell < 16; cell++) for (int y = 0; y < C2; y++) for (int x = 0; x < C2; x++) {
         float a = (x + 0.5f) / C2, b = (y + 0.5f) / C2, n = WNoise(a * 8 + cell, b * 8, 16, 80 + cell), r, g, bl;
         if (cell < 8) {
-            float k = 0.75f + 0.35f * n; if (cell < 4) k *= 0.85f + 0.3f * powf(fabsf(sinf((a + n * 0.3f) * 40)), 6.0f);   // (coral polyps)
+            float k = 0.75f + 0.35f * n;
+            if (cell < 4) {                                                 // (7.34: coral - fine polyp pores and ridged grooves, as on a real reef)
+                float pore = WNoise(a * 48 + cell * 7, b * 48, 48, 90 + cell); float groove = fabsf(sinf((a * 22 + WNoise(a * 4, b * 4, 4, 95) * 3.0f) * 3.14159f));
+                k *= (0.78f + 0.3f * groove) * (pore > 0.68f ? 0.72f : 1.0f);
+            }
             if (cell >= 6) k *= 0.8f + 0.3f * sinf(b * 30 + n * 4) * 0.5f + 0.15f;                                    // (seaweed veins)
             r = base[cell][0] * k; g = base[cell][1] * k; bl = base[cell][2] * k;
         } else {
@@ -4961,7 +5013,7 @@ static Tex* SeaLife3DTex() {
         im.px[(size_t)((cell / 4) * C2 + y) * N + (cell % 4) * C2 + x] = 0xFF000000u | (uint32_t)std::min(255.0f, std::max(0.0f, r)) << 16 | (uint32_t)std::min(255.0f, std::max(0.0f, g)) << 8 | (uint32_t)std::min(255.0f, std::max(0.0f, bl));
     }
     MakeGhost("w:life3dg", im);
-    return Upload("w:life3d", im);
+    return Upload("w:life3d2", im);
 }
 static void DrawSeaLife(IDirect3DDevice9* d, bool ghost = false) {
     if (lifeVerts.empty() && fishSchools.empty() && lifeItems.empty()) return;

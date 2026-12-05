@@ -1,4 +1,4 @@
-MM6 DX9 v7.33 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v7.34 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,20 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+REAL REEF, CATTAILS AND GRASS (7.34)
+  - The reef as a real one: corals in a real reef's colours (sandy beige,
+    tan brown, dusty purple, sea green - not candy pink, orange and yellow),
+    their surface with fine polyp pores and ridged grooves; new shapes -
+    table corals (broad, thin, slightly cupped plates with a wavy rim on a
+    short stalk, in one to three tiers), wide brain-coral domes, and
+    staghorn corals whose branches fork twice.
+  - Cattails as real ones: a slim, round, velvety spike (12 sides, rounded
+    at both ends, dense chocolate-brown fluff) with the bare stalk going on
+    above it as a thin spike - not a flat brown box; the reed leaves a
+    cooler blue-green.
+  - Grass on the ground softer: its blades read as grass, not as white
+    scratches (less contrast, fewer dry tips).
 
 THE SEA BED LOWER; THE WATER AS IN 7.31 (7.33)
   - The water layers back as in 7.31 (no solid layer under the water: see-
