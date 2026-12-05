@@ -1,4 +1,4 @@
-MM6 DX9 v7.61 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v7.62 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,13 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+THE GROUND'S OWN PICTURES (7.62)
+  - Without the Graphics Enhancer the ground came out as water (RTX Remix's translucent water over the town) with
+    only a few tiles right. Each ground tile names its picture, and also carries MM6's number of the loaded picture;
+    without the enhancer those numbers pointed at other pictures (the water's among them). The tile's own name now
+    decides; the render log says how many were taken by name ("ground tiles had another picture's number") and lists
+    the ground's pictures ("ground pictures - ...").
 
 WITHOUT THE ENHANCER: THE WORLD IN MM6'S VIEW (7.61)
   - MM6's 3D view showed only a plain blue-grey. RTX Remix's own log said why: "CameraManager: rejected an invalid

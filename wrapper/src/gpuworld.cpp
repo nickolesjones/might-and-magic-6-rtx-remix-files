@@ -2592,6 +2592,33 @@ static void Tessellate(wl::Geo& g, const uint8_t* hgt, int n) {
     }
     Diag("GPU world: ground tessellated %dx%d - %u triangles -> %u (smooth surface through MM6's heights)", n, n, (unsigned)before, (unsigned)after);
 }
+// 7.62: a ground tile's picture. The tile table's bitmap number (+18) is MM6's loaded-bitmap number, filled in when
+//  the pictures of the map are loaded - without the Graphics Enhancer the numbers held other pictures than the tiles'
+//  own names (the ground came out as the water, the roofs plain). The tile's own name (+0) decides: its number is
+//  used when the loaded bitmap there has that name, else the loaded bitmap of that name is looked up.
+static int tileFixed = 0, tileChecked = 0; static std::string tileFixEx;
+static int TileBmp(const uint8_t* t) {
+    int b = Get<int16_t>(t + 18);
+    char tn[17] = {}; memcpy(tn, t, 16);
+    if (!tn[0]) return b;
+    int n = Rd<int32_t>(mm::BITMAPS_LOD + 0x8EDC); if (n <= 0 || n > 4096) return b;
+    auto nameAt = [&](int id, char* out) { uint32_t e = mm::BITMAPS_LOD + 0x23C + id * 0x48; if (!Readable((void*)(uintptr_t)e, 16)) return false; memcpy(out, (void*)(uintptr_t)e, 16); out[16] = 0; return true; };
+    char nm[17];
+    tileChecked++;
+    if (b >= 0 && b < n && nameAt(b, nm) && _stricmp(nm, tn) == 0) return b;
+    static std::map<std::string, int> found; static int foundN = -1;
+    if (foundN != n) { found.clear(); foundN = n; }
+    std::string key = wl::Lower(tn);
+    auto it = found.find(key);
+    int id = -1;
+    if (it != found.end()) id = it->second;
+    else { for (int i = 0; i < n; i++) if (nameAt(i, nm) && _stricmp(nm, tn) == 0) { id = i; break; } found[key] = id; }
+    if (id >= 0 && id != b) {
+        if (++tileFixed <= 6) { char ex[96]; char was[17] = "-"; if (b >= 0 && b < n) nameAt(b, was); snprintf(ex, sizeof ex, "%s%s (number %d held %s -> %d)", tileFixEx.empty() ? "" : ", ", tn, b, was, id); tileFixEx += ex; }
+        return id;
+    }
+    return b;
+}
 static void BuildOutdoor(wl::Geo& g) {
     g.Clear(); shoreQ.clear(); nearWater.clear();
     uint32_t hm = Rd<uint32_t>(mm::OUTDOOR + 180), tm = Rd<uint32_t>(mm::OUTDOOR + 184);
@@ -2603,17 +2630,32 @@ static void BuildOutdoor(wl::Geo& g) {
             if (idx < 0 || idx >= nTiles) return -1;
             const uint8_t* t = (const uint8_t*)(uintptr_t)tiles + idx * 0x1A;
             if (Get<uint16_t>(t + 24) & 0x40) return -1;                // NoDraw
-            int b = Get<int16_t>(t + 18);
+            int b = TileBmp(t);
             g_groundUp = !(Get<uint16_t>(t + 24) & 0x02);                // (7.11: a ground tile - made real when loaded; not the water)
             Tex* bt = BitmapTex(b); g_groundUp = false;
             return bt ? b : -1;
         });
+    if (tileFixed) Diag("GPU world: %d of %d ground tiles had another picture's number - taken by their own names: %s", tileFixed, tileChecked, tileFixEx.c_str());
+    tileFixed = tileChecked = 0; tileFixEx.clear();
+    {   // 7.62: which pictures the ground uses (render log, once per map) - name, number, picture size, water tile
+        static uint32_t saidFor = 0; uint32_t sg = Rd<uint32_t>(mm::OUTDOOR + 180) ^ (uint32_t)nTiles;
+        if (C == &ctxMain && sg != saidFor && !g.tris.empty()) {
+            saidFor = sg; std::string l; int k = 0;
+            for (auto& kv : g.tris) {
+                if (kv.first < 0 || kv.first >= (1 << 20) || kv.second.empty()) continue;
+                Tex* tx = BitmapTex(kv.first); char e[96];
+                snprintf(e, sizeof e, "%s%s #%d %dx%d %u tris", k ? ", " : "", kv.first < (int)bmpName.size() ? bmpName[kv.first].c_str() : "?", kv.first, tx ? tx->w : 0, tx ? tx->h : 0, (unsigned)(kv.second.size() / 3));
+                l += e; if (++k >= 14) break;
+            }
+            Diag("GPU world: ground pictures - %s", l.c_str());
+        }
+    }
     // the water under the shore tiles (their cyan is see-through): the map's water tile (tile flag 2), a little lower
     if (Readable((void*)(uintptr_t)hm, 16384) && Readable((void*)(uintptr_t)tm, 16384) && nTiles > 0 && Readable((void*)(uintptr_t)tiles, (size_t)nTiles * 0x1A)) {
         int water = -1;
         for (int i = 0; i < nTiles && water < 0; i++) {
             const uint8_t* t = (const uint8_t*)(uintptr_t)tiles + i * 0x1A;
-            int bmp = Get<int16_t>(t + 18);
+            int bmp = TileBmp(t);
             if ((Get<uint16_t>(t + 24) & 0x02) && !(Get<uint16_t>(t + 24) & 0x40) && bmp >= 0 && BitmapTex(bmp)) {
                 Tex* wt = BitmapTex(bmp); if (wt && !wt->cut) water = bmp;
             }
@@ -2630,7 +2672,7 @@ static void BuildOutdoor(wl::Geo& g) {
                 for (int x = 0; x < 127; x++) {
                     int idx = wl::TileIndex(tl[y * 128 + x], offs);
                     if (idx < 0 || idx >= nTiles) continue;
-                    int b = Get<int16_t>((const uint8_t*)(uintptr_t)tiles + idx * 0x1A + 18);
+                    int b = TileBmp((const uint8_t*)(uintptr_t)tiles + idx * 0x1A);
                     Tex* tt = b >= 0 ? BitmapTex(b) : nullptr;
                     if (!tt || !tt->cut) continue;
                     float x0 = (float)(x - 64) * 512, x1 = x0 + 512, y0 = (float)(64 - y) * 512, y1 = y0 - 512;
@@ -2651,7 +2693,7 @@ static void BuildOutdoor(wl::Geo& g) {
         if (waterTexId >= 0) { auto wt = g.tris.find(waterTexId); if (wt != g.tris.end()) for (auto& v : wt->second) seaZ = std::min(seaZ, v.z); }
         if (seaZ > 1e8f) { seaZ = 1e9f; for (int i = 0; i < 128; i++) { seaZ = std::min({seaZ, hgt[i] * 32.0f, hgt[127 * 128 + i] * 32.0f, hgt[i * 128] * 32.0f, hgt[i * 128 + 127] * 32.0f}); } seaZ -= 60; }
         seaLevel = seaZ;
-        auto cellTex = [&](int x, int y) { int idx = wl::TileIndex(tl[y * 128 + x], offs); if (idx < 0 || idx >= nTiles) return -1; int b = Get<int16_t>((const uint8_t*)(uintptr_t)tiles + idx * 0x1A + 18); return BitmapTex(b) ? b : -1; };
+        auto cellTex = [&](int x, int y) { int idx = wl::TileIndex(tl[y * 128 + x], offs); if (idx < 0 || idx >= nTiles) return -1; int b = TileBmp((const uint8_t*)(uintptr_t)tiles + idx * 0x1A); return BitmapTex(b) ? b : -1; };
         // 6.20: MM6's sea maps are bordered by flat bare dirt (the map's filler, low ground out to its edge): it showed
         // as a wide brown band between the water and the sea beyond. On a map whose water reaches its edge, the flat
         // dirt within 20 tiles of the edge and joined to it is made water (as a water tile at its own height: its
@@ -2784,7 +2826,7 @@ static void BuildOutdoor(wl::Geo& g) {
             for (int y = 0; y < 127; y++) for (int x = 0; x < 127; x++) {
                 int idx = wl::TileIndex(tl[y * 128 + x], offs); if (idx < 0 || idx >= nTiles) continue;
                 const uint8_t* t = (const uint8_t*)(uintptr_t)tiles + idx * 0x1A;
-                int b = Get<int16_t>(t + 18); Tex* tt = b >= 0 ? BitmapTex(b) : nullptr;
+                int b = TileBmp(t); Tex* tt = b >= 0 ? BitmapTex(b) : nullptr;
                 // (5.04: 5.03 took flags 0x100 / 0x200 for water too - they are not: hills became water. Water is flag 2,
                 //  or a picture named as water ("wtr...") that is not cut out - nearly all water, not marked so)
                 // (5.05: and not by picture names either - hills still came out as water; only MM6's own water mark)
@@ -2966,7 +3008,7 @@ static void BuildOutdoor(wl::Geo& g) {
                 int w = wet[cy0 * 127 + cx0];
                 if (w == 1 || w == 3) continue;
                 Tex* tt = nullptr;
-                if (w == 2 || w == 4) { int idx = wl::TileIndex(tl[cy0 * 128 + cx0], offs); if (idx >= 0 && idx < nTiles) { int b = Get<int16_t>((const uint8_t*)(uintptr_t)tiles + idx * 0x1A + 18); tt = b >= 0 ? BitmapTex(b) : nullptr; } }
+                if (w == 2 || w == 4) { int idx = wl::TileIndex(tl[cy0 * 128 + cx0], offs); if (idx >= 0 && idx < nTiles) { int b = TileBmp((const uint8_t*)(uintptr_t)tiles + idx * 0x1A); tt = b >= 0 ? BitmapTex(b) : nullptr; } }
                 for (int j = 0; j <= S; j++) for (int i = 0; i <= S; i++) {
                     bool sol = true;
                     if (w == 2 || w == 4) { sol = false; if (tt && tt->cutMask.size() == 32 * 32) { int mx = std::min(31, i * 32 / S), my = std::min(31, j * 32 / S); sol = tt->cutMask[my * 32 + mx] >= 128; } }
@@ -2986,7 +3028,7 @@ static void BuildOutdoor(wl::Geo& g) {
                 tt = nullptr; if (cx0 < 0 || cy0 < 0 || cx0 > 126 || cy0 > 126) return 0;
                 int w = wet[cy0 * 127 + cx0]; if (w == 1 || w == 3) return 0; if (w == 0) return 1;
                 int idx = wl::TileIndex(tl[cy0 * 128 + cx0], offs); if (idx < 0 || idx >= nTiles) return 0;
-                int b = Get<int16_t>((const uint8_t*)(uintptr_t)tiles + idx * 0x1A + 18); tt = b >= 0 ? BitmapTex(b) : nullptr;
+                int b = TileBmp((const uint8_t*)(uintptr_t)tiles + idx * 0x1A); tt = b >= 0 ? BitmapTex(b) : nullptr;
                 return tt && tt->cutMask.size() == 32 * 32 ? 2 : 0;
             };
             // (5.22: kinds and pictures looked up once; only the mask texels within 64 units searched - 5.21 searched
@@ -3066,7 +3108,7 @@ static void BuildOutdoor(wl::Geo& g) {
                     waterDepth.push_back(dd[0]); waterDepth.push_back(dd[1]); waterDepth.push_back(dd[2]); waterDepth.push_back(dd[0]); waterDepth.push_back(dd[2]); waterDepth.push_back(dd[3]);
                 }
                 if (w == 2) {
-                    int b = Get<int16_t>((const uint8_t*)(uintptr_t)tiles + wl::TileIndex(tl[y * 128 + x], offs) * 0x1A + 18);
+                    int b = TileBmp((const uint8_t*)(uintptr_t)tiles + wl::TileIndex(tl[y * 128 + x], offs) * 0x1A);
                     ShoreQ sq; sq.bmp = b; for (int k = 0; k < 4; k++) { sq.q[k] = wq[k]; sq.q[k].z += 0.8f; sq.q[k].u -= (float)x; sq.q[k].v -= (float)y; }   // (the shore picture: 0 - 1 a tile) sq.phase = (float)((x * 7 + y * 13) % 3); shoreQ.push_back(sq);
                 }
                 }
@@ -3112,7 +3154,7 @@ static void BuildOutdoor(wl::Geo& g) {
                 for (int cy0 = 0; cy0 < 127; cy0++) for (int cx0 = 0; cx0 < 127; cx0++) {
                     if (ck[cy0 * 127 + cx0] != 2) continue;
                     int idx = wl::TileIndex(tl[cy0 * 128 + cx0], offs); if (idx < 0 || idx >= nTiles) continue;
-                    int bmp = Get<int16_t>((const uint8_t*)(uintptr_t)tiles + idx * 0x1A + 18); if (bmp < 0) continue;
+                    int bmp = TileBmp((const uint8_t*)(uintptr_t)tiles + idx * 0x1A); if (bmp < 0) continue;
                     // (5.51: single texels again - 5.50's 2 x 2 squares made the edge angular; the pieces are joined into lines,
                     //  smoothed and thinned out below instead, which keeps the count as low as 5.50's)
                     for (int my = cy0 * 32; my < cy0 * 32 + 32; my++) for (int mx = cx0 * 32; mx < cx0 * 32 + 32; mx++) {
