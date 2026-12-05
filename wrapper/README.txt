@@ -1,4 +1,4 @@
-MM6 DX9 v8.18 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v8.19 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,10 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+PEOPLE'S PORTRAITS BESIDE THEIR NAMES (8.19)
+  - The rows of the people in a house (the owner, whom MM6 names by title - "Innkeep" - and the others by name) show
+    each person's portrait beside the name.
 
 SHOPS REBUILT: BUY, SELL, IDENTIFY, REPAIR DRAWN BY MM6 DX9 ITSELF (8.18)
   - Buy (standard and special): no picture of MM6's shelves any more - the shop's goods as cards (picture and name),

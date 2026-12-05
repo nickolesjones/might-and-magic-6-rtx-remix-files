@@ -423,7 +423,7 @@ struct HsText { int x = 0, y = 0, h = 12; std::string s; };
 // (a face to choose: MM6's own piece) or MM6's exit button (drawn as "Leave")
 struct HsItem { std::string text; RECT src = {}; POINT mp = {-1, -1}; int kind = 0; int pic = 0; };   // 0 words, 1 piece, 2 leave
 struct HsHero { std::string name, cond; int face = 0, hp = 0, fhp = 0, sp = 0, fsp = 0; bool cur = false; };
-struct HsPerson { int pic = 0; std::string name; };
+struct HsPerson { int pic = 0; std::string name, alt; };
 struct HsGood { int slot = 0, value = 0; std::string pic, name; };
 struct HsBag { int x = 0, y = 0, w = 1, h = 1, value = 0; bool broken = false, ident = true; std::string pic, name; };
 struct HsData { std::vector<HsGood> goods; std::vector<HsBag> bag; int house = -1; std::string speech; int speechTop = 9999; int screen = -1, hscreen = -9, pic = 0, gold = 0, food = 0; std::vector<HsItem> items; std::vector<HsText> free; std::vector<HsHero> party; std::vector<HsPerson> people; };
@@ -443,7 +443,7 @@ bool HsRead() {
             else if (f[0] == "V" && f.size() >= 5) { HsGood g; g.slot = atoi(f[1].c_str()); g.pic = f[2]; g.name = f[3]; g.value = atoi(f[4].c_str()); d.goods.push_back(g); }
             else if (f[0] == "W" && f.size() >= 10) { HsBag b; b.x = atoi(f[1].c_str()); b.y = atoi(f[2].c_str()); b.w = std::max(1, atoi(f[3].c_str())); b.h = std::max(1, atoi(f[4].c_str())); b.pic = f[5]; b.name = f[6]; b.broken = f[7] == "1"; b.ident = f[8] == "1"; b.value = atoi(f[9].c_str()); d.bag.push_back(b); }
             else if (f[0] == "G" && f.size() >= 3) { d.gold = atoi(f[1].c_str()); d.food = atoi(f[2].c_str()); }
-            else if (f[0] == "N" && f.size() >= 3) { HsPerson q; q.pic = atoi(f[1].c_str()); q.name = f[2]; d.people.push_back(q); }
+            else if (f[0] == "N" && f.size() >= 3) { HsPerson q; q.pic = atoi(f[1].c_str()); q.name = f[2]; if (f.size() >= 4) q.alt = f[3]; d.people.push_back(q); }
             else if (f[0] == "B" && f.size() >= 9) {
                 int x = atoi(f[4].c_str()), y = atoi(f[5].c_str()), w = atoi(f[6].c_str()), h = atoi(f[7].c_str()), sh = atoi(f[8].c_str());
                 if (w <= 0) continue;
@@ -517,6 +517,16 @@ bool HsRead() {
                 HsItem it; it.text = x.s; it.src = best >= 0 ? btn[best] : RECT{468, cy - 5, 640, cy + 5};
                 it.mp = POINT{best >= 0 ? (btn[best].left + btn[best].right) / 2 : 554, cy};
                 d.items.push_back(it);
+            }
+        }
+        // (8.19: a row that is a person's name - MM6 writes the names under its faces - gets that person's portrait;
+        //  the owner by name or by title ("Innkeep"))
+        for (auto& it : d.items) if (it.kind == 0 && !it.pic) {
+            for (auto& q : d.people) {
+                std::string a = it.text, n1 = q.name, n2 = q.alt;
+                auto low = [](std::string x) { for (char& c : x) c = (char)tolower((unsigned char)c); return x; };
+                a = low(a); n1 = low(n1); n2 = low(n2);
+                if ((!n1.empty() && (a == n1 || a.find(n1) != std::string::npos)) || (!n2.empty() && (a == n2 || a.find(n2) != std::string::npos))) { it.pic = q.pic; break; }
             }
         }
         if (exitI >= 0) { HsItem it; it.src = btn[exitI]; it.kind = 2; it.text = "Leave"; it.mp = POINT{(btn[exitI].left + btn[exitI].right) / 2, (btn[exitI].top + btn[exitI].bottom) / 2}; d.items.push_back(it); }
@@ -770,8 +780,9 @@ void LayoutHouseNew(int W, int H) {
         HsPlate leaveP; bool hasLeave = false;
         for (auto& it : hsD.items) {
             HsPlate p; p.src = it.src; p.mp = it.mp; p.text = it.text; p.piece = false; p.leave = it.kind == 2;
-            int inner = colW - 2 * pad - (it.kind == 1 ? facePx + (int)(18 * k) : 0);
-            int h = std::max(TextH(p.text, fr, inner), it.kind == 1 ? facePx : rowMin) + 2 * rp;
+            bool fc = it.kind == 1 || it.pic > 0;
+            int inner = colW - 2 * pad - (fc ? facePx + (int)(18 * k) : 0);
+            int h = std::max(TextH(p.text, fr, inner), fc ? facePx : rowMin) + 2 * rp;
             p.dst = RECT{colL, y, colR, y + h};
             p.click = true; p.src.left = it.pic;                // (src.left: the person's portrait for a face row)
             if (p.leave) { leaveP = p; hasLeave = true; continue; }
