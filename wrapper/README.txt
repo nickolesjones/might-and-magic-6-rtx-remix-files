@@ -1,4 +1,4 @@
-MM6 DX9 v7.60 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v7.61 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,14 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+WITHOUT THE ENHANCER: THE WORLD IN MM6'S VIEW (7.61)
+  - MM6's 3D view showed only a plain blue-grey. RTX Remix's own log said why: "CameraManager: rejected an invalid
+    camera". MM6's classic view has its centre left of the screen's middle (x 238 of 640), and RTX Remix takes no
+    camera whose picture centre is off to the side - with no camera it path-traces nothing and shows its empty sky.
+    The picture centre is now put in the middle and the camera turned by the same amount, so what MM6 has straight
+    ahead stays where MM6 has it (a few pixels off at the far edges only). The render log notes the turn
+    ("RTX camera: ...").
 
 WITHOUT THE ENHANCER: INTERFACE AND CLICKS (7.60)
   - The game view lost MM6's whole interface: the part of MM6 DX9 that clears the old interface for its own HD HUD

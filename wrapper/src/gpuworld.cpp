@@ -6664,6 +6664,22 @@ static bool DrawImpl(IDirect3DDevice9* d, int vx, int vy, int vw, int vh, int fw
     // 16:9 picture stays where the enhancer puts it, the view simply goes on beyond it: no black bars)
     float eL = 0, eT = 0, eR = 0, eB = 0;
     if (C == &ctxMain) { eL = extL; eT = extT; eR = extR; eB = extB; }
+    // 7.61: RTX Remix takes no camera whose picture centre is off to the side ("CameraManager: rejected an invalid
+    //  camera" - it allows no sideways shear): MM6's own view (its interface round it, no enhancer) has its centre at
+    //  x 238 of 640, not the middle - Remix found no camera and showed only its empty sky colour (the blue-grey view).
+    //  The picture centre is put in the middle and the camera turned by the same amount instead: what MM6 has straight
+    //  ahead stays where MM6 has it in its view (a few pixels off at the far edges only)
+    if (C == &ctxMain && g_cfg.dx9Output == 2 && f > 1) {
+        float cxC = ((float)fw + eL + eR) * 0.5f - eL, dx = cxC - cx;
+        if (fabsf(dx) > 0.25f) {
+            float th = atanf(dx / f), c = cosf(th), sn = sinf(th);
+            wl::Mat R = {{{c, 0, sn, 0}, {0, 1, 0, 0}, {-sn, 0, c, 0}, {0, 0, 0, 1}}}, Vr = {};
+            for (int i = 0; i < 4; i++) for (int j = 0; j < 4; j++) { float a = 0; for (int k = 0; k < 4; k++) a += V.m[i][k] * R.m[k][j]; Vr.m[i][j] = a; }
+            V = Vr; cx = cxC;
+            static DWORD said = 0;
+            if (GetTickCount() - said > 30000) { said = GetTickCount(); Diag("RTX camera: MM6's view centre %.0f of %d - picture centred, camera turned %.1f degrees (RTX Remix takes no off-centre camera)", cxC - dx, fw, th * 57.29578f); }
+        }
+    }
     wl::Mat P = wl::ProjMatrix(f, cx + eL, cy + eT, (float)fw + eL + eR, (float)fh + eT + eB, 16.0f, 320000.0f);   // (7.05: far 90000 -> 320000: the far water and the sea to the horizon)
     wl::Mat I = {{{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {0, 0, 0, 1}}};
     lastV = V; lastP = P; lastYaw = yaw; lastEx = ex; lastEy = ey;
