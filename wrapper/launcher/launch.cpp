@@ -707,6 +707,51 @@ static std::vector<Mon> Monitors() {
 }
 // ---- keeping every settings file in line with the current settings (run before each start) ----
 static std::string g_syncLog;
+// 7.57: the Graphics Enhancer's menu without the settings that do nothing while MM6 DX9 draws the world (its own
+//  picture of the world is replaced, so its effects on that picture are never seen): view range (kept at maximum),
+//  terrain detail, edge smoothing, supersampling, its renderer and the renderer's texture filter and clouds, cloud
+//  shadows, god rays, lens flare, ambient particles, model shadows, ambient occlusion, water reflections, waves,
+//  morning mist, wildlife, true perspective, the sky test and the Full HD switch (MM6 DX9 needs it on). Taken out of the
+//  menu's row lists (MM6GraphicsEnhancerMenu.lua, one block after its lists); put back when the GPU world is off.
+static int PatchGeMenuUnused(const std::string& dir, bool on) {
+    static const char* MARK = "-- MM6 DX9: settings that do nothing while MM6 DX9 draws the world";
+    static const char* END = "-- MM6 DX9: (end)";
+    static const char* AT = "local MODS_TAB = 4";
+    std::string f = dir + "Scripts\\Global\\MM6GraphicsEnhancerMenu.lua";
+    std::vector<char> d;
+    if (!ReadFile(f, d)) return 0;
+    std::string t(d.begin(), d.end());
+    size_t m = t.find(MARK);
+    bool crlf = t.find("\r\n") != std::string::npos; std::string nl = crlf ? "\r\n" : "\n";
+    if (m != std::string::npos) {                                         // (taken out first: on - written again below)
+        size_t e = t.find(END, m); if (e == std::string::npos) return 0;
+        e = t.find('\n', e); e = e == std::string::npos ? t.size() : e + 1;
+        t.erase(m, e - m);
+    }
+    if (on) {
+        size_t at = t.find(AT); if (at == std::string::npos) return 0;
+        size_t eol = t.find('\n', at); if (eol == std::string::npos) return 0;
+        std::string add = std::string(MARK) + nl +
+            "do local drop = {fullHD = 1, renderer = 1, texFilter = 1, clouds3D = 1, clouds2D = 1, viewRange = 1, terrainLOD = 1, edgeAA = 1," + nl +
+            "  supersampling = 1, cloudShadows = 1, godRays = 1, lensFlare = 1, ambientParticles = 1, modelShadows = 1, ambientOcclusion = 1," + nl +
+            "  waterReflections = 1, waves = 1, morningMist = 1, wildlife = 1, truePerspective = 1, skyTest = 1}" + nl +
+            "  for _, list in ipairs({MAIN_ROWS, FEATURE_ROWS, EXPERIMENTAL_ROWS}) do" + nl +
+            "    for i = #list, 1, -1 do if list[i].Key and drop[list[i].Key] then table.remove(list, i) end end" + nl +
+            "  end" + nl + "end" + nl + END + nl;
+        t.insert(eol + 1, add);
+    }
+    std::string orig(d.begin(), d.end()); if (t == orig) return 0;
+    std::string bak = f + ".orig";
+    if (!Exists(bak) && !CopyFileA(f.c_str(), bak.c_str(), TRUE)) return GetLastError() == ERROR_ACCESS_DENIED ? 1 : 0;
+    std::string tmp = f + ".new";
+    HANDLE h = CreateFileA(tmp.c_str(), GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (h == INVALID_HANDLE_VALUE) return GetLastError() == ERROR_ACCESS_DENIED ? 1 : 0;
+    DWORD wr = 0; BOOL ok = WriteFile(h, t.data(), (DWORD)t.size(), &wr, NULL); CloseHandle(h);
+    if (!ok || wr != t.size() || !MoveFileExA(tmp.c_str(), f.c_str(), MOVEFILE_REPLACE_EXISTING)) DeleteFileA(tmp.c_str());
+    else g_syncLog += on ? "Graphics Enhancer menu: settings that do nothing with MM6 DX9's world taken out\r\n" : "Graphics Enhancer menu: all its settings back (GPU world off)\r\n";
+    return 0;
+}
+
 // "Key=value" lines of a file without sections (the Graphics Enhancer's ini, MM6DX9Bridge.cfg): sets one key,
 // keeps the file's line endings and everything else. Returns true when the file changed.
 static bool KvSet(std::string& t, const std::string& key, const std::string& val) {
@@ -919,7 +964,7 @@ static void SyncIniFiles(const std::string& dir, bool companion) {
     if (remix && GetPrivateProfileIntA("General", "GpuWorld", 1, ini.c_str()) == 0) { WritePrivateProfileStringA("General", "GpuWorld", "1", ini.c_str()); g_syncLog += "RTX mode: GPU world on (RTX Remix needs the 3D geometry)\r\n"; }
     bool gpuWorld = dxo != 0 && GetPrivateProfileIntA("General", "GpuWorld", 1, ini.c_str()) != 0;
     bool d3dOnly = companion;                 // the enhancer's OpenGL renderer stays off: only Direct3D 9 draws
-    (void)gpuWorld;
+    if (companion && Exists(dir + "Scripts\\Global")) PatchGeMenuUnused(dir, gpuWorld);   // (7.57)
     ch |= KvSet(cfg, "NoGpuRenderer", d3dOnly ? "1" : "0");
     ch |= KvSet(cfg, "Remix", remix ? "1" : "0");
     ch |= KvSet(cfg, "GpuWorld", gpuWorld ? "1" : "0");

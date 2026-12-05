@@ -1,4 +1,4 @@
-MM6 DX9 v7.56 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v7.57 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,22 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+THE ENHANCER'S MENU WITHOUT ITS DEAD SETTINGS (7.57)
+  While MM6 DX9 draws the world, the Graphics Enhancer's own picture of the
+  world is replaced, so its settings for that picture did nothing. launch.exe
+  now takes them out of the Enhancer's menu (MM6GraphicsEnhancerMenu.lua, a
+  backup is kept as .orig):
+    Graphics:     Full HD (MM6 DX9 needs it on), Renderer, Texture filter,
+                  3D clouds, 2D clouds, View range (kept at maximum),
+                  Terrain detail, Edge smoothing, Supersampling
+    Features:     Cloud shadows, God rays, Lens flare, Ambient particles,
+                  Model shadows, Ambient occlusion, Water reflections, Waves,
+                  Morning mist, Wildlife
+    Experimental: True perspective, Sky test
+  Kept: FOV, HD textures, New HUD, tree proportions, Grass (MM6 DX9's grass
+  follows it), Night system, Automap levels, the weather settings and tests,
+  Time test, and the Gameplay tab. With the GPU world off they all come back.
 
 STANDING ALONE, STAGE 1: MM6 DX9'S OWN HD PICTURES (7.56)
   The first step to not needing the Graphics Enhancer: MM6 DX9 now makes its
