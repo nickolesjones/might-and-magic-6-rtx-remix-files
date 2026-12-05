@@ -5376,7 +5376,7 @@ static void DrawOneWater(IDirect3DDevice9* d, float ex, float ey, float ez) {
         if (floorDown > 0) {
             auto it = texCache.find("w:floor3");
             if (it != texCache.end()) ft = it->second.ok ? &it->second : nullptr;
-            else { wl::Image im; im.w = im.h = 8; im.px.assign(64, 0xFF154D52u); ft = Upload("w:floor3", im);   // (7.22: deep teal, as clear shader-pack water) if (ft && !ft->ok) ft = nullptr; }
+            else { wl::Image im; im.w = im.h = 8; im.px.assign(64, 0xFF154D52u); ft = Upload("w:floor3", im); if (ft && !ft->ok) ft = nullptr; }   // (7.22: deep teal, as clear shader-pack water)
         }
         static std::vector<BedV> fl; static uint32_t flGen = 0xFFFFFFFFu; static size_t flN = 0; static KeptVB flVB; static IDirect3DDevice9* flDev = nullptr;
         if (ft && (flGen != bedGen || flN != base.size() || flDev != d)) {
