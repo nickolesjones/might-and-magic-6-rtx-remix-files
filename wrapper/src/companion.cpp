@@ -1118,27 +1118,7 @@ static void ClickTrace() {
                     Diag("click %d: under MM6's mouse in its picking buffer: 0x%08X (object %u - kind %u, number %u; depth %u)%s", n, v, v & 0xFFFF, v & 7, (v & 0xFFFF) >> 3, v >> 16, (v & 0xFFFF) == 0 ? " - nothing there" : "");
                     void GpuWorld_PickNote(char* out, size_t n2); char pn[400]; GpuWorld_PickNote(pn, sizeof pn);
                     Diag("click %d: %s; party at %d,%d,%d facing %d", n, pn, LgI4(0x908C98), LgI4(0x908C9C), LgI4(0x908CA0), LgI4(0x908CA4) * 360 / 2048);
-                    // the picking buffer as a picture once (each object its own colour, nothing black): MM6_DX9_pick.bmp
-                    static int saved = 0;
-                    {
-                        saved = saved % 6 + 1;                  // (7.84: every click, the last six kept: MM6_DX9_pick1..6.bmp)
-                        std::vector<uint8_t> px(640 * 480 * 3);
-                        for (int yy = 0; yy < 480; yy++) for (int xx = 0; xx < 640; xx++) {
-                            uint32_t a = rb2 + (uint32_t)(yy * pitch + xx) * 4; uint32_t r = LgReadable(a, 4) ? *(const volatile uint32_t*)(uintptr_t)a : 0;
-                            uint32_t id = r & 0xFFFF, hsh = id * 2654435761u; uint8_t* o = &px[((size_t)(479 - yy) * 640 + xx) * 3];
-                            if (!id) { uint8_t g = (uint8_t)std::min(255u, (r >> 16) / 64); o[0] = o[1] = o[2] = g; }
-                            else { o[0] = (uint8_t)(hsh >> 8); o[1] = (uint8_t)(hsh >> 16); o[2] = (uint8_t)(hsh >> 24); }
-                            if (abs(xx - mx) + abs(yy - my) < 4) { o[0] = 0; o[1] = 0; o[2] = 255; }
-                        }
-                        std::string fn = ExeDirPath() + "MM6_DX9_pick" + std::to_string(saved) + ".bmp";
-                        if (FILE* f = fopen(fn.c_str(), "wb")) {
-                            BITMAPFILEHEADER fh = {}; BITMAPINFOHEADER ih = {};
-                            ih.biSize = sizeof ih; ih.biWidth = 640; ih.biHeight = 480; ih.biPlanes = 1; ih.biBitCount = 24;
-                            fh.bfType = 0x4D42; fh.bfOffBits = sizeof fh + sizeof ih; fh.bfSize = fh.bfOffBits + (DWORD)px.size();
-                            fwrite(&fh, sizeof fh, 1, f); fwrite(&ih, sizeof ih, 1, f); fwrite(px.data(), 1, px.size(), f); fclose(f);
-                            Diag("click %d: MM6's picking buffer saved as MM6_DX9_pick%d.bmp (each object its own colour, the mouse marked red)", n, saved);
-                        }
-                    }
+                    // (8.22: MM6_DX9_pick1..6.bmp - a picture of the picking buffer on every click - no longer written)
                 }
             }
         }

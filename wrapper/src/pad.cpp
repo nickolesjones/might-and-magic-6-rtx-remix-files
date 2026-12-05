@@ -581,6 +581,22 @@ void Pad_Poll() {
         }
         rx = lx; ry = ly;
     }
+    // 8.22: in the game view the right stick looks around - it turns the party (left / right) and tilts the view (up /
+    //  down) as the mouse look does, instead of moving the cursor. [Controls] PadLook=0 in MM6_DX9.ini: the cursor again.
+    {
+        static int padLook = -1; if (padLook < 0) padLook = GetPrivateProfileIntA("Controls", "PadLook", 1, (ExeDirPath() + "MM6_DX9.ini").c_str()) ? 1 : 0;
+        int where = IsBadReadPtr((const void*)0x6107D4, 4) ? 0 : *(const int32_t*)0x6107D4;
+        if (padLook && inGame && !inGm && gmScr == 0 && (where == 1 || where == 2) && !Menu_IsOpen() && (rx != 0 || ry != 0) && !IsBadWritePtr((void*)0x908CA4, 8)) {
+            static float ax = 0, ay = 0;
+            float mag = sqrtf(rx * rx + ry * ry); if (mag > 1) mag = 1; float curve = mag > 0 ? (mag * mag) / mag : 0;
+            ax += rx * curve * 900.0f * dt; ay += ry * curve * 420.0f * dt;      // (full tilt: ~160 degrees / s turning)
+            int ix = (int)ax, iy = (int)ay; ax -= ix; ay -= iy;
+            volatile int32_t* d = (volatile int32_t*)0x908CA4; volatile int32_t* lk = (volatile int32_t*)0x908CA8;
+            if (ix) *d = ((*d - ix) % 2048 + 2048) % 2048;
+            if (iy) *lk = std::max(-200, std::min(200, (int)*lk + iy));
+            rx = ry = 0;
+        }
+    }
     // right stick moves the mouse cursor; when it lets go, the cursor settles onto a nearby button
     static bool rsMoving = false; static DWORD rsStopped = 0;
     if (rx != 0 || ry != 0) rsMoving = true, rsStopped = 0;

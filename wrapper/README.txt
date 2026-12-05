@@ -91,6 +91,10 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   and the whole picture with the software renderer).
 
 REST AND "ENTER ...?" REDRAWN; THE RING GONE EVERYWHERE (8.22)
+  - The controller's right stick looks around in the game view: left / right turns the party, up / down tilts the view
+    (as the mouse look does), instead of moving the cursor. [Controls] PadLook=0 in MM6_DX9.ini: the cursor again.
+  - No more pictures written next to MM6.exe: MM6_DX9_pick1..6.bmp (the picking buffer on every click) and
+    MM6_DX9_hud.bmp are gone - they were for finding faults that are fixed. (Old ones can be deleted.)
   - Rest drawn anew: the sky at the hour (night with stars, day blue), the sun or the moon on its arc over the ground,
     the time large with the day, month and year; the panel: Rest & Heal 8 Hours, Wait until Dawn, Wait 1 Hour, Wait 5
     Minutes, Leave - each tied to MM6's own button (its actions 97, 109, 96, 95, 167), the party's cards below.

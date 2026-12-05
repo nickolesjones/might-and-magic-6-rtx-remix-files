@@ -734,7 +734,7 @@ static bool BlitShared(const void* bits, const BITMAPINFO* bmi, int sx, int sy, 
     sharedTex->UnlockRect(0);
     // 4.28: one picture of what the interface layer holds (see-through = magenta), 15 s into the world, for checking
     // what the enhancer gives (MM6_DX9_hud.bmp next to MM6.exe)
-    static DWORD firstKeyed = 0; static bool dumped = false;
+    static DWORD firstKeyed = 0; static bool dumped = true;   // (8.22: no longer written)
     if (keyed && !dumped) {
         if (!firstKeyed) firstKeyed = GetTickCount();
         else if (GetTickCount() - firstKeyed > 15000) {
