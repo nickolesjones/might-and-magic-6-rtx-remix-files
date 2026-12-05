@@ -89,11 +89,15 @@ static bool NoGeFullWanted() {
     return cfg == 1 && g_cfg.dx9Output != 0 && g_cfg.ownHud && GpuWorld_Enabled();
 }
 bool GePresent_NoGeFull() { return noGeFullAt && GetTickCount() - noGeFullAt < 400; }
+bool CompanionS2COut(POINT& p);   // 7.80: the point MM6 DX9 last handed GrayFace (client), while it moves the mouse
 static void NoGeBox(HWND wnd, const RECT& c, RECT& box) {
     int W = c.right, H = c.bottom, bw = std::min(W, H * 4 / 3), bh = bw * 3 / 4, bl = (W - bw) / 2, bt = (H - bh) / 2;
     POINT p; int mx = -1, my = -1;
     if (MemOk(0x6A6120, 8)) { mx = *(const int32_t*)(uintptr_t)0x6A6120; my = *(const int32_t*)(uintptr_t)0x6A6124; }
-    if (!GePresent_NoGeFull() && GetCursorPos(&p) && ScreenToClient(wnd, &p) && p.x > 0 && p.y > 0 && p.x < W - 1 && p.y < H - 1 && mx > 4 && mx < 635 && my > 4 && my < 475) {
+    // (GrayFace's own box is measured against the point GrayFace was given - MM6 DX9 moves the cursor's point when its
+    //  picture is not where GrayFace's is)
+    bool got = CompanionS2COut(p) || (GetCursorPos(&p) && ScreenToClient(wnd, &p));
+    if (got && p.x > 0 && p.y > 0 && p.x < W - 1 && p.y < H - 1 && mx > 4 && mx < 635 && my > 4 && my < 475) {
         int fx = (int)(p.x * 640LL / W), fy = (int)(p.y * 480LL / H);
         int qx = bw > 0 ? (int)((p.x - bl) * 640LL / bw) : -999, qy = bh > 0 ? (int)((p.y - bt) * 480LL / bh) : -999;
         int ef = std::abs(fx - mx) + std::abs(fy - my), eq = std::abs(qx - mx) + std::abs(qy - my);
@@ -108,11 +112,24 @@ static void NoGeBox(HWND wnd, const RECT& c, RECT& box) {
     bool full = noGeBoxMode >= 0 ? noGeBoxMode == 1 : stNoGe == 1;
     box = full ? c : RECT{bl, bt, bl + bw, bt + bh};
 }
+// 7.80: where MM6's 640x480 picture is SHOWN - the whole window ([Display] StretchNoEnhancer = 1, the default) whatever
+//  GrayFace does with the mouse (it keeps menus, character pages and houses at 4:3 even with its stretch on); the mouse
+//  is moved from here into GrayFace's box (companion.cpp)
+static void NoGeShowBox(HWND wnd, const RECT& c, RECT& show, RECT& gf) {
+    NoGeBox(wnd, c, gf);
+    static int fill = -1; if (fill < 0) fill = GetPrivateProfileIntA("Display", "StretchNoEnhancer", 1, (ExeDirPath() + "MM6_DX9.ini").c_str()) ? 1 : 0;
+    show = fill ? c : gf;
+}
+bool GePresent_GfBox(RECT& r) {
+    if (!noGeShownAt || GetTickCount() - noGeShownAt > 400 || !noGeWnd) return false;
+    RECT c; if (!GetClientRect(noGeWnd, &c) || c.right <= 0) return false;
+    NoGeBox(noGeWnd, c, r); return true;
+}
 bool GePresent_NoGe() { return noGeActive; }   // 7.74: MM6's own frame shown (no enhancer) - the own HUD is not drawn over it
 bool GePresent_NoGeBox(RECT& r) {
     if (!noGeShownAt || GetTickCount() - noGeShownAt > 400 || !noGeWnd) return false;
     RECT c; if (!GetClientRect(noGeWnd, &c) || c.right <= 0) return false;
-    NoGeBox(noGeWnd, c, r); return true;
+    RECT gf; NoGeShowBox(noGeWnd, c, r, gf); return true;
 }
 static bool NoGeFrame(HWND wnd, bool keyView) {
     const uint32_t BUFFER_PTR = 0x9B108C, SCREEN_PITCH = 0x971074, VIEW = 0x9DE398;
@@ -143,7 +160,7 @@ static bool NoGeFrame(HWND wnd, bool keyView) {
     bi.h.biSize = sizeof(BITMAPINFOHEADER); bi.h.biWidth = W; bi.h.biHeight = -H; bi.h.biPlanes = 1; bi.h.biBitCount = 16; bi.h.biCompression = BI_BITFIELDS;
     bi.m[0] = 0xF800; bi.m[1] = 0x07E0; bi.m[2] = 0x001F;
     RECT c; GetClientRect(wnd, &c); if (c.right <= 0 || c.bottom <= 0) return false;
-    RECT box; NoGeBox(wnd, c, box);
+    RECT box, gfBox; NoGeShowBox(wnd, c, box, gfBox);
     // (7.75: the frame's pixels are not square when GrayFace stretches 640x480 over a wide window - the world in full
     //  view is drawn with square pixels: its width scaled by this)
     GpuWorld_SetFullView(full, box.right > box.left && box.bottom > box.top ? ((box.bottom - box.top) / 480.0f) / ((box.right - box.left) / 640.0f) : 1.0f);

@@ -1,4 +1,4 @@
-MM6 DX9 v7.79 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v7.80 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,19 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+NO MORE SPINNING; MM6'S SCREENS OVER THE WHOLE SCREEN WITH THE CLICKS MATCHING (7.80)
+  - The view spinning on its own: GrayFace's own mouse look (MM6.ini MouseLook=1) was still on next to MM6 DX9's
+    (both toggled by the middle button and Caps Lock). GrayFace's reads the mouse through the point MM6 DX9 moves for
+    the whole-screen view, so it saw the mouse always off centre and kept turning. launch.exe now switches GrayFace's
+    mouse look off (MouseLook=0, CapsLockToggleMouseLook=0 in MM6.ini) while MM6 DX9's is on ([Controls] MouseLook).
+  - MM6's own screens (inventory, character pages, houses, chests, menus): GrayFace keeps them at 4:3 even with its
+    stretch on, so 7.78 still showed them in a 4:3 box. MM6 DX9 now shows them over the whole screen itself and moves
+    the mouse from the whole screen to GrayFace's 4:3 box, so clicks land on what is drawn under the cursor. GrayFace's
+    box is measured against the point MM6 DX9 hands it. [Display] StretchNoEnhancer = 0: the 4:3 box.
+  - The enhancer-era mouse moves (the Load Game inset, the stretch match of 4.60) are left out without the enhancer.
+  - Clicks in the game view: the render log now also says what MM6's picking buffer holds under MM6's mouse ("click N:
+    under MM6's mouse in its picking buffer ...") - what MM6 will act on.
 
 THE WORLD NO LONGER SWITCHED OFF BY THE CONTROLLER'S SELECT (7.79)
   - The render log of 7.78 showed the GPU world switched off 27 seconds in ("the GPU world is off"): from then on only

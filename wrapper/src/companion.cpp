@@ -624,21 +624,34 @@ bool GePresent_NoGeFull();
 typedef BOOL (WINAPI* S2C_t)(HWND, LPPOINT);
 static S2C_t prevS2C = nullptr; static volatile LONG s2cMoved = 0;
 static bool RenderRect(RECT& r);
+bool GePresent_GfBox(RECT& r); bool GePresent_NoGeBox(RECT& r);
+static volatile LONG s2cOutX = 0, s2cOutY = 0; static volatile DWORD s2cOutAt = 0;
+bool CompanionS2COut(POINT& p) {
+    if (!s2cOutAt || GetTickCount() - s2cOutAt > 250) return false;
+    p.x = s2cOutX; p.y = s2cOutY; return true;
+}
 static BOOL WINAPI Hk_S2C(HWND h, LPPOINT p) {
-    if (p && h && GePresent_NoGeFull()) {
+    RECT cr, B, D;
+    // 7.80: whenever MM6 DX9 shows MM6's picture itself (no enhancer) and somewhere else than GrayFace takes the mouse
+    //  for it (the picture over the whole window, GrayFace's 4:3 box on menus / character pages / houses), the point
+    //  is moved to the same spot of GrayFace's box - so a click lands on what is drawn under the cursor
+    if (p && h && GetClientRect(h, &cr) && cr.right > 0 && cr.bottom > 0 && GePresent_GfBox(B) && GePresent_NoGeBox(D) && B.right > B.left && B.bottom > B.top && D.right > D.left && D.bottom > D.top) {
         auto rd = [](uint32_t a) { return IsBadReadPtr((void*)(uintptr_t)a, 4) ? INT32_MIN : *(volatile int32_t*)(uintptr_t)a; };
+        POINT c = *p; ::ScreenToClient(h, &c);
+        double mx, my;                                         // MM6's 640x480 point wanted
         int32_t scr = rd(0x4BCDD8), mm = rd(0x5F811C);
-        RECT cr, B;
-        if (scr == 0 && mm == -1 && GetClientRect(h, &cr) && cr.right > 0 && cr.bottom > 0 && RenderRect(B) && B.right > B.left && B.bottom > B.top) {
-            POINT c = *p; ::ScreenToClient(h, &c);
+        if (GePresent_NoGeFull() && scr == 0 && mm == -1) {
+            // the game view over the whole window: the window's point into MM6's own 3D view (7.75)
             int x1 = rd(0x9DE398), y1 = rd(0x9DE39C), x2 = rd(0x9DE3A0), y2 = rd(0x9DE3A4);
             if (!(x1 >= 0 && x2 > x1 + 50 && x2 < 640 && y1 >= 0 && y2 > y1 + 50 && y2 < 480)) { x1 = 8; y1 = 8; x2 = 468; y2 = 351; }
             double cxw = std::max(0.0, std::min((double)cr.right - 1, (double)c.x)), cyw = std::max(0.0, std::min((double)cr.bottom - 1, (double)c.y));
-            double mx = x1 + (cxw + 0.5) * (x2 - x1 + 1) / cr.right, my = y1 + (cyw + 0.5) * (y2 - y1 + 1) / cr.bottom;
-            POINT q = {B.left + (LONG)(mx * (B.right - B.left) / 640.0), B.top + (LONG)(my * (B.bottom - B.top) / 480.0)};
-            ClientToScreen(h, &q); *p = q;
-            InterlockedIncrement(&s2cMoved);
+            mx = x1 + (cxw + 0.5) * (x2 - x1 + 1) / cr.right; my = y1 + (cyw + 0.5) * (y2 - y1 + 1) / cr.bottom;
+        } else {
+            mx = (c.x - D.left + 0.5) * 640.0 / (D.right - D.left); my = (c.y - D.top + 0.5) * 480.0 / (D.bottom - D.top);
         }
+        POINT q = {B.left + (LONG)(mx * (B.right - B.left) / 640.0), B.top + (LONG)(my * (B.bottom - B.top) / 480.0)};
+        s2cOutX = q.x; s2cOutY = q.y; s2cOutAt = GetTickCount();
+        if (q.x != c.x || q.y != c.y) { ClientToScreen(h, &q); *p = q; InterlockedIncrement(&s2cMoved); }
     }
     return prevS2C ? prevS2C(h, p) : ::ScreenToClient(h, p);
 }
@@ -921,7 +934,7 @@ static LRESULT CALLBACK StretchProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     if (g_cfg.stretch && m >= WM_MOUSEMOVE && m <= WM_MBUTTONDBLCLK && m != WM_MOUSEWHEEL) {
         int scr = Gfx_Screen();
         RECT c;
-        if (scr > 0 && GePresent_FrameAge() < 400 && GetClientRect(h, &c) && c.right > 0 && c.bottom > 0) {
+        if (scr > 0 && GePresent_FrameAge() < 400 && !GePresent_NoGe() && GetClientRect(h, &c) && c.right > 0 && c.bottom > 0) {
             int W = c.right, H = c.bottom, bw = std::min(W, H * 4 / 3), bh = bw * 3 / 4, bl = (W - bw) / 2, bt = (H - bh) / 2;
             int x = (short)LOWORD(l), y = (short)HIWORD(l);
             int nx = (int)((x - bl) * (long long)W / std::max(1, bw)), ny = (int)((y - bt) * (long long)H / std::max(1, bh));
@@ -942,6 +955,7 @@ static void StretchHook() {
 static bool RenderRect(RECT& r);
 static int LgI4(uint32_t a);
 static void MM6ControlAt(int x, int y, int& act, int& par);
+static bool LgReadable(uint32_t a, size_t n);
 static void ClickTrace() {
     static bool down = false; static DWORD pendAt = 0; static POINT pc; static RECT cr; static int n = 0;
     bool now = (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0;
@@ -962,6 +976,14 @@ static void ClickTrace() {
             MM6ControlAt(mx, my, act, par);
             Diag("click %d: window %ld,%ld of %ldx%ld | GrayFace's 4:3 box %d,%d-%d,%d -> %d,%d expected | MM6's mouse %d,%d (MM6 screen %d, button there: action %d param %d) | screen %d | enhancer frame %dx%d | aspect %d stretch %d",
                  n, pc.x, pc.y, cr.right, cr.bottom, (int)rb.left, (int)rb.top, (int)rb.right, (int)rb.bottom, ex, ey, mx, my, ms, act, par, g_sh.screen, g_diag.lastW, g_diag.lastH, g_cfg.aspect, g_cfg.stretch);
+            // 7.80: in the game view, what MM6's picking buffer holds under its mouse (what MM6 will act on)
+            if (ms == 0 && mx >= 0 && mx < 640 && my >= 0 && my < 480) {
+                uint32_t rb2 = (uint32_t)LgI4(0x9B1090); int pitch = LgI4(0x971074);
+                if (rb2 && pitch >= 640 && pitch < 4096 && LgReadable(rb2 + (uint32_t)(my * pitch + mx) * 4, 4)) {
+                    uint32_t v = *(const volatile uint32_t*)(uintptr_t)(rb2 + (uint32_t)(my * pitch + mx) * 4);
+                    Diag("click %d: under MM6's mouse in its picking buffer: 0x%08X (object %u - kind %u, number %u; depth %u)%s", n, v, v & 0xFFFF, v & 7, (v & 0xFFFF) >> 3, v >> 16, (v & 0xFFFF) == 0 ? " - nothing there" : "");
+                }
+            }
         }
     }
 }
@@ -1548,6 +1570,7 @@ static bool LoadInset(RECT& d, RECT& b) {
     int scr = *(volatile int32_t*)0x4BCDD8;
     if (*(volatile int32_t*)0x5F811C == -1 || (scr != 12 && scr != 21)) return false;
     if (GePresent_FrameAge() >= 400) return false;
+    if (GePresent_NoGe()) return false;                 // (7.80: no enhancer - MM6 DX9 moves the mouse itself, Hk_S2C)
     RECT c; if (!GetClientRect(g_hwnd, &c) || c.right < 64 || c.bottom < 48) return false;
     int w = c.right, h = c.bottom, fw = std::min(w, h * 4 / 3), fh = fw * 3 / 4;
     RECT box = {(w - fw) / 2, (h - fh) / 2, (w - fw) / 2 + fw, (h - fh) / 2 + fh};

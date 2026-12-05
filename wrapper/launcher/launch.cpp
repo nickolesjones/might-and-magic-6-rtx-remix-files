@@ -1019,6 +1019,17 @@ static void SyncIniFiles(const std::string& dir, bool companion) {
             if (st && atof(v0) < 4) strcpy(v0, "4");
             if (Exists(gf)) IniSet(gf, "Settings", keys[i], v0);
         }
+        // 7.80: GrayFace's own mouse look off while MM6 DX9's is on ([Controls] MouseLook, default on) - both answered
+        //  the middle button and Caps Lock, and GrayFace's, reading the mouse through the point MM6 DX9 moves for the
+        //  whole-screen view, saw it always off centre: the view spun round on its own
+        if (Exists(gf)) {
+            bool own = GetPrivateProfileIntA("Controls", "MouseLook", 1, ini.c_str()) != 0;
+            for (const char* k : {"MouseLook", "CapsLockToggleMouseLook"}) {
+                char v0[16]; GetPrivateProfileStringA("Settings", k, "1", v0, sizeof v0, Exists(org) ? org.c_str() : gf.c_str());
+                IniSet(gf, "Settings", k, own ? "0" : v0);
+            }
+            if (own) g_syncLog += "GrayFace's mouse look: off (MM6 DX9's own mouse look is used - [Controls] MouseLook)\r\n";
+        }
     }
     // 2b. RTX mode: RTX Remix's rtx.conf next to MM6.exe - the settings MM6 DX9's picture needs, added when missing
     //     (the player's own values are kept): orthographic draws are interface (the frame with the HUD is drawn so,
