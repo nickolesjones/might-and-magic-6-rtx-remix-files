@@ -1,4 +1,4 @@
-MM6 DX9 v7.80 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v7.81 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,16 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+DOORS, ITEMS AND PEOPLE CLICKABLE IN THE WHOLE-SCREEN VIEW (7.81)
+  - The render log of 7.80 showed why nothing in the world could be clicked: a click in the middle of the screen came
+    to MM6 as 320,240 - the middle of its 640x480 frame, not of its 3D view (238,180) - so MM6 looked at the wrong
+    spot of its picking buffer (the ground below and to the right). MM6 reads its mouse with GetCursorPos (0x45ADF0)
+    and calls ScreenToClient only in a window; in full screen GrayFace hands MM6 its 640x480 point straight from
+    GetCursorPos, so the move of 7.75 / 7.80 (at ScreenToClient) was never reached.
+  - MM6's GetCursorPos import is now taken too: where GrayFace hands back its 640x480 point, it is replaced by the
+    point MM6's own 3D view has under the cursor (the game view) or the point of MM6's screen drawn under it (menus,
+    character pages, houses shown over the whole screen).
 
 NO MORE SPINNING; MM6'S SCREENS OVER THE WHOLE SCREEN WITH THE CLICKS MATCHING (7.80)
   - The view spinning on its own: GrayFace's own mouse look (MM6.ini MouseLook=1) was still on next to MM6 DX9's

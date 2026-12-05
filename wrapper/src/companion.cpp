@@ -630,43 +630,80 @@ bool CompanionS2COut(POINT& p) {
     if (!s2cOutAt || GetTickCount() - s2cOutAt > 250) return false;
     p.x = s2cOutX; p.y = s2cOutY; return true;
 }
+// the 640x480 point MM6 should get for the window's client point c (false: nothing to move)
+static bool WantMM6(HWND h, POINT c, double& mx, double& my, RECT& B) {
+    RECT cr, D;
+    if (!h || !GetClientRect(h, &cr) || cr.right <= 0 || cr.bottom <= 0 || !GePresent_GfBox(B) || !GePresent_NoGeBox(D) || B.right <= B.left || B.bottom <= B.top || D.right <= D.left || D.bottom <= D.top) return false;
+    auto rd = [](uint32_t a) { return IsBadReadPtr((void*)(uintptr_t)a, 4) ? INT32_MIN : *(volatile int32_t*)(uintptr_t)a; };
+    int32_t scr = rd(0x4BCDD8), mm = rd(0x5F811C);
+    if (GePresent_NoGeFull() && scr == 0 && mm == -1) {
+        // the game view over the whole window: the window's point into MM6's own 3D view (7.75)
+        int x1 = rd(0x9DE398), y1 = rd(0x9DE39C), x2 = rd(0x9DE3A0), y2 = rd(0x9DE3A4);
+        if (!(x1 >= 0 && x2 > x1 + 50 && x2 < 640 && y1 >= 0 && y2 > y1 + 50 && y2 < 480)) { x1 = 8; y1 = 8; x2 = 468; y2 = 351; }
+        double cxw = std::max(0.0, std::min((double)cr.right - 1, (double)c.x)), cyw = std::max(0.0, std::min((double)cr.bottom - 1, (double)c.y));
+        mx = x1 + (cxw + 0.5) * (x2 - x1 + 1) / cr.right; my = y1 + (cyw + 0.5) * (y2 - y1 + 1) / cr.bottom;
+    } else {
+        mx = (c.x - D.left + 0.5) * 640.0 / (D.right - D.left); my = (c.y - D.top + 0.5) * 480.0 / (D.bottom - D.top);
+    }
+    mx = std::max(0.0, std::min(639.0, mx)); my = std::max(0.0, std::min(479.0, my));
+    return true;
+}
 static BOOL WINAPI Hk_S2C(HWND h, LPPOINT p) {
-    RECT cr, B, D;
     // 7.80: whenever MM6 DX9 shows MM6's picture itself (no enhancer) and somewhere else than GrayFace takes the mouse
     //  for it (the picture over the whole window, GrayFace's 4:3 box on menus / character pages / houses), the point
     //  is moved to the same spot of GrayFace's box - so a click lands on what is drawn under the cursor
-    if (p && h && GetClientRect(h, &cr) && cr.right > 0 && cr.bottom > 0 && GePresent_GfBox(B) && GePresent_NoGeBox(D) && B.right > B.left && B.bottom > B.top && D.right > D.left && D.bottom > D.top) {
-        auto rd = [](uint32_t a) { return IsBadReadPtr((void*)(uintptr_t)a, 4) ? INT32_MIN : *(volatile int32_t*)(uintptr_t)a; };
+    RECT B; double mx, my;
+    if (p && h) {
         POINT c = *p; ::ScreenToClient(h, &c);
-        double mx, my;                                         // MM6's 640x480 point wanted
-        int32_t scr = rd(0x4BCDD8), mm = rd(0x5F811C);
-        if (GePresent_NoGeFull() && scr == 0 && mm == -1) {
-            // the game view over the whole window: the window's point into MM6's own 3D view (7.75)
-            int x1 = rd(0x9DE398), y1 = rd(0x9DE39C), x2 = rd(0x9DE3A0), y2 = rd(0x9DE3A4);
-            if (!(x1 >= 0 && x2 > x1 + 50 && x2 < 640 && y1 >= 0 && y2 > y1 + 50 && y2 < 480)) { x1 = 8; y1 = 8; x2 = 468; y2 = 351; }
-            double cxw = std::max(0.0, std::min((double)cr.right - 1, (double)c.x)), cyw = std::max(0.0, std::min((double)cr.bottom - 1, (double)c.y));
-            mx = x1 + (cxw + 0.5) * (x2 - x1 + 1) / cr.right; my = y1 + (cyw + 0.5) * (y2 - y1 + 1) / cr.bottom;
-        } else {
-            mx = (c.x - D.left + 0.5) * 640.0 / (D.right - D.left); my = (c.y - D.top + 0.5) * 480.0 / (D.bottom - D.top);
+        if (WantMM6(h, c, mx, my, B)) {
+            POINT q = {B.left + (LONG)(mx * (B.right - B.left) / 640.0), B.top + (LONG)(my * (B.bottom - B.top) / 480.0)};
+            s2cOutX = q.x; s2cOutY = q.y; s2cOutAt = GetTickCount();
+            if (q.x != c.x || q.y != c.y) { ClientToScreen(h, &q); *p = q; InterlockedIncrement(&s2cMoved); }
         }
-        POINT q = {B.left + (LONG)(mx * (B.right - B.left) / 640.0), B.top + (LONG)(my * (B.bottom - B.top) / 480.0)};
-        s2cOutX = q.x; s2cOutY = q.y; s2cOutAt = GetTickCount();
-        if (q.x != c.x || q.y != c.y) { ClientToScreen(h, &q); *p = q; InterlockedIncrement(&s2cMoved); }
     }
     return prevS2C ? prevS2C(h, p) : ::ScreenToClient(h, p);
 }
-static void FullViewMouse_Init() {                         // (called again every second: if another hook replaced ours, ours goes on top)
-    const uintptr_t SLOT = 0x4B9224;
-    if (IsBadReadPtr((void*)SLOT, 4)) return;
-    void* cur = *(void**)SLOT;
-    if (!cur || cur == (void*)&Hk_S2C) return;
-    prevS2C = (S2C_t)cur;
-    DWORD op; if (!VirtualProtect((void*)SLOT, 4, PAGE_READWRITE, &op)) { Diag("Whole-window view: MM6's mouse import could not be taken - clicks on the world use MM6's own 3D view box"); return; }
-    *(void**)SLOT = (void*)&Hk_S2C; VirtualProtect((void*)SLOT, 4, op, &op);
+// 7.81: MM6 reads its mouse at 0x45ADF0 with GetCursorPos (0x4B9168) and calls ScreenToClient only in a window
+//  ([0x9B10B4]); in full screen GrayFace's GetCursorPos hands MM6 its 640x480 point straight away - the ScreenToClient
+//  move of 7.75 / 7.80 was never reached (render log: a click in the middle of the screen came to MM6 as 320,240, the
+//  middle of its frame, not of its 3D view). When the point handed back is not the screen point, it is MM6's 640x480
+//  point: it is replaced by the one wanted.
+typedef BOOL (WINAPI* GCP_t)(LPPOINT);
+static GCP_t prevGCP = nullptr; static volatile LONG gcpMoved = 0;
+static BOOL WINAPI Hk_GCP(LPPOINT p) {
+    BOOL r = prevGCP ? prevGCP(p) : ::GetCursorPos(p);
+    POINT raw;
+    if (r && p && g_hwnd && ::GetCursorPos(&raw) && (raw.x != p->x || raw.y != p->y)) {
+        POINT c = raw; ::ScreenToClient(g_hwnd, &c);
+        RECT B; double mx, my;
+        if (WantMM6(g_hwnd, c, mx, my, B)) {
+            POINT q = {B.left + (LONG)(mx * (B.right - B.left) / 640.0), B.top + (LONG)(my * (B.bottom - B.top) / 480.0)};
+            // (only where the point handed back is GrayFace's 640x480 one: within a few points of its box's mapping)
+            double gx = (c.x - B.left) * 640.0 / (B.right - B.left), gy = (c.y - B.top) * 480.0 / (B.bottom - B.top);
+            if (fabs(p->x - gx) <= 3 && fabs(p->y - gy) <= 3) {
+                p->x = (LONG)mx; p->y = (LONG)my; InterlockedIncrement(&gcpMoved);
+                s2cOutX = q.x; s2cOutY = q.y; s2cOutAt = GetTickCount();
+                static bool said = false; if (!said) { said = true; Diag("Whole-window view: MM6's mouse moved at GetCursorPos (window %ld,%ld -> MM6 %d,%d)", c.x, c.y, (int)mx, (int)my); }
+            }
+        }
+    }
+    return r;
+}
+static void TakeSlot(uintptr_t slot, void* fn, void** prev, const char* what) {
+    if (IsBadReadPtr((void*)slot, 4)) return;
+    void* cur = *(void**)slot;
+    if (!cur || cur == fn) return;
+    *prev = cur;
+    DWORD op; if (!VirtualProtect((void*)slot, 4, PAGE_READWRITE, &op)) { Diag("Whole-window view: MM6's %s import could not be taken", what); return; }
+    *(void**)slot = fn; VirtualProtect((void*)slot, 4, op, &op);
     HMODULE m = nullptr; char nm[MAX_PATH] = "?";
     if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCSTR)cur, &m)) GetModuleFileNameA(m, nm, MAX_PATH);
     const char* b = strrchr(nm, '\\');
-    Diag("Whole-window view: MM6's mouse taken at its ScreenToClient import (was %s) - in the game view the cursor's point is moved into MM6's 3D view", b ? b + 1 : nm);
+    Diag("Whole-window view: MM6's mouse taken at its %s import (was %s) - the cursor's point is moved to what is drawn under it", what, b ? b + 1 : nm);
+}
+static void FullViewMouse_Init() {                         // (called again every second: if another hook replaced ours, ours goes on top)
+    TakeSlot(0x4B9224, (void*)&Hk_S2C, (void**)&prevS2C, "ScreenToClient");
+    TakeSlot(0x4B9168, (void*)&Hk_GCP, (void**)&prevGCP, "GetCursorPos");
 }
 static void MouseLook_Init() {
     if (!MlIni("MouseLook", 1)) { Log("mouse look: off (MM6_DX9.ini [Controls] MouseLook=0)"); return; }
