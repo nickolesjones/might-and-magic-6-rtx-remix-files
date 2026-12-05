@@ -1,4 +1,4 @@
-MM6 DX9 v8.24 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v8.25 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,13 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+QUESTS, AUTO NOTES, MAP, CALENDAR REDRAWN (8.25)
+  - MM6's Info screen is drawn anew in the same style: the page's name as the title (Current Quests, Auto Notes, the
+    map's name, Calendar), the party's cards, gold and food, "Leave".
+  - Quests and auto notes: the party's own, read from the game (its quest and note bits and texts), written on a
+    parchment page, each with a small gold mark; the mouse wheel scrolls a long list (a bar shows where).
+  - Map and calendar: MM6's own map / calendar picture, enlarged and denoised, its buttons where they were.
 
 NO WORLD THROUGH PORTRAITS; WORDS BELOW THE TOPICS; STABLES; REST WITH MOUNTAINS (8.24)
   - The world showed through portraits and pictures on every redrawn screen: RTX mode looks for the menus' see-through

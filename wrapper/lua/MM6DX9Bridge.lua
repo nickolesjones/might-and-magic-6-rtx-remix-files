@@ -1944,6 +1944,30 @@ local function houseFeed()
 			end
 		end
 	end)
+	-- 8.26: MM6's Info screen (3): which page (X: 200 quests, 201 auto notes, 202 map, 203 calendar), the quests
+	-- (K) and auto notes (U) the party has, the map's name (M)
+	pcall(function()
+		if i4[0x4BCDD8] ~= 3 then return end
+		local page = -1
+		local cnt = i4[0x4D46BC] + 1
+		for k = 1, cnt - 1 do
+			local idx = i4[0x4CB5F8 + k * 4] - 1
+			if idx >= 1 and idx < 20 then local dlg = 0x4D48F8 + idx * 0x54; if i4[dlg + 0x18] == 9 then page = mem.i2[dlg + 0x1C] end end
+		end
+		o[#o + 1] = "X\t" .. page
+		if page == 200 then
+			for q = 1, 511 do
+				local ok, has = pcall(function() return Party.QBits[q] end)
+				if ok and has then local t = Game.QuestsTxt[q]; if t and t ~= "" and t ~= "0" then o[#o + 1] = "K\t" .. clean(t) end end
+			end
+		elseif page == 201 then
+			for q = 1, 128 do
+				local ok, has = pcall(function() return Party.AutonotesBits[q] end)
+				if ok and has then local okT, t = pcall(function() return Game.AutonoteTxt[q] end); if okT and t and t ~= "" and t ~= "0" then o[#o + 1] = "U\t" .. clean(t) end end
+			end
+		end
+		pcall(function() o[#o + 1] = "M\t" .. clean(Game.MapStats[Map.MapStatsIndex].Name) end)
+	end)
 	-- 8.23: the house's own name and its owner's (Q: house name, owner name, owner title) - MM6 writes them on its panel
 	pcall(function()
 		local h = Game.Houses[Game.GetCurrentHouse()]

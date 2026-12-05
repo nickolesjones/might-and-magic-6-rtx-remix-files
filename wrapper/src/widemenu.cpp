@@ -339,7 +339,7 @@ bool SplitScreen(int s) { return s == 4 || s == 7 || s == 10 || s == 13 || s == 
 //  person's face, their words) large on the left, MM6's right-hand panel taken apart - every button of it (the people,
 //  the topics, Exit) on its own gold-framed marble plate down the right, as large as fits - and the portraits band
 //  under them. Each part maps back to its own spot of MM6's screen, so MM6 does what it always does.
-bool HouseScreen(int s) { return s == 13 || s == 4 || s == 5 || s == 18; }   // (8.22: Rest, MM6's questions)
+bool HouseScreen(int s) { return s == 13 || s == 4 || s == 5 || s == 18 || s == 3; }   // (8.22: Rest, MM6's questions)
 RECT hsContent, hsBand; double hsKc = 1, hsKb = 1;
 struct HsPlate { RECT src, dst; bool click = true; std::string text; bool piece = true; POINT mp = {-1, -1}; bool leave = false; bool esc = false; }; std::vector<HsPlate> hsPlates; SRWLOCK hsLock = SRWLOCK_INIT;
 void LayoutHouse(int W, int H, const std::vector<RECT>& btn) {
@@ -427,7 +427,7 @@ struct HsPerson { int pic = 0; std::string name, alt; };
 struct HsGood { int slot = 0, value = 0, equip = -1; std::string pic, name; };
 struct HsBag { int x = 0, y = 0, w = 1, h = 1, value = 0; bool broken = false, ident = true; std::string pic, name; };
 struct HsRaw { int a = 0, p = 0; RECT r = {}; };
-struct HsData { std::string hName, oName, oTitle; int hour = -1, minute = 0, day = 0, month = 0, year = 0; std::vector<HsRaw> raw; std::vector<HsGood> goods; std::vector<HsBag> bag; int house = -1; std::string speech; int speechTop = 9999; int screen = -1, hscreen = -9, pic = 0, gold = 0, food = 0; std::vector<HsItem> items; std::vector<HsText> free; std::vector<HsHero> party; std::vector<HsPerson> people; };
+struct HsData { int infoPage = -1; std::vector<std::string> quests, notes; std::string mapName; std::string hName, oName, oTitle; int hour = -1, minute = 0, day = 0, month = 0, year = 0; std::vector<HsRaw> raw; std::vector<HsGood> goods; std::vector<HsBag> bag; int house = -1; std::string speech; int speechTop = 9999; int screen = -1, hscreen = -9, pic = 0, gold = 0, food = 0; std::vector<HsItem> items; std::vector<HsText> free; std::vector<HsHero> party; std::vector<HsPerson> people; };
 HsData hsD; int hsSeq = -1; DWORD hsAt = 0; RECT scPlace = {};
 std::vector<std::string> SplitT(const std::string& s, char c) { std::vector<std::string> o; size_t a = 0; for (;;) { size_t b = s.find(c, a); o.push_back(s.substr(a, b == std::string::npos ? std::string::npos : b - a)); if (b == std::string::npos) break; a = b + 1; } return o; }
 std::string Trim(std::string s) { while (!s.empty() && (s.back() == ' ' || s.back() == '\n')) s.pop_back(); size_t i = 0; while (i < s.size() && (s[i] == ' ' || s[i] == '\n')) i++; return s.substr(i); }
@@ -443,6 +443,10 @@ bool HsRead() {
             else if (f[0] == "Y" && f.size() >= 10) { HsHero h; h.name = f[2]; h.face = atoi(f[3].c_str()); h.hp = atoi(f[4].c_str()); h.fhp = atoi(f[5].c_str()); h.sp = atoi(f[6].c_str()); h.fsp = atoi(f[7].c_str()); h.cond = f[8]; h.cur = atoi(f[9].c_str()) != 0; d.party.push_back(h); }
             else if (f[0] == "V" && f.size() >= 5) { HsGood g; g.slot = atoi(f[1].c_str()); g.pic = f[2]; g.name = f[3]; g.value = atoi(f[4].c_str()); g.equip = f.size() >= 6 ? atoi(f[5].c_str()) : -1; d.goods.push_back(g); }
             else if (f[0] == "W" && f.size() >= 10) { HsBag b; b.x = atoi(f[1].c_str()); b.y = atoi(f[2].c_str()); b.w = std::max(1, atoi(f[3].c_str())); b.h = std::max(1, atoi(f[4].c_str())); b.pic = f[5]; b.name = f[6]; b.broken = f[7] == "1"; b.ident = f[8] == "1"; b.value = atoi(f[9].c_str()); d.bag.push_back(b); }
+            else if (f[0] == "X" && f.size() >= 2) d.infoPage = atoi(f[1].c_str());
+            else if (f[0] == "K" && f.size() >= 2) d.quests.push_back(f[1]);
+            else if (f[0] == "U" && f.size() >= 2) d.notes.push_back(f[1]);
+            else if (f[0] == "M" && f.size() >= 2) d.mapName = f[1];
             else if (f[0] == "Q" && f.size() >= 4) { d.hName = f[1]; d.oName = f[2]; d.oTitle = f[3]; }
             else if (f[0] == "R" && f.size() >= 6) { d.hour = atoi(f[1].c_str()); d.minute = atoi(f[2].c_str()); d.day = atoi(f[3].c_str()); d.month = atoi(f[4].c_str()); d.year = atoi(f[5].c_str()); }
             else if (f[0] == "G" && f.size() >= 3) { d.gold = atoi(f[1].c_str()); d.food = atoi(f[2].c_str()); }
@@ -482,7 +486,13 @@ bool HsRead() {
         for (auto& x : speech) { if (!d.speech.empty()) d.speech += " "; d.speech += x.s; d.speechTop = std::min(d.speechTop, x.y); }
         // 8.22: Rest (5) and MM6's "Enter ...?" (18) built from MM6's own buttons by their actions - MM6's words where it
         //  writes them, the rest of the page drawn here
-        bool generic = d.screen == 5 || d.screen == 18;
+        bool generic = d.screen == 5 || d.screen == 18 || d.screen == 3;
+        if (d.screen == 3) {                               // (8.26: MM6's Info screen - quests, auto notes, map, calendar)
+            d.speech.clear(); d.free.clear(); HsText t1;
+            t1.s = d.infoPage == 200 ? "Current Quests" : d.infoPage == 201 ? "Auto Notes" : d.infoPage == 202 ? (d.mapName.empty() ? std::string("Map") : d.mapName) : d.infoPage == 203 ? "Calendar" : d.infoPage == 224 ? "History" : "Notes";
+            d.free.push_back(t1);
+            for (auto& rw : d.raw) if (rw.a == 113) { HsItem it; it.kind = 2; it.text = "Leave"; it.src = rw.r; it.mp = POINT{(rw.r.left + rw.r.right) / 2, (rw.r.top + rw.r.bottom) / 2}; d.items.push_back(it); break; }
+        }
         auto rawCentre = [](const HsRaw& r) { return POINT{(r.r.left + r.r.right) / 2, (r.r.top + r.r.bottom) / 2}; };
         if (d.screen == 5) {
             d.free.clear(); d.speech.clear(); HsText t1; t1.s = "Rest"; d.free.push_back(t1);
@@ -589,7 +599,7 @@ bool HsRead() {
         if (exitI >= 0) { HsItem it; it.src = btn[exitI]; it.kind = 2; it.text = "Leave"; it.mp = POINT{(btn[exitI].left + btn[exitI].right) / 2, (btn[exitI].top + btn[exitI].bottom) / 2}; d.items.push_back(it); }
         d.free.erase(std::remove_if(d.free.begin(), d.free.end(), [&](const HsText& x) { for (auto& q : d.people) if (!q.name.empty() && x.s == q.name) return true; return false; }), d.free.end());
         }
-        hsD.items.swap(d.items); hsD.free.swap(d.free); hsD.party.swap(d.party); hsD.people.swap(d.people); hsD.gold = d.gold; hsD.food = d.food; hsD.speech.swap(d.speech); hsD.speechTop = d.speechTop; hsD.screen = d.screen; hsD.hscreen = d.hscreen; hsD.pic = d.pic; hsD.house = d.house; hsD.goods.swap(d.goods); hsD.bag.swap(d.bag); hsD.raw.swap(d.raw); hsD.hour = d.hour; hsD.minute = d.minute; hsD.day = d.day; hsD.month = d.month; hsD.year = d.year;
+        hsD.items.swap(d.items); hsD.free.swap(d.free); hsD.party.swap(d.party); hsD.people.swap(d.people); hsD.gold = d.gold; hsD.food = d.food; hsD.speech.swap(d.speech); hsD.speechTop = d.speechTop; hsD.screen = d.screen; hsD.hscreen = d.hscreen; hsD.pic = d.pic; hsD.house = d.house; hsD.infoPage = d.infoPage; hsD.quests.swap(d.quests); hsD.notes.swap(d.notes); hsD.mapName = d.mapName; hsD.goods.swap(d.goods); hsD.bag.swap(d.bag); hsD.raw.swap(d.raw); hsD.hour = d.hour; hsD.minute = d.minute; hsD.day = d.day; hsD.month = d.month; hsD.year = d.year;
     }
     // (8.16: the words of THIS place and THIS page of it only - 8.15 showed the last house's people and faces for a
     //  moment in the next one; until the new words arrive, the panel is empty)
@@ -750,7 +760,9 @@ bool OwnBuy() { return hsD.screen == 13 && (hsD.hscreen == 2 || hsD.hscreen == 6
 bool OwnBag() { return hsD.screen == 13 && (hsD.hscreen == 3 || hsD.hscreen == 4 || hsD.hscreen == 5); }
 bool OwnRest() { return hsD.screen == 5; }
 bool OwnEntrance() { return hsD.screen == 18; }
-bool OwnContent() { return OwnBuy() || OwnBag() || OwnRest() || OwnEntrance(); }
+bool OwnInfoList() { return hsD.screen == 3 && (hsD.infoPage == 200 || hsD.infoPage == 201); }
+volatile LONG hsListScroll = 0; int hsListH = 0; int hsListPage = -1;
+bool OwnContent() { return OwnBuy() || OwnBag() || OwnRest() || OwnEntrance() || OwnInfoList(); }
 POINT shelfAt[12]; bool shelfOk[12];
 void ShelfSpots() {
     for (int i = 0; i < 12; i++) shelfOk[i] = false;
@@ -1115,6 +1127,33 @@ void DrawHouseNew(int W, int H, const uint16_t* fr, bool panel = true) {
                 RECT sh3 = dr; OffsetRect(&sh3, k1, k1); HText(tb, sh3, fs, RGB(10, 8, 6), DT_LEFT | DT_SINGLELINE);
                 HText(tb, dr, fs, RGB(240, 230, 205), DT_LEFT | DT_SINGLELINE);
             }
+        } else if (OwnInfoList()) {                         // (8.26: the quests / auto notes as a parchment page, scrolled with the wheel)
+            if (hsD.infoPage != hsListPage) { hsListPage = hsD.infoPage; hsListScroll = 0; }
+            GdiFlush();
+            RECT c = hsContent; int W2 = c.right - c.left, H2 = c.bottom - c.top;
+            static std::vector<uint32_t> parch; static int pW = 0, pH = 0;   // (the parchment made once per size)
+            if (pW != W2 || pH != H2) { pW = W2; pH = H2; parch.resize((size_t)W2 * H2);
+                for (int y = 0; y < H2; y++) for (int x = 0; x < W2; x++) {
+                    float n = Fbm((float)x * 0.6f, (float)y * 0.6f, 77); float ex = std::min({x, y, W2 - 1 - x, H2 - 1 - y}) / (float)(H2 * 0.08f); float edge = std::min(1.0f, ex);
+                    float f = (0.80f + 0.25f * n) * (0.55f + 0.45f * edge);
+                    parch[(size_t)y * W2 + x] = 0xFF000000u | (uint32_t)std::min(255.0f, 226 * f) << 16 | (uint32_t)std::min(255.0f, 206 * f) << 8 | (uint32_t)std::min(255.0f, 160 * f); } }
+            for (int y = 0; y < H2 && c.top + y < bmH; y++) memcpy(bits + (size_t)(c.top + y) * bmW + c.left, &parch[(size_t)y * W2], (size_t)std::min(W2, bmW - (int)c.left) * 4);
+            const std::vector<std::string>& L = hsD.infoPage == 200 ? hsD.quests : hsD.notes;
+            HFONT fq = PFont((int)(27 * k), false);
+            int px = (int)(70 * k), py = (int)(40 * k), w = W2 - 2 * px;
+            std::vector<int> hs; int tot = 0; for (auto& e : L) { int h = TextH(e, fq, w); hs.push_back(h); tot += h + (int)(22 * k); }
+            hsListH = tot; int viewH = H2 - 2 * py; int maxS = std::max(0, tot - viewH);
+            if (hsListScroll > maxS) hsListScroll = maxS; if (hsListScroll < 0) hsListScroll = 0;
+            HRGN clip = CreateRectRgn(c.left, c.top + py / 2, c.right, c.bottom - py / 2); SelectClipRgn(dc, clip);
+            int y = c.top + py - hsListScroll;
+            if (L.empty()) HText(hsD.infoPage == 200 ? "No quests at the moment." : "No notes yet.", RECT{c.left, c.top, c.right, c.bottom}, fq, RGB(90, 62, 30), DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            for (size_t i = 0; i < L.size(); i++) {
+                HRRect(c.left + px - (int)(30 * k), y + (int)(12 * k), c.left + px - (int)(18 * k), y + (int)(24 * k), 3, RGB(150, 104, 40), RGB(110, 70, 24), 1);   // (a small gold mark)
+                HText(L[i], RECT{c.left + px, y, c.left + px + w, y + hs[i] + 4}, fq, RGB(52, 34, 16), DT_WORDBREAK);
+                y += hs[i] + (int)(22 * k);
+            }
+            SelectClipRgn(dc, NULL); DeleteObject(clip); DeleteObject(fq);
+            if (maxS > 0) { int bh = std::max((int)(30 * k), viewH * viewH / std::max(1, tot)), by = c.top + py + (viewH - bh) * hsListScroll / maxS; HRRect(c.right - (int)(20 * k), by, c.right - (int)(12 * k), by + bh, 3, RGB(130, 92, 40), RGB(130, 92, 40), 1); }
         } else if (OwnEntrance()) {                         // (8.22: the place's own picture from MM6's question, large)
             HRRect(hsContent.left, hsContent.top, hsContent.right, hsContent.bottom, 0, RGB(12, 10, 8), RGB(12, 10, 8), 1);
             GdiFlush();
@@ -1286,7 +1325,8 @@ const uint32_t* WideMenu_Frame(int W, int H, const uint16_t* fr) {
             POINT hp = {hoverX, hoverY}; int hot = -1, ci = 0;
             for (auto& p : hsPlates) { if (PtInRect(&p.dst, hp)) hot = ci; ci++; }
             for (int i = 0; i < 4; i++) if (PtInRect(&hsCards[i], hp)) hot = 1000 + i;
-            uint64_t pk = dk ^ ((uint64_t)(hsSpeechScroll + 3) * 0x94D049BB133111EBull) ^ ((uint64_t)(hot + 2) * 0x9E3779B97F4A7C15ull) ^ ((uint64_t)(OwnHot() + 7) * 0xC2B2AE3D27D4EB4Full);
+            for (auto& q : hsD.quests) mix(q); for (auto& q : hsD.notes) mix(q); mixi(hsD.infoPage);
+            uint64_t pk = dk ^ ((uint64_t)(hsListScroll + 5) * 0xD6E8FEB86659FD93ull) ^ ((uint64_t)(hsSpeechScroll + 3) * 0x94D049BB133111EBull) ^ ((uint64_t)(hot + 2) * 0x9E3779B97F4A7C15ull) ^ ((uint64_t)(OwnHot() + 7) * 0xC2B2AE3D27D4EB4Full);
             bool panel = relaid || pk != lastPk || bits == nullptr; lastPk = pk;
             DrawHouseNew(W, H, fr, panel);
             static int said2[32] = {}; if (s < 32 && !said2[s]) { int nt = 0; for (auto& b : hsD.items) nt += b.kind == 0; said2[s] = 1; Diag("Wide menus: MM6's screen %d drawn anew - %d buttons (%d with MM6's words on new plates), portrait %d%s, %d other lines", s, (int)hsD.items.size(), nt, hsD.pic, ptW ? "" : " (not in icons.lod)", (int)hsD.free.size()); }
@@ -1376,6 +1416,7 @@ bool WideMenu_Click(POINT c, bool down) {
 }
 bool WideMenu_Wheel(int delta) {
     if (WideMenu_Active() && HouseScreen(shownScreen)) {   // (8.25: the person's words scroll)
+        if (OwnInfoList()) { POINT p = {hoverX, hoverY}; if (PtInRect(&hsContent, p)) { InterlockedExchangeAdd(&hsListScroll, delta > 0 ? -(LONG)(80 * bmH / 960) : (LONG)(80 * bmH / 960)); return true; } }
         if (hsSpeech.bottom > hsSpeech.top) { POINT p = {hoverX, hoverY}; if (PtInRect(&hsSpeech, p) || true) { InterlockedExchangeAdd(&hsSpeechScroll, delta > 0 ? -(LONG)(60 * bmH / 960) : (LONG)(60 * bmH / 960)); return true; } }
         return false;
     }
