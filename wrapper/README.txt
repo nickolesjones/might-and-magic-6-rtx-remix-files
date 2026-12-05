@@ -1,4 +1,4 @@
-MM6 DX9 v7.48 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v7.49 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,29 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+RTX REMIX'S CACHES, AND MORE WORK ON ALL THE CORES (7.49)
+  RTX Remix keeps the ray tracing data of every mesh it draws, but by default
+  only for the frame it was drawn in. launch.exe now sets in rtx.conf:
+    rtx.numFramesToKeepBLAS = 30     a tree, monster or patch of grass that
+                                     leaves the view and comes back (turning
+                                     round) is not built again - less stutter
+    rtx.staticBlas.enable = True     large meshes that never change (ground,
+    rtx.staticBlas.minPrims = 2000   far water, kept grass, trees) get Remix's
+                                     compact build-once data (from 2000
+                                     triangles, was 10000)
+    rtx.sceneKeepAliveFrames = 30    a menu, dialog or loading picture no
+                                     longer makes Remix throw the world away and
+                                     build it all again afterwards
+  Start the game with launch.exe once so they are written.
+  And MM6 DX9's own moving waves are now made on all the processor's cores (as
+  the grass in 7.47) - the same waves, made several times faster.
+
+  What cannot move: RTX Remix's path tracing itself (the 45 - 60 ms a frame in
+  your logs) is graphics card work - it cannot run on the processor. The parts
+  of Remix that are processor work (loading textures, shader building) already
+  run on their own threads. The one large saving left is Remix's own DLSS
+  (ALT+X).
 
 LESS GRAIN ON THE WATER (7.48)
   The shallow water (and the wet strip of sand at its edge) was covered in

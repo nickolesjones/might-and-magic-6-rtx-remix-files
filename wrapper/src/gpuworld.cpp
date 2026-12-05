@@ -5624,13 +5624,25 @@ static inline void SeaWave(float x, float y, float ts, float& h, float& gx, floa
 // the near water tris made fine and moving: out = triangles (BedV), colour / uv as the caller wants
 static void BuildWaves(const std::vector<BedV>& src, float ex, float ey, float ez, bool rtx, std::vector<BedV>& out) {
     struct WT { double t0; WT() : t0(perf::on ? perf::Now() : 0) {} ~WT() { if (perf::on) perf::secMs[perf::S_WAVES] += perf::Now() - t0; } } wt;
-    out.clear();
+    out.clear(); (void)WaveRange();                                     // (its setting read here, before the worker threads)
     const int N = 8; float ts = (float)((double)(GetTickCount() % 3600000u) / 1000.0), amp = WaterWaveScale();
-    static std::vector<BedV> g; g.resize((N + 1) * (N + 2) / 2);   // (7.42: kept - not made and freed every time)
+    // 7.49: the waves made on all the processor's cores - the triangles in view listed first, then each one's 64 small
+    //  triangles written straight into its own place in the list (the same waves, in the same order)
+    static std::vector<uint32_t> vis; vis.clear();
     for (size_t i = 0; i + 2 < src.size(); i += 3) {
         const BedV &A = src[i], &B = src[i + 1], &C = src[i + 2];
         { float mx = (A.x + B.x + C.x) / 3, my = (A.y + B.y + C.y) / 3, mz = (A.z + B.z + C.z) / 3, rr2 = std::max(fabsf(A.x - mx), std::max(fabsf(B.x - mx), fabsf(C.x - mx))) + std::max(fabsf(A.y - my), std::max(fabsf(B.y - my), fabsf(C.y - my)));
           if (!InView(mx, my, mz, rr2 + 30)) continue; }                     // (7.38: only the waves in view are moved and made)
+        vis.push_back((uint32_t)i);
+    }
+    const size_t PER = (size_t)N * N * 3;                               // (N x N small triangles a source triangle)
+    out.resize(vis.size() * PER);
+    const int JOBS = (int)std::min<size_t>(64, vis.size());
+    auto job = [&](int jb) {
+      std::vector<BedV> g((N + 1) * (N + 2) / 2);
+      for (size_t vi = vis.size() * jb / JOBS; vi < vis.size() * (jb + 1) / JOBS; vi++) {
+        size_t i = vis[vi]; BedV* o = &out[vi * PER];
+        const BedV &A = src[i], &B = src[i + 1], &C = src[i + 2];
         float dA = ((A.c >> 16) & 255) * (900.0f / 255), dB = ((B.c >> 16) & 255) * (900.0f / 255), dC = ((C.c >> 16) & 255) * (900.0f / 255);
         int gi = 0;
         for (int a = 0; a <= N; a++) for (int b = 0; a + b <= N; b++) {
@@ -5654,10 +5666,12 @@ static void BuildWaves(const std::vector<BedV>& src, float ex, float ey, float e
         }
         auto id = [&](int a, int b) { return a * (N + 1) - a * (a - 1) / 2 + b; };   // (row a has N + 1 - a points)
         for (int a = 0; a < N; a++) for (int b = 0; a + b < N; b++) {
-            out.push_back(g[id(a, b)]); out.push_back(g[id(a + 1, b)]); out.push_back(g[id(a, b + 1)]);
-            if (a + b + 1 < N) { out.push_back(g[id(a + 1, b)]); out.push_back(g[id(a + 1, b + 1)]); out.push_back(g[id(a, b + 1)]); }
+            *o++ = g[id(a, b)]; *o++ = g[id(a + 1, b)]; *o++ = g[id(a, b + 1)];
+            if (a + b + 1 < N) { *o++ = g[id(a + 1, b)]; *o++ = g[id(a + 1, b + 1)]; *o++ = g[id(a, b + 1)]; }
         }
-    }
+      }
+    };
+    if (JOBS > 0) sky::ParallelRows(JOBS, job);
 }
 template <int SLOT> static void DrawOneWaterT(IDirect3DDevice9* d, float ex, float ey, float ez);
 static void DrawOneWater(IDirect3DDevice9* d, float ex, float ey, float ez) { if (C == &ctxMain) DrawOneWaterT<0>(d, ex, ey, ez); else DrawOneWaterT<1>(d, ex, ey, ez); }

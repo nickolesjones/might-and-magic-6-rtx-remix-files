@@ -1013,6 +1013,18 @@ static void SyncIniFiles(const std::string& dir, bool companion) {
         //  water further off, where the reflection is strong) it is picked as before - the sky and shores still mirrored.
         setLine("rtx.translucentSpecularLobeSamplingProbabilityZeroThreshold", "0.12");
         setLine("rtx.minTranslucentSpecularLobeSamplingProbability", "0.1");
+        // 7.49: RTX Remix's own caches made use of (its geometry kept between frames instead of built again):
+        //  - the ray tracing data (BLAS) of a mesh kept 30 frames after it was last drawn, not 1: a tree, a monster or a
+        //    patch of grass that leaves the view and comes back (turning round, the in-view-only animation) is not built
+        //    again - the stutter when turning goes;
+        //  - large meshes that stay the same (the ground, the far water, the kept grass, the trees) get Remix's compact,
+        //    built-once data from 2000 triangles (was 10000) - less memory, less work every frame;
+        //  - the scene kept for 30 frames without a 3D view (a menu, a dialog, a loading picture) instead of cleared at
+        //    once - closing a menu no longer rebuilds the whole world.
+        setLine("rtx.numFramesToKeepBLAS", "30");
+        setLine("rtx.staticBlas.enable", "True");
+        setLine("rtx.staticBlas.minPrims", "2000");
+        setLine("rtx.sceneKeepAliveFrames", "30");
         if (GetPrivateProfileIntA("Display", "RtxRealWater", 1, ini.c_str())) {
             std::string uf = dir + "user.conf"; std::vector<char> uc;
             if (ReadFile(uf, uc)) {
