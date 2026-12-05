@@ -959,7 +959,12 @@ static LRESULT CALLBACK StretchProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     //  so every mouse message gets the point of GrayFace's box that is MM6's own button under the new one (or a spot
     //  with none), and the hover is followed here
     {
-        bool WideMenu_Map(POINT c, double& mx, double& my);
+        bool WideMenu_Map(POINT c, double& mx, double& my); bool WideMenu_Click(POINT c, bool down); bool WideMenu_Wheel(int delta);
+        if (m == WM_MOUSEWHEEL && WideMenu_Wheel((short)HIWORD(w))) return 0;   // (7.96: the Load / Save list scrolls)
+        if (m == WM_LBUTTONDOWN || m == WM_LBUTTONUP || m == WM_LBUTTONDBLCLK) {      // (7.96: its rows and arrows act here)
+            POINT c = {(short)LOWORD(l), (short)HIWORD(l)};
+            if (WideMenu_Click(c, m != WM_LBUTTONUP)) return 0;
+        }
         if (m >= WM_MOUSEMOVE && m <= WM_MBUTTONDBLCLK && m != WM_MOUSEWHEEL) {
             POINT c = {(short)LOWORD(l), (short)HIWORD(l)}; double mx, my;
             if (WideMenu_Map(c, mx, my)) {
@@ -1295,6 +1300,35 @@ static bool LgQueue(int action, int param = 0) {
     return true;
 }
 static int lgWant = 0; static DWORD lgAt = 0; static int lgCode0 = 0;
+// 7.96: for the redrawn screens (widemenu.cpp) - MM6's action queue, its live buttons, a spot with no button
+bool Mm6Queue(int action, int param) { return LgQueue(action, param); }
+bool Mm6ButtonByAction(int action, int param, RECT& r) {
+    for (int i = -1; i < 7; i++) {
+        uint32_t d = i < 0 ? (uint32_t)LgI4(0x4D50CC) : 0x4D48F8 + i * 0x54;
+        if (!d || !LgReadable(d, 0x54)) continue;
+        uint32_t ptr = (uint32_t)LgI4(d + 0x4C); int n = 0;
+        while (ptr && n++ < 200 && LgReadable(ptr, 0x34)) {
+            const volatile int32_t* c = (const volatile int32_t*)(uintptr_t)ptr;
+            if (c[2] > 0 && c[3] > 0 && c[8] == action && (param < 0 || c[9] == param)) { r = RECT{c[0], c[1], c[0] + c[2], c[1] + c[3]}; return true; }
+            ptr = (uint32_t)LgI4(ptr + 0x30);
+        }
+    }
+    return false;
+}
+int Mm6CountButtons(int action) {
+    int k = 0;
+    uint32_t d = (uint32_t)LgI4(0x4D50CC);
+    if (!d || !LgReadable(d, 0x54)) return 0;
+    uint32_t ptr = (uint32_t)LgI4(d + 0x4C); int n = 0;
+    while (ptr && n++ < 200 && LgReadable(ptr, 0x34)) { if (*(const volatile int32_t*)(uintptr_t)(ptr + 32) == action) k++; ptr = (uint32_t)LgI4(ptr + 0x30); }
+    return k;
+}
+bool Mm6FreeSpot(int& x, int& y) {
+    static const int cand[][2] = {{320, 4}, {4, 4}, {635, 4}, {320, 476}, {4, 476}, {635, 476}, {320, 240}};
+    for (auto& c : cand) { int a, p; MM6ControlAt(c[0], c[1], a, p); if (a < 0) { x = c[0]; y = c[1]; return true; } }
+    x = 320; y = 4; return false;
+}
+
 static bool LgOnLoad() { return LgI4(0x4BCDD8) == 12 && LgI4(0x5F811C) != -1; }
 void LoadGame_Request(int what, const char* who) {
     if (!LgOnLoad()) return;

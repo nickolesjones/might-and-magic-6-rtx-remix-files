@@ -1,5 +1,5 @@
-// 7.94: MM6's screens redrawn for any screen shape - stage 1: the game menu (Escape: Resume, Controls, New, Load,
-// Save, Quit; MM6's screen 1).
+// 7.94: MM6's screens redrawn for any screen shape - the game menu (Escape: MM6's screen 1); 7.96: Load and Save
+// (screens 12 and 11).
 //
 // MM6's screens are fixed 640x480 pictures with their buttons where MM6's code has them, so a wider picture alone
 // cannot work. Each redrawn screen is drawn here at the window's own size and shape - new artwork in the style of
@@ -122,7 +122,15 @@ void GoldText(const std::string& s, RECT r, HFONT f, bool hot, int u) {
     SetTextColor(dc, hot ? RGB(255, 140, 90) : RGB(255, 222, 120)); DrawTextA(dc, s.c_str(), -1, &q, fl);
 }
 
-void Layout(int W, int H) {
+
+// ---- from companion.cpp: MM6's action queue and its live buttons
+}
+bool Mm6Queue(int action, int param); bool Mm6ButtonByAction(int action, int param, RECT& r); int Mm6CountButtons(int action); bool Mm6FreeSpot(int& x, int& y);
+namespace {
+int Screen() { int s = RdI4(0x4BCDD8); return s; }
+
+// =============================== the game menu (screen 1)
+void LayoutGM(int W, int H) {
     double u = H / 480.0;
     int bw = (int)(std::min(W * 0.36, 300 * u)), bh = (int)(46 * u), gap = (int)(16 * u);
     int cx = W / 2, y0 = (int)(H * 0.47);
@@ -132,63 +140,249 @@ void Layout(int W, int H) {
         gm[i].r = RECT{l, t, l + bw, t + bh};
     }
 }
-int HoverIndex() {
-    POINT p = {hoverX, hoverY};
-    for (int i = 0; i < 6; i++) if (PtInRect(&gm[i].r, p)) return i;
-    return -1;
-}
-void Draw(int W, int H) {
-    double u = H / 480.0; int uu = std::max(1, (int)lround(u));
-    MakeBg(W, H);
-    memcpy(bits, bg.data(), (size_t)W * H * 4);
-    // a gold frame round the whole window
-    GoldFrame(0, 0, W, H, std::max(2, (int)(3 * u)));
-    // the title plate
-    int tw = (int)std::min(W * 0.86, 760 * u), tl = W / 2 - tw / 2, tt = (int)(26 * u), tb = (int)(150 * u);
-    Plate(tl, tt, tl + tw, tb, 1.08f, uu);
-    HFONT ft = MakeFont("Georgia", (int)(62 * u), true, false), fs = MakeFont("Georgia", (int)(22 * u), true);
-    { RECT r = {tl, tt + (int)(6 * u), tl + tw, tt + (int)(84 * u)}; GoldText("Might and Magic VI", r, ft, false, uu); }
-    { RECT r = {tl, tt + (int)(82 * u), tl + tw, tb - (int)(8 * u)}; SetTextCharacterExtra(dc, (int)(6 * u)); GoldText("THE MANDATE OF HEAVEN", r, fs, false, uu); SetTextCharacterExtra(dc, 0); }
-    DeleteObject(ft); DeleteObject(fs);
-    // the buttons
-    int hot = HoverIndex();
-    HFONT fb = MakeFont(LabelFace(), (int)(34 * u), true);
-    for (int i = 0; i < 6; i++) {
-        const RECT& r = gm[i].r;
-        Plate(r.left, r.top, r.right, r.bottom, i == hot ? 1.12f : 0.94f, uu);
-        GoldText(gm[i].label, r, fb, i == hot, uu);
+int HoverGM() { POINT p = {hoverX, hoverY}; for (int i = 0; i < 6; i++) if (PtInRect(&gm[i].r, p)) return i; return -1; }
+void TitlePlate(int W, double u, int uu, const char* big, const char* small, int top, int bottom) {
+    int tw = (int)std::min(W * 0.86, 760 * u), tl = W / 2 - tw / 2;
+    Plate(tl, top, tl + tw, bottom, 1.08f, uu);
+    int bigH = small ? (int)((bottom - top) * 0.48) : (int)((bottom - top) * 0.62);
+    HFONT ft = MakeFont("Georgia", bigH, true);
+    { RECT r = {tl, top + (int)(4 * u), tl + tw, small ? top + (int)((bottom - top) * 0.64) : bottom}; GoldText(big, r, ft, false, uu); }
+    DeleteObject(ft);
+    if (small) {
+        HFONT fs = MakeFont("Georgia", (int)((bottom - top) * 0.17), true);
+        RECT r = {tl, top + (int)((bottom - top) * 0.62), tl + tw, bottom - (int)(6 * u)}; SetTextCharacterExtra(dc, (int)(6 * u)); GoldText(small, r, fs, false, uu); SetTextCharacterExtra(dc, 0);
+        DeleteObject(fs);
     }
-    DeleteObject(fb);
-    GdiFlush();
-    for (size_t i = 0, n = (size_t)W * H; i < n; i++) bits[i] |= 0xFF000000u;
 }
-DWORD shownAt = 0;
+void DrawGM(int W, int H) {
+    double u = H / 480.0; int uu = std::max(1, (int)lround(u));
+    MakeBg(W, H); memcpy(bits, bg.data(), (size_t)W * H * 4);
+    GoldFrame(0, 0, W, H, std::max(2, (int)(3 * u)));
+    TitlePlate(W, u, uu, "Might and Magic VI", "THE MANDATE OF HEAVEN", (int)(26 * u), (int)(150 * u));
+    int hot = HoverGM();
+    HFONT fb = MakeFont(LabelFace(), (int)(34 * u), true);
+    for (int i = 0; i < 6; i++) { const RECT& r = gm[i].r; Plate(r.left, r.top, r.right, r.bottom, i == hot ? 1.12f : 0.94f, uu); GoldText(gm[i].label, r, fb, i == hot, uu); }
+    DeleteObject(fb);
 }
 
-// the game menu is up and drawn wide (this frame)
-static bool GameMenuUp() { return RdI4(0x4BCDD8) == 1; }
+// =============================== Load (12) and Save (11)
+// MM6's list in memory: count 0x5FB9B4, headers 0x5FB9B8 (100 each: name, then the place), files 0x5F883C (280 each),
+// good flags 0x610444, the top row shown 0x6A5F68, the chosen one 0x6A5F6C. A row is chosen with action 165 (its
+// row on MM6's page); choosing the chosen one again loads it (Load) or starts typing its name (Save) - MM6's own code.
+RECT lsList, lsPrev, lsOk, lsBack, lsUp, lsDown; int lsRowH = 30, lsRows = 10, lsTop = 0, lsLastSel = -1;
+std::vector<uint32_t> prevPx; int prevW = 0, prevH = 0, prevIdx = -2; std::string prevFile;
+int LsCount() { int n = RdI4(0x5FB9B4); return n < 0 || n > 1000 ? 0 : n; }
+std::string LsName(int i) {
+    uint32_t a = 0x5FB9B8 + i * 100; if (IsBadReadPtr((void*)(uintptr_t)a, 100)) return "";
+    char b[21] = {}; memcpy(b, (const void*)(uintptr_t)a, 20); return b;
+}
+std::string LsPlace(int i) {
+    uint32_t a = 0x5FB9B8 + i * 100 + 20; if (IsBadReadPtr((void*)(uintptr_t)a, 20)) return "";
+    char b[21] = {}; memcpy(b, (const void*)(uintptr_t)a, 20); for (char& c : b) if (c && (unsigned char)c < 32) c = 0; return b;
+}
+std::string LsFile(int i) {
+    uint32_t a = 0x5F883C + i * 280; if (IsBadReadPtr((void*)(uintptr_t)a, 280)) return "";
+    char b[281] = {}; memcpy(b, (const void*)(uintptr_t)a, 279); return b;
+}
+bool Typing() { return !IsBadReadPtr((void*)0x5F6E00, 0x180) && *(volatile int32_t*)0x5F6F74 != 0 && Screen() == 11; }
+std::string TypedText() { char b[256] = {}; int n = *(volatile uint8_t*)0x5F6F71; memcpy(b, (const void*)0x5F6E70, std::min(n, 250)); return b; }
+
+// the saved game's picture (image.pcx in its file - a LOD archive)
+bool ReadFileAll(const std::string& p, std::vector<uint8_t>& d) {
+    HANDLE f = CreateFileA(p.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+    if (f == INVALID_HANDLE_VALUE) return false;
+    DWORD sz = GetFileSize(f, NULL), rd = 0;
+    bool ok = sz != INVALID_FILE_SIZE && sz < 64u * 1024 * 1024;
+    if (ok) { d.resize(sz); ok = ReadFile(f, d.data(), sz, &rd, NULL) && rd == sz; }
+    CloseHandle(f); return ok;
+}
+template <class T> T G(const uint8_t* p) { T v; memcpy(&v, p, sizeof v); return v; }
+bool LodFind(const std::vector<uint8_t>& d, const char* name, const uint8_t*& r, uint32_t& n) {
+    if (d.size() < 0x120 || memcmp(d.data(), "LOD", 3)) return false;
+    uint32_t base = G<uint32_t>(&d[0x110]), cnt = G<uint32_t>(&d[0x11C]);
+    if (cnt > 100000 || base + (uint64_t)cnt * 32 > d.size()) return false;
+    for (uint32_t i = 0; i < cnt; i++) {
+        const uint8_t* e = &d[base + (size_t)i * 32];
+        if (_strnicmp((const char*)e, name, 16)) continue;
+        uint32_t off = G<uint32_t>(e + 16), sz = G<uint32_t>(e + 20);
+        if (base + (uint64_t)off + sz > d.size()) return false;
+        r = &d[base + off]; n = sz; return true;
+    }
+    return false;
+}
+bool Pcx(const uint8_t* p, uint32_t n, std::vector<uint32_t>& out, int& w, int& h) {
+    if (n < 128 || p[0] != 10 || p[2] != 1 || p[3] != 8) return false;
+    w = G<uint16_t>(p + 8) - G<uint16_t>(p + 4) + 1; h = G<uint16_t>(p + 10) - G<uint16_t>(p + 6) + 1;
+    int planes = p[65], bpl = G<uint16_t>(p + 66);
+    if (w <= 0 || h <= 0 || w > 4096 || h > 4096 || (planes != 1 && planes != 3) || bpl < w) return false;
+    std::vector<uint8_t> raw((size_t)bpl * planes * h);
+    size_t k = 128, o = 0;
+    while (o < raw.size() && k < n) { uint8_t c = p[k++]; if ((c & 0xC0) == 0xC0) { int cnt = c & 0x3F; if (k >= n) break; uint8_t v = p[k++]; while (cnt-- && o < raw.size()) raw[o++] = v; } else raw[o++] = c; }
+    out.resize((size_t)w * h);
+    if (planes == 3) { for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) { const uint8_t* L = &raw[(size_t)y * bpl * 3]; out[(size_t)y * w + x] = 0xFF000000u | L[x] << 16 | L[bpl + x] << 8 | L[2 * bpl + x]; } }
+    else {
+        if (n < 769 || p[n - 769] != 12) return false;
+        const uint8_t* pal = p + n - 768;
+        for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) { uint8_t i = raw[(size_t)y * bpl + x]; out[(size_t)y * w + x] = 0xFF000000u | pal[i * 3] << 16 | pal[i * 3 + 1] << 8 | pal[i * 3 + 2]; }
+    }
+    return true;
+}
+void LoadPreview(int idx) {
+    std::string f = idx >= 0 ? LsFile(idx) : "";
+    if (idx == prevIdx && f == prevFile) return;
+    prevIdx = idx; prevFile = f; prevPx.clear(); prevW = prevH = 0;
+    if (f.empty()) return;
+    std::vector<std::string> paths = {f, ExeDirPath() + f, ExeDirPath() + "Saves\\" + f};
+    std::vector<uint8_t> d;
+    for (auto& p : paths) if (ReadFileAll(p, d)) break;
+    const uint8_t* r; uint32_t n;
+    if (!d.empty() && LodFind(d, "image.pcx", r, n)) Pcx(r, n, prevPx, prevW, prevH);
+}
+void LayoutLS(int W, int H) {
+    double u = H / 480.0;
+    int top = (int)(96 * u), bot = H - (int)(96 * u);
+    lsList = RECT{(int)(W * 0.05), top, (int)(W * 0.47), bot};
+    int pw = (int)(W * 0.42), ph = std::min(bot - top - (int)(70 * u), pw * 3 / 4); pw = ph * 4 / 3;
+    int pl = (int)(W * 0.73) - pw / 2;
+    lsPrev = RECT{pl, top, pl + pw, top + ph};
+    lsRowH = std::max(12, (int)(26 * u));
+    lsRows = std::max(3, (int)((lsList.bottom - lsList.top - 20 * u) / lsRowH));
+    int bw = (int)(170 * u), bh = (int)(44 * u), by = H - (int)(76 * u);
+    lsOk = RECT{W / 2 - bw - (int)(14 * u), by, W / 2 - (int)(14 * u), by + bh};
+    lsBack = RECT{W / 2 + (int)(14 * u), by, W / 2 + (int)(14 * u) + bw, by + bh};
+    int aw = (int)(30 * u);
+    lsUp = RECT{lsList.right + (int)(6 * u), lsList.top, lsList.right + (int)(6 * u) + aw, lsList.top + aw};
+    lsDown = RECT{lsUp.left, lsList.bottom - aw, lsUp.right, lsList.bottom};
+}
+int RowAt(POINT p) {
+    double u = bmH / 480.0;
+    if (!PtInRect(&lsList, p)) return -1;
+    int r = (int)((p.y - lsList.top - 10 * u) / lsRowH);
+    if (r < 0 || r >= lsRows) return -1;
+    int i = lsTop + r; return i < LsCount() ? i : -1;
+}
+void FollowSel() {
+    int n = LsCount(), sel = RdI4(0x6A5F6C);
+    if (sel != lsLastSel && sel >= 0 && sel < n) { if (sel < lsTop) lsTop = sel; if (sel >= lsTop + lsRows) lsTop = sel - lsRows + 1; lsLastSel = sel; }
+    lsTop = std::max(0, std::min(lsTop, std::max(0, n - lsRows)));
+}
+void DrawLS(int W, int H, bool save) {
+    double u = H / 480.0; int uu = std::max(1, (int)lround(u));
+    MakeBg(W, H); memcpy(bits, bg.data(), (size_t)W * H * 4);
+    GoldFrame(0, 0, W, H, std::max(2, (int)(3 * u)));
+    TitlePlate(W, u, uu, save ? "Save Game" : "Load Game", nullptr, (int)(18 * u), (int)(80 * u));
+    // the list
+    Plate(lsList.left, lsList.top, lsList.right, lsList.bottom, 0.62f, uu);
+    int n = LsCount(), sel = RdI4(0x6A5F6C); POINT hp = {hoverX, hoverY}; int hov = RowAt(hp);
+    HFONT fr = MakeFont("Georgia", (int)(lsRowH * 0.7), true);
+    SelectObject(dc, fr);
+    for (int r = 0; r < lsRows; r++) {
+        int i = lsTop + r; if (i >= n) break;
+        RECT rr = {lsList.left + (int)(10 * u), lsList.top + (int)(10 * u) + r * lsRowH, lsList.right - (int)(10 * u), lsList.top + (int)(10 * u) + (r + 1) * lsRowH};
+        if (i == sel) Fill(rr.left, rr.top, rr.right, rr.bottom, RGB(96, 70, 26));
+        else if (i == hov) Fill(rr.left, rr.top, rr.right, rr.bottom, RGB(60, 48, 30));
+        std::string nm = (i == sel && Typing()) ? TypedText() + "_" : LsName(i);
+        if (nm.empty()) nm = "Empty";
+        RECT tr = rr; tr.left += (int)(8 * u);
+        SetTextColor(dc, RGB(10, 8, 4)); RECT sr = tr; OffsetRect(&sr, uu, uu); DrawTextA(dc, nm.c_str(), -1, &sr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
+        SetTextColor(dc, i == sel ? RGB(255, 232, 150) : RGB(236, 226, 200)); DrawTextA(dc, nm.c_str(), -1, &tr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
+    }
+    DeleteObject(fr);
+    // scroll arrows
+    HFONT fa = MakeFont("Georgia", (int)(22 * u), true);
+    Plate(lsUp.left, lsUp.top, lsUp.right, lsUp.bottom, PtInRect(&lsUp, hp) ? 1.12f : 0.9f, uu); GoldText("\x5E", lsUp, fa, false, uu);
+    Plate(lsDown.left, lsDown.top, lsDown.right, lsDown.bottom, PtInRect(&lsDown, hp) ? 1.12f : 0.9f, uu); GoldText("v", lsDown, fa, false, uu);
+    DeleteObject(fa);
+    // the picture and the details
+    Plate(lsPrev.left - (int)(6 * u), lsPrev.top - (int)(6 * u), lsPrev.right + (int)(6 * u), lsPrev.bottom + (int)(6 * u), 0.5f, uu);
+    LoadPreview(sel >= 0 && sel < n ? sel : -1);
+    GdiFlush();
+    if (!prevPx.empty()) {
+        BITMAPINFO bi = {}; bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER); bi.bmiHeader.biWidth = prevW; bi.bmiHeader.biHeight = -prevH; bi.bmiHeader.biPlanes = 1; bi.bmiHeader.biBitCount = 32; bi.bmiHeader.biCompression = BI_RGB;
+        SetStretchBltMode(dc, HALFTONE); SetBrushOrgEx(dc, 0, 0, NULL);
+        StretchDIBits(dc, lsPrev.left, lsPrev.top, lsPrev.right - lsPrev.left, lsPrev.bottom - lsPrev.top, 0, 0, prevW, prevH, prevPx.data(), &bi, DIB_RGB_COLORS, SRCCOPY);
+    }
+    if (sel >= 0 && sel < n) {
+        HFONT fi = MakeFont("Georgia", (int)(20 * u), true);
+        RECT r1 = {lsPrev.left, lsPrev.bottom + (int)(12 * u), lsPrev.right, lsPrev.bottom + (int)(40 * u)};
+        GoldText(LsName(sel).empty() ? "Empty" : LsName(sel), r1, fi, false, uu);
+        RECT r2 = {lsPrev.left, r1.bottom, lsPrev.right, r1.bottom + (int)(28 * u)};
+        GoldText(LsPlace(sel), r2, fi, false, uu);
+        DeleteObject(fi);
+    }
+    // the buttons
+    HFONT fb = MakeFont(LabelFace(), (int)(30 * u), true);
+    Plate(lsOk.left, lsOk.top, lsOk.right, lsOk.bottom, PtInRect(&lsOk, hp) ? 1.12f : 0.94f, uu); GoldText(save ? "Save" : "Load", lsOk, fb, PtInRect(&lsOk, hp), uu);
+    Plate(lsBack.left, lsBack.top, lsBack.right, lsBack.bottom, PtInRect(&lsBack, hp) ? 1.12f : 0.94f, uu); GoldText("Back", lsBack, fb, PtInRect(&lsBack, hp), uu);
+    DeleteObject(fb);
+}
+// a row of the list clicked: MM6's page moved so the row is on it, then MM6 chooses it (as a click on that row)
+void ChooseRow(int i) {
+    int n = LsCount(); if (i < 0 || i >= n) return;
+    int page = std::max(1, Mm6CountButtons(165));
+    int top = RdI4(0x6A5F68);
+    if (i < top || i >= top + page) { top = std::max(0, std::min(i, n - page)); *(volatile int32_t*)0x6A5F68 = top; }
+    Mm6Queue(165, i - top);
+    Diag("Wide menus: %s - row %d chosen (\"%s\"; MM6's page from %d, its row %d)", Screen() == 11 ? "Save" : "Load", i, LsName(i).c_str(), top, i - top);
+}
+DWORD shownAt = 0; int shownScreen = -1; uint64_t lastKey = 0;
+}
+
+static bool Wanted(int s) { return s == 1 || s == 11 || s == 12; }
 bool WideMenu_Want() {
     static int on = -1; if (on < 0) on = Ini("WideMenus", 1) ? 1 : 0;
-    return on && GameMenuUp();
+    return on && Wanted(Screen());
 }
-bool WideMenu_Active() { return shownAt && GetTickCount() - shownAt < 300 && GameMenuUp(); }
+bool WideMenu_Active() { return shownAt && GetTickCount() - shownAt < 300 && Wanted(Screen()) && Screen() == shownScreen; }
 // the screen at the window's size (BGRA, top-down) - nullptr: not now
 const uint32_t* WideMenu_Frame(int W, int H) {
     if (!WideMenu_Want() || W < 320 || H < 240 || W > 8192 || H > 8192) return nullptr;
     if (!Surface(W, H)) return nullptr;
-    int hv = HoverIndex();
-    if (W != lastW || H != lastH) { Layout(W, H); hv = HoverIndex(); lastHover = -2; }
-    if (W != lastW || H != lastH || hv != lastHover) {
-        Draw(W, H); lastW = W; lastH = H; lastHover = hv;
-        static int said = 0; if (!said) { said = 1; Diag("Wide menus: the game menu drawn for the window (%dx%d) - new artwork, MM6's own buttons behind it", W, H); }
+    int s = Screen();
+    bool resized = W != lastW || H != lastH || s != shownScreen;
+    if (resized) { LayoutGM(W, H); LayoutLS(W, H); lastW = W; lastH = H; lastKey = ~0ull; if (s != shownScreen) { lsTop = 0; lsLastSel = -1; } }
+    uint64_t key;
+    if (s == 1) key = (uint64_t)(HoverGM() + 2);
+    else {
+        FollowSel();
+        POINT hp = {hoverX, hoverY}; int hz = RowAt(hp) + 2;
+        int bz = PtInRect(&lsOk, hp) ? 1 : PtInRect(&lsBack, hp) ? 2 : PtInRect(&lsUp, hp) ? 3 : PtInRect(&lsDown, hp) ? 4 : 0;
+        std::string t = Typing() ? TypedText() : std::string();
+        uint64_t th = 1469598103934665603ull; for (char c : t) th = (th ^ (uint8_t)c) * 1099511628211ull;
+        key = (uint64_t)hz | (uint64_t)bz << 12 | (uint64_t)(RdI4(0x6A5F6C) & 0xFFF) << 16 | (uint64_t)(lsTop & 0xFFF) << 28 | (uint64_t)(LsCount() & 0xFFF) << 40 | (Typing() ? 1ull << 52 : 0) | (th & 0x7FF) << 53;
     }
-    shownAt = GetTickCount();
+    if (key != lastKey) {
+        if (s == 1) DrawGM(W, H); else DrawLS(W, H, s == 11);
+        GdiFlush(); for (size_t i = 0, n = (size_t)W * H; i < n; i++) bits[i] |= 0xFF000000u;
+        lastKey = key;
+        static int said[16] = {}; if (s < 16 && !said[s]) { said[s] = 1; Diag("Wide menus: %s drawn for the window (%dx%d) - new artwork, MM6's own buttons and data behind it", s == 1 ? "the game menu" : s == 11 ? "Save Game" : "Load Game", W, H); }
+    }
+    shownAt = GetTickCount(); shownScreen = s;
     return bits;
 }
 // the window's point c -> the point of MM6's 640x480 screen to hand it (true while a wide screen is up)
 bool WideMenu_Map(POINT c, double& mx, double& my) {
     if (!WideMenu_Active()) return false;
     InterlockedExchange(&hoverX, c.x); InterlockedExchange(&hoverY, c.y);
-    for (int i = 0; i < 6; i++) if (PtInRect(&gm[i].r, c)) { mx = gm[i].mx; my = gm[i].my; return true; }
-    mx = NEUTRAL_X; my = NEUTRAL_Y; return true;
+    int fx, fy; Mm6FreeSpot(fx, fy);
+    mx = fx; my = fy;
+    if (shownScreen == 1) { for (int i = 0; i < 6; i++) if (PtInRect(&gm[i].r, c)) { mx = gm[i].mx; my = gm[i].my; } return true; }
+    RECT r;
+    if (PtInRect(&lsOk, c) && Mm6ButtonByAction(164, -1, r)) { mx = (r.left + r.right) / 2; my = (r.top + r.bottom) / 2; }
+    else if (PtInRect(&lsBack, c) && Mm6ButtonByAction(166, -1, r)) { mx = (r.left + r.right) / 2; my = (r.top + r.bottom) / 2; }
+    return true;
+}
+// a click (button down) on a redrawn screen that is handled here (true: not passed on)
+bool WideMenu_Click(POINT c, bool down) {
+    if (!WideMenu_Active() || shownScreen == 1) return false;
+    if (PtInRect(&lsUp, c)) { if (down) lsTop = std::max(0, lsTop - std::max(1, lsRows - 1)); return true; }
+    if (PtInRect(&lsDown, c)) { if (down) lsTop = std::min(std::max(0, LsCount() - lsRows), lsTop + std::max(1, lsRows - 1)); return true; }
+    int i = RowAt(c);
+    if (i >= 0) { if (down) ChooseRow(i); return true; }
+    return false;
+}
+bool WideMenu_Wheel(int delta) {
+    if (!WideMenu_Active() || shownScreen == 1) return false;
+    lsTop = std::max(0, std::min(std::max(0, LsCount() - lsRows), lsTop - (delta > 0 ? 3 : -3)));
+    return true;
 }

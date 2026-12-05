@@ -1,4 +1,4 @@
-MM6 DX9 v7.95 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v7.96 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,15 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+MM6'S SCREENS REDRAWN - 2: LOAD GAME AND SAVE GAME (7.96)
+  - Load and Save (from the game menu and the title's Load) are redrawn for the whole window: a tall list of every
+    saved game on the left (more rows than MM6's page; the mouse wheel and the arrows scroll it), the chosen game's
+    picture large on the right (read from its save file) with its name and place under it, and Load / Save and Back
+    at the bottom. Choosing a row is MM6's own choosing (the row is put on MM6's page and chosen there): clicking the
+    chosen row again loads it (Load) or starts typing its name (Save), as in MM6; the name being typed shows in the
+    row. Load / Save and Back are MM6's own tick and cross (found on MM6's screen as it is, not guessed). Keys and the
+    controller still work on MM6's list - the redrawn one follows it.
 
 THE REDRAWN GAME MENU'S BUTTONS WORK (7.95)
   - 7.94's buttons did nothing and did not light up: MM6 takes its menus' mouse position from the window's mouse
