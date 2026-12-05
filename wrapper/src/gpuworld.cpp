@@ -1183,6 +1183,33 @@ static Tex* BitmapTex(int id) {
 // pal: the palette of the SFT frame (4.47) - MM6 colours a sprite with its frame's palette, not the one in the
 // sprite's file: monster kinds share pictures in different colours, and the enhancer's HD monster sprites carry a
 // palette number of their own (decoded with it, the bats came out speckled white and purple)
+// 7.51: the monsters' pictures cleaned of their speckle - MM6's monster sprites are dithered (single pixels of
+//  unrelated colour scattered over the body, to fake shades with a 256-colour palette), and the enhancer's HD copies
+//  kept that noise, blown up: a bat's wings were a snow of blue, red and yellow dots. A median (each pixel the middle
+//  value of its 5 x 5 neighbourhood, colour by colour, the see-through edge left as it is) takes the dots out and
+//  keeps the edges and the shapes. Made once, when the picture is first loaded (on all the processor's cores).
+static bool g_monsterSprite = false;
+static void DespeckleSprite(wl::Image& im) {
+    const int W = im.w, H = im.h; if (W < 8 || H < 8) return;
+    const int R = std::max(W, H) >= 160 ? 2 : 1;                       // (5 x 5 for the large HD pictures, 3 x 3 for MM6's own)
+    std::vector<uint32_t> src = im.px;
+    auto row = [&](int y) {
+        uint8_t ch[3][25];
+        for (int x = 0; x < W; x++) {
+            uint32_t c = src[(size_t)y * W + x]; if ((c >> 24) < 0x80) continue;
+            int n = 0;
+            for (int dy = -R; dy <= R; dy++) { int yy = y + dy; if (yy < 0 || yy >= H) continue;
+                for (int dx = -R; dx <= R; dx++) { int xx = x + dx; if (xx < 0 || xx >= W) continue;
+                    uint32_t q = src[(size_t)yy * W + xx]; if ((q >> 24) < 0x80) continue;
+                    ch[0][n] = (uint8_t)(q >> 16); ch[1][n] = (uint8_t)(q >> 8); ch[2][n] = (uint8_t)q; n++; } }
+            if (n < 3) continue;
+            uint32_t o = c & 0xFF000000u;
+            for (int k = 0; k < 3; k++) { std::nth_element(ch[k], ch[k] + n / 2, ch[k] + n); o |= (uint32_t)ch[k][n / 2] << (16 - 8 * k); }
+            im.px[(size_t)y * W + x] = o;
+        }
+    };
+    wpool::Rows(H, row);
+}
 static Tex* SpriteTex(int index, int pal = 0) {
     int n = Rd<int32_t>(mm::SPRITES_LOD + 0xEC9C);
     if (index < 0 || index >= n) return nullptr;
@@ -1200,12 +1227,13 @@ static Tex* SpriteTex(int index, int pal = 0) {
     auto hk = hdSprites.find(wl::Lower(name));
     const uint8_t* hr; uint32_t hs; wl::Image hi;
     if (hk != hdSprites.end() && lodSprHD.p && LFind(lodSprHD, name, hr, hs) && wl::DecodeSprite(hr, hs, palLod, hi, pal)) {
+        if (g_monsterSprite) DespeckleSprite(hi);
         t = Upload(key, hi);                                          // HD sprite, MM6's size in the world
         if (t->ok) {
             if (orig && sz >= 32 && Get<int16_t>(r + 16) > 0) { t->uw = Get<int16_t>(r + 16); t->uh = Get<int16_t>(r + 18); }
             else { t->uw = std::max(1, (int)(hi.w * hk->second + 0.5f)); t->uh = std::max(1, (int)(hi.h * hk->second + 0.5f)); }
         }
-    } else t = (orig && wl::DecodeSprite(r, sz, palLod, im, pal)) ? Upload(key, im) : &texCache[key];
+    } else t = (orig && wl::DecodeSprite(r, sz, palLod, im, pal)) ? (g_monsterSprite ? (DespeckleSprite(im), Upload(key, im)) : Upload(key, im)) : &texCache[key];
     return t->ok ? t : nullptr;
 }
 
@@ -3598,6 +3626,7 @@ static void CollectSprites(float ex, float ey) {
             float dist = sqrtf((x - ex) * (x - ex) + (y - ey) * (y - ey));
             if (dist < 5000) mNear++;
             Bill b; bool ok = false;
+            struct MG { MG() { g_monsterSprite = true; } ~MG() { g_monsterSprite = false; } } mg;   // (7.51: its pictures despeckled)
             if (SftPick(group, Get<int32_t>(m + 0xA8) / 4, Octant(ex, ey, x, y, Get<int16_t>(m + 0x8A)), b)) ok = true;
             else {
                 // (no picture for the current animation: the standing one, as MM6 falls back to)
@@ -4082,7 +4111,7 @@ static bool Is3D(const Bill& b) { return g_cfg.sprites3D && (b.pid & 7) == 5 && 
 //  a lumpy block lit cell by cell (one wing bright, the other dark, patches between) and, front and back almost
 //  touching, RTX Remix's light caught on the inside - speckled, broken-looking. They are flat again, facing you and
 //  lit evenly (as MM6 drew them); items on the ground and spells keep their 3D body.
-static bool Is3DFacing(const Bill& b) { return g_cfg.sprites3D && g_cfg.sprites3DAll && (b.pid & 7) != 5 && (b.pid & 7) != 3 && b.t && b.t->mesh; }
+static bool Is3DFacing(const Bill& b) { return g_cfg.sprites3D && g_cfg.sprites3DAll && (b.pid & 7) != 5 && b.t && b.t->mesh; }   // (7.51: monsters 3D again)
 // the eye-facing body: its front (the picture) towards the eye's place, as wide and tall as the picture
 // 5.84: an item at rest: its body laid flat on the ground - the picture's top pointing along ang, its thickness upwards
 static void DrawSpriteLying(IDirect3DDevice9* d, const Bill& b) {
@@ -6933,7 +6962,7 @@ static bool DrawImpl(IDirect3DDevice9* d, int vx, int vy, int vw, int vh, int fw
                 if (IsBuoy(b)) continue;                                         // (7.36: drawn as its own round body)
                 if (g_cfg.realTrees && TreeMesh(d, b.t)) any3D = true;
                 else if (Sprite3DMesh(d, b.t)) any3D = true;
-            } else if (g_cfg.sprites3DAll && (b.pid & 7) != 3 && Sprite3DMesh(d, b.t, 1)) any3D = true;
+            } else if (g_cfg.sprites3DAll && Sprite3DMesh(d, b.t, 1)) any3D = true;
         }
         for (size_t i = 0; i < bills.size(); i++) {
             const Bill& b = bills[i];

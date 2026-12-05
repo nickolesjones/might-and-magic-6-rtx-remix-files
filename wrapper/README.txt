@@ -1,4 +1,4 @@
-MM6 DX9 v7.50 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v7.51 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,17 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+MONSTERS 3D AGAIN, THEIR PICTURES CLEANED (7.51)
+  Monsters have their 3D bodies back (7.50 made them flat). The broken look
+  of the bats was in their pictures themselves: MM6's monster sprites are
+  dithered - single pixels of unrelated colour scattered over the body, to
+  fake shading with only 256 colours - and the Graphics Enhancer's HD copies
+  kept that noise, blown up: a snow of blue, red and yellow dots over the
+  wings. Each monster picture is now cleaned once when it is loaded: every
+  pixel takes the middle value of its neighbourhood (5 x 5 for HD pictures,
+  3 x 3 for MM6's own), colour by colour - the dots go, the edges, eyes and
+  shapes stay. Decorations, trees and items are not touched.
 
 MONSTERS LIT EVENLY, NO BROKEN PATCHES (7.50)
   Monsters (the bat in the dungeon, for one) were built into a solid slab
