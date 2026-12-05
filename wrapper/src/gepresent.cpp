@@ -49,18 +49,30 @@ static Present_t realPresent; static bool ownPresent = false;
 //  GPU world drawn under it, the interface over it - and DxWrapper's own drawing of the frame is left out (its draws
 //  dropped while this is on, its Present not passed on). The enhancer, when it is there, keeps its way: this only
 //  starts when none of its frames came for 1.5 s. [Display] NoEnhancerWorld = 0 switches it off.
+static bool MemOk(uint32_t a, size_t n);
 static DWORD lastGeFrame = 0; static bool inOwnDraw = false; static volatile bool noGeActive = false; static bool noGeFrameNow = false;
 static bool BlitShared(const void* bits, const BITMAPINFO* bmi, int sx, int sy, int sw, int sh, int dx, int dy, int dw, int dh, HWND wnd);
-static bool NoGeWanted() {
+// 7.59: is the Graphics Enhancer installed at all (its loader script there, not renamed .lua.off by launch.exe)
+static bool GeInstalled() {
+    static int g = -1;
+    if (g < 0) g = GetFileAttributesA((ExeDirPath() + "Scripts\\General\\MM6GraphicsEnhancer.lua").c_str()) != INVALID_FILE_ATTRIBUTES ? 1 : 0;
+    return g == 1;
+}
+// 7.59: MM6 DX9 shows MM6's frames itself (RTX mode, no enhancer frames): DxWrapper's own picture of them did not show
+//  in RTX Remix (a plain blue-grey screen: its one textured quad was not taken as the interface)
+static bool NoGeRoute() {
     static int on = -1; if (on < 0) on = GetPrivateProfileIntA("Display", "NoEnhancerWorld", 1, (ExeDirPath() + "MM6_DX9.ini").c_str()) ? 1 : 0;
     if (!on || g_cfg.dx9Output != 2 || !GpuWorld_Enabled()) return false;
     if (lastGeFrame && GetTickCount() - lastGeFrame < 1500) return false;
+    return true;
+}
+static bool InGameView() {
     const uint32_t WHERE = 0x6107D4, MAIN_MENU_CODE = 0x5F811C, SCREEN = 0x4BCDD8;
     if (IsBadReadPtr((void*)(uintptr_t)WHERE, 4) || IsBadReadPtr((void*)(uintptr_t)MAIN_MENU_CODE, 4) || IsBadReadPtr((void*)(uintptr_t)SCREEN, 4)) return false;
     int where = *(const int32_t*)(uintptr_t)WHERE, mm = *(const int32_t*)(uintptr_t)MAIN_MENU_CODE, scr = *(const int32_t*)(uintptr_t)SCREEN;
     return (where == 1 || where == 2) && mm == -1 && scr == 0;
 }
-static bool NoGeFrame(HWND wnd) {
+static bool NoGeFrame(HWND wnd, bool keyView) {
     const uint32_t BUFFER_PTR = 0x9B108C, SCREEN_PITCH = 0x971074, VIEW = 0x9DE398;
     if (IsBadReadPtr((void*)(uintptr_t)BUFFER_PTR, 4) || IsBadReadPtr((void*)(uintptr_t)SCREEN_PITCH, 4)) return false;
     uint32_t buf = *(const uint32_t*)(uintptr_t)BUFFER_PTR; int pitch = *(const int32_t*)(uintptr_t)SCREEN_PITCH;
@@ -74,19 +86,29 @@ static bool NoGeFrame(HWND wnd) {
         const int32_t* v = (const int32_t*)(uintptr_t)VIEW;
         if (v[0] >= 0 && v[1] >= 0 && v[2] > v[0] + 100 && v[3] > v[1] + 100 && v[2] < W && v[3] < H) { x1 = v[0]; y1 = v[1]; x2 = v[2]; y2 = v[3]; }
     }
-    for (int y = y1; y <= y2; y++) for (int x = x1; x <= x2; x++) fr[(size_t)y * W + x] = 0xF81F;
+    if (keyView) for (int y = y1; y <= y2; y++) for (int x = x1; x <= x2; x++) fr[(size_t)y * W + x] = 0xF81F;
+    else {                                                  // (7.59: a menu, the title, a loading picture: as it is -
+        int lit = 0;                                        //  an all-black buffer = MM6 not drawing into it: DxWrapper's)
+        for (int i = 0; i < 256 && !lit; i++) if (fr[(size_t)((i * 7919) % (W * H))]) lit = 1;
+        for (int y = 0; y < H && !lit; y += 15) for (int x = 0; x < W; x += 9) if (fr[(size_t)y * W + x]) { lit = 1; break; }
+        if (!lit) return false;
+    }
     struct { BITMAPINFOHEADER h; DWORD m[3]; } bi = {};
     bi.h.biSize = sizeof(BITMAPINFOHEADER); bi.h.biWidth = W; bi.h.biHeight = -H; bi.h.biPlanes = 1; bi.h.biBitCount = 16; bi.h.biCompression = BI_BITFIELDS;
     bi.m[0] = 0xF800; bi.m[1] = 0x07E0; bi.m[2] = 0x001F;
     RECT c; GetClientRect(wnd, &c); if (c.right <= 0 || c.bottom <= 0) return false;
-    GpuWorld_KeyNoGE(W, H);
-    static DWORD lastNote = 0; if (GetTickCount() - lastNote > 10000) { lastNote = GetTickCount(); Diag("No Enhancer: MM6's own frame with the GPU world in its 3D view (%d,%d - %d,%d of 640x480), shown into RTX Remix", x1, y1, x2, y2); }
+    if (keyView) GpuWorld_KeyNoGE(W, H);
+    static DWORD lastNote = 0, lastNote2 = 0;
+    if (keyView && GetTickCount() - lastNote > 10000) { lastNote = GetTickCount(); Diag("No Enhancer: MM6's own frame with the GPU world in its 3D view (%d,%d - %d,%d of 640x480), shown into RTX Remix (window %ldx%ld)", x1, y1, x2, y2, c.right, c.bottom); }
+    if (!keyView && GetTickCount() - lastNote2 > 10000) { lastNote2 = GetTickCount(); Diag("No Enhancer: MM6's own frame (menu / title / loading, screen %d) shown into RTX Remix by MM6 DX9 (window %ldx%ld)", MemOk(0x4BCDD8, 4) ? *(const int32_t*)(uintptr_t)0x4BCDD8 : -9, c.right, c.bottom); }
     if (!csInit) { InitializeCriticalSection(&cs); csInit = true; }
     EnterCriticalSection(&cs);
     noGeFrameNow = true;
     bool ok = BlitShared(fr.data(), (const BITMAPINFO*)&bi, 0, 0, W, H, 0, 0, c.right, c.bottom, wnd);
     noGeFrameNow = false;
     LeaveCriticalSection(&cs);
+    if (ok) (g_diag.shownRemix++, Stat_Frame());
+    else { static DWORD lf = 0; if (GetTickCount() - lf > 10000) { lf = GetTickCount(); Diag("No Enhancer: MM6 DX9 could not show the frame (%s) - DxWrapper's went out", keyView ? "game view" : "menu"); } }
     return ok;
 }
 typedef HRESULT (STDMETHODCALLTYPE *DrawP_t)(IDirect3DDevice9*, D3DPRIMITIVETYPE, UINT, UINT);
@@ -97,17 +119,29 @@ typedef HRESULT (STDMETHODCALLTYPE *StretchRect_t)(IDirect3DDevice9*, IDirect3DS
 static DrawP_t realDP; static DrawIP_t realDIP; static DrawPUP_t realDPUP; static DrawIPUP_t realDIPUP; static StretchRect_t realSR;
 static IDirect3DDevice9* DevOfShared();
 static inline bool DropForeign(IDirect3DDevice9* d) { return noGeActive && !inOwnDraw && d == DevOfShared(); }
-static HRESULT STDMETHODCALLTYPE Hk_DP(IDirect3DDevice9* d, D3DPRIMITIVETYPE t, UINT a, UINT b) { return DropForeign(d) ? D3D_OK : realDP(d, t, a, b); }
-static HRESULT STDMETHODCALLTYPE Hk_DIP(IDirect3DDevice9* d, D3DPRIMITIVETYPE t, INT a, UINT b, UINT c, UINT e, UINT f) { return DropForeign(d) ? D3D_OK : realDIP(d, t, a, b, c, e, f); }
-static HRESULT STDMETHODCALLTYPE Hk_DPUP(IDirect3DDevice9* d, D3DPRIMITIVETYPE t, UINT n, const void* v, UINT s) { return DropForeign(d) ? D3D_OK : realDPUP(d, t, n, v, s); }
+static void NoteForeignDraw(IDirect3DDevice9* d, const char* what);
+static HRESULT STDMETHODCALLTYPE Hk_DP(IDirect3DDevice9* d, D3DPRIMITIVETYPE t, UINT a, UINT b) { NoteForeignDraw(d, "DrawPrimitive"); return DropForeign(d) ? D3D_OK : realDP(d, t, a, b); }
+static HRESULT STDMETHODCALLTYPE Hk_DIP(IDirect3DDevice9* d, D3DPRIMITIVETYPE t, INT a, UINT b, UINT c, UINT e, UINT f) { NoteForeignDraw(d, "DrawIndexedPrimitive"); return DropForeign(d) ? D3D_OK : realDIP(d, t, a, b, c, e, f); }
+// 7.59: how DxWrapper draws MM6's frame (once, for the render log): RTX Remix takes only plain screen-space quads as
+//  the interface
+static void NoteForeignDraw(IDirect3DDevice9* d, const char* what) {
+    static bool said = false; if (said || inOwnDraw || d != DevOfShared()) return; said = true;
+    DWORD fvf = 0; d->GetFVF(&fvf); IDirect3DVertexShader9* vs = nullptr; IDirect3DPixelShader9* ps = nullptr; d->GetVertexShader(&vs); d->GetPixelShader(&ps);
+    Diag("DxWrapper draws MM6's frame with %s: FVF 0x%lX%s, vertex shader %s, pixel shader %s", what, (unsigned long)fvf, (fvf & D3DFVF_XYZRHW) ? " (screen space)" : "", vs ? "yes" : "no", ps ? "yes" : "no");
+    if (vs) vs->Release(); if (ps) ps->Release();
+}
+static HRESULT STDMETHODCALLTYPE Hk_DPUP(IDirect3DDevice9* d, D3DPRIMITIVETYPE t, UINT n, const void* v, UINT s) { NoteForeignDraw(d, "DrawPrimitiveUP"); return DropForeign(d) ? D3D_OK : realDPUP(d, t, n, v, s); }
 static HRESULT STDMETHODCALLTYPE Hk_DIPUP(IDirect3DDevice9* d, D3DPRIMITIVETYPE t, UINT a, UINT b, UINT c, const void* i, D3DFORMAT f, const void* v, UINT s) { return DropForeign(d) ? D3D_OK : realDIPUP(d, t, a, b, c, i, f, v, s); }
 static HRESULT STDMETHODCALLTYPE Hk_SR(IDirect3DDevice9* d, IDirect3DSurface9* a, const RECT* b, IDirect3DSurface9* c, const RECT* e, D3DTEXTUREFILTERTYPE f) { return DropForeign(d) ? D3D_OK : realSR(d, a, b, c, e, f); }
 static HRESULT STDMETHODCALLTYPE Hk_Present(IDirect3DDevice9* d, const RECT* a, const RECT* b, HWND w, const RGNDATA* r) {
     if (!ownPresent) {
-        bool want = NoGeWanted();
+        bool route = NoGeRoute(), view = route && InGameView();
+        bool want = view;
+        HWND wnd = w ? w : devWnd ? devWnd : GetActiveWindow();
         if (want && noGeActive) {                       // (DxWrapper's frame was dropped: ours goes out instead)
-            HWND wnd = w ? w : devWnd ? devWnd : GetActiveWindow();
-            if (wnd && NoGeFrame(wnd)) return D3D_OK;
+            if (wnd && NoGeFrame(wnd, true)) return D3D_OK;
+        } else if (route && !view && !GeInstalled()) {  // 7.59: menus, the title, loading - MM6's frame drawn by us over DxWrapper's
+            if (wnd && NoGeFrame(wnd, false)) { noGeActive = false; return D3D_OK; }
         }
         noGeActive = want;                              // (from the next frame on DxWrapper's own draws are dropped)
     }

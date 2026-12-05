@@ -113,7 +113,7 @@ void Diag_Tick() {
     Line(s.c_str());
     if (Gfx_Ready() && Gfx_Get(6) == 1)
         Line("PROBLEM: the Graphics Enhancer's OpenGL renderer is ON - its frames go to its own OpenGL window, past Direct3D 9 / RTX Remix (the bridge script switches it off)");
-    if (k.keyCalls > 0 && k.geBlit == 0 && k.grayFace == 0)
+    if (k.keyCalls > 0 && k.geBlit == 0 && k.grayFace == 0 && k.shownRemix == 0)
         Line("PROBLEM: the game is running (key requests) but no frame reached Direct3D 9 - the enhancer shows them some other way (OpenGL?)");
     if (g_cfg.gpuWorld) {
         snprintf(b, sizeof b, "GPU world: key requests %d (refused %d), keyed frames %d, world drawn %d, not drawn %d | %d triangles, %d sprites, "

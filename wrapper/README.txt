@@ -1,4 +1,4 @@
-MM6 DX9 v7.58 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v7.59 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,14 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+MENUS AND THE TITLE WITHOUT THE ENHANCER (7.59)
+  - Without the Graphics Enhancer, RTX Remix showed only a plain blue-grey screen: DxWrapper's picture of MM6's
+    frames was not taken as the interface. MM6 DX9 now shows every MM6 frame itself - the title screen, menus,
+    loading pictures and the game view - the same way it showed the enhancer's frames.
+  - An all-black frame (MM6 not drawing into its buffer, e.g. an intro video) is left to DxWrapper as before.
+  - The render log names how DxWrapper draws ("DxWrapper draws MM6's frame with ...") and has "No Enhancer:" lines
+    for the game view and for menus.
 
 WITHOUT THE GRAPHICS ENHANCER (7.58)
   Your test run showed the way: without the Enhancer, MM6's own 640x480
