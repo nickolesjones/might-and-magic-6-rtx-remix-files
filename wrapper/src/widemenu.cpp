@@ -488,7 +488,7 @@ bool HsRead() {
         for (auto& x : texts) {
             bool inAny = false; int cy = x.y + x.h / 2;
             for (auto& b : btn) if (cy >= b.top - 2 && cy <= b.bottom + 2) inAny = true;
-            if (!inAny || cy < firstTop - 2) d.free.push_back(x); else topics.push_back(x);
+            if (cy < firstTop - 2 && !inAny) d.free.push_back(x); else topics.push_back(x);   // (8.13: below the first button it is a topic, even between MM6's buttons - Fill Packs went to the head)
         }
         int exitI = -1;
         if (!nonc.empty()) {
@@ -574,7 +574,7 @@ std::string HeroFace(const HsHero& h) {
 // ---- 8.11: the scene upscaled and denoised: an edge-keeping smoothing of MM6's 460x344 picture (its film's block noise
 // and dithering softened, edges kept), then a Catmull-Rom (bicubic) enlargement to the window - redone only when the
 // picture changes
-std::vector<uint16_t> scClean; std::string scKey;
+std::vector<uint16_t> scClean, scPend; DWORD scPendAt = 0; std::string scKey;
 std::vector<uint32_t> scOut; int scW = 0, scH = 0; uint64_t scHash = 0;
 void SceneHQ(const uint16_t* src, int pitch, RECT d) {
     const int SW = 460, SH = 344;
@@ -746,10 +746,15 @@ void DrawHouseNew(int W, int H, const uint16_t* fr) {
         //  clear picture of this place, since the words are in the panel now)
         bool shop = hsD.hscreen >= 2 && hsD.hscreen <= 8;
         std::string key = hsTitle;
-        if (key != scKey) { scKey = key; scClean.clear(); }
+        if (key != scKey) { scKey = key; scClean.clear(); scPend.clear(); }
         const uint16_t* src = fr + 8 * 640 + 8; int pitch = 640;
-        if (hsD.speech.empty() || shop) { scClean.resize(460 * 344); for (int y2 = 0; y2 < 344; y2++) memcpy(&scClean[(size_t)y2 * 460], fr + (size_t)(8 + y2) * 640 + 8, 460 * 2); }
-        else if (!scClean.empty()) { src = scClean.data(); pitch = 460; }
+        // (8.13: a picture becomes the clear one only after 0.4 s with no words - MM6 draws its grey box a moment before
+        //  the words reach the panel, and 8.12 kept that frame, box and all)
+        DWORD now = GetTickCount();
+        if (hsD.speech.empty() || shop) {
+            if (!scPend.empty() && now - scPendAt >= 400) scClean.swap(scPend);
+            if (scPend.empty() || now - scPendAt >= 400) { scPend.resize(460 * 344); for (int y2 = 0; y2 < 344; y2++) memcpy(&scPend[(size_t)y2 * 460], fr + (size_t)(8 + y2) * 640 + 8, 460 * 2); scPendAt = now; }
+        } else { scPend.clear(); if (!scClean.empty()) { src = scClean.data(); pitch = 460; } }
         SceneHQ(src, pitch, hsContent);
     }
     if (hsPortrait.right > hsPortrait.left) BlitPx(ptPx, ptW, ptH, hsPortrait);

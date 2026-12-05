@@ -1,4 +1,4 @@
-MM6 DX9 v8.12 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v8.13 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,12 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+HOUSES: FILL PACKS BACK, THE GREY BOX GONE FROM THE PICTURE (8.13)
+  - "Fill Packs" landed in the head under the innkeeper's name: its line fell between two of MM6's buttons. Every
+    line below the first button is a topic now.
+  - The picture behind a person's answer kept MM6's grey text box: MM6 draws the box a moment before its words reach
+    the panel, and that frame was kept as the "clear" one. A frame counts as clear only after 0.4 s with no words.
 
 HOUSES: EVERY TOPIC ITS OWN ROW, NO RING, ONE SCREEN (8.12)
   - MM6 writes a house's list of topics in one go, blank lines between them; 8.11 made one row of the tavern's four.
