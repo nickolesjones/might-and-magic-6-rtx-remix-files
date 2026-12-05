@@ -135,6 +135,7 @@ static void NoGeBox(HWND wnd, const RECT& c, RECT& box) {
 static int MenuSidesMode() { static int v = -1; if (v < 0) v = std::max(0, std::min(3, (int)GetPrivateProfileIntA("Display", "MenuSides", 3, (ExeDirPath() + "MM6_DX9.ini").c_str()))); return v; }
 static bool MenuSides() { return MenuSidesMode() != 0; }
 static bool noGeMenuShape = false;           // set by NoGeFrame for the frame being shown
+const uint32_t* WideMenu_Frame(int W, int H);
 static void NoGeShowBox(HWND wnd, const RECT& c, RECT& show, RECT& gf) {
     NoGeBox(wnd, c, gf);
     static int fill = -1; if (fill < 0) fill = GetPrivateProfileIntA("Display", "StretchNoEnhancer", 1, (ExeDirPath() + "MM6_DX9.ini").c_str()) ? 1 : 0;
@@ -176,6 +177,24 @@ static bool NoGeFrame(HWND wnd, bool keyView) {
         { void GpuWorld_FixSpriteScales(); GpuWorld_FixSpriteScales(); }   // (7.89)
     }
     noGeMenuShape = !keyView;                                   // (7.91)
+    // 7.94: MM6's screens redrawn for the window's shape (widemenu.cpp) - the whole window, MM6's buttons behind it
+    if (!keyView) {
+        RECT c; GetClientRect(wnd, &c);
+        const uint32_t* wp = c.right > 0 && c.bottom > 0 ? WideMenu_Frame((int)c.right, (int)c.bottom) : nullptr;
+        if (wp) {
+            noGeMenuShape = false; regAt = 0;
+            struct { BITMAPINFOHEADER h; DWORD m[3]; } wb = {};
+            wb.h.biSize = sizeof(BITMAPINFOHEADER); wb.h.biWidth = c.right; wb.h.biHeight = -c.bottom; wb.h.biPlanes = 1; wb.h.biBitCount = 32; wb.h.biCompression = BI_RGB;
+            if (!csInit) { InitializeCriticalSection(&cs); csInit = true; }
+            EnterCriticalSection(&cs);
+            noGeFrameNow = true;
+            bool ok = BlitShared(wp, (const BITMAPINFO*)&wb, 0, 0, c.right, c.bottom, 0, 0, c.right, c.bottom, wnd);
+            if (ok) { noGeShownAt = GetTickCount(); noGeWnd = wnd; }
+            noGeFrameNow = false;
+            LeaveCriticalSection(&cs);
+            if (ok) { g_diag.shownRemix++; Stat_Frame(); return true; }
+        }
+    }
     if (!GpuWorld_Enabled() && keyView) {
         RECT c; GetClientRect(wnd, &c); if (c.right <= 0 || c.bottom <= 0) return false;
         RECT box, gfBox; NoGeShowBox(wnd, c, box, gfBox);

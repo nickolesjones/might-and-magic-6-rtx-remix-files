@@ -638,7 +638,8 @@ static bool WantMM6(HWND h, POINT c, double& mx, double& my, RECT& B) {
     auto rd = [](uint32_t a) { return IsBadReadPtr((void*)(uintptr_t)a, 4) ? INT32_MIN : *(volatile int32_t*)(uintptr_t)a; };
     int32_t scr = rd(0x4BCDD8), mm = rd(0x5F811C);
     (void)scr; (void)mm;   // (7.82: the game view is not moved any more - the picking buffer follows GrayFace's mouse)
-    {
+    bool WideMenu_Map(POINT c, double& mx, double& my);
+    if (!WideMenu_Map(c, mx, my)) {   // (7.94: a redrawn screen: its buttons are MM6's own, elsewhere a spot with none)
         mx = (c.x - D.left + 0.5) * 640.0 / (D.right - D.left); my = (c.y - D.top + 0.5) * 480.0 / (D.bottom - D.top);
     }
     mx = std::max(0.0, std::min(639.0, mx)); my = std::max(0.0, std::min(479.0, my));
