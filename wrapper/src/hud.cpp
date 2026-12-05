@@ -534,10 +534,10 @@ void Hud_Tick() {
     static double lastSpan = 0;
     bool changed = Load() || lastSpan != mapSpan;
     lastSpan = mapSpan;
-    g_shown = Gfx_Ready() && hIngame && now - hLastData < 2000 && Gfx_Screen() == 0;
+    g_shown = !GePresent_NoGe() && Gfx_Alive() && hIngame && now - hLastData < 2000 && Gfx_Screen() == 0;
     { static DWORD lastD = 0;                                 // 4.89: why the HUD is (not) drawn, in the render log
       if (now - lastD > 10000) { lastD = now; Diag("Own HUD: %s (bridge %s, in game %d, data %lu ms old, screen %d, frame %dx%d, %s HUD under it)", g_shown ? "drawn" : "not drawn",
-          Gfx_Ready() ? "ready" : "not ready", (int)hIngame, hLastData ? (unsigned long)(now - hLastData) : 0ul, Gfx_Screen(), (int)frameW, (int)frameH, hClassic ? "MM6's original" : "the enhancer's New"); } }
+          Gfx_Alive() ? "ready" : "not ready", (int)hIngame, hLastData ? (unsigned long)(now - hLastData) : 0ul, Gfx_Screen(), (int)frameW, (int)frameH, hClassic ? "MM6's original" : "the enhancer's New"); } }
     if (!g_shown) return;
     int W = frameW, H = frameH;
     // 4.98: RTX output - the HUD is laid out for the whole window (any shape) and drawn over it on its own

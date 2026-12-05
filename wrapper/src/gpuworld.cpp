@@ -6772,7 +6772,7 @@ static bool DrawImpl(IDirect3DDevice9* d, int vx, int vy, int vw, int vh, int fw
     //  one side, more the further one looked up or down - the world looked rolled, "drunk". RTX Remix takes this up /
     //  down shift (it refuses only a sideways one). Outdoors the clicks (ddraw.dll's picking) use the same view.
     float vPitch = truePersp ? pitch : 0.0f;
-    if (!Gfx_Ready() && f > 1 && (where == 2 || (C == &ctxMain && g_cfg.dx9Output == 2))) {
+    if (!Gfx_Ready() && f > 1 && (where == 2 || g_cfg.dx9Output == 2)) {   // (7.74: RTX indoors the picking too - MM6's indoor drawing is skipped there now)
         cy += f * tanf(pitch); vPitch = 0;
     }
     wl::Mat V = wl::ViewMatrix(ex, ey, ez, yaw, vPitch);

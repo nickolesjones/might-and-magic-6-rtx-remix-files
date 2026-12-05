@@ -791,11 +791,12 @@ static_assert(offsetof(GfxShared, movSmk) == 2552, "layout must match MM6DX9Brid
 static_assert(offsetof(GfxShared, natAct) == 2560, "layout must match MM6DX9Bridge.lua");
 static_assert(offsetof(GfxShared, charTab) == 2568, "layout must match MM6DX9Bridge.lua");
 static_assert(offsetof(GfxShared, skipHook) == 3336, "layout must match MM6DX9Bridge.lua");
+bool Gfx_Alive();
 static char charBuf[262144];
 extern "C" void* WINAPI MM6DX9_CharBuf() { return charBuf; }
 bool Gfx_CharData(std::string& out, int& seq, int& tab, int& player) {
     int s1 = g_sh.charSeq, n = g_sh.charLen;
-    if (!g_sh.stateValid || s1 == 0 || n <= 0 || n >= (int)sizeof charBuf) return false;
+    if (!Gfx_Alive() || s1 == 0 || n <= 0 || n >= (int)sizeof charBuf) return false;
     std::string t((const char*)charBuf, (size_t)n);
     if (g_sh.charSeq != s1) return false;                 // (written again meanwhile: next time)
     out.swap(t); seq = s1; tab = g_sh.charTab; player = g_sh.charPlayer;
@@ -809,7 +810,7 @@ extern "C" void* WINAPI MM6DX9_SetBuf() { return setBuf; }
 extern "C" void* WINAPI MM6DX9_HudBuf() { return hudBuf; }
 bool Gfx_HudData(std::string& out, int& seq) {
     int s1 = g_sh.hudSeq, n = g_sh.hudLen;
-    if (!g_sh.stateValid || s1 == 0 || n <= 0 || n >= (int)sizeof hudBuf) return false;
+    if (!Gfx_Alive() || s1 == 0 || n <= 0 || n >= (int)sizeof hudBuf) return false;
     std::string t((const char*)hudBuf, (size_t)n);
     if (g_sh.hudSeq != s1) return false;
     out.swap(t); seq = s1;
@@ -826,7 +827,7 @@ bool Gfx_CommandResult(int seq, int& code) { if (g_sh.xResSeq != seq) return fal
 static_assert(offsetof(GfxShared, mmMouseX) == 2696 && offsetof(GfxShared, targetShift) == 2712 && offsetof(GfxShared, targetsVisual) == 3224 && offsetof(GfxShared, padUI) == 3228 && offsetof(GfxShared, charTabNow) == 3232 && offsetof(GfxShared, targetMode) == 3236 && offsetof(GfxShared, geFrameAge) == 3240 && offsetof(GfxShared, wxCloud) == 3244 && offsetof(GfxShared, wxSeq) == 3268, "layout must match MM6DX9Bridge.lua");
 // 4.93: the weather as the bridge script last wrote it
 bool Gfx_Weather(float& cloud, float& rain, float& storm, int& mode, bool& roof, bool& flash) {
-    if (!g_sh.stateValid || g_sh.wxSeq == 0) return false;
+    if (!Gfx_Alive() || g_sh.wxSeq == 0) return false;
     cloud = g_sh.wxCloud / 1000.0f; rain = g_sh.wxRain / 1000.0f; storm = g_sh.wxStorm / 1000.0f;
     mode = g_sh.wxMode; roof = g_sh.wxRoof != 0; flash = g_sh.wxFlash != 0;
     return true;
@@ -946,9 +947,9 @@ static void NativeMenuTick() {
     Menu_OpenGame();
     Log("game menu: the enhancer's menu is not on screen (will %d) - MM6 DX9's game menu opened over MM6's", (int)g_sh.geMenuWill);
 }
-int Gfx_TargetMode() { return g_sh.stateValid ? g_sh.targetMode : 0; }
-int Gfx_CharTab() { return g_sh.stateValid ? g_sh.charTabNow : 0; }
-int Gfx_Screen() { return g_sh.stateValid ? g_sh.screen : -1; }
+int Gfx_TargetMode() { return Gfx_Alive() ? g_sh.targetMode : 0; }
+int Gfx_CharTab() { return Gfx_Alive() ? g_sh.charTabNow : 0; }
+int Gfx_Screen() { return Gfx_Alive() ? g_sh.screen : -1; }
 void Gfx_NativeAction(int a) { g_sh.natAct = a; g_sh.natSeq = g_sh.natSeq + 1; }
 
 
@@ -986,7 +987,7 @@ void Gfx_SkipNote() {
     int h = g_sh.skipHook;
     if (h == 0 && hdCalls == 0) return;
     static const char* hs[] = {"not set up by the script (old script?)", "in place", "not in place - MM6's routine starts differently (another mod changed it)", "off ([Display] SkipMM6World=0, or the enhancer installed)", "not in place - no RTX / GPU world"};
-    Diag("MM6's own 3D drawing (outdoors): hook %s; MM6 asked to draw %d times, %ld times ddraw.dll did MM6's picking instead (%ld asked of ddraw.dll)",
+    Diag("MM6's own 3D drawing (outdoors and indoors): hook %s; MM6 asked to draw %d times, %ld times ddraw.dll did MM6's picking instead (%ld asked of ddraw.dll)",
          hs[h >= 0 && h <= 4 ? h : 0], (int)g_sh.skipCalls, (long)hdDone, (long)hdCalls);
     g_sh.skipCalls = 0; InterlockedExchange(&hdCalls, 0); InterlockedExchange(&hdDone, 0);
 }
@@ -1000,6 +1001,16 @@ static bool pend[32]; static int pendVal[32];
 static int inflightId = -1, inflightVal = 0;
 
 bool Gfx_Ready() { return g_sh.stateValid != 0; }
+// 7.74: the bridge script running (its heartbeat moving), with or without the Graphics Enhancer: the game's own data it
+//  sends (screen, HUD, characters, weather) does not need the enhancer - before, all of it waited for the enhancer's
+//  settings (stateValid), so without the enhancer the own HUD said "bridge not ready" and the weather never came
+bool Gfx_Alive() {
+    if (g_sh.stateValid) return true;
+    static int32_t lastHb = 0; static DWORD at = 0;
+    int32_t hb = g_sh.heartbeat; DWORD now = GetTickCount();
+    if (hb != 0 && hb != lastHb) { lastHb = hb; at = now; }
+    return at != 0 && now - at < 3000;
+}
 void Gfx_Set(int id, int v) { if (id >= 0 && id < 32) { pend[id] = true; pendVal[id] = v; } }
 int Gfx_Get(int id) {
     if (id < 0 || id >= 32) return -1;

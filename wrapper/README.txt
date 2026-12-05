@@ -1,4 +1,4 @@
-MM6 DX9 v7.73 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v7.74 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,18 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+MM6'S INDOOR DRAWING SKIPPED TOO; GAME DATA WITHOUT THE ENHANCER (7.74)
+  - Indoors MM6 still drew every wall, floor and sprite of its 3D view on the processor each frame, under RTX Remix's
+    picture where it is never seen. Its first step (its camera and what is in view) still runs - the GPU world takes
+    its indoor camera from there - the drawing itself is skipped when ddraw.dll filled MM6's picking buffer, as
+    outdoors since 7.71. The render log's "MM6's own 3D drawing (outdoors and indoors)" line counts both.
+    [Display] SkipMM6World=0 turns both off.
+  - Indoors the clicks on the world are now worked out with the same up / down look as the picture (7.73).
+  - Without the enhancer the bridge script's game data (the current screen, the weather, character and HUD data)
+    was ignored - all of it waited for the enhancer's settings. It is used now: the weather in RTX mode (clouds, rain)
+    follows the game again without the enhancer.
+  - Videos: the full-screen videos already go through MM6 DX9 without the enhancer (since 4.46).
 
 LOOKING UP AND DOWN WITHOUT THE "DRUNK" LEAN (7.73)
   - 7.72 levelled the horizon, but the world still looked rolled when looking up or down: a real tilt makes upright

@@ -94,6 +94,7 @@ static void NoGeBox(HWND wnd, const RECT& c, RECT& box) {
     bool full = noGeBoxMode >= 0 ? noGeBoxMode == 1 : g_cfg.stretch != 0;
     box = full ? c : RECT{bl, bt, bl + bw, bt + bh};
 }
+bool GePresent_NoGe() { return noGeActive; }   // 7.74: MM6's own frame shown (no enhancer) - the own HUD is not drawn over it
 bool GePresent_NoGeBox(RECT& r) {
     if (!noGeShownAt || GetTickCount() - noGeShownAt > 400 || !noGeWnd) return false;
     RECT c; if (!GetClientRect(noGeWnd, &c) || c.right <= 0) return false;

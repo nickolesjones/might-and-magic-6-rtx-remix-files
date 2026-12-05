@@ -1599,6 +1599,35 @@ if remix and gpuWorld and skipWorld and type(mem.hookfunction) == "function" the
 	end
 end
 
+-- ---- 7.74: the same indoors. MM6's indoor drawing (0x4346E0, called from 0x437040 with its view block in ecx) first sets
+-- up its camera and works out what is in view (0x433040 - kept: the GPU world takes its indoor camera from there), then
+-- draws every wall, floor and sprite on the processor - that part is skipped when ddraw.dll filled the picking buffer.
+local INDOOR_DRAW, INDOOR_DRAW_HEAD, INDOOR_SETUP = 0x4346E0, {0x51, 0x53, 0x56, 0x57, 0xE8}, 0x433040
+if remix and gpuWorld and skipWorld and type(mem.hookfunction) == "function" and type(mem.call) == "function" then
+	local okHead = true
+	for i = 1, #INDOOR_DRAW_HEAD do okHead = okHead and mem.u1[INDOOR_DRAW + i - 1] == INDOOR_DRAW_HEAD[i] end
+	-- (the call in it must still go to 0x433040)
+	okHead = okHead and (mem.u4[INDOOR_DRAW + 5] + INDOOR_DRAW + 9) % 0x100000000 == INDOOR_SETUP
+	if okHead then
+		local hdF
+		pcall(mem.hookfunction, INDOOR_DRAW, 1, 0, function(d, def, block)
+			local p = Shared()
+			if p then i4[p + 3340] = i4[p + 3340] + 1 end
+			if not (p and ddrawDll) or i4[0x5F811C] ~= -1 or i4[0x4BCDD8] ~= 0 or i4[0x6107D4] ~= 1 then return def(block) end
+			if not hdF then local ok, f = pcall(function() return ddrawDll.MM6DX9_HDWorld end); if ok and f then hdF = f else return def(block) end end
+			local u4 = mem.u4
+			local col, ref = u4[0x9B108C], u4[0x9B1090]
+			if col == 0 or ref == 0 then return def(block) end
+			local okS = pcall(mem.call, INDOOR_SETUP, 1, block)
+			if not okS then return def(block) end
+			i4[p + 2532] = 640; i4[p + 2536] = 480; i4[p + 2540] = i4[0x971074]; i4[p + 2544] = col; i4[p + 2548] = ref
+			local ok, r = pcall(hdF)
+			if ok and r == 1 then return 0 end
+			return def(block)
+		end)
+	end
+end
+
 -- MMExtension's core fires Tick every frame; BeforeDraw is kept as a fallback. The sequence
 -- number makes sure a command is applied only once, whichever event comes first.
 function events.Tick() step() end
