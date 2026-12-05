@@ -5363,6 +5363,35 @@ static void DrawOneWater(IDirect3DDevice9* d, float ex, float ey, float ez) {
     }
     // RTX (and Direct3D 9 without shaders): one picture of the colours, by depth (v) and distance (u) at each corner
     const bool solidW = RtxWaterSolid();
+    // 7.20: under the see-through water, 45 units down, a floor in the deep water's colour (solid): RTX Remix showed the
+    //  water as near-clear glass - the brown bed and ground under it were all that was seen out there, the colour only
+    //  where you came close. Now wherever the water is deeper than 45 units, what is seen through it is the water's
+    //  blue, at every distance; in the shallows at the shore the bed itself (above the floor) is still seen.
+    //  [Display] RtxWaterFloor = 45 (units down; 0 = none)
+    if (!solidW) {
+        static int floorDown = -1; if (floorDown < 0) floorDown = std::max(0, std::min(1000, (int)GetPrivateProfileIntA("Display", "RtxWaterFloor", 45, (ExeDirPath() + "MM6_DX9.ini").c_str())));
+        Tex* ft = nullptr;
+        if (floorDown > 0) {
+            auto it = texCache.find("w:floor1");
+            if (it != texCache.end()) ft = it->second.ok ? &it->second : nullptr;
+            else { wl::Image im; im.w = im.h = 8; im.px.assign(64, 0xFF1A527Eu); ft = Upload("w:floor1", im); if (ft && !ft->ok) ft = nullptr; }
+        }
+        static std::vector<BedV> fl; static uint32_t flGen = 0xFFFFFFFFu; static size_t flN = 0; static KeptVB flVB; static IDirect3DDevice9* flDev = nullptr;
+        if (ft && (flGen != bedGen || flN != base.size() || flDev != d)) {
+            flGen = bedGen; flN = base.size(); flDev = d; KeptRelease(flVB); fl = base;
+            for (BedV& q : fl) { q.z -= (float)floorDown; q.c = 0xFFFFFFFFu; q.u = 0.5f; q.v = 0.5f; q.nx = 0; q.ny = 0; q.nz = 1; }
+            flVB.gen = 0xFFFFFFFFu;
+        }
+        if (ft && !fl.empty()) {
+            d->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE);
+            d->SetTexture(0, ft->t);
+            d->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_SELECTARG1); d->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_TEXTURE);
+            d->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_SELECTARG1); d->SetTextureStageState(0, D3DTSS_ALPHAARG1, D3DTA_TEXTURE);
+            if (KeptReady(flVB, d, fl, D3DFVF_XYZ | D3DFVF_NORMAL | D3DFVF_DIFFUSE | D3DFVF_TEX1)) KeptDraw(d, flVB, sizeof(BedV));
+            else for (size_t i = 0; i < fl.size(); i += 3 * 20000) d->DrawPrimitiveUP(D3DPT_TRIANGLELIST, (UINT)std::min<size_t>(20000, (fl.size() - i) / 3), &fl[i], sizeof(BedV));
+            d->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE);
+        }
+    }
     Tex* gt = solidW ? WaterGradTex() : WaterGradTexT(); if (!gt) { d->SetRenderState(D3DRS_ZWRITEENABLE, zw); return; }
     // 7.08: RTX Remix took the far water - however little see-through - as glass and showed the sea bed through it at
     //  a low angle (a band of brown sand out to the horizon; only the sea past the map's edge, with no bed under it,

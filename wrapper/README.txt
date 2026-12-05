@@ -1,4 +1,4 @@
-MM6 DX9 v7.19 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v7.20 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,18 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+RTX: THE WATER'S COLOUR AT EVERY DISTANCE (7.20)
+  The recording showed it: RTX Remix draws the see-through water as nearly
+  clear glass, so out there only the brown bed and ground under it were
+  seen, and the blue appeared only as you came close (the sea past the
+  map's edge, with nothing under it, was blue all along). Now 45 units under
+  the water's surface there is a floor in the deep water's colour: wherever
+  the water is deeper than that, what is seen through it is the water's
+  blue, near and far, at once - nothing fills in as you walk. In the shore's
+  shallows the bed itself (above that floor) is still seen. [Display]
+  RtxWaterFloor = 45 (units down; 0 = none). Not a distance limit: the water
+  and everything else is drawn over the whole map.
 
 RTX: THE WATER SHOWN ALL THE WAY OUT (7.19)
   Past the moving waves the water had no colour in RTX Remix - only the
