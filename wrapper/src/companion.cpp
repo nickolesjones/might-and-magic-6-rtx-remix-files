@@ -605,6 +605,7 @@ static LRESULT CALLBACK MlWnd(HWND h, UINT m, WPARAM w, LPARAM l) {
     return DefWindowProcA(h, m, w, l);
 }
 static int MlIni(const char* k, int def) { return GetPrivateProfileIntA("Controls", k, def, (ExeDirPath() + "MM6_DX9.ini").c_str()); }
+void Gfx_SkipNote();
 static void MouseLook_Init() {
     if (!MlIni("MouseLook", 1)) { Log("mouse look: off (MM6_DX9.ini [Controls] MouseLook=0)"); return; }
     WNDCLASSA wc = {}; wc.lpfnWndProc = MlWnd; wc.hInstance = GetModuleHandleA(NULL); wc.lpszClassName = "MM6DX9MouseLook";
@@ -680,6 +681,7 @@ static DWORD WINAPI CompanionThread(LPVOID) {
         Crash_Tick();
         Hud_Tick();
         MouseLook_Tick();
+        Gfx_SkipNote();
         LoadGame_Tick();
         SaveDel_Tick();
         CpRing_Tick();
@@ -779,6 +781,7 @@ struct GfxShared {
     int32_t openReq;                                                                // 3304: 5.69 open MM6 DX9's menu: count * 16 + which
     int32_t setLen, setSeq, stepSeq, stepId, stepDir;                               // 3308: 5.71 settings list (setBuf) / a step from the game menu
     int32_t gmScroll, gmMaxScroll;                                                  // 3328: 5.91 the game menu's list: rows scrolled, the most
+    int32_t skipHook, skipCalls;                                                    // 3336: 7.69 MM6's world draw skipped: hook state (script), calls
 };
 static volatile GfxShared g_sh = {0x4D364458 /* 'XD6M' */, 1, 0, 0, 0, 0, 0, 0, {}, 0, 0, {}, -1, 0, 0, 0, 0, 0, 0, {}, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
 static_assert(offsetof(GfxShared, targets) == 452, "layout must match MM6DX9Bridge.lua");
@@ -787,6 +790,7 @@ static_assert(offsetof(GfxShared, hdW) == 2532, "layout must match MM6DX9Bridge.
 static_assert(offsetof(GfxShared, movSmk) == 2552, "layout must match MM6DX9Bridge.lua");
 static_assert(offsetof(GfxShared, natAct) == 2560, "layout must match MM6DX9Bridge.lua");
 static_assert(offsetof(GfxShared, charTab) == 2568, "layout must match MM6DX9Bridge.lua");
+static_assert(offsetof(GfxShared, skipHook) == 3336, "layout must match MM6DX9Bridge.lua");
 static char charBuf[262144];
 extern "C" void* WINAPI MM6DX9_CharBuf() { return charBuf; }
 bool Gfx_CharData(std::string& out, int& seq, int& tab, int& player) {
@@ -968,9 +972,23 @@ extern "C" void* WINAPI MM6DX9_Shared() { return (void*)&g_sh; }
 // no arguments (any calling convention works): the frame is in the shared block (keyBuf ...)
 // 1 = the enhancer's HD world drawn on the card; 2 = not, but the GPU world is what is shown (its CPU effects are not
 // needed); 0 = the enhancer as before
+static volatile LONG hdCalls = 0, hdDone = 0;
 extern "C" int WINAPI MM6DX9_HDWorld() {
-    if (GpuWorld_HDWorld(g_sh.hdW, g_sh.hdH, g_sh.hdPitch, (uint32_t)g_sh.hdCol, (uint32_t)g_sh.hdRef)) return 1;
+    InterlockedIncrement(&hdCalls);
+    if (GpuWorld_HDWorld(g_sh.hdW, g_sh.hdH, g_sh.hdPitch, (uint32_t)g_sh.hdCol, (uint32_t)g_sh.hdRef)) { InterlockedIncrement(&hdDone); return 1; }
     return GpuWorld_Enabled() ? 2 : 0;
+}
+// 7.69: MM6's own drawing of the 3D view skipped without the enhancer (MM6DX9Bridge.lua 7.66) - is it? (render log, 10 s)
+void Gfx_SkipNote() {
+    static DWORD at = 0; DWORD now = GetTickCount();
+    if (now - at < 10000) return;
+    at = now;
+    int h = g_sh.skipHook;
+    if (h == 0 && hdCalls == 0) return;
+    static const char* hs[] = {"not set up by the script (old script?)", "in place", "not in place - MM6's routine starts differently (another mod changed it)", "off ([Display] SkipMM6World=0, or the enhancer installed)", "not in place - no RTX / GPU world"};
+    Diag("MM6's own 3D drawing (outdoors): hook %s; MM6 asked to draw %d times, %ld times ddraw.dll did MM6's picking instead (%ld asked of ddraw.dll)",
+         hs[h >= 0 && h <= 4 ? h : 0], (int)g_sh.skipCalls, (long)hdDone, (long)hdCalls);
+    g_sh.skipCalls = 0; InterlockedExchange(&hdCalls, 0); InterlockedExchange(&hdDone, 0);
 }
 // 4.46: one decoded frame of MM6's full-screen movie (RTX mode): 1 = shown, 0 = MM6 should draw it
 extern "C" int WINAPI MM6DX9_MovieFrame() { return GePresent_MovieFrame((uint32_t)g_sh.movSmk, (uint32_t)g_sh.movBuf); }

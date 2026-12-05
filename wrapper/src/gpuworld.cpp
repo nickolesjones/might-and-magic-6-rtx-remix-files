@@ -7567,7 +7567,9 @@ static void DrawPickScene(IDirect3DSurface9* rt, int where, int w, int h) {
 bool GpuWorld_HDWorld(int w, int h, int pitch, uint32_t colBuf, uint32_t refBuf) {
     using namespace hdw;
     static DWORD lastDiag = 0;
-    if (!GpuWorld_HDOn()) return false;
+    static DWORD whyAt = 0;                                           // 7.69: why not, in the render log (10 s)
+    auto no = [&](const char* m) { if (GetTickCount() - whyAt > 10000) { whyAt = GetTickCount(); Diag("Full HD / MM6's picking on the graphics card: not done - %s (%dx%d pitch %d)", m, w, h, pitch); } return false; };
+    if (!GpuWorld_HDOn()) return no("off ([General] FullHDOnGraphicsCard=0, or the GPU world off)");
     int where = Rd<int32_t>(mm::INDOOR_OR_OUTDOOR);
     static int lastWhere = 0;
     if (where != lastWhere) { lastWhere = where; hdWorldSince = 0; }
@@ -7575,10 +7577,10 @@ bool GpuWorld_HDWorld(int w, int h, int pitch, uint32_t colBuf, uint32_t refBuf)
     if (g_diag.worldDrawn == 0 && !hdWorldSince) return false;        // the GPU world itself not drawing yet (loading)
     if (!hdWorldSince) hdWorldSince = GetTickCount();
     if (GetTickCount() - hdWorldSince < 3000) return false;           // the map settled first
-    if (w < 640 || h < 480 || w > 4096 || h > 2160 || pitch < w) return false;
-    if (!Readable((void*)(uintptr_t)colBuf, (size_t)pitch * 2 * (h - 1) + w * 2) || !Readable((void*)(uintptr_t)refBuf, (size_t)pitch * 4 * (h - 1) + w * 4)) return false;
-    if (!Init() || !Targets(w, h)) return false;
-    if (dev->TestCooperativeLevel() != D3D_OK) return false;
+    if (w < 640 || h < 480 || w > 4096 || h > 2160 || pitch < w) return no("buffer size not sane");
+    if (!Readable((void*)(uintptr_t)colBuf, (size_t)pitch * 2 * (h - 1) + w * 2) || !Readable((void*)(uintptr_t)refBuf, (size_t)pitch * 4 * (h - 1) + w * 4)) return no("MM6's buffers not readable");
+    if (!Init() || !Targets(w, h)) return no("our own Direct3D 9 device or its pictures could not be made");
+    if (dev->TestCooperativeLevel() != D3D_OK) return no("our own device lost");
     // 4.81: RTX Remix output - this whole pass (the HD world drawn and read back for MM6's mouse picking) took 30 - 50 ms a
     // frame, on the same graphics card RTX Remix path-traces with: the game ran at about 15 frames a second in the world
     // (60 in the menus). In RTX mode the picture itself is never seen (the world is the key colour, RTX Remix draws its

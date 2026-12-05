@@ -1,4 +1,4 @@
-MM6 DX9 v7.68 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v7.69 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,12 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+MM6'S OWN 3D DRAWING - IS IT SKIPPED? (7.69)
+  - 7.67's log showed no sign of 7.66's skip working outdoors (still about 12 frames a second outdoors, 30 indoors).
+    The render log now says every 10 s whether the script's hook is in place, how often MM6 asked to draw its 3D view
+    and how often ddraw.dll did MM6's picking instead ("MM6's own 3D drawing (outdoors): ..."), and if ddraw.dll
+    refused, why ("... not done - ...").
 
 SPACE JUMPS (7.68)
   - In the game view Space now jumps (MM6's own jump key is X, which still works too). Space's old job, MM6's "use"

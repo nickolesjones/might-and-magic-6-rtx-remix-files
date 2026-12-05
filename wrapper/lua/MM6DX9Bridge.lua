@@ -1446,6 +1446,7 @@ local function step()
 	local p = Shared()
 	if not p then return end
 	i4[p + 8] = (i4[p + 8] + 1) % 1000000
+	do local ss = rawget(_G, "MM6DX9SkipState"); if ss then i4[p + 3336] = ss end end
 	publishTargets(p)
 	do local ge = rawget(_G, "MM6GraphicsEnhancerBridgeV67"); if type(ge) == "table" then
 		if ge.mm6dx9HoldFrame ~= holdFrame then ge.mm6dx9HoldFrame = holdFrame end
@@ -1574,13 +1575,17 @@ do
 	local g = io.open(AppPath .. "Scripts\\General\\MM6GraphicsEnhancer.lua", "r")
 	if g then g:close(); skipWorld = false end            -- (the enhancer installed: its own Full HD hooks this routine)
 end
+local function skipState(v) rawset(_G, "MM6DX9SkipState", v) end
+if not skipWorld then skipState(3) elseif not (remix and gpuWorld) then skipState(4) end
 if remix and gpuWorld and skipWorld and type(mem.hookfunction) == "function" then
 	local okHead = true
 	for i = 1, #WORLD_DRAW_HEAD do okHead = okHead and mem.u1[WORLD_DRAW + i - 1] == WORLD_DRAW_HEAD[i] end
+	skipState(okHead and 1 or 2)
 	if okHead then
 		local hdF
 		pcall(mem.hookfunction, WORLD_DRAW, 1, 0, function(d, def, moved)
 			local p = Shared()
+			if p then i4[p + 3340] = i4[p + 3340] + 1 end
 			if not (p and ddrawDll) or i4[0x5F811C] ~= -1 or i4[0x4BCDD8] ~= 0 or i4[0x6107D4] ~= 2 then return def(moved) end
 			if not hdF then local ok, f = pcall(function() return ddrawDll.MM6DX9_HDWorld end); if ok and f then hdF = f else return def(moved) end end
 			local u4 = mem.u4
