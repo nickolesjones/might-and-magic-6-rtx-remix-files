@@ -1,4 +1,4 @@
-MM6 DX9 v7.63 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v7.64 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,11 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+THE BUILDINGS, TRACED (7.64)
+  - 7.63 put the ground right without the enhancer, but the town's buildings are missing from the GPU world. The render
+    log now has one line per map ("buildings - ...") saying how many models and facets MM6 has and why facets were
+    left out: no picture number, a number past MM6's list of pictures, or a picture that could not be made.
 
 THE GROUND FROM BITMAPS.LOD ITSELF (7.63)
   - 7.62's log showed why the ground was water: without the Graphics Enhancer MM6 loads only the road tiles into its

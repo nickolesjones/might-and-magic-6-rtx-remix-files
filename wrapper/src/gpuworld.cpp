@@ -3474,7 +3474,33 @@ static void BuildOutdoor(wl::Geo& g) {
     }
     if (g_cfg.tessellate > 0 && Readable((void*)(uintptr_t)hm, 16384)) Tessellate(g, (const uint8_t*)(uintptr_t)hm, 1 << g_cfg.tessellate);
     int nm = Rd<int32_t>(mm::OUTDOOR + 176); uint32_t models = Rd<uint32_t>(mm::OUTDOOR + 216);
-    if (nm <= 0 || nm > 1000 || !Readable((void*)(uintptr_t)models, (size_t)nm * 0xBC)) return;
+    // 7.64: the buildings, step by step in the render log (once per map): how many models and facets, and why facets
+    //  were left out (no picture number, a number past MM6's list, no picture for it)
+    static uint32_t mSaid = 0; const bool mLog = C == &ctxMain && (models ^ (uint32_t)nm) != mSaid;
+    if (mLog) mSaid = models ^ (uint32_t)nm;
+    if (nm <= 0 || nm > 1000 || !Readable((void*)(uintptr_t)models, (size_t)nm * 0xBC)) {
+        if (mLog) Diag("GPU world: buildings - none read (models %d at %08X%s)", nm, models, nm > 0 && nm <= 1000 ? ", not readable" : "");
+        return;
+    }
+    int mFac = 0, mNoId = 0, mPast = 0, mNoTex = 0, mOk = 0, mBadModel = 0; std::string mEx;
+    {
+        int nList = Rd<int32_t>(mm::BITMAPS_LOD + 0x8EDC);
+        for (int k = 0; k < nm; k++) {
+            const uint8_t* b = (const uint8_t*)(uintptr_t)models + (size_t)k * 0xBC;
+            int nv = Get<int32_t>(b + 0x44), nf = Get<int32_t>(b + 0x4C); uint32_t fp = Get<uint32_t>(b + 0x54);
+            if (nv <= 0 || nf <= 0 || nv > 10000 || nf > 10000 || !Readable((void*)(uintptr_t)fp, (size_t)nf * 0x134)) { mBadModel++; continue; }
+            for (int i = 0; i < nf; i++) {
+                const uint8_t* f = (const uint8_t*)(uintptr_t)fp + (size_t)i * 0x134; mFac++;
+                int id = Get<int16_t>(f + 0x110);
+                if (id < 0) { mNoId++; continue; }
+                if (id >= nList) { mPast++; if (mEx.size() < 120) { char e[32]; snprintf(e, sizeof e, " #%d", id); mEx += e; } continue; }
+                if (!BitmapTex(id)) { mNoTex++; if (mEx.size() < 120) { char e[48]; snprintf(e, sizeof e, " %s(#%d)", id < (int)bmpName.size() ? bmpName[id].c_str() : "?", id); mEx += e; } continue; }
+                mOk++;
+            }
+        }
+        if (mLog) Diag("GPU world: buildings - %d models (%d unreadable), %d facets: %d with a picture, %d without a picture number, %d numbered past MM6's %d pictures, %d whose picture could not be made%s%s",
+                       nm, mBadModel, mFac, mOk, mNoId, mPast, nList, mNoTex, mEx.empty() ? "" : " - e.g.", mEx.c_str());
+    }
     std::map<int, size_t> preModel; for (auto& kv : g.tris) preModel[kv.first] = kv.second.size();   // (7.45, below)
     for (int k = 0; k < nm; k++) {
         const uint8_t* b = (const uint8_t*)(uintptr_t)models + (size_t)k * 0xBC;
