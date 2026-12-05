@@ -424,7 +424,7 @@ struct HsText { int x = 0, y = 0, h = 12; std::string s; };
 struct HsItem { std::string text; RECT src = {}; POINT mp = {-1, -1}; int kind = 0; int pic = 0; };   // 0 words, 1 piece, 2 leave
 struct HsHero { std::string name, cond; int face = 0, hp = 0, fhp = 0, sp = 0, fsp = 0; bool cur = false; };
 struct HsPerson { int pic = 0; std::string name; };
-struct HsData { std::string speech; int speechTop = 9999; int screen = -1, hscreen = -9, pic = 0, gold = 0, food = 0; std::vector<HsItem> items; std::vector<HsText> free; std::vector<HsHero> party; std::vector<HsPerson> people; };
+struct HsData { int house = -1; std::string speech; int speechTop = 9999; int screen = -1, hscreen = -9, pic = 0, gold = 0, food = 0; std::vector<HsItem> items; std::vector<HsText> free; std::vector<HsHero> party; std::vector<HsPerson> people; };
 HsData hsD; int hsSeq = -1; DWORD hsAt = 0;
 std::vector<std::string> SplitT(const std::string& s, char c) { std::vector<std::string> o; size_t a = 0; for (;;) { size_t b = s.find(c, a); o.push_back(s.substr(a, b == std::string::npos ? std::string::npos : b - a)); if (b == std::string::npos) break; a = b + 1; } return o; }
 std::string Trim(std::string s) { while (!s.empty() && (s.back() == ' ' || s.back() == '\n')) s.pop_back(); size_t i = 0; while (i < s.size() && (s[i] == ' ' || s[i] == '\n')) i++; return s.substr(i); }
@@ -436,7 +436,7 @@ bool HsRead() {
         HsData d; std::vector<HsText> texts, speech; std::vector<RECT> btn;
         for (auto& line : SplitT(t, '\n')) {
             auto f = SplitT(line, '\t');
-            if (f[0] == "S" && f.size() >= 5) { d.screen = atoi(f[1].c_str()); d.hscreen = atoi(f[2].c_str()); d.pic = atoi(f[3].c_str()); }
+            if (f[0] == "S" && f.size() >= 5) { d.screen = atoi(f[1].c_str()); d.hscreen = atoi(f[2].c_str()); d.pic = atoi(f[3].c_str()); d.house = f.size() >= 6 ? atoi(f[5].c_str()) : -1; }
             else if (f[0] == "Y" && f.size() >= 10) { HsHero h; h.name = f[2]; h.face = atoi(f[3].c_str()); h.hp = atoi(f[4].c_str()); h.fhp = atoi(f[5].c_str()); h.sp = atoi(f[6].c_str()); h.fsp = atoi(f[7].c_str()); h.cond = f[8]; h.cur = atoi(f[9].c_str()) != 0; d.party.push_back(h); }
             else if (f[0] == "G" && f.size() >= 3) { d.gold = atoi(f[1].c_str()); d.food = atoi(f[2].c_str()); }
             else if (f[0] == "N" && f.size() >= 3) { HsPerson q; q.pic = atoi(f[1].c_str()); q.name = f[2]; d.people.push_back(q); }
@@ -517,9 +517,16 @@ bool HsRead() {
         }
         if (exitI >= 0) { HsItem it; it.src = btn[exitI]; it.kind = 2; it.text = "Leave"; it.mp = POINT{(btn[exitI].left + btn[exitI].right) / 2, (btn[exitI].top + btn[exitI].bottom) / 2}; d.items.push_back(it); }
         d.free.erase(std::remove_if(d.free.begin(), d.free.end(), [&](const HsText& x) { for (auto& q : d.people) if (!q.name.empty() && x.s == q.name) return true; return false; }), d.free.end());
-        hsD.items.swap(d.items); hsD.free.swap(d.free); hsD.party.swap(d.party); hsD.people.swap(d.people); hsD.gold = d.gold; hsD.food = d.food; hsD.speech.swap(d.speech); hsD.speechTop = d.speechTop; hsD.screen = d.screen; hsD.hscreen = d.hscreen; hsD.pic = d.pic;
+        hsD.items.swap(d.items); hsD.free.swap(d.free); hsD.party.swap(d.party); hsD.people.swap(d.people); hsD.gold = d.gold; hsD.food = d.food; hsD.speech.swap(d.speech); hsD.speechTop = d.speechTop; hsD.screen = d.screen; hsD.hscreen = d.hscreen; hsD.pic = d.pic; hsD.house = d.house;
     }
-    return hsD.screen == Screen() && GetTickCount() - hsAt < 6000;   // (8.12: never MM6's own panel again - the last words stand)
+    // (8.16: the words of THIS place and THIS page of it only - 8.15 showed the last house's people and faces for a
+    //  moment in the next one; until the new words arrive, the panel is empty)
+    if (hsD.screen != Screen() || GetTickCount() - hsAt >= 6000) return false;
+    if (hsD.screen == 13) {
+        int hp = RdI4(0x4D50C4), house = (hp != INT32_MIN && hp != 0 && !IsBadReadPtr((void*)(uintptr_t)(hp + 0x1C), 2)) ? *(volatile int16_t*)(uintptr_t)(hp + 0x1C) : -1;
+        if (hsD.house != house || hsD.hscreen != RdI4(0x9DDD8C)) return false;
+    }
+    return true;
 }
 // the portrait (MM6's icons.lod: NPC%03d), kept by number
 std::vector<uint32_t> ptPx; int ptW = 0, ptH = 0, ptPic = -1;
@@ -579,6 +586,7 @@ std::vector<uint16_t> scClean, scPend; DWORD scPendAt = 0; std::string scKey;
 // milliseconds whenever the film moved) for MM6's sound to break up in the tavern. The game's thread only hands over
 // the picture and shows the newest finished one.
 std::vector<uint32_t> scOut; int scW = 0, scH = 0; SRWLOCK scLock = SRWLOCK_INIT;
+std::vector<uint8_t> scOutThumb, scJobThumb;
 std::vector<uint16_t> scJob; int scJobW = 0, scJobH = 0; volatile LONG scBusy = 0; HANDLE scEvent = NULL; uint64_t scSent = 0;
 void SceneCompute(const std::vector<uint16_t>& src, int dw, int dh, std::vector<uint32_t>& out) {
     const int SW = 460, SH = 344;
@@ -620,28 +628,45 @@ DWORD WINAPI SceneThread(LPVOID) {
         WaitForSingleObject(scEvent, INFINITE);
         int dw = scJobW, dh = scJobH; job = scJob;          // (scBusy is set: the game's thread leaves scJob alone)
         SceneCompute(job, dw, dh, out);
-        AcquireSRWLockExclusive(&scLock); scOut.swap(out); scW = dw; scH = dh; ReleaseSRWLockExclusive(&scLock);
+        std::vector<uint8_t> th = scJobThumb;
+        AcquireSRWLockExclusive(&scLock); scOut.swap(out); scW = dw; scH = dh; scOutThumb.swap(th); ReleaseSRWLockExclusive(&scLock);
         InterlockedExchange(&scBusy, 0);
     }
     return 0;
 }
 // hand the picture over (if it changed and the thread is free), show the newest finished one - or a plain
 // enlargement until there is one
+void PieceSrc(const uint16_t* src, int pitch, RECT d) {
+    const int SW = 460, SH = 344; int dw = d.right - d.left, dh = d.bottom - d.top;
+    auto C = [](uint16_t v) { uint32_t r = (v >> 11) & 31, g = (v >> 5) & 63, b = v & 31; return ((r << 3) | (r >> 2)) << 16 | ((g << 2) | (g >> 4)) << 8 | ((b << 3) | (b >> 2)); };
+    for (int y = 0; y < dh; y++) { int Y = d.top + y; if (Y < 0 || Y >= bmH) continue; double sy = (y + 0.5) * SH / dh - 0.5; int j = std::max(0, std::min(SH - 2, (int)sy)); int fy = (int)(std::max(0.0, sy - j) * 256);
+        for (int x = 0; x < dw; x++) { int X = d.left + x; if (X < 0 || X >= bmW) continue; double sx = (x + 0.5) * SW / dw - 0.5; int i = std::max(0, std::min(SW - 2, (int)sx)); int f = (int)(std::max(0.0, sx - i) * 256);
+            uint32_t a = C(src[(size_t)j * pitch + i]), b = C(src[(size_t)j * pitch + i + 1]), c = C(src[(size_t)(j + 1) * pitch + i]), e = C(src[(size_t)(j + 1) * pitch + i + 1]), o = 0xFF000000u;
+            for (int k = 0; k < 24; k += 8) { int t0 = ((a >> k) & 255) * (256 - f) + ((b >> k) & 255) * f, t1 = ((c >> k) & 255) * (256 - f) + ((e >> k) & 255) * f; o |= (uint32_t)((t0 * (256 - fy) + t1 * fy) >> 16) << k; }
+            bits[(size_t)Y * bmW + X] = o; } }
+}
 void SceneHQ(const uint16_t* src, int pitch, RECT d, const uint16_t* fr) {
+    (void)fr;
     const int SW = 460, SH = 344;
     int dw = d.right - d.left, dh = d.bottom - d.top; if (dw <= 0 || dh <= 0) return;
     if (!scEvent) { scEvent = CreateEventA(NULL, FALSE, FALSE, NULL); HANDLE t = CreateThread(NULL, 0, SceneThread, NULL, 0, NULL); if (t) CloseHandle(t); }
     uint64_t h = 1469598103934665603ull ^ (uint64_t)dw * 31 ^ (uint64_t)dh * 131;
     for (int y = 0; y < SH; y += 2) for (int x = 0; x < SW; x += 3) h = (h ^ src[(size_t)y * pitch + x]) * 1099511628211ull;
+    // (8.16: a small sample of the picture: when the finished enlargement is of another picture - the shop's shelves
+    //  after its forge, another hero's pack in Sell - the plain enlargement of this one shows until it is ready;
+    //  8.15 showed the old picture a moment: the "glitching")
+    std::vector<uint8_t> th; th.reserve(46 * 34 * 3);
+    for (int y = 5; y < SH; y += 10) for (int x = 5; x < SW; x += 10) { uint16_t v = src[(size_t)y * pitch + x]; th.push_back((uint8_t)(((v >> 11) & 31) << 3)); th.push_back((uint8_t)(((v >> 5) & 63) << 2)); th.push_back((uint8_t)((v & 31) << 3)); }
     if (h != scSent && scEvent && InterlockedCompareExchange(&scBusy, 1, 0) == 0) {
         scJob.resize((size_t)SW * SH); for (int y = 0; y < SH; y++) memcpy(&scJob[(size_t)y * SW], src + (size_t)y * pitch, SW * 2);
-        scJobW = dw; scJobH = dh; scSent = h; SetEvent(scEvent);
+        scJobThumb = th; scJobW = dw; scJobH = dh; scSent = h; SetEvent(scEvent);
     }
     AcquireSRWLockShared(&scLock);
-    bool ok = scW == dw && scH == dh && (int)scOut.size() >= dw * dh;
+    bool ok = scW == dw && scH == dh && (int)scOut.size() >= dw * dh && scOutThumb.size() == th.size();
+    if (ok) { long diff = 0; for (size_t i = 0; i < th.size(); i++) diff += abs((int)th[i] - (int)scOutThumb[i]); if (diff > (long)th.size() * 6) ok = false; }
     if (ok) for (int y = 0; y < dh; y++) { int Y = d.top + y; if (Y < 0 || Y >= bmH) continue; int x0 = std::max(0, -(int)d.left), x1 = std::min(dw, bmW - (int)d.left); if (x1 > x0) memcpy(bits + (size_t)Y * bmW + d.left + x0, &scOut[(size_t)y * dw + x0], (size_t)(x1 - x0) * 4); }
     ReleaseSRWLockShared(&scLock);
-    if (!ok && fr) PieceRect(fr, RECT{8, 8, 468, 352}, d);
+    if (!ok) PieceSrc(src, pitch, d);
 }
 // ---- 8.10: houses, shops and conversations built anew, nothing of MM6's panel or party band left: the scene large,
 // the party as the character screen's cards under it, the column of the place's words, topics and people on the right
@@ -855,7 +880,7 @@ const uint32_t* WideMenu_Frame(int W, int H, const uint16_t* fr) {
     int s = Screen();
     if (HouseScreen(s)) { void HouseRing_Apply(); HouseRing_Apply(); }
     if (HouseScreen(s)) {   // (8.05: houses, shops, conversations laid out anew, recomposed every frame)
-        if (!fr) return nullptr;
+        if (!fr) return (shownScreen == s && lastW == W && lastH == H && bits) ? bits : nullptr;   // (8.16: no MM6 frame this time - the last picture, not MM6's own screen for a moment)
         if (HsRead()) {     // (8.07: MM6's words and buttons from the bridge script - the panel drawn anew)
             // (8.15: laid out only when the words change, the panel drawn only when they or the mouse's row change -
             //  every frame only the scene; 8.14 redrew the whole window each frame)

@@ -1891,7 +1891,8 @@ local function houseFeed()
 		hsBufP = f()
 		if not hsBufP or hsBufP == 0 then hsBufP = nil; return end
 	end
-	local o = {string.format("S\t%d\t%d\t%d\t%d", i4[0x4BCDD8], Game.HouseScreen or -9, hsPortrait(), Game.HouseNPCSlot or 0)}
+	local hd = u4[0x4D50C4]
+	local o = {string.format("S\t%d\t%d\t%d\t%d\t%d", i4[0x4BCDD8], Game.HouseScreen or -9, hsPortrait(), Game.HouseNPCSlot or 0, hd ~= 0 and mem.i2[hd + 0x1C] or -1)}
 	hsButtons(o)
 	-- 8.10: the party (Y: slot, name, face, hp, full hp, sp, full sp, condition, chosen), gold and food (G), the house's
 	-- people in MM6's order (N: portrait, name - the owner first)

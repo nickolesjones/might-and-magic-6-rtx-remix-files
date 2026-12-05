@@ -1,4 +1,4 @@
-MM6 DX9 v8.15 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v8.16 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,16 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+HOUSES: NO OLD SCREENS OR OTHER PLACES' FACES FLASHING UP (8.16)
+  - For a moment while a house opened, MM6's own 4:3 house screen (its party band with the faces, the huge ring) went
+    to the screen over the world: in RTX mode the frame was handed to DxWrapper as it was. A redrawn screen is now
+    always MM6 DX9's own.
+  - Going from one place to the next, the last place's people and faces showed in the new one until its words came:
+    the panel only shows the words of this house and this page of it (empty for that moment).
+  - Switching shop pages (the forge, the shelves, Sell's packs) or heroes showed the last picture a moment before the
+    new one: the enlarged picture is shown only when it is of the picture on screen, a plain one until then.
+  - When MM6 has no frame ready, the last picture stays instead of MM6's own screen.
 
 HOUSES: THE SOUND NO LONGER BREAKS UP (8.15)
   - The tavern's sound cut in and out: the redrawn house screen held up each of the game's frames - the whole window

@@ -77,6 +77,9 @@ static HWND noGeWndFwd();
 bool GePresent_WndSize(int& w, int& h) { HWND h0 = noGeWndFwd(); RECT c; if (!h0 || !GetClientRect(h0, &c)) return false; w = c.right; h = c.bottom; return w > 0 && h > 0; }   // where MM6's whole 640x480 frame would lie for that view
 static bool NoGeRoute() {
     static int on = -1; if (on < 0) on = GetPrivateProfileIntA("Display", "NoEnhancerWorld", 1, (ExeDirPath() + "MM6_DX9.ini").c_str()) ? 1 : 0;
+    // 8.16: a redrawn screen (houses, shops, the game menu, Load / Save) is always MM6 DX9's own - for a moment while a
+    //  house opened MM6's own 4:3 house screen went through over the world (old faces, the huge ring)
+    { bool WideMenu_Want(); if (on && remixMode && g_cfg.dx9Output != 0 && !GeInstalled() && WideMenu_Want()) return true; }
     if (!on || !remixMode || g_cfg.dx9Output == 0 || !(GpuWorld_Enabled() || RegularFillWanted())) return false;   // (7.77: the regular Direct3D 9 mode too)
     if (lastGeFrame && GetTickCount() - lastGeFrame < 1500) return false;
     return true;
