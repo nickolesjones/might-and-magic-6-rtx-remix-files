@@ -3854,6 +3854,9 @@ int GpuWorld_Toggle() {
 static bool RtxSkyOverlayOn() { static int on = -1; if (on < 0) on = GetPrivateProfileIntA("Display", "RtxSkyOverlay", 0, (ExeDirPath() + "MM6_DX9.ini").c_str()) != 0; return on && g_cfg.dx9Output == 2 && g_cfg.realSky; }
 // the enhancer's HD world buffer (565, pitch in pixels) before it shows the frame: the world becomes the key colour,
 // the interface the enhancer lays over it stays
+// 7.58: without the Graphics Enhancer - MM6's own 640x480 frame, its 3D view already made the key colour by
+//  gepresent.cpp (the interface round it kept): the world is drawn under it as for the enhancer's frames
+void GpuWorld_KeyNoGE(int w, int h) { keyW = w; keyH = h; keyedFrame = true; g_diag.keyCalls++; }
 void GpuWorld_KeyFrame(uint16_t* buf, int w, int h, int pitch) {
     g_diag.keyCalls++;
     if (!GpuWorld_Enabled()) { g_diag.keyRefused++; Diag_Fail(DR_KEY, "GPU world is off in this game (Options, or not Direct3D 9 / RTX output)"); return; }

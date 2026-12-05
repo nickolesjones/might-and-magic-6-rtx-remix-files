@@ -1,4 +1,4 @@
-MM6 DX9 v7.57 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v7.58 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,27 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+WITHOUT THE GRAPHICS ENHANCER (7.58)
+  Your test run showed the way: without the Enhancer, MM6's own 640x480
+  frames go to RTX Remix through DxWrapper. MM6 DX9 now takes those frames in
+  the game view: MM6's screen picture with its 3D view cut out, the GPU world
+  (all of MM6 DX9's world: water, grass, trees, sky, sea life, lighting)
+  drawn under it, MM6's interface over it. DxWrapper's own drawing of that
+  frame is left out while this is on. Menus, the title screen and videos go
+  as before.
+  - What under the mouse is: MM6 works it out itself again (no second
+    graphics device for it any more).
+  - Indoors and outdoors both.
+  - launch.exe switches the Enhancer off: its loader
+    Scripts\General\MM6GraphicsEnhancer.lua is renamed to .lua.off -
+    nothing is deleted. [General] Enhancer = 1 in MM6_DX9.ini switches it
+    back on. (Without RTX mode and the GPU world it stays on: then it still
+    draws the world.)
+  - What you will see now: MM6's own interface (the 640x480 one, scaled up)
+    instead of the Enhancer's New HUD, and its HD textures only where MM6
+    DX9 makes its own (OwnHD). MM6 DX9's own HD interface is the next step.
+  - [Display] NoEnhancerWorld = 0 turns this frame route off.
 
 THE ENHANCER'S MENU WITHOUT ITS DEAD SETTINGS (7.57)
   While MM6 DX9 draws the world, the Graphics Enhancer's own picture of the

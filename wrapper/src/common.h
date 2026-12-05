@@ -218,6 +218,7 @@ bool GpuWorld_Draw(struct IDirect3DDevice9* d, int vx, int vy, int vw, int vh, i
 void GpuWorld_SetExtend(float l, float t, float r, float b);   // 4.98
 void GpuWorld_SkyFirst(struct IDirect3DDevice9* d);
 bool GpuWorld_TakeKeyed(int w, int h);
+void GpuWorld_KeyNoGE(int w, int h);
 int GpuWorld_MenuKeyRow(const void* src, int bpp, uint32_t* d, int n);
 void GpuWorld_ConvertRow(const void* s, int bpp, uint32_t* d, int n);
 int  GpuWorld_HeldRefs(struct IDirect3DDevice9* d);

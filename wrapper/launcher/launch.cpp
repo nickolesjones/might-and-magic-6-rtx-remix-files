@@ -707,6 +707,15 @@ static std::vector<Mon> Monitors() {
 }
 // ---- keeping every settings file in line with the current settings (run before each start) ----
 static std::string g_syncLog;
+// 7.58: the Graphics Enhancer switched off (or on again) - MM6 DX9 shows the world without it (MM6's own frame, the GPU
+//  world in its 3D view). Its loader, Scripts\General\MM6GraphicsEnhancer.lua, is renamed to .lua.off; nothing is
+//  deleted. [General] Enhancer = 0 (the default from 7.58) off, 1 on.
+static void SetEnhancer(const std::string& dir, bool on) {
+    std::string f = dir + "Scripts\\General\\MM6GraphicsEnhancer.lua", off = f + ".off";
+    if (on && !Exists(f) && Exists(off)) { if (MoveFileExA(off.c_str(), f.c_str(), 0)) g_syncLog += "Graphics Enhancer: switched on ([General] Enhancer = 1)\r\n"; }
+    else if (!on && Exists(f)) { DeleteFileA(off.c_str()); if (MoveFileExA(f.c_str(), off.c_str(), 0)) g_syncLog += "Graphics Enhancer: switched off - MM6 DX9 draws without it ([General] Enhancer = 0; its loader kept as MM6GraphicsEnhancer.lua.off)\r\n"; }
+}
+
 // 7.57: the Graphics Enhancer's menu without the settings that do nothing while MM6 DX9 draws the world (its own
 //  picture of the world is replaced, so its effects on that picture are never seen): view range (kept at maximum),
 //  terrain detail, edge smoothing, supersampling, its renderer and the renderer's texture filter and clouds, cloud
@@ -965,6 +974,8 @@ static void SyncIniFiles(const std::string& dir, bool companion) {
     bool gpuWorld = dxo != 0 && GetPrivateProfileIntA("General", "GpuWorld", 1, ini.c_str()) != 0;
     bool d3dOnly = companion;                 // the enhancer's OpenGL renderer stays off: only Direct3D 9 draws
     if (companion && Exists(dir + "Scripts\\Global")) PatchGeMenuUnused(dir, gpuWorld);   // (7.57)
+    if (companion && remix && gpuWorld) SetEnhancer(dir, GetPrivateProfileIntA("General", "Enhancer", 0, ini.c_str()) != 0);   // (7.58)
+    else if (companion) SetEnhancer(dir, true);                       // (without RTX + GPU world the enhancer draws the world)
     ch |= KvSet(cfg, "NoGpuRenderer", d3dOnly ? "1" : "0");
     ch |= KvSet(cfg, "Remix", remix ? "1" : "0");
     ch |= KvSet(cfg, "GpuWorld", gpuWorld ? "1" : "0");

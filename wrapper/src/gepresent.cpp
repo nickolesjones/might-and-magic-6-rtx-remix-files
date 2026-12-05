@@ -40,9 +40,77 @@ static CreateDevice_t realCreateDevice;
 
 static Release_t realDevRelease;
 static IDirect3DDevice9* sharedDev;          // DxWrapper's device (Remix's), nullptr until made / after it is gone
+static IDirect3DDevice9* DevOfShared() { return sharedDev; }
 typedef HRESULT (STDMETHODCALLTYPE *Present_t)(IDirect3DDevice9*, const RECT*, const RECT*, HWND, const RGNDATA*);
 static Present_t realPresent; static bool ownPresent = false;
+// 7.58: without the Graphics Enhancer (stage 1 of standing alone). Its frames no longer come; MM6's own 640x480 frame is
+//  shown by DxWrapper. In the game view that frame now goes our way instead: MM6's screen picture (its 16-bit buffer)
+//  with its 3D view (MM6's view rectangle) made the key colour, through BlitShared as an enhancer frame was - the
+//  GPU world drawn under it, the interface over it - and DxWrapper's own drawing of the frame is left out (its draws
+//  dropped while this is on, its Present not passed on). The enhancer, when it is there, keeps its way: this only
+//  starts when none of its frames came for 1.5 s. [Display] NoEnhancerWorld = 0 switches it off.
+static DWORD lastGeFrame = 0; static bool inOwnDraw = false; static volatile bool noGeActive = false; static bool noGeFrameNow = false;
+static bool BlitShared(const void* bits, const BITMAPINFO* bmi, int sx, int sy, int sw, int sh, int dx, int dy, int dw, int dh, HWND wnd);
+static bool NoGeWanted() {
+    static int on = -1; if (on < 0) on = GetPrivateProfileIntA("Display", "NoEnhancerWorld", 1, (ExeDirPath() + "MM6_DX9.ini").c_str()) ? 1 : 0;
+    if (!on || g_cfg.dx9Output != 2 || !GpuWorld_Enabled()) return false;
+    if (lastGeFrame && GetTickCount() - lastGeFrame < 1500) return false;
+    const uint32_t WHERE = 0x6107D4, MAIN_MENU_CODE = 0x5F811C, SCREEN = 0x4BCDD8;
+    if (IsBadReadPtr((void*)(uintptr_t)WHERE, 4) || IsBadReadPtr((void*)(uintptr_t)MAIN_MENU_CODE, 4) || IsBadReadPtr((void*)(uintptr_t)SCREEN, 4)) return false;
+    int where = *(const int32_t*)(uintptr_t)WHERE, mm = *(const int32_t*)(uintptr_t)MAIN_MENU_CODE, scr = *(const int32_t*)(uintptr_t)SCREEN;
+    return (where == 1 || where == 2) && mm == -1 && scr == 0;
+}
+static bool NoGeFrame(HWND wnd) {
+    const uint32_t BUFFER_PTR = 0x9B108C, SCREEN_PITCH = 0x971074, VIEW = 0x9DE398;
+    if (IsBadReadPtr((void*)(uintptr_t)BUFFER_PTR, 4) || IsBadReadPtr((void*)(uintptr_t)SCREEN_PITCH, 4)) return false;
+    uint32_t buf = *(const uint32_t*)(uintptr_t)BUFFER_PTR; int pitch = *(const int32_t*)(uintptr_t)SCREEN_PITCH;
+    const int W = 640, H = 480;
+    if (!buf || pitch < W || pitch > 4096 || IsBadReadPtr((void*)(uintptr_t)buf, (size_t)pitch * 2 * H)) return false;
+    static std::vector<uint16_t> fr; fr.resize((size_t)W * H);
+    for (int y = 0; y < H; y++) memcpy(&fr[(size_t)y * W], (const uint16_t*)(uintptr_t)buf + (size_t)y * pitch, W * 2);
+    // MM6's 3D view (x1 y1 x2 y2) - the key colour there, the interface round it stays
+    int x1 = 8, y1 = 8, x2 = 467, y2 = 351;
+    if (!IsBadReadPtr((void*)(uintptr_t)VIEW, 16)) {
+        const int32_t* v = (const int32_t*)(uintptr_t)VIEW;
+        if (v[0] >= 0 && v[1] >= 0 && v[2] > v[0] + 100 && v[3] > v[1] + 100 && v[2] < W && v[3] < H) { x1 = v[0]; y1 = v[1]; x2 = v[2]; y2 = v[3]; }
+    }
+    for (int y = y1; y <= y2; y++) for (int x = x1; x <= x2; x++) fr[(size_t)y * W + x] = 0xF81F;
+    struct { BITMAPINFOHEADER h; DWORD m[3]; } bi = {};
+    bi.h.biSize = sizeof(BITMAPINFOHEADER); bi.h.biWidth = W; bi.h.biHeight = -H; bi.h.biPlanes = 1; bi.h.biBitCount = 16; bi.h.biCompression = BI_BITFIELDS;
+    bi.m[0] = 0xF800; bi.m[1] = 0x07E0; bi.m[2] = 0x001F;
+    RECT c; GetClientRect(wnd, &c); if (c.right <= 0 || c.bottom <= 0) return false;
+    GpuWorld_KeyNoGE(W, H);
+    static DWORD lastNote = 0; if (GetTickCount() - lastNote > 10000) { lastNote = GetTickCount(); Diag("No Enhancer: MM6's own frame with the GPU world in its 3D view (%d,%d - %d,%d of 640x480), shown into RTX Remix", x1, y1, x2, y2); }
+    if (!csInit) { InitializeCriticalSection(&cs); csInit = true; }
+    EnterCriticalSection(&cs);
+    noGeFrameNow = true;
+    bool ok = BlitShared(fr.data(), (const BITMAPINFO*)&bi, 0, 0, W, H, 0, 0, c.right, c.bottom, wnd);
+    noGeFrameNow = false;
+    LeaveCriticalSection(&cs);
+    return ok;
+}
+typedef HRESULT (STDMETHODCALLTYPE *DrawP_t)(IDirect3DDevice9*, D3DPRIMITIVETYPE, UINT, UINT);
+typedef HRESULT (STDMETHODCALLTYPE *DrawIP_t)(IDirect3DDevice9*, D3DPRIMITIVETYPE, INT, UINT, UINT, UINT, UINT);
+typedef HRESULT (STDMETHODCALLTYPE *DrawPUP_t)(IDirect3DDevice9*, D3DPRIMITIVETYPE, UINT, const void*, UINT);
+typedef HRESULT (STDMETHODCALLTYPE *DrawIPUP_t)(IDirect3DDevice9*, D3DPRIMITIVETYPE, UINT, UINT, UINT, const void*, D3DFORMAT, const void*, UINT);
+typedef HRESULT (STDMETHODCALLTYPE *StretchRect_t)(IDirect3DDevice9*, IDirect3DSurface9*, const RECT*, IDirect3DSurface9*, const RECT*, D3DTEXTUREFILTERTYPE);
+static DrawP_t realDP; static DrawIP_t realDIP; static DrawPUP_t realDPUP; static DrawIPUP_t realDIPUP; static StretchRect_t realSR;
+static IDirect3DDevice9* DevOfShared();
+static inline bool DropForeign(IDirect3DDevice9* d) { return noGeActive && !inOwnDraw && d == DevOfShared(); }
+static HRESULT STDMETHODCALLTYPE Hk_DP(IDirect3DDevice9* d, D3DPRIMITIVETYPE t, UINT a, UINT b) { return DropForeign(d) ? D3D_OK : realDP(d, t, a, b); }
+static HRESULT STDMETHODCALLTYPE Hk_DIP(IDirect3DDevice9* d, D3DPRIMITIVETYPE t, INT a, UINT b, UINT c, UINT e, UINT f) { return DropForeign(d) ? D3D_OK : realDIP(d, t, a, b, c, e, f); }
+static HRESULT STDMETHODCALLTYPE Hk_DPUP(IDirect3DDevice9* d, D3DPRIMITIVETYPE t, UINT n, const void* v, UINT s) { return DropForeign(d) ? D3D_OK : realDPUP(d, t, n, v, s); }
+static HRESULT STDMETHODCALLTYPE Hk_DIPUP(IDirect3DDevice9* d, D3DPRIMITIVETYPE t, UINT a, UINT b, UINT c, const void* i, D3DFORMAT f, const void* v, UINT s) { return DropForeign(d) ? D3D_OK : realDIPUP(d, t, a, b, c, i, f, v, s); }
+static HRESULT STDMETHODCALLTYPE Hk_SR(IDirect3DDevice9* d, IDirect3DSurface9* a, const RECT* b, IDirect3DSurface9* c, const RECT* e, D3DTEXTUREFILTERTYPE f) { return DropForeign(d) ? D3D_OK : realSR(d, a, b, c, e, f); }
 static HRESULT STDMETHODCALLTYPE Hk_Present(IDirect3DDevice9* d, const RECT* a, const RECT* b, HWND w, const RGNDATA* r) {
+    if (!ownPresent) {
+        bool want = NoGeWanted();
+        if (want && noGeActive) {                       // (DxWrapper's frame was dropped: ours goes out instead)
+            HWND wnd = w ? w : devWnd ? devWnd : GetActiveWindow();
+            if (wnd && NoGeFrame(wnd)) return D3D_OK;
+        }
+        noGeActive = want;                              // (from the next frame on DxWrapper's own draws are dropped)
+    }
     if (!ownPresent) g_diag.grayFace++;               // DxWrapper showing MM6's / GrayFace's own frame
     HRESULT hr = realPresent(d, a, b, w, r);
     if (FAILED(hr)) Diag_Fail(DR_GDI, hr == D3DERR_DEVICELOST ? "RTX Remix device lost on Present" : "Present into RTX Remix failed");
@@ -140,6 +208,11 @@ static HRESULT STDMETHODCALLTYPE Hk_CreateDevice(IDirect3D9* o, UINT a, D3DDEVTY
         if (!realDevRelease) PatchSlot(&vt[2], (void*)Hk_DevRelease, (void**)&realDevRelease);
         if (!realReset) PatchSlot(&vt[16], (void*)Hk_Reset, (void**)&realReset);
         if (!realPresent) PatchSlot(&vt[17], (void*)Hk_Present, (void**)&realPresent);
+        if (!realSR) PatchSlot(&vt[34], (void*)Hk_SR, (void**)&realSR);                 // (7.58: DxWrapper's own drawing of the
+        if (!realDP) PatchSlot(&vt[81], (void*)Hk_DP, (void**)&realDP);                 //  frame, left out while MM6 DX9 shows
+        if (!realDIP) PatchSlot(&vt[82], (void*)Hk_DIP, (void**)&realDIP);              //  it without the enhancer)
+        if (!realDPUP) PatchSlot(&vt[83], (void*)Hk_DPUP, (void**)&realDPUP);
+        if (!realDIPUP) PatchSlot(&vt[84], (void*)Hk_DIPUP, (void**)&realDIPUP);
         NoDepthTest(sharedDev);
         if (pp) { g_remixBBW = (int)pp->BackBufferWidth; g_remixBBH = (int)pp->BackBufferHeight; g_remixWindowed = pp->Windowed ? 1 : 0; }
         Diag("RTX Remix device made by DxWrapper: back buffer %ux%u %s", pp ? pp->BackBufferWidth : 0, pp ? pp->BackBufferHeight : 0, pp && pp->Windowed ? "windowed" : "full screen");
@@ -198,6 +271,7 @@ static void DrawHudOverlay(IDirect3DDevice9* d, int bbW, int bbH) {
     }
 }
 static bool BlitShared(const void* bits, const BITMAPINFO* bmi, int sx, int sy, int sw, int sh, int dx, int dy, int dw, int dh, HWND wnd) {
+    struct OwnG { bool was; OwnG() : was(inOwnDraw) { inOwnDraw = true; } ~OwnG() { inOwnDraw = was; } } ownG;
     Hud_WindowMode(true);
     IDirect3DDevice9* d = sharedDev;
     D3DFORMAT fmt = DibFormat(bmi);
@@ -445,7 +519,7 @@ static bool BlitShared(const void* bits, const BITMAPINFO* bmi, int sx, int sy, 
         if (lastBox != bx0 + by0 * 7 + bx1 * 13 + by1 * 17) { lastBox = bx0 + by0 * 7 + bx1 * 13 + by1 * 17; Diag("RTX: interface over the world as a screen-space draw (world box %d,%d - %d,%d of %dx%d)", bx0, by0, bx1, by1, sw, sh); }
     }
     (void)q;
-    if (keyed && !menuKey) DrawHudOverlay(d, (int)bd.Width, (int)bd.Height);   // 4.98: MM6 DX9's HUD over the whole window
+    if (keyed && !menuKey && !noGeFrameNow) DrawHudOverlay(d, (int)bd.Width, (int)bd.Height);   // (7.58: not over MM6's own interface)   // 4.98: MM6 DX9's HUD over the whole window
     // 4.79: the old picture fading out on top (screen space, like the interface)
     if (prevTex) {
         float t = (GetTickCount() - fadeAt) / 250.0f;
@@ -873,6 +947,7 @@ static int WINAPI Hk_SetDIBitsToDevice(HDC dc, int xd, int yd, DWORD w, DWORD h,
         bits = CpRingFrame(bits, bmi, xs, top, (int)w, (int)h);
         if (remixMode) {
             EnterCriticalSection(&cs);
+            lastGeFrame = GetTickCount();                                  // (7.58: the enhancer is there)
             bool ok = BlitShared(bits, bmi, xs, top, (int)w, (int)h, xd, yd, (int)w, (int)h, wnd);
             LeaveCriticalSection(&cs);
             if (ok) { (g_diag.shownRemix++, Stat_Frame()); return (int)lines; }
@@ -900,6 +975,7 @@ static int WINAPI Hk_StretchDIBits(HDC dc, int xd, int yd, int wd, int hd, int x
         bits = CpRingFrame(bits, bmi, xs, top, ws, hs);
         if (remixMode) {
             EnterCriticalSection(&cs);
+            lastGeFrame = GetTickCount();                                  // (7.58: the enhancer is there)
             bool ok = BlitShared(bits, bmi, xs, top, ws, hs, xd, yd, wd, hd, wnd);
             LeaveCriticalSection(&cs);
             if (ok) { (g_diag.shownRemix++, Stat_Frame()); return hs; }
