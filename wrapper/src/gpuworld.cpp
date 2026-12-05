@@ -3947,13 +3947,8 @@ bool GpuWorld_Enabled() {
 int GpuWorld_Toggle() {
     GpuWorld_Enabled();
     if (!g_companion || gwStartDx9 == 0 || gwStartGw == 0) return -1;
-    // 7.79: not without the Graphics Enhancer - the GPU world is the only world then (MM6's own drawing of it is
-    //  skipped, the game view fills the screen around it): switched off, only a flat or empty picture was left. A press
-    //  of the controller's Select / Back did that unnoticed (render log: "the GPU world is off").
-    if (gwLive && GetFileAttributesA((ExeDirPath() + "Scripts\\General\\MM6GraphicsEnhancer.lua").c_str()) == INVALID_FILE_ATTRIBUTES) {
-        Diag("GPU world: Select / Back pressed - left on (without the Graphics Enhancer it is the only 3D world)");
-        return 1;
-    }
+    // (7.79 had kept it on without the Graphics Enhancer - 7.86: back as it was, Select / Back switches between the RTX
+    //  world and MM6's own (regular) picture again: off, MM6 draws its world itself and its picking is its own)
     gwLive = gwLive ? 0 : 1;
     Log("GPU world: switched %s with the controller", gwLive ? "on" : "off");
     Diag("GPU world: switched %s with the controller's Select / Back", gwLive ? "on" : "off");
@@ -7634,7 +7629,7 @@ static std::vector<uint32_t> g_pickSave; static int g_pickSaveW = 0, g_pickSaveH
 static volatile LONG g_pickRestored = 0;
 int GpuWorld_RestorePick() {
     uint32_t ref = Rd<uint32_t>(0x9B1090);
-    if (g_pickSave.empty() || !ref || ref != g_pickSaveRef || GetTickCount() - g_pickSaveAt > 400) return 0;
+    if (!GpuWorld_Enabled() || g_pickSave.empty() || !ref || ref != g_pickSaveRef || GetTickCount() - g_pickSaveAt > 400) return 0;
     if (!Readable((void*)(uintptr_t)ref, (size_t)g_pickSavePitch * 4 * (g_pickSaveH - 1) + g_pickSaveW * 4)) return 0;
     for (int y = 0; y < g_pickSaveH; y++) memcpy((uint8_t*)(uintptr_t)ref + (size_t)y * g_pickSavePitch * 4, &g_pickSave[(size_t)y * g_pickSaveW], (size_t)g_pickSaveW * 4);
     InterlockedIncrement(&g_pickRestored);

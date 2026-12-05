@@ -1,4 +1,4 @@
-MM6 DX9 v7.85 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v7.86 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,12 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+CONTROLLER SELECT / BACK SWITCHES RTX AND REGULAR AGAIN (7.86)
+  - 7.79 had stopped Select / Back from switching the world when the Graphics Enhancer isn't installed. It switches
+    again as before: on = the RTX world over the whole screen, off = MM6's own regular picture (MM6 draws its world
+    and does its own mouse picking). The render log says "GPU world: switched on/off with the controller's Select /
+    Back".
 
 CLICKS USE THE VIEW ON SCREEN, NOT AN OLD PICTURE (7.85)
   - 7.84's six pictures were all the same view wherever the party stood: GrayFace's patch keeps its own copy of MM6's
