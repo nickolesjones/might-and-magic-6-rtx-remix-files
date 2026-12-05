@@ -766,6 +766,18 @@ static bool InView(float x, float y, float z, float r) {
     for (int i = 0; i < 5; i++) if (g_fr[i][0] * x + g_fr[i][1] * y + g_fr[i][2] * z + g_fr[i][3] < -(r + 120.0f)) return false;   // (not the far plane)
     return true;
 }
+// 7.40: no needless work every frame - the animated things (swaying grass, reeds, waves, fish) are made again at most
+//  30 times a second, or at once when you turn or move (so nothing lags behind the view); in the frames between they are
+//  drawn as made. [Display] AnimRate = 30 (updates a second; 0 = every frame)
+struct AnimClock { DWORD at = 0; float yaw = 1e9f, x = 1e9f, y = 1e9f; };
+static float g_animYaw = 0, g_animX = 0, g_animY = 0;
+static bool AnimDue(AnimClock& c) {
+    static int rate = -1; if (rate < 0) rate = std::max(0, std::min(240, (int)GetPrivateProfileIntA("Display", "AnimRate", 30, (ExeDirPath() + "MM6_DX9.ini").c_str())));
+    DWORD now = GetTickCount();
+    bool due = rate == 0 || now - c.at >= (DWORD)(1000 / std::max(1, rate)) || fabsf(g_animYaw - c.yaw) > 0.04f || fabsf(g_animX - c.x) + fabsf(g_animY - c.y) > 48.0f;
+    if (due) { c.at = now; c.yaw = g_animYaw; c.x = g_animX; c.y = g_animY; }
+    return due;
+}
 static bool g_groundUp = false;                                         // (set while BuildOutdoor loads the ground tiles)
 static bool RealGroundOn() { static int v = -1; if (v < 0) v = GetPrivateProfileIntA("Display", "RealGround", 1, (ExeDirPath() + "MM6_DX9.ini").c_str()) != 0; return v != 0; }
 static inline float GHash(int x, int y, uint32_t s) { uint32_t h = (uint32_t)x * 374761393u + (uint32_t)y * 668265263u + s * 2246822519u; h = (h ^ (h >> 13)) * 1274126177u; return ((h ^ (h >> 16)) & 0xFFFF) / 65535.0f; }
@@ -4179,10 +4191,12 @@ static Tex* Reed3DTex(int which) {                                       // 0 bl
 static void DrawReeds3D(IDirect3DDevice9* d, float ex, float ey) {
     Tex* tb = Reed3DTex(0); Tex* th = Reed3DTex(1); if (!tb || !th) return;
     float tsec = (float)((double)(GetTickCount() % 3600000) / 1000.0);
-    static std::vector<wl::Vtx> vb, vh; vb.clear(); vh.clear();
+    static std::vector<wl::Vtx> vb, vh; static AnimClock reedClk; static size_t reedN = (size_t)-1;
+    bool reedDue = AnimDue(reedClk) || reedN != reeds.size(); reedN = reeds.size();
+    if (reedDue) { vb.clear(); vh.clear(); }
     const float RANGE = 9000.0f, NEAR_ = 2600.0f, SIZE = 300.0f;
     auto H1 = [](uint32_t h) { h ^= h >> 16; h *= 0x7feb352dU; h ^= h >> 15; h *= 0x846ca68bU; h ^= h >> 16; return (h & 0xFFFFFF) / 16777216.0f; };
-    for (const ReedC& r : reeds) {
+    if (reedDue) for (const ReedC& r : reeds) {
         float dx = r.x - ex, dy = r.y - ey, dd = dx * dx + dy * dy; if (dd > RANGE * RANGE) continue;
         if (!InView(r.x, r.y, r.z + SIZE * r.s * 0.5f, SIZE * r.s)) continue;   // (7.38: only the reeds in view are built and swayed)
         bool nearC = dd < NEAR_ * NEAR_;
@@ -4541,11 +4555,19 @@ static void DrawGrass(IDirect3DDevice9* d, float ex, float ey, float yaw) {
             }
         }
     };
+    // 7.40: the swaying ring kept between its updates (made again at most 30 times a second, or when you turn / move)
+    static std::vector<wl::Vtx> nBlades[5], nFlowers[6], nTufts[4]; static size_t nCount = 0; static AnimClock nearClk;
     auto drawNear = [&]() {
         if (!swayNear) return;
-        swayMode = 2; rtxStill = false; count = 0;
-        gen();
-        if (count) GrassDraw(d, false, count);
+        if (AnimDue(nearClk) || nCount == 0) {
+            swayMode = 2; rtxStill = false; count = 0;
+            gen();
+            for (int i = 0; i < 5; i++) nBlades[i].swap(gBlades[i]); for (int i = 0; i < 6; i++) nFlowers[i].swap(gFlowers[i]); for (int i = 0; i < 4; i++) nTufts[i].swap(gTufts[i]);
+            nCount = count;
+        }
+        for (int i = 0; i < 5; i++) gBlades[i].swap(nBlades[i]); for (int i = 0; i < 6; i++) gFlowers[i].swap(nFlowers[i]); for (int i = 0; i < 4; i++) gTufts[i].swap(nTufts[i]);
+        if (nCount) GrassDraw(d, false, nCount);
+        for (int i = 0; i < 5; i++) gBlades[i].swap(nBlades[i]); for (int i = 0; i < 6; i++) gFlowers[i].swap(nFlowers[i]); for (int i = 0; i < 4; i++) gTufts[i].swap(nTufts[i]);
         for (auto& v : gBlades) v.clear(); for (auto& v : gFlowers) v.clear(); for (auto& v : gTufts) v.clear();
     };
     if (useCache && ix == ckX && iy == ckY && ckSig == mapSig && ckDecs == decs.size() && ckRange == range && GrassVBReady(d)) { GrassDraw(d, true, ckCount); drawNear(); return; }
@@ -5147,8 +5169,10 @@ static void DrawSeaLife(IDirect3DDevice9* d, bool ghost = false) {
     // the fish: each school swims round its spot, each fish a little apart, wiggling (near the eye only)
     if (!fishSchools.empty()) {
         float tsec = (float)((double)(GetTickCount() % 3600000) / 1000.0);
-        static std::vector<wl::Vtx> fv; fv.clear();
-        for (const FishSchool& fs : fishSchools) {
+        static std::vector<wl::Vtx> fv; static AnimClock fishClk; static size_t fishN = (size_t)-1;
+        bool fishDue = AnimDue(fishClk) || fishN != fishSchools.size(); fishN = fishSchools.size();
+        if (fishDue) fv.clear();
+        if (fishDue) for (const FishSchool& fs : fishSchools) {
             if ((fs.x - lastEx) * (fs.x - lastEx) + (fs.y - lastEy) * (fs.y - lastEy) > 6000.0f * 6000.0f) continue;
             if (!InView(fs.x, fs.y, fs.z, fs.r + 80)) continue;                  // (7.38: only the schools in view swim)
             for (int i = 0; i < fs.n; i++) {
@@ -5504,7 +5528,7 @@ static void DrawOneWater(IDirect3DDevice9* d, float ex, float ey, float ez) {
                 if (KeptReady(sFarVB, d, sFar, D3DFVF_XYZ | D3DFVF_NORMAL | D3DFVF_DIFFUSE | D3DFVF_TEX1)) KeptDraw(d, sFarVB, sizeof(BedV));
                 else for (size_t i = 0; i < sFar.size(); i += 3 * 20000) d->DrawPrimitiveUP(D3DPT_TRIANGLELIST, (UINT)std::min<size_t>(20000, (sFar.size() - i) / 3), &sFar[i], sizeof(BedV));
             }
-            BuildWaves(sNear, ex, ey, ez, false, sWave);
+            { static AnimClock wc; static size_t wn = (size_t)-1; if (AnimDue(wc) || wn != sNear.size()) { wn = sNear.size(); BuildWaves(sNear, ex, ey, ez, false, sWave); } }   // (7.40)
             for (size_t i = 0; i < sWave.size(); i += 3 * 20000) d->DrawPrimitiveUP(D3DPT_TRIANGLELIST, (UINT)std::min<size_t>(20000, (sWave.size() - i) / 3), &sWave[i], sizeof(BedV));
         }
         d->SetVertexShader(NULL); d->SetPixelShader(NULL);
@@ -5621,7 +5645,7 @@ static void DrawOneWater(IDirect3DDevice9* d, float ex, float ey, float ez) {
     }
     d->SetRenderState(D3DRS_ALPHABLENDENABLE, solidW ? FALSE : TRUE);  // (7.16: RTX solid - [Display] RtxWaterSolid = 1; 7.17: by default see-through, RTX Remix's water)
     if (!rv.empty() && WaterWavesOn()) {                                // (7.15: the near water as moving waves)
-        BuildWaves(rvSrc, ex, ey, ez, true, rvWave);
+        { static AnimClock wc; static size_t wn = (size_t)-1; if (AnimDue(wc) || wn != rvSrc.size()) { wn = rvSrc.size(); BuildWaves(rvSrc, ex, ey, ez, true, rvWave); } }   // (7.40)
         for (size_t i = 0; i < rvWave.size(); i += 3 * 20000) d->DrawPrimitiveUP(D3DPT_TRIANGLELIST, (UINT)std::min<size_t>(20000, (rvWave.size() - i) / 3), &rvWave[i], sizeof(BedV));
     } else if (!rv.empty()) {
     if (KeptReady(rvVB, d, rv, D3DFVF_XYZ | D3DFVF_NORMAL | D3DFVF_DIFFUSE | D3DFVF_TEX1)) KeptDraw(d, rvVB, sizeof(BedV));
@@ -6223,7 +6247,7 @@ static bool DrawImpl(IDirect3DDevice9* d, int vx, int vy, int vw, int vh, int fw
     wl::Mat P = wl::ProjMatrix(f, cx + eL, cy + eT, (float)fw + eL + eR, (float)fh + eT + eB, 16.0f, 320000.0f);   // (7.05: far 90000 -> 320000: the far water and the sea to the horizon)
     wl::Mat I = {{{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {0, 0, 0, 1}}};
     lastV = V; lastP = P; lastYaw = yaw; lastEx = ex; lastEy = ey;
-    if (C == &ctxMain) SetFrustum(V, P);                               // (7.38)
+    if (C == &ctxMain) { SetFrustum(V, P); g_animYaw = yaw; g_animX = ex; g_animY = ey; }   // (7.38; 7.40)
     if (C == &ctxMain && drawLit) { rxV = V; rxP = P; rxVX = vx; rxVY = vy; rxVW = vw; rxVH = vh; rxAt = GetTickCount(); }   // (6.03: the RTX sky drawn to match)
 
     // geometry
