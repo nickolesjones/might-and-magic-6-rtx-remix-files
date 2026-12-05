@@ -1,4 +1,4 @@
-MM6 DX9 v7.27 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v7.28 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,18 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+CLEAR WATER, CLEAN SHORES (7.28, RTX Remix)
+  As clear shader-pack water: the shallows and shores are clear to the bed
+  (its sand and weed seen through light turquoise water), the water
+  deepening to blue only where it is really deep.
+  - The blue under the water is only under deep water now (more than 180
+    units deep), 140 units down - not under the shallows: no blue edge
+    along the shore where the ground slopes under the water, the water
+    meets the beaches cleanly. [Display] RtxWaterFloor = 140.
+  - The water's material clearer and lighter: a light turquoise, building
+    its colour over 260 units of water. (The water mod is rewritten - start
+    the game twice.)
 
 THE BLUE UNDER THE WATER BACK WHERE IT WAS (7.27, RTX Remix)
   7.25 moved the blue under the water deeper (the sea bed showed more) -

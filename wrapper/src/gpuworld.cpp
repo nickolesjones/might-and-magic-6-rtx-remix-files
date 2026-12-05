@@ -1280,8 +1280,8 @@ static void RemixWaterMod(uint64_t hash) {
         "                uniform asset info:mdl:sourceAsset = @AperturePBR_Translucent.mdl@\n"
         "                uniform token info:mdl:sourceAsset:subIdentifier = \"AperturePBR_Translucent\"\n"
         "                float inputs:ior_constant = 1.33\n"
-        "                color3f inputs:transmittance_color = (0.30, 0.66, 0.64)\n"
-        "                float inputs:transmittance_measurement_distance = 120\n"
+        "                color3f inputs:transmittance_color = (0.42, 0.80, 0.80)\n"
+        "                float inputs:transmittance_measurement_distance = 260\n"
         "                bool inputs:thin_walled = 0\n"
         "            }\n        }\n    }\n}\n";
     std::string old;
@@ -5371,17 +5371,25 @@ static void DrawOneWater(IDirect3DDevice9* d, float ex, float ey, float ez) {
     //  blue, at every distance; in the shallows at the shore the bed itself (above the floor) is still seen.
     //  [Display] RtxWaterFloor = 45 (units down; 0 = none)
     if (!solidW) {
-        static int floorDown = -1; if (floorDown < 0) floorDown = std::max(0, std::min(1000, (int)GetPrivateProfileIntA("Display", "RtxWaterFloor", 45, (ExeDirPath() + "MM6_DX9.ini").c_str())));
+        static int floorDown = -1; if (floorDown < 0) floorDown = std::max(0, std::min(1000, (int)GetPrivateProfileIntA("Display", "RtxWaterFloor", 140, (ExeDirPath() + "MM6_DX9.ini").c_str())));
         Tex* ft = nullptr;
         if (floorDown > 0) {
-            auto it = texCache.find("w:floor3");
+            auto it = texCache.find("w:floor4");
             if (it != texCache.end()) ft = it->second.ok ? &it->second : nullptr;
-            else { wl::Image im; im.w = im.h = 8; im.px.assign(64, 0xFF154D52u); ft = Upload("w:floor3", im); if (ft && !ft->ok) ft = nullptr; }   // (7.22: deep teal, as clear shader-pack water)
+            else { wl::Image im; im.w = im.h = 8; im.px.assign(64, 0xFF1C6E86u); ft = Upload("w:floor4", im); if (ft && !ft->ok) ft = nullptr; }   // (7.22: deep teal, as clear shader-pack water)
         }
         static std::vector<BedV> fl; static uint32_t flGen = 0xFFFFFFFFu; static size_t flN = 0; static KeptVB flVB; static IDirect3DDevice9* flDev = nullptr;
         if (ft && (flGen != bedGen || flN != base.size() || flDev != d)) {
-            flGen = bedGen; flN = base.size(); flDev = d; KeptRelease(flVB); fl = base;
-            for (BedV& q : fl) { q.z -= (float)floorDown; q.c = 0xFFFFFFFFu; q.u = 0.5f; q.v = 0.5f; q.nx = 0; q.ny = 0; q.nz = 1; }
+            flGen = bedGen; flN = base.size(); flDev = d; KeptRelease(flVB); fl.clear();
+            // 7.28: only under deep water - the shallows and the shores are clear to the bed (as clear shader-pack water:
+            //  the bottom, its sand and weed seen through turquoise water, deep blue only where it is deep), and no blue
+            //  edge shows along the shore where the ground slopes under the water
+            for (size_t i = 0; i + 2 < base.size(); i += 3) {
+                bool deep = true;
+                for (int k = 0; k < 3; k++) if (((base[i + k].c >> 16) & 255) * (900.0f / 255) < (float)floorDown + 40) deep = false;
+                if (!deep) continue;
+                for (int k = 0; k < 3; k++) { BedV q = base[i + k]; q.z -= (float)floorDown; q.c = 0xFFFFFFFFu; q.u = 0.5f; q.v = 0.5f; q.nx = 0; q.ny = 0; q.nz = 1; fl.push_back(q); }
+            }
             flVB.gen = 0xFFFFFFFFu;
         }
         if (ft && !fl.empty()) {
