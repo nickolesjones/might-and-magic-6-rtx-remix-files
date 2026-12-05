@@ -13,6 +13,7 @@
 #include <cmath>
 #include <algorithm>
 #include <string>
+#include <map>
 
 namespace {
 int Ini(const char* k, int d) { return GetPrivateProfileIntA("Display", k, d, (ExeDirPath() + "MM6_DX9.ini").c_str()); }
@@ -420,8 +421,10 @@ void DrawHouse(int W, int H, const uint16_t* fr) {
 struct HsText { int x = 0, y = 0, h = 12; std::string s; };
 // one row of the redrawn panel: MM6's words with the spot of MM6's screen to click, or a button without words
 // (a face to choose: MM6's own piece) or MM6's exit button (drawn as "Leave")
-struct HsItem { std::string text; RECT src = {}; POINT mp = {-1, -1}; int kind = 0; };   // 0 words, 1 piece, 2 leave
-struct HsData { int screen = -1, hscreen = -9, pic = 0; std::vector<HsItem> items; std::vector<HsText> free; };
+struct HsItem { std::string text; RECT src = {}; POINT mp = {-1, -1}; int kind = 0; int pic = 0; };   // 0 words, 1 piece, 2 leave
+struct HsHero { std::string name, cond; int face = 0, hp = 0, fhp = 0, sp = 0, fsp = 0; bool cur = false; };
+struct HsPerson { int pic = 0; std::string name; };
+struct HsData { int screen = -1, hscreen = -9, pic = 0, gold = 0, food = 0; std::vector<HsItem> items; std::vector<HsText> free; std::vector<HsHero> party; std::vector<HsPerson> people; };
 HsData hsD; int hsSeq = -1; DWORD hsAt = 0;
 std::vector<std::string> SplitT(const std::string& s, char c) { std::vector<std::string> o; size_t a = 0; for (;;) { size_t b = s.find(c, a); o.push_back(s.substr(a, b == std::string::npos ? std::string::npos : b - a)); if (b == std::string::npos) break; a = b + 1; } return o; }
 std::string Trim(std::string s) { while (!s.empty() && (s.back() == ' ' || s.back() == '\n')) s.pop_back(); size_t i = 0; while (i < s.size() && (s[i] == ' ' || s[i] == '\n')) i++; return s.substr(i); }
@@ -434,6 +437,9 @@ bool HsRead() {
         for (auto& line : SplitT(t, '\n')) {
             auto f = SplitT(line, '\t');
             if (f[0] == "S" && f.size() >= 5) { d.screen = atoi(f[1].c_str()); d.hscreen = atoi(f[2].c_str()); d.pic = atoi(f[3].c_str()); }
+            else if (f[0] == "Y" && f.size() >= 10) { HsHero h; h.name = f[2]; h.face = atoi(f[3].c_str()); h.hp = atoi(f[4].c_str()); h.fhp = atoi(f[5].c_str()); h.sp = atoi(f[6].c_str()); h.fsp = atoi(f[7].c_str()); h.cond = f[8]; h.cur = atoi(f[9].c_str()) != 0; d.party.push_back(h); }
+            else if (f[0] == "G" && f.size() >= 3) { d.gold = atoi(f[1].c_str()); d.food = atoi(f[2].c_str()); }
+            else if (f[0] == "N" && f.size() >= 3) { HsPerson q; q.pic = atoi(f[1].c_str()); q.name = f[2]; d.people.push_back(q); }
             else if (f[0] == "B" && f.size() >= 9) {
                 int x = atoi(f[4].c_str()), y = atoi(f[5].c_str()), w = atoi(f[6].c_str()), h = atoi(f[7].c_str()), sh = atoi(f[8].c_str());
                 if (w <= 0) continue;
@@ -464,10 +470,10 @@ bool HsRead() {
             used[best] = 1;
             HsItem it; it.text = x.s; it.src = btn[best];
             it.mp = POINT{(btn[best].left + btn[best].right) / 2, std::max<LONG>(btn[best].top + 1, std::min<LONG>(btn[best].bottom - 1, cy))};
-            // (one caption over several lines: the same button joins them)
-            if (!words.empty() && EqualRect(&words.back().src, &it.src) && x.y - words.back().mp.y < x.h * 2) { words.back().text += " " + x.s; continue; }
+            // (8.10: every line of MM6's words is its own row - 8.09 joined the tavern's four into one)
             words.push_back(it);
         }
+        d.free.erase(std::remove_if(d.free.begin(), d.free.end(), [&](const HsText& x) { for (auto& q : d.people) if (!q.name.empty() && x.s == q.name) return true; return false; }), d.free.end());
         std::sort(d.free.begin(), d.free.end(), [](const HsText& a, const HsText& b) { return a.y != b.y ? a.y < b.y : a.x < b.x; });
         std::sort(words.begin(), words.end(), [](const HsItem& a, const HsItem& b) { return a.mp.y < b.mp.y; });
         // buttons without words: a large one holding others is only an area (skipped); the lowest is MM6's exit
@@ -492,10 +498,10 @@ bool HsRead() {
         }
         std::sort(pieces.begin(), pieces.end(), [](const HsItem& a, const HsItem& b) { return a.mp.y != b.mp.y ? a.mp.y < b.mp.y : a.mp.x < b.mp.x; });
         // the faces to choose first (they come first on MM6's panel), then the words, the exit last
-        for (auto& p : pieces) if (p.kind == 1) d.items.push_back(p);
+        { size_t pi = 0; for (auto& p : pieces) if (p.kind == 1) { if (pi < d.people.size()) { p.text = d.people[pi].name; p.pic = d.people[pi].pic; } pi++; if (p.text.empty()) p.text = "Talk"; d.items.push_back(p); } }
         for (auto& w : words) d.items.push_back(w);
         for (auto& p : pieces) if (p.kind == 2) d.items.push_back(p);
-        hsD.items.swap(d.items); hsD.free.swap(d.free); hsD.screen = d.screen; hsD.hscreen = d.hscreen; hsD.pic = d.pic;
+        hsD.items.swap(d.items); hsD.free.swap(d.free); hsD.party.swap(d.party); hsD.people.swap(d.people); hsD.gold = d.gold; hsD.food = d.food; hsD.screen = d.screen; hsD.hscreen = d.hscreen; hsD.pic = d.pic;
     }
     return hsD.screen == Screen() && GetTickCount() - hsAt < 1500 && !hsD.items.empty();   // (none found: MM6's own panel, 8.05's way)
 }
@@ -533,95 +539,141 @@ HFONT PFont(int h, bool italic, bool bold = false) { return CreateFontA(-h, 0, 0
 void HText(const std::string& s, RECT r, HFONT f, COLORREF c, UINT fl) { SelectObject(dc, f); SetTextColor(dc, c); DrawTextA(dc, s.c_str(), -1, &r, fl | DT_NOPREFIX); }
 int TextH(const std::string& s, HFONT f, int w) { SelectObject(dc, f); RECT r = {0, 0, std::max(10, w), 0}; DrawTextA(dc, s.c_str(), -1, &r, DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX); return r.bottom; }
 RECT hsPortrait = {}, hsColumn = {}; std::string hsTitle, hsSub; double hsFontK = 1; int hsHeadB = 0;
+RECT hsCards[4] = {}; RECT hsMoney = {};
+// icons from MM6's icons.lod (faces, portraits), kept by name
+struct HIcon { std::vector<uint32_t> px; int w = 0, h = 0; };
+std::map<std::string, HIcon> hIcons;
+const HIcon* IconPx(const std::string& n) {
+    auto it = hIcons.find(n); if (it != hIcons.end()) return it->second.w ? &it->second : nullptr;
+    HIcon& ic = hIcons[n];
+    if (n.empty() || !GpuWorld_IconPixels(n, ic.px, ic.w, ic.h) || (int)ic.px.size() < ic.w * ic.h) { ic.w = ic.h = 0; return nullptr; }
+    return &ic;
+}
+std::string NpcPic(int pic) { char n[16]; sprintf(n, "NPC%03d", pic); return pic > 0 ? n : ""; }
+std::string HeroFace(const HsHero& h) {
+    if (h.cond == "Dead") return "dead"; if (h.cond == "Eradicated") return "eradcate";
+    if (h.face < 0 || h.face >= 12) return "";
+    char n[16]; snprintf(n, sizeof n, h.face < 8 ? "male%c01" : "girl%c01", h.face < 8 ? 'a' + h.face : 'a' + h.face - 8); return n;
+}
+// ---- 8.10: houses, shops and conversations built anew, nothing of MM6's panel or party band left: the scene large,
+// the party as the character screen's cards under it, the column of the place's words, topics and people on the right
 void LayoutHouseNew(int W, int H) {
-    double k = H / 960.0;                                       // (the character screen's units: 960 high)
-    int m = (int)(30 * k);
-    int bandH = (int)(H * 0.15);
-    hsKb = std::min((W * 0.6) / 640.0, bandH / 128.0);
-    hsKc = std::min((H - bandH - 3 * m) / 344.0, (W * 0.64) / 460.0);
-    hsContent = RECT{m + (int)(8 * k), m + (int)(8 * k), m + (int)(8 * k) + (int)(460 * hsKc), m + (int)(8 * k) + (int)(344 * hsKc)};
-    int bw = (int)(640 * hsKb), bh = (int)(128 * hsKb);
-    int bx = hsContent.left + ((hsContent.right - hsContent.left) - bw) / 2;
-    hsBand = RECT{bx, H - m - bh, bx + bw, H - m};
-    int colL = hsContent.right + (int)(44 * k), colR = W - m - (int)(14 * k), top = m + (int)(14 * k), bot = H - m - (int)(14 * k);
+    double k = H / 960.0;
+    int m = (int)(34 * k), gap = (int)(14 * k);
+    int cardH = (int)(150 * k);
+    int sceneMaxW = (int)(W * 0.60), sceneMaxH = H - 2 * m - cardH - gap * 2;
+    hsKc = std::min(sceneMaxW / 460.0, sceneMaxH / 344.0);
+    int sw = (int)(460 * hsKc), sh = (int)(344 * hsKc);
+    hsContent = RECT{m, m, m + sw, m + sh};
+    hsBand = RECT{0, 0, 0, 0};
+    int cy = H - m - cardH, cw = (sw - 3 * gap) / 4;
+    for (int i = 0; i < 4; i++) hsCards[i] = RECT{m + i * (cw + gap), cy, m + i * (cw + gap) + cw, cy + cardH};
+    int colL = hsContent.right + (int)(46 * k), colR = W - m, top = m, bot = H - m;
     hsColumn = RECT{colL, top, colR, bot};
-    int colW = colR - colL, pad = (int)(22 * k), gap = (int)(12 * k);
+    int colW = colR - colL, pad = (int)(22 * k);
     hsTitle.clear(); hsSub.clear();
     for (size_t i = 0; i < hsD.free.size(); i++) { if (i == 0) hsTitle = hsD.free[i].s; else { if (!hsSub.empty()) hsSub += "\n"; hsSub += hsD.free[i].s; } }
     bool face = Portrait(hsD.pic);
     std::vector<HsPlate> plates;
-    for (double fk = 1.0; fk >= 0.55; fk -= 0.075) {
+    for (double fk = 1.0; fk >= 0.5; fk -= 0.07) {
         plates.clear(); hsFontK = fk;
         HFONT ft = PFont((int)(44 * k * fk), true), fs = PFont((int)(23 * k * fk), false), fr = PFont((int)(27 * k * fk), false);
         int y = top;
-        int ph = face ? (int)(150 * k * fk) : 0, pw = face ? ph * ptW / std::max(1, ptH) : 0;
+        int ph = face ? (int)(160 * k * fk) : 0, pw = face ? ph * ptW / std::max(1, ptH) : 0;
         hsPortrait = face ? RECT{colL, y, colL + pw, y + ph} : RECT{};
-        int tx = colL + (face ? pw + (int)(24 * k) : 0), tw = colR - tx;
-        int th = hsTitle.empty() ? 0 : TextH(hsTitle, ft, tw), sh = hsSub.empty() ? 0 : TextH(hsSub, fs, tw);
-        y += std::max(ph, th + (sh ? (int)(8 * k) + sh : 0));
+        int tx = colL + (face ? pw + (int)(26 * k) : 0), tw = colR - tx;
+        int th = hsTitle.empty() ? 0 : TextH(hsTitle, ft, tw), sh2 = hsSub.empty() ? 0 : TextH(hsSub, fs, tw);
+        y += std::max(ph, th + (sh2 ? (int)(8 * k) + sh2 : 0));
         hsHeadB = y + (int)(18 * k);
         y = hsHeadB + (int)(26 * k);
-        int inner = colW - 2 * pad;
-        int maxPW = 1; for (auto& it : hsD.items) if (it.kind == 1) maxPW = std::max<int>(maxPW, it.src.right - it.src.left);
-        double kp = std::max(0.6, std::min((inner - 0.0) / maxPW, hsKc * 1.3 * fk));
+        int rowMin = (int)(30 * k * fk), rp = (int)(14 * k * fk), facePx = (int)(70 * k * fk);
         HsPlate leaveP; bool hasLeave = false;
         for (auto& it : hsD.items) {
-            HsPlate p; p.src = it.src; p.mp = it.mp; p.text = it.text;
-            if (it.kind == 1) {
-                int w = (int)((it.src.right - it.src.left) * kp), h = (int)((it.src.bottom - it.src.top) * kp);
-                p.piece = true; p.dst = RECT{colL, y, colR, y + h + 2 * (int)(10 * k)}; (void)w;
-            } else {
-                p.piece = false; p.leave = it.kind == 2;
-                int h = std::max(TextH(p.text, fr, inner), (int)(30 * k * fk)) + 2 * (int)(14 * k * fk);
-                p.dst = RECT{colL, y, colR, y + h};
-            }
+            HsPlate p; p.src = it.src; p.mp = it.mp; p.text = it.text; p.piece = false; p.leave = it.kind == 2;
+            int inner = colW - 2 * pad - (it.kind == 1 ? facePx + (int)(18 * k) : 0);
+            int h = std::max(TextH(p.text, fr, inner), it.kind == 1 ? facePx : rowMin) + 2 * rp;
+            p.dst = RECT{colL, y, colR, y + h};
+            p.click = true; p.src.left = it.pic;                // (src.left: the person's portrait for a face row)
             if (p.leave) { leaveP = p; hasLeave = true; continue; }
             plates.push_back(p); y = p.dst.bottom + gap;
         }
-        if (hasLeave) { int h = leaveP.dst.bottom - leaveP.dst.top; leaveP.dst = RECT{colL, bot - h, colR, bot}; if (y > leaveP.dst.top - gap) y = bot + 1; plates.push_back(leaveP); }
+        int moneyH = (int)(34 * k * fk);
+        int lb = bot;
+        if (hasLeave) { int h = leaveP.dst.bottom - leaveP.dst.top; leaveP.dst = RECT{colL, bot - h, colR, bot}; lb = leaveP.dst.top - gap; plates.push_back(leaveP); }
+        hsMoney = RECT{colL, lb - moneyH, colR, lb};
         DeleteObject(ft); DeleteObject(fs); DeleteObject(fr);
-        if (y <= bot) break;
+        if (y <= hsMoney.top) break;
     }
     AcquireSRWLockExclusive(&hsLock); hsPlates.swap(plates); ReleaseSRWLockExclusive(&hsLock);
+}
+void HBar(int l, int t, int r, int b, int v, int full, COLORREF c, double k) {
+    HRRect(l, t, r, b, (int)(6 * k), RGB(26, 23, 19), RGB(90, 80, 62), 1);
+    if (full > 0 && v > 0) { int w = (int)((r - l - 4) * std::min(1.0, (double)v / full)); if (w > 0) HRRect(l + 2, t + 2, l + 2 + w, b - 2, (int)(4 * k), c, c, 1); }
 }
 void DrawHouseNew(int W, int H, const uint16_t* fr) {
     double k = H / 960.0; int k1 = std::max(1, (int)lround(k * 2));
     HGlass(0, 0, W, H, k);
-    // the scene and the party band in thin gold frames
     HRRect(hsContent.left - 4 * k1, hsContent.top - 4 * k1, hsContent.right + 4 * k1, hsContent.bottom + 4 * k1, 0, H_GLASS, H_GOLD_DIM, k1);
-    HRRect(hsBand.left - 4 * k1, hsBand.top - 4 * k1, hsBand.right + 4 * k1, hsBand.bottom + 4 * k1, 0, H_GLASS, H_GOLD_DIM, k1);
     POINT hp = {hoverX, hoverY};
-    HFONT ft = PFont((int)(44 * k * hsFontK), true), fs = PFont((int)(23 * k * hsFontK), false), fr2 = PFont((int)(27 * k * hsFontK), false);
+    double fk = hsFontK;
+    HFONT ft = PFont((int)(44 * k * fk), true), fs = PFont((int)(23 * k * fk), false), fr2 = PFont((int)(27 * k * fk), false), fTab = PFont((int)(26 * k), false), fSm = PFont((int)(20 * k), false);
     int colL = hsColumn.left, colR = hsColumn.right;
-    // the head: portrait, the place / person in gold italics, the rest of MM6's words below in pale grey
+    struct Pic { const HIcon* ic; RECT r; }; std::vector<Pic> pics;
+    // head
     if (hsPortrait.right > hsPortrait.left) HRRect(hsPortrait.left - 3 * k1, hsPortrait.top - 3 * k1, hsPortrait.right + 3 * k1, hsPortrait.bottom + 3 * k1, (int)(16 * k), H_SEL, H_GOLD, k1);
-    int tx = hsPortrait.right > hsPortrait.left ? hsPortrait.right + (int)(24 * k) : colL;
+    int tx = hsPortrait.right > hsPortrait.left ? hsPortrait.right + (int)(26 * k) : colL;
     int y = hsColumn.top;
     if (!hsTitle.empty()) { int th = TextH(hsTitle, ft, colR - tx); HText(hsTitle, RECT{tx, y, colR, y + th}, ft, H_GOLD, DT_WORDBREAK); y += th + (int)(8 * k); }
     if (!hsSub.empty()) { int sh = TextH(hsSub, fs, colR - tx); HText(hsSub, RECT{tx, y, colR, y + sh}, fs, H_DIM, DT_WORDBREAK); }
     HRRect(colL, hsHeadB, colR, hsHeadB + std::max(2, (int)(2 * k)), 2, H_GOLD_DIM, H_GOLD_DIM, 1);
-    int pad = (int)(22 * k);
+    // rows
+    int pad = (int)(22 * k), facePx = (int)(70 * k * fk);
     for (auto& p : hsPlates) {
         bool hot = PtInRect(&p.dst, hp);
         HRRect(p.dst.left, p.dst.top, p.dst.right, p.dst.bottom, (int)(18 * k), hot ? H_SEL : H_GLASS2, hot ? H_GOLD : H_EDGE, hot ? std::max(2, k1) : 1);
-        if (p.piece) continue;
         RECT r = {p.dst.left + pad, p.dst.top, p.dst.right - pad, p.dst.bottom};
+        int pic = p.src.left;
+        bool isFace = !p.leave && pic > 0 && p.mp.x >= 0 && IconPx(NpcPic(pic));
+        if (isFace) {
+            const HIcon* ic = IconPx(NpcPic(pic)); int fh = facePx, fw = fh * ic->w / std::max(1, ic->h);
+            RECT fr3 = {r.left, (p.dst.top + p.dst.bottom - fh) / 2, r.left + fw, (p.dst.top + p.dst.bottom + fh) / 2};
+            HRRect(fr3.left - k1, fr3.top - k1, fr3.right + k1, fr3.bottom + k1, 0, H_GLASS, hot ? H_GOLD : H_GOLD_DIM, k1);
+            pics.push_back({ic, fr3}); r.left = fr3.right + (int)(18 * k);
+        }
         int th = TextH(p.text, fr2, r.right - r.left);
         RECT q = {r.left, r.top + ((r.bottom - r.top) - th) / 2, r.right, r.top + ((r.bottom - r.top) - th) / 2 + th};
         HText(p.text, q, fr2, hot ? RGB(255, 248, 230) : p.leave ? H_DIM : H_TEXT, DT_WORDBREAK | (p.leave ? DT_CENTER : DT_LEFT));
     }
-    DeleteObject(ft); DeleteObject(fs); DeleteObject(fr2);
+    // gold and food
+    if (!hsD.party.empty()) {
+        HText("Gold", hsMoney, fs, H_DIM, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+        RECT g = hsMoney; g.left += (int)(70 * k * fk); HText(std::to_string(hsD.gold), g, fs, H_GOLD, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+        RECT f2 = hsMoney; f2.right -= (int)(70 * k * fk); HText("Food", f2, fs, H_DIM, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+        HText(std::to_string(hsD.food), hsMoney, fs, H_GOLD, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+    }
+    // the party: the character screen's cards (a click chooses who acts, as MM6's portraits did)
+    for (int i = 0; i < 4 && i < (int)hsD.party.size(); i++) {
+        const HsHero& h = hsD.party[i]; const RECT& c = hsCards[i];
+        bool hot = PtInRect(&c, hp), s2 = h.cur;
+        HRRect(c.left, c.top, c.right, c.bottom, (int)(18 * k), s2 ? H_SEL : hot ? RGB(34, 30, 24) : H_GLASS2, s2 ? H_GOLD : hot ? H_GOLD_DIM : H_EDGE, s2 ? std::max(2, k1) : 1);
+        int ix = c.left + (int)(12 * k), iy = c.top + (int)(10 * k), ih = (int)(70 * k), iw = ih * 52 / 68;
+        const HIcon* ic = IconPx(HeroFace(h)); if (ic) { iw = ih * ic->w / std::max(1, ic->h); pics.push_back({ic, RECT{ix, iy, ix + iw, iy + ih}}); }
+        int nx = ix + iw + (int)(12 * k);
+        HText(h.name, RECT{nx, iy, c.right - (int)(10 * k), iy + (int)(34 * k)}, fTab, s2 ? RGB(255, 248, 230) : H_TEXT, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS);
+        HText(h.cond, RECT{nx, iy + (int)(36 * k), c.right - (int)(10 * k), iy + (int)(64 * k)}, fSm, h.cond == "Good" ? H_DIM : RGB(240, 140, 110), DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS);
+        int bl = c.left + (int)(14 * k), br = c.right - (int)(14 * k), bt = c.top + (int)(90 * k);
+        HBar(bl, bt, br, bt + (int)(16 * k), h.hp, h.fhp, h.hp * 4 < h.fhp ? RGB(210, 70, 60) : RGB(90, 190, 100), k);
+        HBar(bl, bt + (int)(24 * k), br, bt + (int)(40 * k), h.sp, h.fsp, RGB(80, 130, 230), k);
+    }
+    DeleteObject(ft); DeleteObject(fs); DeleteObject(fr2); DeleteObject(fTab); DeleteObject(fSm);
     GdiFlush();
     PieceRect(fr, RECT{8, 8, 468, 352}, hsContent);
-    PieceRect(fr, RECT{0, 352, 640, 480}, hsBand);
-    for (auto& p : hsPlates) if (p.piece) {
-        int sw = p.src.right - p.src.left, sh = p.src.bottom - p.src.top, dh = p.dst.bottom - p.dst.top - 2 * (int)(10 * k);
-        int dw = sw * dh / std::max(1, sh); int l = (p.dst.left + p.dst.right - dw) / 2;
-        PieceRect(fr, p.src, RECT{l, p.dst.top + (int)(10 * k), l + dw, p.dst.bottom - (int)(10 * k)});
-    }
     if (hsPortrait.right > hsPortrait.left) BlitPx(ptPx, ptW, ptH, hsPortrait);
+    for (auto& q : pics) BlitPx(q.ic->px, q.ic->w, q.ic->h, q.r);
     for (size_t i = 0, n = (size_t)W * H; i < n; i++) bits[i] |= 0xFF000000u;
 }
+// a click on a party card: MM6's own choose-a-hero action (110, 1..4)
+bool HouseCardClick(POINT c) { for (int i = 0; i < 4 && i < (int)hsD.party.size(); i++) if (PtInRect(&hsCards[i], c)) { Mm6Queue(110, i + 1); return true; } return false; }
 void LayoutSplit(int W, int H) {
     double botShare = 0.16;                                     // the band's share of the height
     int hb = (int)(H * botShare), ht = H - hb;
@@ -764,6 +816,7 @@ bool WideMenu_Map(POINT c, double& mx, double& my) {
 }
 // a click (button down) on a redrawn screen that is handled here (true: not passed on)
 bool WideMenu_Click(POINT c, bool down) {
+    if (WideMenu_Active() && HouseScreen(shownScreen) && hsD.screen == shownScreen && !hsD.party.empty()) { bool h = false; for (auto& r : hsCards) if (PtInRect(&r, c)) h = true; if (h) { if (down) HouseCardClick(c); return true; } }
     if (!WideMenu_Active() || shownScreen == 1 || SplitScreen(shownScreen)) return false;
     if (PtInRect(&lsUp, c)) { if (down) lsTop = std::max(0, lsTop - std::max(1, lsRows - 1)); return true; }
     if (PtInRect(&lsDown, c)) { if (down) lsTop = std::min(std::max(0, LsCount() - lsRows), lsTop + std::max(1, lsRows - 1)); return true; }

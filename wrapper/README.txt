@@ -1,4 +1,4 @@
-MM6 DX9 v8.09 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v8.10 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,15 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+HOUSES BUILT ANEW - NOTHING OF MM6'S PANEL OR BAND LEFT (8.10)
+  - Nothing of MM6's own house layout is shown any more: no caption pictures, no exit arrow, no party band.
+  - Every topic is its own row with MM6's words (8.09 still joined the tavern's four into one and showed MM6's
+    caption pictures above them). Rows of people to talk to show their portrait and name.
+  - The party under the scene as the character screen's cards: face, name, condition, hit and spell point bars, the
+    chosen hero lit in gold; a click on a card chooses who buys, heals, learns (MM6's own choose-a-hero action).
+  - Gold and food above "Leave".
+  - The shop's scene (the shelves you pick items from) stays: that is the place itself, not MM6's layout.
 
 HOUSES IN THE CHARACTER SCREEN'S STYLE (8.09)
   - Houses, shops and conversations now look like the character screen: black glass edge to edge with the thin gold

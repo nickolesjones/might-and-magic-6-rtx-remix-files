@@ -1893,6 +1893,35 @@ local function houseFeed()
 	end
 	local o = {string.format("S\t%d\t%d\t%d\t%d", i4[0x4BCDD8], Game.HouseScreen or -9, hsPortrait(), Game.HouseNPCSlot or 0)}
 	hsButtons(o)
+	-- 8.10: the party (Y: slot, name, face, hp, full hp, sp, full sp, condition, chosen), gold and food (G), the house's
+	-- people in MM6's order (N: portrait, name - the owner first)
+	pcall(function()
+		local cur = Game.CurrentPlayer or 0
+		for i = 0, 3 do
+			local pl = Party[i]
+			if pl then
+				local ok1, fhp = pcall(function() return pl:GetFullHP() end)
+				local ok2, fsp = pcall(function() return pl:GetFullSP() end)
+				local okc, cn = pcall(condName, pl)
+				o[#o + 1] = string.format("Y\t%d\t%s\t%d\t%d\t%d\t%d\t%d\t%s\t%d", i, tostring(pl.Name):gsub("[\t\n]", " "), pl.Face or 0, pl.HP or 0, ok1 and fhp or 0, pl.SP or 0, ok2 and fsp or 0, okc and tostring(cn) or "Good", i == cur and 1 or 0)
+			end
+		end
+		o[#o + 1] = string.format("G\t%d\t%d", Party.Gold or 0, Party.Food or 0)
+	end)
+	pcall(function()
+		if (Game.HouseOwnerPic or 0) ~= 0 then
+			local nm = ""
+			pcall(function() local h = Game.Houses[Game.GetCurrentHouse()]; nm = tostring(h.OwnerName or "") end)
+			o[#o + 1] = "N\t" .. Game.HouseOwnerPic .. "\t" .. nm:gsub("[\t\n]", " ")
+		end
+		for i = 1, 6 do
+			local p = Game.HouseNPCs[i]
+			if p and p ~= 0 then
+				local n = Game.GetNPCFromPtr(p)
+				if n then o[#o + 1] = "N\t" .. (n.Pic or 0) .. "\t" .. tostring(n.Name or ""):gsub("[\t\n]", " ") end
+			end
+		end
+	end)
 	for _, l in ipairs(hsTexts) do o[#o + 1] = l end
 	hsTexts = {}; hsSeen = {}
 	local s = table.concat(o, "\n")
