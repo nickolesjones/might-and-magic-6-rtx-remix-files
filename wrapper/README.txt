@@ -1,4 +1,4 @@
-MM6 DX9 v7.87 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v7.88 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,19 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+MM6'S OWN WORLD DRAWN AT THE SCREEN'S RESOLUTION AND SHAPE (7.88)
+  - 7.87 only enlarged MM6's small 3D view: blocky, and the top and bottom cut off. MM6's software renderer has its
+    640x480 size built into about 130 places, so its buffer cannot simply grow. Outdoors MM6 now draws the world
+    several times per frame, each time one 640x480 piece of a big picture the size and shape of the window (its
+    focal length made larger and its projection centre moved for each piece), and the pieces are put together:
+    2560x1440 is 12 pieces. The picture keeps MM6's own up / down view and widens to the screen's shape, so a wide
+    screen sees more to the sides; nothing is stretched or cut, every pixel drawn by MM6 itself. MM6's own picking
+    gets the same picture made small, so clicks hit what is under the cursor; the right-click information works.
+  - It costs processor time (every piece is a whole MM6 render). [Display] RegularWorldScale=50 (percent) draws the
+    picture at half the window's size - a quarter of the pieces; RegularWorldHD=0 turns it off (7.87's enlarged view).
+  - Indoors MM6's renderer keeps tables of 480 rows: indoors stays as in 7.87 for now. The render log says what was
+    drawn ("Regular world in full resolution ...", with the time it took).
 
 MM6'S OWN WORLD AT THE RIGHT PROPORTIONS ON A WIDE SCREEN (7.87)
   - With the GPU world off (Select / Back), MM6 draws the world itself into a 4:3 box of its 640x480 picture, and that

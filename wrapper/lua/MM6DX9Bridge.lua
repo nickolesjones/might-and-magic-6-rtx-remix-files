@@ -1577,23 +1577,63 @@ do
 end
 local function skipState(v) rawset(_G, "MM6DX9SkipState", v) end
 if not skipWorld then skipState(3) elseif not (remix and gpuWorld) then skipState(4) end
-if gpuWorld and skipWorld and type(mem.hookfunction) == "function" then
+-- 7.88: MM6's own world (the GPU world off) at the window's resolution and shape: outdoors MM6 draws it in several
+-- passes, each one 640x480 piece of the big picture (ddraw.dll moves MM6's projection for each and copies the piece
+-- out - regworld.cpp). [Display] RegularWorldHD=0 turns it off.
+local regHD = skipWorld
+do
+	local f = io.open(AppPath .. "MM6_DX9.ini", "r")
+	if f then local t = f:read("*a") or ""; f:close(); if t:match("[\r\n]%s*RegularWorldHD%s*=%s*0") then regHD = false end end
+end
+rawset(_G, "MM6DX9RegHD", regHD)
+local function regDraw(def, moved)
+	local d = ddrawDll
+	local okB, n = pcall(function() return d.MM6DX9_RegBegin() end)
+	if not okB or not n or n <= 0 then
+		local okN, need = pcall(function() return d.MM6DX9_RegNeedFull() end)
+		if okN and need == 1 then
+			-- (the last frame was drawn in passes: MM6's list of visible surfaces is the last pass's - rebuilt)
+			local fl = mem.u4[0x90E838]
+			if fl % 4 < 2 then mem.u4[0x90E838] = fl + 2 end
+			local r = def(2)
+			mem.u4[0x90E838] = fl
+			return r
+		end
+		return def(moved)
+	end
+	local ret
+	local ok = pcall(function()
+		for i = 0, n - 1 do
+			d.MM6DX9_RegPass(i)
+			ret = def(2)
+			d.MM6DX9_RegTile(i)
+		end
+	end)
+	pcall(function() d.MM6DX9_RegEnd(ok and 1 or 0) end)
+	if not ok then return def(moved) end
+	return ret
+end
+if ((gpuWorld and skipWorld) or regHD) and type(mem.hookfunction) == "function" then
 	local okHead = true
 	for i = 1, #WORLD_DRAW_HEAD do okHead = okHead and mem.u1[WORLD_DRAW + i - 1] == WORLD_DRAW_HEAD[i] end
-	skipState(okHead and 1 or 2)
+	if gpuWorld and skipWorld then skipState(okHead and 1 or 2) end
 	if okHead then
 		local hdF
 		pcall(mem.hookfunction, WORLD_DRAW, 1, 0, function(d, def, moved)
 			local p = Shared()
 			if p then i4[p + 3340] = i4[p + 3340] + 1 end
 			if not (p and ddrawDll) or i4[0x5F811C] ~= -1 or i4[0x4BCDD8] ~= 0 or i4[0x6107D4] ~= 2 then return def(moved) end
-			if not hdF then local ok, f = pcall(function() return ddrawDll.MM6DX9_HDWorld end); if ok and f then hdF = f else return def(moved) end end
-			local u4 = mem.u4
-			local col, ref = u4[0x9B108C], u4[0x9B1090]
-			if col == 0 or ref == 0 then return def(moved) end
-			i4[p + 2532] = 640; i4[p + 2536] = 480; i4[p + 2540] = i4[0x971074]; i4[p + 2544] = col; i4[p + 2548] = ref
-			local ok, r = pcall(hdF)
-			if ok and r == 1 then return 0 end
+			if gpuWorld and skipWorld then
+				if not hdF then local ok, f = pcall(function() return ddrawDll.MM6DX9_HDWorld end); if ok and f then hdF = f end end
+				local u4 = mem.u4
+				local col, ref = u4[0x9B108C], u4[0x9B1090]
+				if hdF and col ~= 0 and ref ~= 0 then
+					i4[p + 2532] = 640; i4[p + 2536] = 480; i4[p + 2540] = i4[0x971074]; i4[p + 2544] = col; i4[p + 2548] = ref
+					local ok, r = pcall(hdF)
+					if ok and r == 1 then return 0 end
+				end
+			end
+			if regHD then return regDraw(def, moved) end
 			return def(moved)
 		end)
 	end
@@ -1632,7 +1672,7 @@ end
 -- MM6's "mov ecx, 0x523F48" at 0x4352A5 (outdoors) and 0x4371C3 (indoors). That copy is from the last time MM6 drew
 -- the world itself, so with MM6's drawing skipped every click looked at an old picture. Right there, ddraw.dll's
 -- picking (made for the view on screen) is written back over it.
-if gpuWorld and skipWorld and type(mem.autohook) == "function" then
+if ((gpuWorld and skipWorld) or regHD) and type(mem.autohook) == "function" then
 	local RESTORE_BYTES = {0xB9, 0x48, 0x3F, 0x52, 0x00}
 	local restoreF
 	for _, site in ipairs({0x4352A5, 0x4371C3}) do

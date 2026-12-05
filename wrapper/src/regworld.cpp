@@ -1,0 +1,190 @@
+// 7.88: MM6's own (software) 3D world at the screen's resolution and shape - the GPU world switched off.
+//
+// MM6 draws its world into a 640x480 buffer whose 640-pixel row is built into some 130 places of its rasterizers, so
+// the buffer itself cannot grow. Instead the outdoor world is drawn several times per frame (passes): every pass
+// with MM6's focal length made larger and its projection centre moved, so that one 640x480 piece of a big picture
+// - the window's size and shape - lands in MM6's buffer; each piece is copied out here. The big picture keeps the
+// height (vertical view) of MM6's own 3D view and widens it to the window's shape, so nothing is stretched and a
+// wide screen sees more to the sides. Every pass is an ordinary MM6 render (its own code draws every pixel).
+//
+// MM6's interface in its buffer is kept (saved before the passes, put back after), and into its 3D view goes the
+// big picture made small - picture and the "what is under the mouse" buffer - so MM6's own picking, the right-click
+// information and the mouse all work: the window's point maps to the same spot of MM6's 3D view (gepresent.cpp).
+// GrayFace's patch puts its own copy of the picking buffer back after the world is drawn; ours is written again
+// after it (MM6DX9_RestorePick, 0x4352A5).
+//
+// Outdoors only for now; indoors MM6's renderer keeps per-row tables of 480 rows - there the 3D view is shown at its
+// own proportions (7.87). [Display] RegularWorldHD = 0 switches it off; RegularWorldScale (percent, default 100)
+// draws the big picture smaller than the window (fewer passes, faster).
+#include "common.h"
+#include <vector>
+#include <cmath>
+#include <algorithm>
+
+namespace {
+const uint32_t VIEW_STRUCT = 0x9DE398, CLIP_LEFT = 0x9DE3A8, CLIP_TOP = 0x9DE3AC, CLIP_RIGHT = 0x9DE3B0, CLIP_BOTTOM = 0x9DE3B4;
+const uint32_t CENTER_X = 0x9DE3C0, CENTER_Y = 0x9DE3C4, VIEW_MUL = 0x6296F4, VIEW_DIV = 0x6296F8, MODEL_ANGLE = 0x6296F0;
+const uint32_t RENDER_FLAGS = 0x90E838, BUFFER_PTR = 0x9B108C, REFS_PTR = 0x9B1090, PITCH = 0x971074, HALF_RES = 0x52D278;
+const int VIEW_FIELDS = 12;
+const int32_t FULL_VIEW[10] = {0, 0, 639, 479, 0, 0, 640, 479, 640, 480};
+
+bool Ok(uint32_t a, size_t n) { return !IsBadReadPtr((void*)(uintptr_t)a, n); }
+int32_t I4(uint32_t a) { return Ok(a, 4) ? *(volatile int32_t*)(uintptr_t)a : 0; }
+void W4(uint32_t a, int32_t v) { if (!IsBadWritePtr((void*)(uintptr_t)a, 4)) *(volatile int32_t*)(uintptr_t)a = v; }
+int Ini(const char* k, int def) { return GetPrivateProfileIntA("Display", k, def, (ExeDirPath() + "MM6_DX9.ini").c_str()); }
+
+struct St {
+    bool active = false;                    // between Begin and End
+    int Tw = 0, Th = 0, nx = 0, ny = 0;     // the big picture and its grid of 640x480 pieces
+    int Cx = 0, Cy = 0;                     // the projection centre in the big picture
+    int l = 0, t = 0, r = 0, b = 0;         // MM6's 3D view (columns l..r-1, rows t..b)
+    int32_t view[VIEW_FIELDS] = {}; int32_t mul = 0, div = 0, flags = 0, angle = 0;
+    uint32_t buf = 0, refs = 0; int pitch = 640;
+    std::vector<uint16_t> bakC; std::vector<uint32_t> bakR;     // MM6's buffer before the passes
+    std::vector<uint16_t> hdC; std::vector<uint32_t> hdR;       // the big picture
+    std::vector<uint16_t> outC; int outW = 0, outH = 0; DWORD outAt = 0;   // the last finished one (shown)
+    std::vector<uint32_t> pick; int pl = 0, pt = 0, pw = 0, ph = 0; uint32_t pickRef = 0; DWORD pickAt = 0;   // its picking in MM6's view
+    bool dirty = false;                     // the last frame was drawn in passes (MM6's surface list is the last pass's)
+    double ms = 0; LONG restored = 0;
+} s;
+
+std::string Why;
+}
+
+bool GePresent_WndSize(int& w, int& h);
+bool GePresent_RegularFillWanted();
+
+// 1: draw this outdoor frame in passes (the number of passes is returned by MM6DX9_RegBegin)
+static bool RegWanted(std::string& why) {
+    static int on = -1; if (on < 0) on = Ini("RegularWorldHD", 1) ? 1 : 0;
+    if (!on) { why = "off ([Display] RegularWorldHD=0)"; return false; }
+    if (!GePresent_RegularFillWanted()) { why = "not the regular world (GPU world on, own HUD off or RegularWorldFill=0)"; return false; }
+    if (I4(0x5F811C) != -1 || I4(0x4BCDD8) != 0) { why = "not the game view"; return false; }
+    if (I4(0x6107D4) != 2) { why = "indoors - MM6's own view at its proportions"; return false; }
+    if (Ok(HALF_RES, 1) && *(volatile uint8_t*)HALF_RES) { why = "MM6's half resolution is on"; return false; }
+    return true;
+}
+
+extern "C" int WINAPI MM6DX9_RegNeedFull() { bool d = s.dirty; s.dirty = false; return d ? 1 : 0; }
+
+extern "C" int WINAPI MM6DX9_RegBegin() {
+    if (s.active) return 0;
+    std::string why;
+    if (!RegWanted(why)) { Why = why; return 0; }
+    int W = 0, H = 0;
+    if (!GePresent_WndSize(W, H) || W < 320 || H < 240) { Why = "no window size yet"; return 0; }
+    int l = I4(CLIP_LEFT), t = I4(CLIP_TOP), r = I4(CLIP_RIGHT), b = I4(CLIP_BOTTOM);
+    if (l < 0 || t < 0 || r > 640 || b > 479 || r - l < 100 || b - t < 100) { Why = "MM6's view rectangle not sane"; return 0; }
+    int32_t mul = I4(VIEW_MUL), div = I4(VIEW_DIV), cy = I4(CENTER_Y);
+    if (mul <= 0 || mul > 20000) { Why = "MM6's focal length not sane"; return 0; }
+    static int scale = -1; if (scale < 0) scale = std::max(25, std::min(100, Ini("RegularWorldScale", 100)));
+    int vh = b - t + 1;
+    int Tw = W * scale / 100, Th = H * scale / 100;
+    // (at most 16 passes - past that the picture is made smaller)
+    while ((Tw + 639) / 640 * ((Th + 479) / 480) > 16) { Tw = Tw * 9 / 10; Th = Th * 9 / 10; }
+    double F = Th / (double)vh;
+    int32_t mulF = (int32_t)std::floor(mul * F);
+    if (mulF <= mul) { Why = "the window is not larger than MM6's view"; return 0; }
+    F = mulF / (double)mul;
+    uint32_t buf = (uint32_t)I4(BUFFER_PTR), refs = (uint32_t)I4(REFS_PTR); int pitch = I4(PITCH);
+    if (!buf || !refs || pitch < 640 || pitch > 4096 || !Ok(buf, (size_t)pitch * 2 * 480) || !Ok(refs, (size_t)pitch * 4 * 480)) { Why = "MM6's buffers not readable"; return 0; }
+    s.Tw = Tw; s.Th = Th; s.nx = (Tw + 639) / 640; s.ny = (Th + 479) / 480;
+    s.Cx = Tw / 2; s.Cy = (int)std::floor(F * (cy - t + 0.5) + 0.5);
+    s.l = l; s.t = t; s.r = r; s.b = b; s.buf = buf; s.refs = refs; s.pitch = pitch;
+    for (int i = 0; i < VIEW_FIELDS; i++) s.view[i] = I4(VIEW_STRUCT + i * 4);
+    s.mul = mul; s.div = div; s.flags = I4(RENDER_FLAGS); s.angle = I4(MODEL_ANGLE);
+    s.bakC.resize((size_t)640 * 480); s.bakR.resize((size_t)640 * 480);
+    for (int y = 0; y < 480; y++) {
+        memcpy(&s.bakC[(size_t)y * 640], (const uint16_t*)(uintptr_t)buf + (size_t)y * pitch, 640 * 2);
+        memcpy(&s.bakR[(size_t)y * 640], (const uint32_t*)(uintptr_t)refs + (size_t)y * pitch, 640 * 4);
+    }
+    s.hdC.assign((size_t)Tw * Th, 0); s.hdR.assign((size_t)Tw * Th, 0);
+    for (int i = 0; i < 10; i++) W4(VIEW_STRUCT + i * 4, FULL_VIEW[i]);
+    W4(VIEW_MUL, mulF); W4(VIEW_DIV, (int32_t)(0x10000 / mulF));
+    W4(RENDER_FLAGS, s.flags | 2);                           // (every pass a new projection: MM6's full path)
+    // the buildings' side culling angle: wide enough for the wider view (MM6's own sprite cone is 45 degrees each way)
+    double halfDeg = std::atan((Tw * 0.5) / mulF) * 57.29578;
+    if (s.angle >= 1 && s.angle <= 90) W4(MODEL_ANGLE, std::min(89, std::max<int>(s.angle, (int)std::ceil(halfDeg) + 12)));
+    s.active = true; s.ms = GetTickCount();
+    return s.nx * s.ny;
+}
+
+extern "C" int WINAPI MM6DX9_RegPass(int i) {
+    if (!s.active || i < 0 || i >= s.nx * s.ny) return 0;
+    int tx = i % s.nx, ty = i / s.nx;
+    W4(CENTER_X, s.Cx - tx * 640); W4(CENTER_Y, s.Cy - ty * 480);
+    for (int k = 0; k < 10; k++) W4(VIEW_STRUCT + k * 4, FULL_VIEW[k]);
+    W4(VIEW_MUL, (int32_t)std::floor(s.mul * (s.Th / (double)(s.b - s.t + 1))));
+    return 1;
+}
+
+extern "C" int WINAPI MM6DX9_RegTile(int i) {
+    if (!s.active || i < 0 || i >= s.nx * s.ny) return 0;
+    int tx = i % s.nx, ty = i / s.nx, x0 = tx * 640, y0 = ty * 480;
+    int w = std::min(640, s.Tw - x0), h = std::min(480, s.Th - y0);
+    uint32_t buf = (uint32_t)I4(BUFFER_PTR), refs = (uint32_t)I4(REFS_PTR);
+    if (buf != s.buf || refs != s.refs || w <= 0 || h <= 0) return 0;
+    for (int y = 0; y < h; y++) {
+        memcpy(&s.hdC[(size_t)(y0 + y) * s.Tw + x0], (const uint16_t*)(uintptr_t)buf + (size_t)y * s.pitch, (size_t)w * 2);
+        memcpy(&s.hdR[(size_t)(y0 + y) * s.Tw + x0], (const uint32_t*)(uintptr_t)refs + (size_t)y * s.pitch, (size_t)w * 4);
+    }
+    return 1;
+}
+
+extern "C" int WINAPI MM6DX9_RegEnd(int ok) {
+    if (!s.active) return 0;
+    s.active = false;
+    for (int i = 0; i < VIEW_FIELDS; i++) W4(VIEW_STRUCT + i * 4, s.view[i]);
+    W4(VIEW_MUL, s.mul); W4(VIEW_DIV, s.div); W4(RENDER_FLAGS, s.flags);
+    if (s.angle >= 1 && s.angle <= 90) W4(MODEL_ANGLE, s.angle);
+    uint32_t buf = s.buf, refs = s.refs; int pitch = s.pitch;
+    for (int y = 0; y < 480; y++) {
+        memcpy((uint16_t*)(uintptr_t)buf + (size_t)y * pitch, &s.bakC[(size_t)y * 640], 640 * 2);
+        memcpy((uint32_t*)(uintptr_t)refs + (size_t)y * pitch, &s.bakR[(size_t)y * 640], 640 * 4);
+    }
+    s.dirty = true;
+    if (!ok) return 0;
+    // MM6's 3D view gets the big picture made small (picture and picking) - its mouse maps the window onto that view
+    int vw = s.r - s.l, vh = s.b - s.t + 1;
+    s.pick.resize((size_t)vw * vh); s.pl = s.l; s.pt = s.t; s.pw = vw; s.ph = vh;
+    for (int y = 0; y < vh; y++) {
+        int sy = std::min(s.Th - 1, (int)((y + 0.5) * s.Th / vh));
+        uint16_t* oc = (uint16_t*)(uintptr_t)buf + (size_t)(s.t + y) * pitch + s.l;
+        uint32_t* orr = (uint32_t*)(uintptr_t)refs + (size_t)(s.t + y) * pitch + s.l;
+        for (int x = 0; x < vw; x++) {
+            int sx = std::min(s.Tw - 1, (int)((x + 0.5) * s.Tw / vw));
+            size_t k = (size_t)sy * s.Tw + sx;
+            oc[x] = s.hdC[k]; orr[x] = s.hdR[k]; s.pick[(size_t)y * vw + x] = s.hdR[k];
+        }
+    }
+    s.pickRef = refs; s.pickAt = GetTickCount();
+    s.outC.swap(s.hdC); s.outW = s.Tw; s.outH = s.Th; s.outAt = GetTickCount();
+    double ms = GetTickCount() - s.ms;
+    static DWORD said = 0;
+    if (GetTickCount() - said > 10000) { said = GetTickCount(); Diag("Regular world in full resolution (outdoors): %dx%d drawn by MM6 in %d passes of 640x480, %.0f ms (MM6's view %d,%d - %d,%d)", s.Tw, s.Th, s.nx * s.ny, ms, s.l, s.t, s.r, s.b); }
+    return 1;
+}
+
+// the last big picture (16-bit 565, w x h), when it is fresh
+bool RegWorld_Image(const uint16_t** px, int* w, int* h) {
+    if (s.outC.empty() || !s.outAt || GetTickCount() - s.outAt > 300) return false;
+    *px = s.outC.data(); *w = s.outW; *h = s.outH; return true;
+}
+// MM6's 3D view rectangle the picture belongs to (for the mouse)
+bool RegWorld_View(RECT& v) { if (!s.pw) return false; v = RECT{s.pl, s.pt, s.pl + s.pw, s.pt + s.ph}; return true; }
+
+// after GrayFace put its old copy of the picking buffer back
+int RegWorld_RestorePick() {
+    if (s.pick.empty() || !s.pickAt || GetTickCount() - s.pickAt > 300) return 0;
+    uint32_t refs = (uint32_t)I4(REFS_PTR); int pitch = I4(PITCH);
+    if (refs != s.pickRef || pitch < 640 || !Ok(refs, (size_t)pitch * 4 * 480)) return 0;
+    for (int y = 0; y < s.ph; y++) memcpy((uint32_t*)(uintptr_t)refs + (size_t)(s.pt + y) * pitch + s.pl, &s.pick[(size_t)y * s.pw], (size_t)s.pw * 4);
+    InterlockedIncrement(&s.restored);
+    return 1;
+}
+
+void RegWorld_Note() {
+    static DWORD at = 0; if (GetTickCount() - at < 10000) return; at = GetTickCount();
+    if (!GePresent_RegularFillWanted()) return;
+    if (!Why.empty() && (!s.outAt || GetTickCount() - s.outAt > 1000)) Diag("Regular world in full resolution: not drawn - %s", Why.c_str());
+}

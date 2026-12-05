@@ -7,7 +7,7 @@ WINDRES=${WINDRES:-i686-w64-mingw32-windres}
 cd "$(dirname "$0")"
 mkdir -p bin
 $CXX -O2 -msse2 -mfpmath=sse -std=c++17 -shared -static -static-libgcc -static-libstdc++ -Wall -Wno-misleading-indentation -Wno-delete-non-virtual-dtor \
-  -o bin/ddraw.dll src/main.cpp src/ddraw.cpp src/render.cpp src/pad.cpp src/menu.cpp src/config.cpp src/companion.cpp src/forward.cpp src/display.cpp src/gepresent.cpp src/gpuworld.cpp src/hud.cpp src/diag.cpp src/crash.cpp src/ddraw.def \
+  -o bin/ddraw.dll src/main.cpp src/ddraw.cpp src/render.cpp src/pad.cpp src/menu.cpp src/config.cpp src/companion.cpp src/forward.cpp src/display.cpp src/gepresent.cpp src/gpuworld.cpp src/hud.cpp src/regworld.cpp src/diag.cpp src/crash.cpp src/ddraw.def \
   -ldxguid -luuid -lgdi32 -lmsimg32 -luser32 -lshell32 -lz -s
 (cd launcher && $WINDRES launch.rc -O coff -o ../bin/launch.res)
 $CXX -O2 -std=c++17 -mwindows -static -static-libgcc -static-libstdc++ -Wall \

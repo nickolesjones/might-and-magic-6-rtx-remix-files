@@ -299,6 +299,7 @@ static HHOOK kbHook = 0, msHook = 0;
 static bool swallowF10Up = false;
 static int keyQueue[64]; static int keyQHead = 0, keyQTail = 0;    // handled in the thread loop, not in the hook
 static bool openPauseRequested = false;
+void RegWorld_Note();
 static void ClickTrace(); static void StretchHook(); static void Snap_Tick(); static void LoadGame_Tick(); static void SaveDel_Tick(); static void CpRing_Tick(); static void Numpad_Tick();
 static bool openGameRequested = false, openGfxRequested = false, swallowEscUp = false, swallowF9Up = false;
 static void QueueKey(int vk) { int n = (keyQTail + 1) % 64; if (n != keyQHead) { keyQueue[keyQTail] = vk; keyQTail = n; } }
@@ -778,6 +779,7 @@ static DWORD WINAPI CompanionThread(LPVOID) {
         MouseLook_Tick();
         { static DWORD fvAt = 0; if (now - fvAt > 1000) { fvAt = now; FullViewMouse_Init(); } }
         Gfx_SkipNote();
+        RegWorld_Note();
         LoadGame_Tick();
         SaveDel_Tick();
         CpRing_Tick();
@@ -1116,7 +1118,8 @@ extern "C" void* WINAPI MM6DX9_Shared() { return (void*)&g_sh; }
 // needed); 0 = the enhancer as before
 static volatile LONG hdCalls = 0, hdDone = 0;
 int GpuWorld_RestorePick(); LONG GpuWorld_PickRestored();
-extern "C" int WINAPI MM6DX9_RestorePick() { return GpuWorld_RestorePick(); }   // 7.85 (MM6DX9Bridge.lua)
+int RegWorld_RestorePick(); void RegWorld_Note();
+extern "C" int WINAPI MM6DX9_RestorePick() { return GpuWorld_RestorePick() | RegWorld_RestorePick(); }   // 7.85 (MM6DX9Bridge.lua)
 extern "C" int WINAPI MM6DX9_HDWorld() {
     InterlockedIncrement(&hdCalls);
     if (GpuWorld_HDWorld(g_sh.hdW, g_sh.hdH, g_sh.hdPitch, (uint32_t)g_sh.hdCol, (uint32_t)g_sh.hdRef)) { InterlockedIncrement(&hdDone); return 1; }

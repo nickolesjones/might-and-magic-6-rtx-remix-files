@@ -71,7 +71,10 @@ static bool RegularFillWanted() {
     return cfg == 1 && g_cfg.dx9Output != 0 && g_cfg.ownHud && g_companion && !GpuWorld_Enabled();
 }
 bool GePresent_RegularFillWanted() { return RegularFillWanted(); }
-static RECT regBox = {0, 0, 0, 0}; static DWORD regAt = 0;   // where MM6's whole 640x480 frame would lie for that view
+static RECT regBox = {0, 0, 0, 0}; static DWORD regAt = 0;
+bool RegWorld_Image(const uint16_t** px, int* w, int* h); bool RegWorld_View(RECT& v);
+static HWND noGeWndFwd();
+bool GePresent_WndSize(int& w, int& h) { HWND h0 = noGeWndFwd(); RECT c; if (!h0 || !GetClientRect(h0, &c)) return false; w = c.right; h = c.bottom; return w > 0 && h > 0; }   // where MM6's whole 640x480 frame would lie for that view
 static bool NoGeRoute() {
     static int on = -1; if (on < 0) on = GetPrivateProfileIntA("Display", "NoEnhancerWorld", 1, (ExeDirPath() + "MM6_DX9.ini").c_str()) ? 1 : 0;
     if (!on || !remixMode || g_cfg.dx9Output == 0 || !(GpuWorld_Enabled() || RegularFillWanted())) return false;   // (7.77: the regular Direct3D 9 mode too)
@@ -89,6 +92,7 @@ static bool InGameView() {
 //  cursor's place in the window against MM6's own mouse (0x6A6120 x, 0x6A6124 y) - the whole window or the 4:3 middle,
 //  whichever puts MM6's mouse under the cursor; until it is known, Stretch (whole window) or the 4:3 middle.
 static int noGeBoxMode = -1; static DWORD noGeShownAt = 0; static HWND noGeWnd = 0;
+static HWND noGeWndFwd() { return noGeWnd ? noGeWnd : devWnd; }
 // 7.75: without the enhancer, the game view over the whole window - the world centred on the screen, MM6's 640x480
 //  interface not shown, MM6 DX9's own HUD over it. MM6's 3D view sits left of the middle of its frame; RTX Remix takes
 //  no off-centre camera, so the camera had to be turned (7.61) and everything upright leaned and swam towards one side
@@ -164,6 +168,26 @@ static bool NoGeFrame(HWND wnd, bool keyView) {
         RECT box, gfBox; NoGeShowBox(wnd, c, box, gfBox);
         const bool fill = !(GetAsyncKeyState(VK_RBUTTON) & 0x8000);   // (right button held: MM6's frame as it is, for its information boxes)
         int sx = 0, sy = 0, sw = W, sh = H, dx = box.left, dy = box.top, dw = box.right - box.left, dh = box.bottom - box.top;
+        // 7.88: outdoors MM6 drew the world at the window's size in passes (regworld.cpp): that picture, whole
+        const uint16_t* hpx = nullptr; int hw = 0, hh = 0; RECT hv;
+        if (fill && RegWorld_Image(&hpx, &hw, &hh) && RegWorld_View(hv)) {
+            double kx = c.right / (double)(hv.right - hv.left), ky = c.bottom / (double)(hv.bottom - hv.top);
+            regBox = RECT{(LONG)(-hv.left * kx), (LONG)(-hv.top * ky), (LONG)((640 - hv.left) * kx), (LONG)((480 - hv.top) * ky)};
+            regAt = GetTickCount(); noGeFullAt = regAt;
+            GpuWorld_SetFullView(false, 1.0f, gfBox, (int)c.right, (int)c.bottom);
+            struct { BITMAPINFOHEADER h; DWORD m[3]; } hb = {};
+            hb.h.biSize = sizeof(BITMAPINFOHEADER); hb.h.biWidth = hw; hb.h.biHeight = -hh; hb.h.biPlanes = 1; hb.h.biBitCount = 16; hb.h.biCompression = BI_BITFIELDS;
+            hb.m[0] = 0xF800; hb.m[1] = 0x07E0; hb.m[2] = 0x001F;
+            { static int said = 0; if (!said) { said = 1; Diag("Regular world: MM6's world drawn at %dx%d shown over the whole window (%ldx%ld)", hw, hh, c.right, c.bottom); } }
+            if (!csInit) { InitializeCriticalSection(&cs); csInit = true; }
+            EnterCriticalSection(&cs);
+            noGeFrameNow = true; noGeFullNow = true; regFrameNow = true;
+            bool ok = BlitShared(hpx, (const BITMAPINFO*)&hb, 0, 0, hw, hh, 0, 0, c.right, c.bottom, wnd);
+            if (ok) { noGeShownAt = GetTickCount(); noGeWnd = wnd; }
+            noGeFrameNow = false; noGeFullNow = false; regFrameNow = false;
+            LeaveCriticalSection(&cs);
+            if (ok) { g_diag.shownRemix++; Stat_Frame(); return true; }
+        }
         if (fill) {
             int vw = x2 - x1 + 1, vh = y2 - y1 + 1;
             double k = std::max(c.right / (double)vw, c.bottom / (double)vh);
