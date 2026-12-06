@@ -260,7 +260,9 @@ int Gfx_Get(int id);
 bool Gfx_Busy();
 void Menu_Refresh();
 void Menu_SetCanvas(int w, int h, bool premultiplied, bool backdrop);
-void Menu_SetLayoutWidth(int lw); bool Menu_IsChar();
+void Menu_SetLayoutWidth(int lw); bool Menu_IsChar(); bool Menu_IsWideSettings();
+// 8.53: a [Display] value of MM6_DX9.ini, read again when Settings changes one (DxIni_Set)
+int DxIni(const char* key, int def); void DxIni_Set(const char* key, int v);
 void Menu_CanvasSize(int& w, int& h);
 FARPROC RealDDraw(const char* name);
 void GF_LoadControls();

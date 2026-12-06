@@ -9,17 +9,23 @@
 static void CharClosing();
 enum Screen { SCR_NONE, SCR_PAUSE, SCR_SETTINGS, SCR_GAME, SCR_GE, SCR_CHAR };
 enum { TAB_PAD, TAB_KEYS, TAB_DISPLAY, TAB_GFX, TAB_COMBO };
+// 8.53: opened from the game menu's Settings button - the same settings, in that menu's marble and gold, drawn into the
+//  game's own picture at the window's shape; MM6 DX9's own settings first, then the Enhancer's
+static bool marble = false;
+static bool GeAbsent() { static int a = -1; if (a < 0) a = GetFileAttributesA((ExeDirPath() + "Scripts\\General\\MM6GraphicsEnhancer.lua").c_str()) == INVALID_FILE_ATTRIBUTES ? 1 : 0; return a == 1; }
 // visual order: companion mode has a Graphics tab for the MM6 Graphics Enhancer
 static int TabCountN() { return g_companion ? 5 : 4; }
 static int TabAt(int pos) {
     static const int gf[5] = {TAB_PAD, TAB_COMBO, TAB_KEYS, TAB_GFX, TAB_DISPLAY};
     static const int dx[4] = {TAB_PAD, TAB_COMBO, TAB_KEYS, TAB_DISPLAY};
+    static const int mb[5] = {TAB_DISPLAY, TAB_GFX, TAB_PAD, TAB_COMBO, TAB_KEYS};
+    if (marble && g_companion) return mb[pos % 5];
     return g_companion ? gf[pos % 5] : dx[pos % 4];
 }
 static int TabPos(int t) { for (int i = 0; i < TabCountN(); i++) if (TabAt(i) == t) return i; return 0; }
 static const char* TabName(int t) {
-    switch (t) { case TAB_PAD: return "Controller"; case TAB_COMBO: return "Combos"; case TAB_KEYS: return "Keyboard"; case TAB_GFX: return "Graphics"; }
-    return g_companion ? "Options" : "Display";
+    switch (t) { case TAB_PAD: return "Controller"; case TAB_COMBO: return "Combos"; case TAB_KEYS: return "Keyboard"; case TAB_GFX: return (marble || GeAbsent()) ? "Enhancer" : "Graphics"; }
+    return marble ? "MM6 DX9" : g_companion ? "Options" : "Display";
 }
 
 // ---- Graphics tab: MM6 Graphics Enhancer settings, applied live through MM6DX9Bridge.lua
@@ -99,6 +105,31 @@ static bool RtxConfSet(const char* key, bool on) {
     FILE* f = fopen(RtxConfPath().c_str(), "wb"); if (!f) return false;
     fwrite(out.data(), 1, out.size(), f); fclose(f); return true;
 }
+// 8.53: without the Graphics Enhancer its tab holds the Enhancer's features MM6 DX9 now makes itself ([Display] in
+//  MM6_DX9.ini); live ones are used at once, the others from the next start
+struct EnhRow { const char* key; const char* label; int n; const char* names[5]; int vals[5]; int def; bool live; const char* help; };
+static const EnhRow enhRows[] = {
+    {"HDTextures", "HD textures", 3, {"Automatic (on)", "Off", "On"}, {-1, 0, 1, 0, 0}, -1, false, "The Enhancer's high-resolution textures and sprites (MM6_DX9_Assets\\Textures) in the 3D world."},
+    {"Objects3D", "3D objects and buildings", 2, {"Off", "On"}, {0, 1}, 1, true, "Ships, barrels, the fountain, New Sorpigal's rebuilt buildings, bridges, docks, wells, signs, wall torches and the cook fire in 3D."},
+    {"GrassRange", "Grass distance", 4, {"Near", "Normal", "Far", "Very far"}, {1500, 2200, 3500, 6000}, 2200, true, "How far the 3D grass reaches around you. Further costs more frames."},
+    {"Reeds3D", "Reeds", 2, {"Flat pictures", "3D"}, {0, 1}, 1, true, "The reeds along the banks as real 3D blades, or as flat pictures."},
+    {"TreeSway", "Trees in the wind", 4, {"Still", "Gentle", "Normal", "Strong"}, {0, 50, 100, 150}, 100, true, "How much the trees and their leaves move."},
+    {"WaterWaves", "Waves on the water", 2, {"Off", "On"}, {0, 1}, 1, true, "Moving waves on the sea and lakes."},
+    {"OwnWeather", "Weather", 2, {"Always fair", "Changing"}, {0, 1}, 1, false, "Rain, storms with lightning, clouds and fair days - the Enhancer's kind of weather."},
+    {"WeatherSound", "Weather sound", 2, {"Off", "On"}, {0, 1}, 1, true, "Rain you can hear, heavier in a storm, and thunder after the lightning."},
+    {"ShoreSound", "Shore sound", 2, {"Off", "On"}, {0, 1}, 1, true, "The surf near the sea and the sound of streams near flowing water."},
+    {"NightLook", "Night", 4, {"MM6's original", "Dark", "Medium", "Bright"}, {0, 1, 2, 3}, 2, true, "How dark the night is in MM6's own (regular) picture. RTX Remix has its own night."},
+};
+static const int ENH_N = sizeof(enhRows) / sizeof(enhRows[0]);
+static bool EnhTab() { return GeAbsent(); }
+static int EnhIndex(const EnhRow& r) { int v = DxIni(r.key, r.def); for (int i = 0; i < r.n; i++) if (r.vals[i] == v) return i; return -1; }
+static std::string EnhValue(const EnhRow& r) { int i = EnhIndex(r); return i >= 0 ? r.names[i] : std::to_string(DxIni(r.key, r.def)); }
+static std::string EnhChange(const EnhRow& r, int dir) {
+    int i = EnhIndex(r); if (i < 0) i = dir > 0 ? -1 : 0;
+    i = ((i + dir) % r.n + r.n) % r.n;
+    DxIni_Set(r.key, r.vals[i]);
+    return std::string(r.label) + ": " + r.names[i] + (r.live ? "  - used at once." : "  - used from the next start.");
+}
 // what the tab lists: ids >= 0 = gfxRows (the enhancer's), -1 - k = rtxRows[k]
 static std::vector<int> gfxVis;
 static void BuildGfxVis() {
@@ -150,10 +181,12 @@ static const COLORREF C_ACCENT = RGB(232, 196, 110), C_ACCENT_DARK = RGB(26, 20,
 
 static int g_lw = MENU_W;   // 7.99: the character screen's layout width (units at 960 high) follows the window
 bool Menu_IsOpen() { return screen != SCR_NONE; }
-bool Menu_IsChar() { return screen == SCR_CHAR; }
-static int LX() { return screen == SCR_CHAR ? g_lw : (int)MENU_W; }
+bool Menu_IsChar() { return screen == SCR_CHAR || (screen == SCR_SETTINGS && marble); }   // (8.53: drawn into the picture like it)
+bool Menu_IsWideSettings() { return screen == SCR_SETTINGS && marble; }
+static int LX() { return (screen == SCR_CHAR || (screen == SCR_SETTINGS && marble)) ? g_lw : (int)MENU_W; }
+static int MOx() { return marble && screen == SCR_SETTINGS ? std::max(0, (LX() - (int)MENU_W) / 2) : 0; }   // (the 1280-wide layout centred)
 static void Changed() { redraw = true; }
-static int RowCount() { if (dRows.empty()) BuildDisplayRows(); return tab == TAB_PAD ? PI_COUNT : tab == TAB_COMBO ? NUM_COMBOS : tab == TAB_KEYS ? g_numActions : tab == TAB_GFX ? GfxCount() : (int)dRows.size(); }
+static int RowCount() { if (dRows.empty()) BuildDisplayRows(); return tab == TAB_PAD ? PI_COUNT : tab == TAB_COMBO ? NUM_COMBOS : tab == TAB_KEYS ? g_numActions : tab == TAB_GFX ? (EnhTab() ? ENH_N : GfxCount()) : (int)dRows.size(); }
 void Menu_Refresh() { redraw = true; }
 
 static void BuildChoices() {
@@ -242,7 +275,8 @@ static void RevertResolution(const char* why) {
     status = why;
 }
 
-void Menu_Open() { settingsFromPause = false; OpenScreen(SCR_SETTINGS); }
+void Menu_Open() { settingsFromPause = false; marble = false; OpenScreen(SCR_SETTINGS); }
+void Menu_OpenWideSettings() { settingsFromPause = false; marble = true; tab = TAB_DISPLAY; sel = 0; scroll = 0; OpenScreen(SCR_SETTINGS); }
 void Menu_OpenPause() { pauseSel = 0; OpenScreen(SCR_PAUSE); }
 
 void Menu_Close() {
@@ -250,7 +284,7 @@ void Menu_Close() {
     if (screen == SCR_CHAR) CharClosing();
     if (screen == SCR_SETTINGS) ApplyLive();
     RevertResolution("Resolution restored.");
-    screen = SCR_NONE; listening = false;
+    screen = SCR_NONE; listening = false; marble = false;
     Cfg_RebuildKeymap();
     Cfg_Save();
     if (g_companion) { Companion_OnMenuClose(); return; }
@@ -607,6 +641,7 @@ static void Activate(int dir, bool fromAccept) {
         if (fromAccept) { field = (field + 1) % 3; }
         else CycleCombo(sel, dir);
     }
+    else if (tab == TAB_GFX && EnhTab()) { if (sel >= 0 && sel < ENH_N) status = EnhChange(enhRows[sel], dir); }
     else if (tab == TAB_GFX && sel < GfxCount() && gfxVis[sel] < 0) {
         const RtxRow& q = rtxRows[-1 - gfxVis[sel]];
         bool v = !RtxConfGet(q.key, q.def);
@@ -716,6 +751,7 @@ void Menu_Mouse(UINT msg, int x, int y, int wheel) {
         return;
     }
     if (msg == WM_MOUSEWHEEL) { sel += wheel > 0 ? -3 : 3; sel = std::max(0, std::min(sel, RowCount() - 1)); ClampSel(); Changed(); return; }
+    x -= MOx();
     int tw = g_companion ? 150 : 178, tx0 = PANEL_L + 40;
     int ht = -1;
     if (y >= TAB_T && y < TAB_B && x >= tx0 && x < tx0 + TabCountN() * (tw + 12)) ht = (x - tx0) / (tw + 12);
@@ -832,7 +868,7 @@ static int Prompt(int x, int y, const char* button, const char* label) {
         Text(x + w / 2, y + 3, b, fBadge, C_TEXT, DT_CENTER, w);
         x += w + 8;
     }
-    Text(x, y + 2, label, fSmall, C_DIM);
+    Text(x, y + 2, label, fSmall, marble ? RGB(40, 27, 10) : C_DIM);     // (8.53: dark ink on the marble)
     return x + TextW(label, fSmall) + 30;
 }
 
@@ -1054,40 +1090,9 @@ static std::string DisplayHelp(int row) {
     return "";
 }
 
-static void DrawSettings() {
-    { RECT dev = {0, 0, canvasW, canvasH}; ModifyWorldTransform(mdc, NULL, MWT_IDENTITY); FillRect(mdc, &dev, (HBRUSH)GetStockObject(BLACK_BRUSH));
-      XFORM xf = {(float)canvasW / LX(), 0, 0, (float)canvasH / MENU_H, 0, 0}; SetWorldTransform(mdc, &xf); }
-    GlassPanelEarly(PANEL_L, PANEL_T, PANEL_R, PANEL_B);
-    Text(PANEL_L + 44, PANEL_T + 30, "Settings", fTitle, C_ACCENT);
-    Text(PANEL_R - 44, PANEL_T + 44, settingsFromPause ? "Pause menu  >  Settings" : (g_companion ? "Back opens this menu" : "F11 / Back opens this menu"), fSmall, C_DIM, DT_RIGHT, 600);
-
-    // tabs as pills, with bumper hints
-    bool pad = Pad_InUse();
-    int tw = g_companion ? 150 : 178, tx = PANEL_L + 40;
-    for (int i = 0; i < TabCountN(); i++) {
-        int l = tx + i * (tw + 12);
-        bool s = TabAt(i) == tab;
-        if (s) RRect(l, TAB_T, l + tw, TAB_B, 46, C_ACCENT);
-        else if (i == hoverTab) RRect(l, TAB_T, l + tw, TAB_B, 46, RGB(44, 38, 30));
-        Text(l + tw / 2, TAB_T + 10, TabName(TabAt(i)), fTab, s ? C_ACCENT_DARK : C_DIM, DT_CENTER, tw);
-    }
+// (8.53: one row's words - shared by both looks of the settings screen; custom: the value has its own < > markers)
+static void RowStrings(int i, bool s, std::string& label, std::string& val, bool& changed, bool& cyc, bool& custom) {
     {
-        int x = tx + TabCountN() * (tw + 12) + 10;
-        if (pad) { Prompt(x, TAB_T + 10, "LB", ""); Prompt(x + 60, TAB_T + 10, "RB", "switch tab"); }
-        else Prompt(x, TAB_T + 10, "Tab", "switch tab");
-    }
-
-    int n = RowCount();
-    for (int v = 0; v < VISIBLE_ROWS; v++) {
-        int i = scroll + v; if (i >= n) break;
-        int y = ROWS_T + v * ROW_H;
-        bool s = i == sel;
-        if (s) {
-            RRect(PANEL_L + 30, y, PANEL_R - 34, y + ROW_H - 4, 18, listening ? RGB(92, 70, 32) : C_SEL);
-            RRect(PANEL_L + 30, y + 8, PANEL_L + 36, y + ROW_H - 12, 6, C_ACCENT);
-        }
-        std::string label, val; bool changed = false, cyc = false;
-        bool custom = false;            // value already formatted with its own < > markers
         if (tab == TAB_PAD) {
             label = g_padNames[i];
             std::string a1 = ShortBind(g_cfg.pad[i]), a2 = g_cfg.pad2[i] != BC_NONE ? ShortBind(g_cfg.pad2[i]) : "";
@@ -1109,6 +1114,7 @@ static void DrawSettings() {
             }
             custom = true;
         }
+        else if (tab == TAB_GFX && EnhTab()) { const EnhRow& r = enhRows[i]; label = r.label; val = EnhValue(r); cyc = true; changed = DxIni(r.key, r.def) != r.def; }
         else if (tab == TAB_GFX && i < (int)gfxVis.size() && gfxVis[i] < 0) {
             const RtxRow& q = rtxRows[-1 - gfxVis[i]]; label = std::string("RTX: ") + q.label; cyc = true;
             val = RtxConfGet(q.key, q.def) ? "On" : "Off";
@@ -1141,6 +1147,58 @@ static void DrawSettings() {
             changed = g_cfg.keyPhys[i] != g_actions[i].vk;
             if (changed) val += "   (was " + KeyName(g_actions[i].vk) + ")";
         } else { int d = DRow(i); label = DisplayLabel(d); val = DisplayValue(d); cyc = d < D_RESET; }
+    }
+}
+static std::string FooterInfo() {
+    std::string info = status;
+    if (info.empty() && tab == TAB_DISPLAY) info = DisplayHelp(DRow(sel));
+    if (info.empty() && tab == TAB_PAD) info = "Each button can do two things at once: action 1 + action 2. Switch between them with A / Enter.";
+    if (info.empty() && tab == TAB_COMBO) info = "Hold the first button, press the second. The held button still does its own action when tapped alone.";
+    if (info.empty() && tab == TAB_GFX && EnhTab()) { if (sel >= 0 && sel < ENH_N) info = std::string(enhRows[sel].help) + (enhRows[sel].live ? "" : "  (Used from the next start.)"); }
+    if (info.empty() && tab == TAB_GFX && !EnhTab()) {
+        if (!Gfx_Ready()) info = Gfx_Diagnosis();
+        else if (sel < (int)gfxVis.size()) info = gfxVis[sel] < 0 ? rtxRows[-1 - gfxVis[sel]].help : gfxRows[gfxVis[sel]].help;
+    }
+    if (info.empty() && tab == TAB_KEYS) info = g_companion ? "These are GrayFace patch bindings (MM6.ini). Changes apply the next time you start the game."
+                                                            : "Pick a game action and press your key. Keys already in use swap places.";
+    return info;
+}
+static void DrawSettingsMarble();
+static void DrawSettings() {
+    if (marble) { DrawSettingsMarble(); return; }
+    { RECT dev = {0, 0, canvasW, canvasH}; ModifyWorldTransform(mdc, NULL, MWT_IDENTITY); FillRect(mdc, &dev, (HBRUSH)GetStockObject(BLACK_BRUSH));
+      XFORM xf = {(float)canvasW / LX(), 0, 0, (float)canvasH / MENU_H, 0, 0}; SetWorldTransform(mdc, &xf); }
+    GlassPanelEarly(PANEL_L, PANEL_T, PANEL_R, PANEL_B);
+    Text(PANEL_L + 44, PANEL_T + 30, "Settings", fTitle, C_ACCENT);
+    Text(PANEL_R - 44, PANEL_T + 44, settingsFromPause ? "Pause menu  >  Settings" : (g_companion ? "Back opens this menu" : "F11 / Back opens this menu"), fSmall, C_DIM, DT_RIGHT, 600);
+
+    // tabs as pills, with bumper hints
+    bool pad = Pad_InUse();
+    int tw = g_companion ? 150 : 178, tx = PANEL_L + 40;
+    for (int i = 0; i < TabCountN(); i++) {
+        int l = tx + i * (tw + 12);
+        bool s = TabAt(i) == tab;
+        if (s) RRect(l, TAB_T, l + tw, TAB_B, 46, C_ACCENT);
+        else if (i == hoverTab) RRect(l, TAB_T, l + tw, TAB_B, 46, RGB(44, 38, 30));
+        Text(l + tw / 2, TAB_T + 10, TabName(TabAt(i)), fTab, s ? C_ACCENT_DARK : C_DIM, DT_CENTER, tw);
+    }
+    {
+        int x = tx + TabCountN() * (tw + 12) + 10;
+        if (pad) { Prompt(x, TAB_T + 10, "LB", ""); Prompt(x + 60, TAB_T + 10, "RB", "switch tab"); }
+        else Prompt(x, TAB_T + 10, "Tab", "switch tab");
+    }
+
+    int n = RowCount();
+    for (int v = 0; v < VISIBLE_ROWS; v++) {
+        int i = scroll + v; if (i >= n) break;
+        int y = ROWS_T + v * ROW_H;
+        bool s = i == sel;
+        if (s) {
+            RRect(PANEL_L + 30, y, PANEL_R - 34, y + ROW_H - 4, 18, listening ? RGB(92, 70, 32) : C_SEL);
+            RRect(PANEL_L + 30, y + 8, PANEL_L + 36, y + ROW_H - 12, 6, C_ACCENT);
+        }
+        std::string label, val; bool changed = false, cyc = false, custom = false;
+        RowStrings(i, s, label, val, changed, cyc, custom);
         Text(PANEL_L + 56, y + 6, label, fRow, s ? RGB(250, 236, 196) : C_TEXT, DT_LEFT, (tab == TAB_PAD || tab == TAB_COMBO) ? 290 : 440);
         if (s && listening) val = "press a key...";
         int vr = PANEL_R - 64;
@@ -1164,16 +1222,7 @@ static void DrawSettings() {
 
     int fy = ROWS_T + VISIBLE_ROWS * ROW_H + 12;
     RRect(PANEL_L + 30, fy, PANEL_R - 30, fy + 1, 1, C_LINE);
-    std::string info = status;
-    if (info.empty() && tab == TAB_DISPLAY) info = DisplayHelp(DRow(sel));
-    if (info.empty() && tab == TAB_PAD) info = "Each button can do two things at once: action 1 + action 2. Switch between them with A / Enter.";
-    if (info.empty() && tab == TAB_COMBO) info = "Hold the first button, press the second. The held button still does its own action when tapped alone.";
-    if (info.empty() && tab == TAB_GFX) {
-        if (!Gfx_Ready()) info = Gfx_Diagnosis();
-        else if (sel < (int)gfxVis.size()) info = gfxVis[sel] < 0 ? rtxRows[-1 - gfxVis[sel]].help : gfxRows[gfxVis[sel]].help;
-    }
-    if (info.empty() && tab == TAB_KEYS) info = g_companion ? "These are GrayFace patch bindings (MM6.ini). Changes apply the next time you start the game."
-                                                            : "Pick a game action and press your key. Keys already in use swap places.";
+    std::string info = FooterInfo();
     if (!info.empty()) Text(PANEL_L + 50, fy + 14, info, fSmall, status.empty() ? C_DIM : C_ACCENT, DT_LEFT, PANEL_R - PANEL_L - 100);
     int x = PANEL_L + 50, y = fy + 56;
     if (pad) {
@@ -1195,6 +1244,113 @@ static void DrawSettings() {
     ApplyAlpha(PANEL_L, PANEL_T, PANEL_R, PANEL_B, 248, 190);
 }
 
+
+
+// ================================================================== 8.53: the settings in the game menu's marble and gold
+// Laid out in the same 1280 x 960 units as the other look (the same rows, tabs and mouse places), centred in a layout as
+// wide as the window, over the game menu's marble wall with its gold frame; plates of lightened / darkened marble in gold
+// frames, gold lettering, the chosen row as the game menu's hot button.
+bool WideMenu_Marble(uint32_t* dst, int W, int H);
+static HFONT mfTitle, mfTab, mfRow, mfSmall; static bool mfMade = false;
+static void MarbleFonts() {
+    if (mfMade) return; mfMade = true;
+    auto mk = [](int h) { return CreateFontA(-h, 0, 0, 0, FW_BOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, ANTIALIASED_QUALITY, 0, "Georgia"); };
+    mfTitle = mk(70); mfTab = mk(27); mfRow = mk(25); mfSmall = mk(20);
+}
+static void MXform() { int ox = MOx(); XFORM xf = {(float)canvasW / LX(), 0, 0, (float)canvasH / MENU_H, (float)ox * canvasW / LX(), 0}; SetWorldTransform(mdc, &xf); }
+static void MDev(int l, int t, int r, int b, int& dl, int& dt, int& dr, int& db) {
+    int ox = MOx(); dl = (l + ox) * canvasW / LX(); dr = (r + ox) * canvasW / LX(); dt = t * canvasH / MENU_H; db = b * canvasH / MENU_H;
+    dl = std::max(0, dl); dt = std::max(0, dt); dr = std::min(canvasW, dr); db = std::min(canvasH, db);
+}
+static void MFrame(int l, int t, int r, int b, COLORREF c, int w) { for (int i = 0; i < w; i++) { HBRUSH br = CreateSolidBrush(c); RECT rc = {l + i, t + i, r - i, b - i}; FrameRect(mdc, &rc, br); DeleteObject(br); } }
+static void MGoldFrame(int l, int t, int r, int b, int w) {      // (in layout units: dark, gold, light gold, gold, dark - as the game menu's)
+    MFrame(l, t, r, b, RGB(70, 48, 16), w);
+    MFrame(l + w, t + w, r - w, b - w, RGB(196, 150, 60), w);
+    MFrame(l + 2 * w, t + 2 * w, r - 2 * w, b - 2 * w, RGB(255, 228, 140), 1);
+    MFrame(l + 2 * w + 1, t + 2 * w + 1, r - 2 * w - 1, b - 2 * w - 1, RGB(160, 112, 40), w);
+    MFrame(l + 3 * w + 1, t + 3 * w + 1, r - 3 * w - 1, b - 3 * w - 1, RGB(40, 30, 14), 1);
+}
+static void MPlate(int l, int t, int r, int b, float shade, int w = 2) {
+    GdiFlush(); int dl, dt, dr, db; MDev(l, t, r, b, dl, dt, dr, db);
+    for (int y = dt; y < db; y++) { uint32_t* row = px + (size_t)y * canvasW; for (int x = dl; x < dr; x++) { uint32_t c = row[x];
+        row[x] = (uint32_t)std::min(255, (int)(((c >> 16) & 255) * shade)) << 16 | (uint32_t)std::min(255, (int)(((c >> 8) & 255) * shade)) << 8 | (uint32_t)std::min(255, (int)((c & 255) * shade)); } }
+    if (w > 0) MGoldFrame(l, t, r, b, w);
+}
+static void MGold(const std::string& t, RECT r, HFONT f, bool hot, UINT al = DT_CENTER) {   // gold lettering: dark edge, deep gold, light top
+    SelectObject(mdc, f); UINT fl = al | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS;
+    SetTextColor(mdc, RGB(20, 12, 4));
+    for (int dy = -1; dy <= 1; dy++) for (int dx = -1; dx <= 1; dx++) { RECT q = r; OffsetRect(&q, dx + 1, dy + 1); DrawTextA(mdc, t.c_str(), -1, &q, fl); }
+    SetTextColor(mdc, hot ? RGB(220, 70, 40) : RGB(176, 124, 34)); DrawTextA(mdc, t.c_str(), -1, &r, fl);
+    RECT q = r; OffsetRect(&q, 0, -1); SetTextColor(mdc, hot ? RGB(255, 140, 90) : RGB(255, 222, 120)); DrawTextA(mdc, t.c_str(), -1, &q, fl);
+}
+static void MInk(const std::string& t, RECT r, HFONT f, COLORREF c, UINT al) { SelectObject(mdc, f); SetTextColor(mdc, c); DrawTextA(mdc, t.c_str(), -1, &r, al | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS); }
+static void DrawSettingsMarble() {
+    MarbleFonts();
+    ModifyWorldTransform(mdc, NULL, MWT_IDENTITY);
+    if (!WideMenu_Marble(px, canvasW, canvasH)) { RECT dev = {0, 0, canvasW, canvasH}; FillRect(mdc, &dev, (HBRUSH)GetStockObject(GRAY_BRUSH)); }
+    { int w = std::max(2, canvasH / 160);                       // the window's gold frame (device pixels)
+      auto fr = [&](int i, COLORREF c, int ww) { for (int k = 0; k < ww; k++) { HBRUSH br = CreateSolidBrush(c); RECT rc = {i + k, i + k, canvasW - i - k, canvasH - i - k}; FrameRect(mdc, &rc, br); DeleteObject(br); } };
+      fr(0, RGB(70, 48, 16), w); fr(w, RGB(196, 150, 60), w); fr(2 * w, RGB(255, 228, 140), std::max(1, w / 2)); fr(2 * w + std::max(1, w / 2), RGB(160, 112, 40), w); fr(3 * w + std::max(1, w / 2), RGB(40, 30, 14), std::max(1, w / 2)); }
+    MXform();
+    // title
+    MPlate(PANEL_L + 230, 22, PANEL_R - 230, 108, 1.08f, 3);
+    { RECT r = {PANEL_L + 230, 24, PANEL_R - 230, 106}; MGold("Settings", r, mfTitle, false); }
+    // tabs
+    int tw = g_companion ? 150 : 178, tx = PANEL_L + 40;
+    for (int i = 0; i < TabCountN(); i++) {
+        int l = tx + i * (tw + 12); bool sl = TabAt(i) == tab, hv = i == hoverTab;
+        MPlate(l, TAB_T, l + tw, TAB_B, sl ? 1.16f : hv ? 1.06f : 0.92f, 2);
+        RECT r = {l, TAB_T, l + tw, TAB_B}; MGold(TabName(TabAt(i)), r, mfTab, sl);
+    }
+    { bool pad = Pad_InUse(); int x = tx + TabCountN() * (tw + 12) + 10; if (pad) { Prompt(x, TAB_T + 10, "LB", ""); Prompt(x + 60, TAB_T + 10, "RB", "tab"); } else Prompt(x, TAB_T + 10, "Tab", "next tab"); }
+    // rows on a darker plate
+    int listB = ROWS_T + VISIBLE_ROWS * ROW_H;
+    MPlate(PANEL_L + 18, ROWS_T - 10, PANEL_R - 18, listB + 8, 0.86f, 3);
+    int n = RowCount();
+    for (int v = 0; v < VISIBLE_ROWS; v++) {
+        int i = scroll + v; if (i >= n) break;
+        int y = ROWS_T + v * ROW_H; bool s = i == sel;
+        std::string label, val; bool changed = false, cyc = false, custom = false;
+        RowStrings(i, s, label, val, changed, cyc, custom);
+        if (s && listening) val = "press a key...";
+        if (s) MPlate(PANEL_L + 30, y, PANEL_R - 34, y + ROW_H - 3, 1.22f, 1);
+        bool two = tab == TAB_PAD || tab == TAB_COMBO;
+        RECT lr = {PANEL_L + 50, y, PANEL_L + 50 + (two ? 300 : 460), y + ROW_H - 3};
+        RECT vr = {PANEL_L + (two ? 360 : 520), y, PANEL_R - 64, y + ROW_H - 3};
+        if (s) {
+            MGold(label, lr, mfRow, false, DT_LEFT);
+            if (cyc && !custom && !listening) { MGold("<  " + val + "  >", vr, mfRow, true, DT_RIGHT); }
+            else MGold(val, vr, mfRow, true, DT_RIGHT);
+        } else {
+            MInk(label, lr, mfRow, RGB(40, 27, 10), DT_LEFT);
+            MInk(val, vr, mfRow, changed ? RGB(120, 52, 18) : RGB(66, 46, 18), DT_RIGHT);
+        }
+    }
+    if (n > VISIBLE_ROWS) {
+        int th = (listB - ROWS_T) * VISIBLE_ROWS / n, ty = ROWS_T + (listB - ROWS_T - th) * scroll / std::max(1, n - VISIBLE_ROWS);
+        MPlate(PANEL_R - 30, ROWS_T, PANEL_R - 22, listB, 0.7f, 0);
+        MPlate(PANEL_R - 31, ty, PANEL_R - 21, ty + th, 1.25f, 1);
+    }
+    // what the row does, and the keys
+    int fy = listB + 16;
+    MPlate(PANEL_L + 18, fy, PANEL_R - 18, fy + 92, 0.95f, 2);
+    std::string info = FooterInfo();
+    if (!info.empty()) { RECT r = {PANEL_L + 40, fy + 6, PANEL_R - 40, fy + 46}; MInk(info, r, mfSmall, status.empty() ? RGB(40, 27, 10) : RGB(150, 50, 16), DT_LEFT); }
+    int x = PANEL_L + 40, y = fy + 52; bool pad = Pad_InUse();
+    if (pad) {
+        bool two = tab == TAB_PAD || tab == TAB_COMBO;
+        if (two) { x = Prompt(x, y, "A", "Next field"); x = Prompt(x, y, "D-pad", "Change"); } else x = Prompt(x, y, "A", tab == TAB_KEYS ? "Rebind" : "Change");
+        if (tab != TAB_DISPLAY && tab != TAB_GFX) x = Prompt(x, y, "X", tab == TAB_COMBO ? "Clear" : "Reset");
+        x = Prompt(x, y, "B", "Back");
+    } else {
+        if (tab == TAB_PAD || tab == TAB_COMBO) { x = Prompt(x, y, "Enter", "Next field"); x = Prompt(x, y, "< >", "Change"); x = Prompt(x, y, "Space", "Bind a key"); }
+        else { x = Prompt(x, y, "Enter", tab == TAB_KEYS ? "Rebind" : "Change"); if (tab != TAB_KEYS) x = Prompt(x, y, "< >", "Change"); }
+        if (tab != TAB_DISPLAY && tab != TAB_GFX) x = Prompt(x, y, "Del", tab == TAB_COMBO ? "Clear" : "Reset");
+        x = Prompt(x, y, "Esc", "Back to the game menu");
+    }
+    GdiFlush();
+    for (size_t k = 0, e = (size_t)canvasW * canvasH; k < e; k++) px[k] |= 0xFF000000u;   // (solid: it is the whole screen)
+}
 
 // ================================================================== 4.48: MM6 DX9's own game menu and graphics settings
 // An overlay of MM6 DX9's own (its design, not the Graphics Enhancer's artwork): drawn into this menu's picture and shown

@@ -289,7 +289,7 @@ static void WideChar_Mouse(UINT m, int cx, int cy, int wheel, int H) {
     wcQ[t % 64] = {m, x, y, wheel}; wcQt = t + 1;
 }
 static void OvUpdate() {
-    if (Menu_IsOpen() && Menu_IsChar() && g_cfg.charNew) { OvHide(); return; }   // (7.99: drawn into the picture)
+    if (Menu_IsOpen() && Menu_IsChar() && (g_cfg.charNew || Menu_IsWideSettings())) { OvHide(); return; }   // (8.53: the marble settings too)   // (7.99: drawn into the picture)
     if (!Menu_IsOpen() || !g_hwnd || !IsWindow(g_hwnd) || IsIconic(g_hwnd) || !Win_AppActive()) { OvHide(); return; }
     if (!OvCreate()) return;
     RECT cr; GetClientRect(g_hwnd, &cr);

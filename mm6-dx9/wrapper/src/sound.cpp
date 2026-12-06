@@ -11,6 +11,7 @@
 #include "common.h"
 #include <mmsystem.h>
 #include <vector>
+#include <list>
 #include <string>
 #include <cmath>
 #include <algorithm>
@@ -63,7 +64,7 @@ struct Loop {
 Loop rain, heavy, inside;
 std::vector<Wav> thunder; bool thunderTried = false;
 struct Clap { HWAVEOUT h = 0; WAVEHDR hd = {}; };
-std::vector<Clap> claps;
+std::list<Clap> claps;                    // (8.53: a list - the header Windows reads must stay where it is)
 DWORD clapAt = 0; bool lastFlash = false; float clapVol = 1;
 void LoadThunder() {
     if (thunderTried) return; thunderTried = true;
@@ -78,25 +79,27 @@ void LoadThunder() {
 void Clap1(float v) {
     if (thunder.empty()) return;
     const Wav& w = thunder[(size_t)(GetTickCount() / 7) % thunder.size()];
-    Clap c; if (waveOutOpen(&c.h, WAVE_MAPPER, &w.fmt, 0, 0, CALLBACK_NULL) != MMSYSERR_NOERROR) return;
+    claps.emplace_back(); Clap& c = claps.back();
+    if (waveOutOpen(&c.h, WAVE_MAPPER, &w.fmt, 0, 0, CALLBACK_NULL) != MMSYSERR_NOERROR) { claps.pop_back(); return; }
     c.hd.lpData = (LPSTR)w.data.data(); c.hd.dwBufferLength = (DWORD)w.data.size();
     waveOutPrepareHeader(c.h, &c.hd, sizeof c.hd); DWORD q = (DWORD)(std::max(0.0f, std::min(1.0f, v)) * 0xFFFF); waveOutSetVolume(c.h, q | (q << 16));
-    waveOutWrite(c.h, &c.hd, sizeof c.hd); claps.push_back(c);
+    waveOutWrite(c.h, &c.hd, sizeof c.hd);
 }
 // ---- 8.52: the shore - the surf near the sea (beach.wav: played through, a pause of 3-8 s, again) and the stream near
 //  flowing water (river.wav: copies overlapping 1.5 s, so it never breaks), louder the nearer, to the side it is on.
 //  Files: MM6_DX9_Assets\Sounds\beach.wav / river.wav, else the Enhancer's (Data\MM6GraphicsEnhancer-Beach.wav / -River.wav).
 struct Voice { HWAVEOUT h = 0; WAVEHDR hd = {}; DWORD start = 0, ms = 0; };
 struct Ambient {
-    Wav w; bool tried = false; std::vector<Voice> v; float vol = 0, pan = 0; DWORD nextAt = 0, quietSince = 0;
+    Wav w; bool tried = false; std::list<Voice> v; float vol = 0, pan = 0; DWORD nextAt = 0, quietSince = 0;
     void Load(const char* a, const char* b) { if (tried) return; tried = true; std::string p = Find(a); if (p.empty()) p = Find(b);
         if (!p.empty() && LoadWav(p, w)) Diag("Shore sound: %s", p.c_str()); }
     DWORD Ms() const { return w.fmt.nAvgBytesPerSec ? (DWORD)((uint64_t)w.data.size() * 1000 / w.fmt.nAvgBytesPerSec) : 0; }
     void Ears(Voice& x) { float l = vol * std::min(1.0f, 1 - pan * 0.7f), r = vol * std::min(1.0f, 1 + pan * 0.7f);
         DWORD L = (DWORD)(std::max(0.0f, std::min(1.0f, l)) * 0xFFFF), R = (DWORD)(std::max(0.0f, std::min(1.0f, r)) * 0xFFFF); waveOutSetVolume(x.h, L | (R << 16)); }
-    bool Start() { Voice x; if (waveOutOpen(&x.h, WAVE_MAPPER, &w.fmt, 0, 0, CALLBACK_NULL) != MMSYSERR_NOERROR) return false;
+    bool Start() { v.emplace_back(); Voice& x = v.back();
+        if (waveOutOpen(&x.h, WAVE_MAPPER, &w.fmt, 0, 0, CALLBACK_NULL) != MMSYSERR_NOERROR) { v.pop_back(); return false; }
         x.hd.lpData = (LPSTR)w.data.data(); x.hd.dwBufferLength = (DWORD)w.data.size(); waveOutPrepareHeader(x.h, &x.hd, sizeof x.hd);
-        Ears(x); waveOutWrite(x.h, &x.hd, sizeof x.hd); x.start = GetTickCount(); x.ms = Ms(); v.push_back(x); return true; }
+        Ears(x); x.start = GetTickCount(); x.ms = Ms(); waveOutWrite(x.h, &x.hd, sizeof x.hd); return true; }
     void Prune(bool all) { for (auto it = v.begin(); it != v.end();) { if (all || (it->hd.dwFlags & WHDR_DONE)) { waveOutReset(it->h); waveOutUnprepareHeader(it->h, &it->hd, sizeof it->hd); waveOutClose(it->h); it = v.erase(it); } else ++it; } }
     // target 0..1, the side (-1 left .. 1 right); overlap: the next copy that long before the end (0: one at a time, then a pause)
     void Tick(float target, float side, DWORD dt, DWORD overlap) {
@@ -124,8 +127,7 @@ static DWORD WINAPI Watch(LPVOID) {
         if (GetTickCount() - (DWORD)lastTick > 600) { EnterCriticalSection(&sndCs); rain.Set(0); heavy.Set(0); inside.Set(0); beach.Prune(true); beach.vol = 0; river.Prune(true); river.vol = 0; LeaveCriticalSection(&sndCs); } }
 }
 extern "C" int WINAPI MM6DX9_WxSoundTick() {
-    static int on = -1; if (on < 0) on = GetPrivateProfileIntA("Display", "WeatherSound", 1, (ExeDirPath() + "MM6_DX9.ini").c_str()) ? 1 : 0;
-    if (!on) return 0;
+    if (!DxIni("WeatherSound", 1)) { if (sndInit) { EnterCriticalSection(&sndCs); rain.Set(0); heavy.Set(0); inside.Set(0); LeaveCriticalSection(&sndCs); } return 0; }
     if (!sndInit) { InitializeCriticalSection(&sndCs); sndInit = true; HANDLE t = CreateThread(NULL, 0, Watch, NULL, 0, NULL); if (t) CloseHandle(t); }
     InterlockedExchange(&lastTick, (LONG)GetTickCount());
     struct Lk { Lk() { EnterCriticalSection(&sndCs); } ~Lk() { LeaveCriticalSection(&sndCs); } } lk;
@@ -152,8 +154,8 @@ extern "C" int WINAPI MM6DX9_WxSoundTick() {
     lastFlash = flash;
     if (clapAt && (int)(now - clapAt) >= 0) { clapAt = 0; Clap1(clapVol); }
     // the shore (outdoors, in the game; [Display] ShoreSound = 0 off)
-    static int shoreOn = -1; if (shoreOn < 0) shoreOn = GetPrivateProfileIntA("Display", "ShoreSound", 1, (ExeDirPath() + "MM6_DX9.ini").c_str()) ? 1 : 0;
-    if (shoreOn) {
+    if (!DxIni("ShoreSound", 1)) { beach.Tick(0, 0, 250, 0); river.Tick(0, 0, 250, 1500); }
+    else {
         beach.Load("beach.wav", "MM6GraphicsEnhancer-Beach.wav"); river.Load("river.wav", "MM6GraphicsEnhancer-River.wav");
         static DWORD lastS = 0; DWORD dt = lastS ? std::min<DWORD>(250, now - lastS) : 0; lastS = now;
         float sd, sx = 0, sy = 0, rd, rx = 0, ry = 0; bool ok = !indoor && master > 0 && Gfx_Shore(sd, sx, sy, rd, rx, ry);

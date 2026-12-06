@@ -1,4 +1,4 @@
-MM6 DX9 v8.52 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v8.53 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,22 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+SETTINGS IN THE GAME MENU; A CRASH IN THE SOUND FIXED (8.53)
+  - The game menu (Esc) has a new Settings button under the other six. It opens every setting in that menu's own
+    look - the marble wall, gold frames, gold lettering, the chosen row lit like the menu's buttons - at the window's
+    full size, in RTX Remix too. The tabs, in order:
+      * MM6 DX9      mode, display, resolution, frame rate, 3D world, controller cursor, pausing, intro videos ...
+      * Enhancer     with the Graphics Enhancer installed: its settings, as before. Without it: the Enhancer's
+                     features MM6 DX9 now makes itself - HD textures, 3D objects and buildings, grass distance, 3D
+                     reeds, trees in the wind, waves, weather, weather sound, shore sound and the night's look
+      * Controller, Combos, Keyboard   as before
+    The mouse, the keyboard (arrows, Enter, < >, Tab, Esc) and the controller (D-pad, A, B, LB / RB) all work as on
+    the other settings screen; Esc / B goes back to the game menu. Most Enhancer rows act at once (HD textures and
+    the weather from the next start - the row says so). F11 / Back still opens the settings screen as before.
+  - Fixed: a crash in Windows' sound driver (wdmaud.drv) a moment after a map loaded, from 8.52's shore sound. Each
+    sound handed to Windows kept its playing details in a place that could move while it played; now they stay put.
+    The thunder of 8.46 had the same flaw (rarely seen) and is fixed with it.
 
 STANDING ALONE: THE SOUND OF THE SHORE (8.52)
   - With the Enhancer off, the world outdoors now sounds like the Enhancer's did near water:

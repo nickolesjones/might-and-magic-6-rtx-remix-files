@@ -24,7 +24,8 @@ int RdI4(uint32_t a) { return IsBadReadPtr((void*)(uintptr_t)a, 4) ? INT32_MIN :
 struct Btn { const char* label; int mx, my; RECT r; };      // r: the new button in the window
 Btn gm[6] = {{"Resume Game", 127, 180, {}}, {"Controls", 349, 180, {}}, {"New Game", 127, 232, {}},
              {"Load Game", 349, 232, {}}, {"Save Game", 127, 286, {}}, {"Quit", 349, 286, {}}};
-const int NEUTRAL_X = 320, NEUTRAL_Y = 60;                  // the old screen's title: no button there
+const int NEUTRAL_X = 320, NEUTRAL_Y = 60;
+RECT gmSet = {};                                            // (8.53: Settings - MM6 DX9's own, opens its settings screen)                  // the old screen's title: no button there
 
 volatile LONG hoverX = -1, hoverY = -1;
 int lastW = 0, lastH = 0, lastHover = -2;
@@ -135,14 +136,15 @@ int Screen() { int s = RdI4(0x4BCDD8); return s; }
 void LayoutGM(int W, int H) {
     double u = H / 480.0;
     int bw = (int)(std::min(W * 0.36, 300 * u)), bh = (int)(46 * u), gap = (int)(16 * u);
-    int cx = W / 2, y0 = (int)(H * 0.47);
+    int cx = W / 2, y0 = (int)(H * 0.40);
     for (int i = 0; i < 6; i++) {
         int col = i % 2, row = i / 2;
         int l = col == 0 ? cx - gap / 2 - bw : cx + gap / 2, t = y0 + row * (bh + (int)(18 * u));
         gm[i].r = RECT{l, t, l + bw, t + bh};
     }
+    { int t = y0 + 3 * (bh + (int)(18 * u)); gmSet = RECT{cx - bw / 2, t, cx + bw / 2, t + bh}; }
 }
-int HoverGM() { POINT p = {hoverX, hoverY}; for (int i = 0; i < 6; i++) if (PtInRect(&gm[i].r, p)) return i; return -1; }
+int HoverGM() { POINT p = {hoverX, hoverY}; for (int i = 0; i < 6; i++) if (PtInRect(&gm[i].r, p)) return i; if (PtInRect(&gmSet, p)) return 6; return -1; }
 void TitlePlate(int W, double u, int uu, const char* big, const char* small, int top, int bottom) {
     int tw = (int)std::min(W * 0.86, 760 * u), tl = W / 2 - tw / 2;
     Plate(tl, top, tl + tw, bottom, 1.08f, uu);
@@ -164,6 +166,7 @@ void DrawGM(int W, int H) {
     int hot = HoverGM();
     HFONT fb = MakeFont(LabelFace(), (int)(34 * u), true);
     for (int i = 0; i < 6; i++) { const RECT& r = gm[i].r; Plate(r.left, r.top, r.right, r.bottom, i == hot ? 1.12f : 0.94f, uu); GoldText(gm[i].label, r, fb, i == hot, uu); }
+    { const RECT& r = gmSet; Plate(r.left, r.top, r.right, r.bottom, hot == 6 ? 1.12f : 0.94f, uu); GoldText("Settings", r, fb, hot == 6, uu); }
     DeleteObject(fb);
 }
 
@@ -1965,7 +1968,7 @@ bool WideMenu_Map(POINT c, double& mx, double& my) {
     InterlockedExchange(&hoverX, c.x); InterlockedExchange(&hoverY, c.y);
     int fx, fy; Mm6FreeSpot(fx, fy);
     mx = fx; my = fy;
-    if (shownScreen == 1) { for (int i = 0; i < 6; i++) if (PtInRect(&gm[i].r, c)) { mx = gm[i].mx; my = gm[i].my; } return true; }
+    if (shownScreen == 1) { for (int i = 0; i < 6; i++) if (PtInRect(&gm[i].r, c)) { mx = gm[i].mx; my = gm[i].my; } return true; }   // (Settings: the title spot - no MM6 button)
     if (shownScreen == 2 && kcShown) {                    // (8.43: the keyboard page - MM6's own spot, scaled back)
         double k = kcK > 0 ? kcK : 1; mx = (c.x - kcBox.left + 0.5) / k; my = (c.y - kcBox.top + 0.5) / k;
         mx = std::max(0.0, std::min(639.0, mx)); my = std::max(0.0, std::min(479.0, my));
@@ -2007,7 +2010,9 @@ bool WideMenu_Map(POINT c, double& mx, double& my) {
     return true;
 }
 // a click (button down) on a redrawn screen that is handled here (true: not passed on)
+void Menu_OpenWideSettings();
 bool WideMenu_Click(POINT c, bool down) {
+    if (WideMenu_Active() && shownScreen == 1 && PtInRect(&gmSet, c)) { if (down) Menu_OpenWideSettings(); return true; }   // (8.53)
     if (WideMenu_Active() && HouseScreen(shownScreen)) { int cmd = -1; AcquireSRWLockShared(&hsLock); for (auto& p : hsPlates) if (p.cmd >= 0 && PtInRect(&p.dst, c)) cmd = p.cmd; ReleaseSRWLockShared(&hsLock); if (cmd >= 0) { if (down) Gfx_Command(16, 0, cmd, 0, 0, nullptr); return true; } }   // (8.26: a school of the spell book)
     if (WideMenu_Active() && HouseScreen(shownScreen)) { bool e = false; AcquireSRWLockShared(&hsLock); for (auto& p : hsPlates) if (p.esc && PtInRect(&p.dst, c)) e = true; ReleaseSRWLockShared(&hsLock); if (e) { if (down) Pad_TapKey(BC_RAWKEY | VK_ESCAPE); return true; } }
     if (WideMenu_Active() && HouseScreen(shownScreen) && hsD.screen == shownScreen && !hsD.party.empty()) { bool h = false; for (auto& r : hsCards) if (PtInRect(&r, c)) h = true; if (h) { if (down) HouseCardClick(c); return true; } }
@@ -2069,3 +2074,6 @@ const uint32_t* WideMenu_Waiting(int W, int H, const char* text) {
     lastKey = ~0ull;
     return bits;
 }
+
+// 8.53: the marble wall for MM6 DX9's settings screen (menu.cpp), the same as these screens'
+bool WideMenu_Marble(uint32_t* dst, int W, int H) { if (!dst || W < 8 || H < 8) return false; MakeBg(W, H); memcpy(dst, bg.data(), (size_t)W * H * 4); return true; }

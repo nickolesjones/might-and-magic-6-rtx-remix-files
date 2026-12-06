@@ -3874,9 +3874,9 @@ static bool On() {
     static int on = -1;
     if (on < 0) {
         bool ge = GetFileAttributesA((ExeDirPath() + "Scripts\\General\\MM6GraphicsEnhancer.lua").c_str()) != INVALID_FILE_ATTRIBUTES;   // (it places its own)
-        on = !ge && GetPrivateProfileIntA("Display", "Objects3D", 1, (ExeDirPath() + "MM6_DX9.ini").c_str()) ? 1 : 0;
+        on = !ge ? 1 : 0;
     }
-    return on == 1;
+    return on == 1 && DxIni("Objects3D", 1) != 0;          // (8.53: switched in Settings at once)
 }
 static Kind* KindOf(const char* decName) {
     char n[33] = {}; for (int i = 0; i < 32 && decName[i]; i++) n[i] = (char)tolower((unsigned char)decName[i]);
@@ -4837,7 +4837,7 @@ static void TreeWorld(IDirect3DDevice9* d, const Bill& b) {
     W._11 = s * ca; W._12 = s * sa; W._21 = -s * sa; W._22 = s * ca; W._33 = s; W._41 = b.x; W._42 = b.y; W._43 = b.z; W._44 = 1;
     // 6.85: trees sway in the wind - the whole tree bends a little from its foot with the wind (a slow lean in the gusts,
     //  a quicker small rock of its own), the gusts running over the land. [Display] TreeSway = 0 ... 200 (percent, 100)
-    static int swayPct = -1; if (swayPct < 0) swayPct = std::max(0, std::min(200, (int)GetPrivateProfileIntA("Display", "TreeSway", 100, (ExeDirPath() + "MM6_DX9.ini").c_str())));
+    int swayPct = std::max(0, std::min(200, DxIni("TreeSway", 100)));
     if (swayPct > 0) {
         float t = (float)((double)(GetTickCount() % 3600000) / 1000.0), ph = ((h >> 14) & 1023) / 1023.0f * 6.2831853f;
         const float wxd = 0.92f, wyd = 0.38f;
@@ -4978,7 +4978,7 @@ static void Load() {
     //  enhancer's Grass setting as before)
     // 7.39: performance - the real grass only near you: [Display] GrassRange = 2200 (units; the ground's own green
     //  grass texture beyond). A larger number reaches further (heavier).
-    { int gr = (int)GetPrivateProfileIntA("Display", "GrassRange", 2200, (ExeDirPath() + "MM6_DX9.ini").c_str()); if (gr > 0 && range > 0) range = std::min(20000, gr); }
+    { int gr = DxIni("GrassRange", 2200); if (gr > 0 && range > 0) range = std::min(20000, gr); }
     if (!range) { Diag("GPU world: grass off (the enhancer's Grass setting)"); return; }
     file = CreateFileA(AssetPath("World", "Grass.bin", "MM6GraphicsEnhancer-Grass.bin").c_str(), GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_FLAG_RANDOM_ACCESS, NULL);
     if (file == INVALID_HANDLE_VALUE) { if (!g_cfg.realGrass) range = 0; else Diag("GPU world: real grass, range %d", range); return; }
@@ -5326,7 +5326,7 @@ static void DrawReeds3D(IDirect3DDevice9* d, float ex, float ey) {
 }
 static void DrawReeds(IDirect3DDevice9* d, float ex, float ey) {
     if (reeds.empty()) return;
-    { static int r3 = -1; if (r3 < 0) r3 = GetPrivateProfileIntA("Display", "Reeds3D", 1, (ExeDirPath() + "MM6_DX9.ini").c_str()) != 0;
+    { bool r3 = DxIni("Reeds3D", 1) != 0;
       if (r3) { DrawReeds3D(d, ex, ey); return; } }
     float aw, ah, ax, ay; if (!ReedTex(0, aw, ah, ax, ay)) return;
     float tsec = (float)((double)(GetTickCount() % 3600000) / 1000.0);
@@ -6448,7 +6448,7 @@ template <int SLOT> static void DrawWaterMotionT(IDirect3DDevice9* d, const std:
 //  (and in RTX Remix by its own light, reflections of the sky and refraction off them). Calm at the shore (in the
 //  shallowest water), fading to the flat surface 3400 - 4400 units off, so it meets the far water without a seam.
 //  [Display] WaterWaves = 0 for flat water; WaterWaveHeight = 100 (percent).
-static bool WaterWavesOn() { static int v = -1; if (v < 0) v = GetPrivateProfileIntA("Display", "WaterWaves", 1, (ExeDirPath() + "MM6_DX9.ini").c_str()) != 0; return v != 0; }
+static bool WaterWavesOn() { return DxIni("WaterWaves", 1) != 0; }
 static float WaterWaveScale() { static float v = -1; if (v < 0) v = std::max(0, std::min(400, (int)GetPrivateProfileIntA("Display", "WaterWaveHeight", 100, (ExeDirPath() + "MM6_DX9.ini").c_str()))) / 100.0f; return v; }
 static inline void SeaWave(float x, float y, float ts, float& h, float& gx, float& gy) {
     static const float A[5] = {4.5f, 3.0f, 1.8f, 0.0f, 0.0f}, L[5] = {1400, 980, 700, 340, 250},   // (7.21: long, low swells only - smooth, no shimmer)

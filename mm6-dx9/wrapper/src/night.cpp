@@ -32,7 +32,7 @@ const Look LOOKS[3] = {{0.19f, 1.5f}, {0.22f, 1.3f}, {0.20f, 0.8f}};
 const float DESAT = 0.3f; const int FULL_ROW = 20;
 
 int LookMode() {
-    if (look < 0) look = std::max(0, std::min(3, (int)GetPrivateProfileIntA("Display", "NightLook", 2, (ExeDirPath() + "MM6_DX9.ini").c_str())));
+    look = std::max(0, std::min(3, DxIni("NightLook", 2)));      // (8.53: switched in Settings at once)
     return look;
 }
 bool Ok(uint32_t a, size_t n) { return a && !IsBadWritePtr((void*)(uintptr_t)a, n); }
@@ -108,6 +108,7 @@ extern "C" int WINAPI MM6DX9_NightTick() {
     int q = 0;
     bool own = LookMode() > 0 && !GpuWorld_Enabled() && I4(0x6107D4) == 2 && I4(0x5F811C) == -1;
     if (own) q = (int)lroundf(Darkness() * 64);
+    static int lastLook = -1; if (LookMode() != lastLook) { if (lastLook >= 0 && appliedQ > 0) appliedQ = -1; lastLook = LookMode(); }   // (a new look: written again)
     if (q == appliedQ) return 0;
     EnterCriticalSection(&cs);
     int n = 0;

@@ -372,3 +372,19 @@ void Log(const char* fmt, ...) {
     FILE* f = fopen("MM6_DX9.log", "a"); if (!f) return;
     fputs(b, f); fputc('\n', f); fclose(f);
 }
+
+// 8.53: [Display] values that Settings can change while the game runs - kept, and read again after a change
+#include <map>
+#include <string>
+static SRWLOCK dxIniLock = SRWLOCK_INIT; static std::map<std::string, int> dxIniCache;
+int DxIni(const char* key, int def) {
+    AcquireSRWLockShared(&dxIniLock); auto it = dxIniCache.find(key); bool got = it != dxIniCache.end(); int v = got ? it->second : 0; ReleaseSRWLockShared(&dxIniLock);
+    if (got) return v;
+    v = (int)GetPrivateProfileIntA("Display", key, def, IniPath().c_str());
+    AcquireSRWLockExclusive(&dxIniLock); dxIniCache[key] = v; ReleaseSRWLockExclusive(&dxIniLock);
+    return v;
+}
+void DxIni_Set(const char* key, int v) {
+    WritePrivateProfileStringA("Display", key, std::to_string(v).c_str(), IniPath().c_str());
+    AcquireSRWLockExclusive(&dxIniLock); dxIniCache[key] = v; ReleaseSRWLockExclusive(&dxIniLock);
+}
