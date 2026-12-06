@@ -90,13 +90,15 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
 
-THE REGULAR MODE NO LONGER HELD TO 20 FRAMES A SECOND (8.57, TO BE TRIED)
-  - The regular mode (the GPU world) could sit at exactly 20 FPS / 50.0 ms. MM6 DX9 stands in for Windows' WaitMessage
-    (so the controller and the keep-active check run while MM6 waits) and slept up to 50 ms there each time; where
-    MM6's loop goes through it every frame, that held the whole game to 20 frames a second. It now waits at most 4 ms
-    (a key, the mouse, a timer or a paint still wake it at once).
-  - The render log says how often MM6 waits there: "MM6 waited for input N times a second". About 20 while playing
-    means this was the limit.
+THE REGULAR MODE NO LONGER DRAWN BY HAND UNDERNEATH (8.57, TO BE TRIED)
+  - Since 8.55 the regular mode is drawn by the graphics card - but only ddraw.dll knew. launch.exe still passed
+    [General] GpuWorld on to the bridge script, and after any crash its crash guard had set GpuWorld=0: then the script
+    let MM6 draw the whole world by hand every frame, in 640x480 pieces at the window's size (12 at 2560x1440), and
+    switched the Enhancer's world on - all of it under the GPU world's picture. The game sat at 15 - 20 frames a
+    second. Now the regular mode always counts as drawn by the graphics card: MM6's drawing of the world is skipped,
+    the crash guard no longer switches it off, and a GpuWorld=0 left in MM6_DX9.ini is set back to 1.
+  - MM6 DX9's stand-in for Windows' WaitMessage waits at most 4 ms (was 50 ms - 20 frames a second where MM6's loop
+    passes through it); the render log counts it: "MM6 waited for input N times a second".
 
 A MISSING 3D BUILDING FIXED; BUILT ON GITHUB; TESTED ON THE REAL MAPS (8.56)
   - Fixed: when one of the rebuilt buildings' data files (MM6GE_36_*3DData.lua) was missing, its old faces were still

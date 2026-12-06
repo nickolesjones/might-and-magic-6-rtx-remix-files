@@ -988,7 +988,12 @@ static void SyncIniFiles(const std::string& dir, bool companion) {
         if (GetPrivateProfileIntA("General", "GpuWorld", 1, ini.c_str()) == 0) { WritePrivateProfileStringA("General", "GpuWorld", "1", ini.c_str()); g_syncLog += "GPU world: back on\r\n"; }
     }
     if (remix && GetPrivateProfileIntA("General", "GpuWorld", 1, ini.c_str()) == 0) { WritePrivateProfileStringA("General", "GpuWorld", "1", ini.c_str()); g_syncLog += "RTX mode: GPU world on (RTX Remix needs the 3D geometry)\r\n"; }
-    bool gpuWorld = dxo != 0 && GetPrivateProfileIntA("General", "GpuWorld", 1, ini.c_str()) != 0;
+    // 8.57: the regular mode (1) is always drawn by the graphics card, as ddraw.dll has done since 8.55 - [General] GpuWorld
+    //  no longer counts there. It used to be passed on: with GpuWorld=0 (which the crash guard below wrote) the bridge
+    //  script let MM6 draw the whole world by hand, in 640x480 pieces at the window's size, under the GPU world's picture
+    //  - the game sat at 15 - 20 frames a second.
+    if (dxo == 1 && GetPrivateProfileIntA("General", "GpuWorld", 1, ini.c_str()) == 0) { WritePrivateProfileStringA("General", "GpuWorld", "1", ini.c_str()); g_syncLog += "Regular mode: always drawn by the graphics card (GpuWorld back to 1)\r\n"; }
+    bool gpuWorld = dxo != 0;
     bool d3dOnly = companion;                 // the enhancer's OpenGL renderer stays off: only Direct3D 9 draws
     if (companion && Exists(dir + "Scripts\\Global")) PatchGeMenuUnused(dir, gpuWorld);   // (7.57)
     // (7.77: in the regular Direct3D 9 mode too - MM6 DX9 shows the world without the enhancer there as in RTX mode)
@@ -1438,11 +1443,8 @@ static void CrashGuard(const std::string& dir, DWORD code, FILETIME logBefore, b
     }
     // Only Direct3D 9 draws (4.2) - after a crash the newest, experimental part is switched off instead: the 3D world
     // on the graphics card (pause menu > Options turns it back on)
-    if (Exists(dir + "MM6patch.dll") && GetPrivateProfileIntA("General", "GpuWorld", 1, ini.c_str()) != 0
-        && GetPrivateProfileIntA("General", "DirectX9Output", 1, ini.c_str()) != 2) {   // (RTX mode needs it)
-        WritePrivateProfileStringA("General", "GpuWorld", "0", ini.c_str());
-        what += "  - 3D world on the graphics card: off (MM6's own picture, still through Direct3D 9)\n";
-    }
+    // (8.57: no longer switches the 3D world on the graphics card off - the regular mode is always drawn by it (8.55), and
+    //  GpuWorld=0 only made MM6 draw the world by hand again underneath it)
     if (modeSet) {
         WritePrivateProfileStringA("Display", "ResolutionWidth", "0", ini.c_str());
         WritePrivateProfileStringA("Display", "ResolutionHeight", "0", ini.c_str());
