@@ -2683,12 +2683,12 @@ static uint32_t MapReadySig() {
 // ---- 8.52: the shore's sound (sound.cpp) - where the sea and the streams are, from MM6's own tile map: the sea is water
 //  joined to the map's edge, 600 tiles or more; a stream is other water at most 3 tiles across one way. Worked out once
 //  per map; asked every tick: the nearest of each to the party (distance, and the way to it).
-bool Gfx_Shore(float& seaD, float& seaX, float& seaY, float& rivD, float& rivX, float& rivY) {
-    seaD = rivD = 1e9f;
-    if (Rd<int32_t>(mm::INDOOR_OR_OUTDOOR) != 2) return false;
+static std::vector<uint8_t> shoreKind;                                 // per tile (y * 128 + x): 0 land, 1 sea, 2 stream, 3 other water
+static const uint8_t* ShoreKinds() {
+    if (Rd<int32_t>(mm::INDOOR_OR_OUTDOOR) != 2) return nullptr;
     uint32_t tm = Rd<uint32_t>(mm::OUTDOOR + 184); int nTiles = Rd<int32_t>(mm::TILEBIN); uint32_t tiles = Rd<uint32_t>(mm::TILEBIN + 4);
-    if (!Readable((void*)(uintptr_t)tm, 16384) || nTiles <= 0 || !Readable((void*)(uintptr_t)tiles, (size_t)nTiles * 0x1A)) return false;
-    static uint32_t sig = 0; static std::vector<uint8_t> kind;           // 0 land, 1 sea, 2 stream, 3 other water
+    if (!Readable((void*)(uintptr_t)tm, 16384) || nTiles <= 0 || !Readable((void*)(uintptr_t)tiles, (size_t)nTiles * 0x1A)) return nullptr;
+    static uint32_t sig = 0; std::vector<uint8_t>& kind = shoreKind;
     uint32_t h = 2166136261u; { const uint8_t* t = (const uint8_t*)(uintptr_t)tm; for (int i = 0; i < 16384; i += 7) { h ^= t[i]; h *= 16777619u; } h ^= tm ^ (uint32_t)nTiles; }
     if (h != sig || kind.size() != 16384) {
         sig = h; kind.assign(16384, 0);
@@ -2714,6 +2714,12 @@ bool Gfx_Shore(float& seaD, float& seaX, float& seaY, float& rivD, float& rivX, 
         int ns = 0, nr = 0; for (uint8_t k : kind) { ns += k == 1; nr += k == 2; }
         Diag("Shore sound: this map has %d sea tiles and %d stream tiles", ns, nr);
     }
+    return kind.data();
+}
+bool Gfx_Shore(float& seaD, float& seaX, float& seaY, float& rivD, float& rivX, float& rivY) {
+    seaD = rivD = 1e9f;
+    const uint8_t* kp = ShoreKinds(); if (!kp) return false;
+    const std::vector<uint8_t>& kind = shoreKind;
     float px = (float)Rd<int32_t>(mm::PARTY_X), py = (float)Rd<int32_t>(mm::PARTY_X + 4);
     int cx = (int)floorf(px / 512) + 64, cy = 64 - (int)ceilf(py / 512);
     for (int y = std::max(0, cy - 10); y <= std::min(127, cy + 10); y++)
@@ -5363,6 +5369,268 @@ static void DrawReeds(IDirect3DDevice9* d, float ex, float ey) {
     d->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_WRAP); d->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_WRAP);
     d->SetRenderState(D3DRS_ALPHATESTENABLE, at); d->SetRenderState(D3DRS_ALPHABLENDENABLE, ab); d->SetRenderState(D3DRS_CULLMODE, cm); d->SetRenderState(D3DRS_LIGHTING, lt);
 }
+
+// ================================================================ 8.54: wildlife (the Enhancer's 48_Birds / 50_Reeds, rebuilt)
+// The Enhancer's own pictures (MM6_DX9_Assets\World\*.bin, else Data\MM6GraphicsEnhancer-*.bin): a sheet of frames each
+// with its anchor (feet / waterline) and its mip levels, RGBA. Here they are real billboards in the 3D world (RTX Remix
+// lights them): water lilies on ponds, ducks on fresh water near the bank, dragonflies at the reeds by day, sparrows
+// pecking on the ground that fly off when the party comes near, small flocks crossing the sky, and now and then a whale
+// breaching in the open sea. By day only (lilies always), none in rain. [Display] Wildlife = 0 turns the animals off.
+namespace wild {
+struct Frame { Tex* t = nullptr; float w = 0, h = 0, ax = 0, ay = 0; };      // in units of the sheet's reference size
+struct Sheet { std::vector<Frame> f; bool tried = false; };
+static Sheet birdsS, ducksS, dflyS, whaleS, lilyS;
+static bool LoadSheet(Sheet& s, const char* name, const char* magic) {
+    if (s.tried) return !s.f.empty(); s.tried = true;
+    std::string ge = std::string("MM6GraphicsEnhancer-") + name + ".bin", own = std::string(name) + ".bin";
+    std::vector<uint8_t> f; if (FILE* fp = fopen(AssetPath("World", own.c_str(), ge.c_str()).c_str(), "rb")) { fseek(fp, 0, SEEK_END); long n = ftell(fp); fseek(fp, 0, SEEK_SET); if (n > 0 && n < (96 << 20)) { f.resize(n); if (fread(f.data(), 1, n, fp) != (size_t)n) f.clear(); } fclose(fp); }
+    if (f.size() < 40 || memcmp(f.data(), magic, 4)) { Diag("Wildlife: %s not there - none of them", own.c_str()); return false; }
+    int n = Get<int32_t>(f.data() + 4); float ref = std::max(1.0f, Get<float>(f.data() + 8)); size_t o = 12;
+    for (int i = 0; i < n && i < 256 && o + 28 <= f.size(); i++) {
+        float ax = Get<float>(f.data() + o + 8), ay = Get<float>(f.data() + o + 12); o += 16;
+        int m = Get<int32_t>(f.data() + o), w = Get<int32_t>(f.data() + o + 4), h = Get<int32_t>(f.data() + o + 8); o += 12;
+        if (w <= 0 || h <= 0 || o + (size_t)w * h * 4 > f.size()) break;
+        wl::Image im; im.w = w; im.h = h; im.px.resize((size_t)w * h); const uint8_t* src = f.data() + o;
+        for (size_t k = 0; k < im.px.size(); k++) { uint8_t a = src[k * 4 + 3]; im.px[k] = (uint32_t)(a >= 72 ? 255 : 0) << 24 | src[k * 4] << 16 | src[k * 4 + 1] << 8 | src[k * 4 + 2]; }
+        char key[32]; snprintf(key, sizeof key, "wild:%s:%d", name, i);
+        Frame fr; fr.t = Upload(key, im); fr.w = w / ref; fr.h = h / ref; fr.ax = ax / ref; fr.ay = ay / ref;
+        if (!fr.t || !fr.t->ok) fr.t = nullptr;
+        s.f.push_back(fr);
+        o += (size_t)w * h * 4;
+        for (int l = 1; l < m && o + 8 <= f.size(); l++) { int lw = Get<int32_t>(f.data() + o), lh = Get<int32_t>(f.data() + o + 4); o += 8 + (size_t)std::max(0, lw) * std::max(0, lh) * 4; }
+    }
+    Diag("Wildlife: %s - %d pictures", own.c_str(), (int)s.f.size());
+    return !s.f.empty();
+}
+static uint32_t Hs(uint32_t x) { x ^= x >> 16; x *= 0x7feb352dU; x ^= x >> 15; x *= 0x846ca68bU; x ^= x >> 16; return x; }
+static uint32_t rng = 12345; static float Rf() { rng = rng * 1664525u + 1013904223u; return (rng >> 8) / 16777216.0f; }
+static int KindAt(const uint8_t* k, float x, float y) { int tx = (int)floorf(x / 512) + 64, ty = 63 - (int)floorf(y / 512); if (tx < 0 || ty < 0 || tx > 127 || ty > 127) return -1; return k[ty * 128 + tx]; }
+static float WaterZ(float x, float y) {                                   // (the water tile's surface, as the 3D world lays it)
+    uint32_t hm = Rd<uint32_t>(mm::OUTDOOR + 180); if (!Readable((void*)(uintptr_t)hm, 16384)) return 0;
+    const uint8_t* h = (const uint8_t*)(uintptr_t)hm; int tx = (int)floorf(x / 512) + 64, ty = 63 - (int)floorf(y / 512);
+    tx = std::max(0, std::min(126, tx)); ty = std::max(0, std::min(126, ty));
+    return std::min(std::min(h[ty * 128 + tx], h[ty * 128 + tx + 1]), std::min(h[(ty + 1) * 128 + tx], h[(ty + 1) * 128 + tx + 1])) * 32.0f - 4;
+}
+static bool NearLand(const uint8_t* k, int tx, int ty) { for (int dy = -1; dy <= 1; dy++) for (int dx = -1; dx <= 1; dx++) { int x = tx + dx, y = ty + dy; if (x >= 0 && y >= 0 && x < 128 && y < 128 && k[y * 128 + x] == 0) return true; } return false; }
+static bool NearWater(const uint8_t* k, float x, float y, float r) { for (float dy = -r; dy <= r; dy += 256) for (float dx = -r; dx <= r; dx += 256) { int q = KindAt(k, x + dx, y + dy); if (q != 0) return true; } return false; }
+
+struct Lily { float x, y, z, rot, size; };
+struct Duck { int kind; float a, r, ph; };                                 // kind 0 drake 1 female 2 duckling; angle on the group's round
+struct DuckGroup { float cx, cy, z, r, speed, dir; std::vector<Duck> d; };
+struct Dfly { float hx, hy, hz, x, y, z, tx, ty, tz, t, vx, vy; int col; bool dart; };
+struct Bird { float x, y, z, vx, vy, vz, ph, peckAt; bool fly; };
+struct BirdGroup { float x, y, z; std::vector<Bird> b; bool flying = false; float flyT = 0; bool chirps; };
+struct Whale { bool on = false; float x, y, z, t = 0, dirX = 1; DWORD next = 0; };
+static std::vector<Lily> lilies; static std::vector<DuckGroup> ducks; static std::vector<Dfly> dflies; static std::vector<BirdGroup> groups;
+static std::vector<std::pair<float, float>> emptyUntil;                     // (an area left empty a while after its birds flew off)
+static std::vector<DWORD> emptyAt; static Whale whale; static uint32_t mapSig = 0; static DWORD lastMs = 0, nextFlock = 0, nextGroupTry = 0;
+static volatile LONG takeoffs = 0;
+static float nearDuck = 1e9f, nearDuckX = 0, nearDuckY = 0, nearBird = 1e9f, nearBirdX = 0, nearBirdY = 0;
+static bool On() { return DxIni("Wildlife", 1) != 0; }
+
+static void PlanMap(const uint8_t* k) {
+    lilies.clear(); ducks.clear(); dflies.clear(); groups.clear(); emptyUntil.clear(); emptyAt.clear(); whale = Whale();
+    // water lilies: ponds and lakes (not streams, not the sea), near the bank
+    for (int ty = 0; ty < 128; ty++) for (int tx = 0; tx < 128; tx++) {
+        if (k[ty * 128 + tx] != 3 || !NearLand(k, tx, ty)) continue;
+        uint32_t h = Hs(tx * 131 + ty * 977 + 5); if ((h & 255) > 70) continue;
+        int n = 1 + (h >> 8) % 3;
+        for (int i = 0; i < n && lilies.size() < 160; i++) {
+            uint32_t q = Hs(h + i * 7919);
+            float x = (tx - 64 + ((q & 1023) / 1024.0f)) * 512, y = (63 - ty + (((q >> 10) & 1023) / 1024.0f)) * 512;
+            if (KindAt(k, x, y) != 3) continue;
+            lilies.push_back({x, y, WaterZ(x, y) + 2, ((q >> 20) & 1023) / 1024.0f * 6.2831853f, 0.7f + ((q >> 4) & 63) / 63.0f * 0.6f});
+        }
+    }
+    // ducks: groups on fresh water near the bank
+    std::vector<int> bank; for (int i = 0; i < 16384; i++) if ((k[i] == 2 || k[i] == 3) && NearLand(k, i & 127, i >> 7)) bank.push_back(i);
+    int ng = std::min(10, (int)bank.size() / 25 + (bank.empty() ? 0 : 1));
+    for (int g = 0; g < ng; g++) {
+        int c = bank[Hs(g * 4099 + 17) % bank.size()]; float cx = ((c & 127) - 64 + 0.5f) * 512, cy = (63 - (c >> 7) + 0.5f) * 512;
+        DuckGroup dg; dg.cx = cx; dg.cy = cy; dg.z = WaterZ(cx, cy); dg.r = 120 + Rf() * 260; dg.speed = 18 + Rf() * 14; dg.dir = Rf() < 0.5f ? -1.0f : 1.0f;
+        float roll = Rf(); float base = Rf() * 6.28f;
+        if (roll < 0.15f) { int n = 8 + (int)(Rf() * 8); for (int i = 0; i < n; i++) dg.d.push_back({Rf() < 0.5f ? 0 : 1, base - i * 0.22f * dg.dir, (Rf() - 0.5f) * 60, Rf() * 8}); }
+        else if (roll < 0.40f) { dg.d.push_back({1, base, 0, 0}); int n = 3 + (int)(Rf() * 5); for (int i = 0; i < n; i++) dg.d.push_back({2, base - (i + 1) * 0.16f * dg.dir, 0, Rf() * 8}); }
+        else { int n = 1 + (int)(Rf() * 3); for (int i = 0; i < n; i++) dg.d.push_back({i == 1 ? 1 : (Rf() < 0.5f ? 0 : 1), base - i * 0.3f * dg.dir, (Rf() - 0.5f) * 40, Rf() * 8}); }
+        ducks.push_back(dg);
+    }
+    // dragonflies: at a third of the reed clumps, 1-2 each
+    for (size_t i = 0; i < reeds.size() && dflies.size() < 60; i++) {
+        if (Hs((uint32_t)i * 31 + 7) % 3) continue;
+        int n = 1 + (Hs((uint32_t)i) & 1);
+        for (int j = 0; j < n; j++) { const ReedC& r = reeds[i]; Dfly f; f.hx = r.x; f.hy = r.y; f.hz = r.z + 90; f.x = f.tx = r.x; f.y = f.ty = r.y; f.z = f.tz = f.hz; f.t = Rf() * 3; f.vx = 1; f.vy = 0; f.col = (int)(Rf() * 4) & 3; f.dart = false; dflies.push_back(f); }
+    }
+    Diag("Wildlife: %d water lilies, %d duck groups, %d dragonflies on this map", (int)lilies.size(), (int)ducks.size(), (int)dflies.size());
+}
+// a resting sparrow group: on open level ground, away from water, houses and trees, out of the party's way
+static bool GroundSpot(const uint8_t* k, float x, float y, float& z) {
+    if (KindAt(k, x, y) != 0 || NearWater(k, x, y, 400)) return false;
+    double g, g2, g3; if (!o3::GroundAt(x, y, g) || !o3::GroundAt(x + 60, y, g2) || !o3::GroundAt(x, y + 60, g3) || fabs(g2 - g) > 12 || fabs(g3 - g) > 12) return false;
+    int nm = Rd<int32_t>(mm::OUTDOOR + 176); uint32_t mp = Rd<uint32_t>(mm::OUTDOOR + 216);
+    if (nm > 0 && nm < 2000 && Readable((void*)(uintptr_t)mp, (size_t)nm * 0xBC))
+        for (int i = 0; i < nm; i++) { const uint8_t* b = (const uint8_t*)(uintptr_t)mp + (size_t)i * 0xBC;
+            if (x > Get<int32_t>(b + 0x7C) - 250 && x < Get<int32_t>(b + 0x88) + 250 && y > Get<int32_t>(b + 0x80) - 250 && y < Get<int32_t>(b + 0x8C) + 250) return false; }
+    for (const Bill& b : bills) if ((b.pid & 7) == 5 && fabsf(b.x - x) < 220 && fabsf(b.y - y) < 220) return false;
+    for (size_t i = 0; i < emptyUntil.size(); i++) if (GetTickCount() < emptyAt[i] && fabsf(emptyUntil[i].first - x) < 1200 && fabsf(emptyUntil[i].second - y) < 1200) return false;
+    z = (float)g; return true;
+}
+static void Tick(const uint8_t* k, float ex, float ey, float ez, float yaw) {
+    DWORD now = GetTickCount(); float dt = lastMs ? std::min(0.1f, (now - lastMs) / 1000.0f) : 0; lastMs = now;
+    if (dt <= 0) return;
+    int hour = Rd<int32_t>(0x908D20); bool day = hour >= 6 && hour < 20;
+    float c0, rain = 0, st; int md; bool rf, fl; if (!Gfx_Weather(c0, rain, st, md, rf, fl)) rain = 0;
+    bool active = On() && day && rain < 0.15f;
+    // ducks paddle round
+    nearDuck = 1e9f;
+    for (auto& g : ducks) {
+        float step = g.speed * dt / std::max(60.0f, g.r) * g.dir;
+        bool ok = true;
+        for (auto& d : g.d) { float na = d.a + step, rr = g.r + d.r; if (KindAt(k, g.cx + cosf(na) * rr, g.cy + sinf(na) * rr) == 0) ok = false; }
+        if (!ok) g.dir = -g.dir; else for (auto& d : g.d) d.a += step;
+        for (auto& d : g.d) d.ph += dt * 6;
+        if (active) { float dx = g.cx - ex, dy = g.cy - ey, dd = sqrtf(dx * dx + dy * dy); if (dd < nearDuck) { nearDuck = dd; nearDuckX = dd > 1 ? dx / dd : 0; nearDuckY = dd > 1 ? dy / dd : 0; } }
+    }
+    // dragonflies: hover, then dart to another spot near their reeds
+    for (auto& f : dflies) {
+        if (fabsf(f.hx - ex) > 4000 || fabsf(f.hy - ey) > 4000) continue;
+        f.t -= dt;
+        if (f.t <= 0) { float a = Rf() * 6.28f, r = 40 + Rf() * 220; f.tx = f.hx + cosf(a) * r; f.ty = f.hy + sinf(a) * r; f.tz = f.hz - 40 + Rf() * 110; f.t = 1.2f + Rf() * 2.8f; f.dart = true; }
+        float dx = f.tx - f.x, dy = f.ty - f.y, dz = f.tz - f.z, l = sqrtf(dx * dx + dy * dy + dz * dz);
+        if (l > 4) { float sp = std::min(l, 380.0f * dt); f.x += dx / l * sp; f.y += dy / l * sp; f.z += dz / l * sp; if (fabsf(dx) + fabsf(dy) > 1) { f.vx = dx; f.vy = dy; } }
+        else f.dart = false;
+    }
+    // sparrows on the ground; they fly off when the party comes near
+    nearBird = 1e9f;
+    if (active && now >= nextGroupTry && groups.size() < 5) {
+        nextGroupTry = now + 1500;
+        float a = yaw + 3.14159f + (Rf() - 0.5f) * 3.6f, r = 1800 + Rf() * 2200, x = ex + cosf(a) * r, y = ey + sinf(a) * r, z;   // (out of view: behind or to the side)
+        if (GroundSpot(k, x, y, z)) {
+            BirdGroup g; g.x = x; g.y = y; g.z = z; g.chirps = Rf() < 0.2f + 0.8f * (groups.empty() ? 1.0f : 0.0f) * 0.25f;
+            int n = 3 + (int)(Rf() * 5);
+            for (int i = 0; i < n; i++) { Bird b; float ba = Rf() * 6.28f, br = Rf() * 70; b.x = x + cosf(ba) * br; b.y = y + sinf(ba) * br; double gz; b.z = o3::GroundAt(b.x, b.y, gz) ? (float)gz : z; b.vx = b.vy = b.vz = 0; b.ph = Rf() * 10; b.peckAt = Rf() * 3; b.fly = false; g.b.push_back(b); }
+            groups.push_back(g);
+        }
+    }
+    // a flock crossing the sky now and then
+    if (!nextFlock) nextFlock = now + 20000 + (DWORD)(Rf() * 30000);
+    if (active && now >= nextFlock) {
+        nextFlock = now + 40000 + (DWORD)(Rf() * 50000);
+        if (nextFlock && lastMs) {
+            BirdGroup g; g.flying = true; g.flyT = 0; g.chirps = false; float a = Rf() * 6.28f, h = 500 + Rf() * 700, sx = ex - cosf(a) * 3500, sy = ey - sinf(a) * 3500;
+            int n = 3 + (int)(Rf() * 6);
+            for (int i = 0; i < n; i++) { Bird b; b.x = sx + (Rf() - 0.5f) * 300; b.y = sy + (Rf() - 0.5f) * 300; b.z = ez + h + (Rf() - 0.5f) * 120; b.vx = cosf(a) * 520; b.vy = sinf(a) * 520; b.vz = (Rf() - 0.5f) * 30; b.ph = Rf() * 10; b.peckAt = 0; b.fly = true; g.b.push_back(b); }
+            g.x = sx; g.y = sy; g.z = ez + h; groups.push_back(g);
+        }
+    }
+    for (auto it = groups.begin(); it != groups.end();) {
+        BirdGroup& g = *it; float dx = g.x - ex, dy = g.y - ey, dd = sqrtf(dx * dx + dy * dy);
+        if (!g.flying && (dd < 650 || !active)) {                         // off they go - steeply, away from the party
+            g.flying = true; g.flyT = 0; if (active) InterlockedIncrement(&takeoffs);
+            for (auto& b : g.b) { float ax = b.x - ex, ay = b.y - ey, l = std::max(1.0f, sqrtf(ax * ax + ay * ay)), side = (Rf() - 0.5f) * 1.2f;
+                b.vx = (ax / l - ay / l * side) * (380 + Rf() * 160); b.vy = (ay / l + ax / l * side) * (380 + Rf() * 160); b.vz = 240 + Rf() * 160; b.fly = true; b.ph = Rf() * 10; }
+            emptyUntil.push_back({g.x, g.y}); emptyAt.push_back(now + 180000 + (DWORD)(Rf() * 120000));
+        }
+        if (g.flying) {
+            g.flyT += dt;
+            for (auto& b : g.b) { b.x += b.vx * dt; b.y += b.vy * dt; b.z += b.vz * dt; b.vz *= (1 - 0.5f * dt); b.ph += dt * 14; }
+            float cx = 0, cy = 0; for (auto& b : g.b) { cx += b.x; cy += b.y; } if (!g.b.empty()) { g.x = cx / g.b.size(); g.y = cy / g.b.size(); }
+        } else {
+            for (auto& b : g.b) { b.peckAt -= dt; if (b.peckAt <= 0) b.peckAt = 0.4f + Rf() * 2.5f; b.ph += dt; }
+            if (g.chirps && dd < nearBird) { nearBird = dd; nearBirdX = dd > 1 ? dx / dd : 0; nearBirdY = dd > 1 ? dy / dd : 0; }
+        }
+        if (dd > 7000 || (g.flying && g.flyT > 14)) it = groups.erase(it); else ++it;
+    }
+    for (size_t i = 0; i < emptyAt.size();) { if (now > emptyAt[i]) { emptyAt.erase(emptyAt.begin() + i); emptyUntil.erase(emptyUntil.begin() + i); } else i++; }
+    // the whale: in the open sea, now and then, where the party looks
+    if (whale.on) { whale.t += dt; if (whale.t > 4.2f) { whale.on = false; whale.next = now + 180000 + (DWORD)(Rf() * 120000); } }
+    else if (active && now >= whale.next) {
+        whale.next = now + 30000;
+        if (Rf() < 0.5f) for (int tries = 0; tries < 12 && !whale.on; tries++) {
+            float a = yaw + (Rf() - 0.5f) * 0.9f, r = 5500 + Rf() * 7000, x = ex + cosf(a) * r, y = ey + sinf(a) * r;
+            bool open = true; for (int dy2 = -2; dy2 <= 2 && open; dy2++) for (int dx2 = -2; dx2 <= 2 && open; dx2++) if (KindAt(k, x + dx2 * 512, y + dy2 * 512) != 1) open = false;
+            if (open) { whale.on = true; whale.t = 0; whale.x = x; whale.y = y; whale.z = seaLevel; whale.dirX = Rf() < 0.5f ? -1.0f : 1.0f; }
+        }
+    }
+}
+// an upright picture facing the eye, its anchor at (x, y, z); size: world units per reference unit
+static void Quad(std::vector<wl::Vtx>& o, const Frame& f, float x, float y, float z, float size, bool mirror, float rx, float ry, float nx, float ny) {
+    float L = f.ax * size, R = (f.w - f.ax) * size, T = f.ay * size, B = (f.h - f.ay) * size, u0 = 0, u1 = 1;
+    if (mirror) { std::swap(L, R); u0 = 1; u1 = 0; }
+    wl::Vtx a(x - rx * L, y - ry * L, z + T, u0, 0), c(x + rx * R, y + ry * R, z + T, u1, 0), e(x + rx * R, y + ry * R, z - B, u1, 1), g(x - rx * L, y - ry * L, z - B, u0, 1);
+    for (wl::Vtx* t : {&a, &c, &e, &g}) { t->nx = nx; t->ny = ny; t->nz = 0.2f; }
+    o.push_back(a); o.push_back(c); o.push_back(e); o.push_back(a); o.push_back(e); o.push_back(g);
+}
+static void Draw(IDirect3DDevice9* d, float ex, float ey, float ez, float yaw) {
+    const uint8_t* k = ShoreKinds(); if (!k) return;
+    uint32_t sig = Rd<uint32_t>(mm::OUTDOOR + 184) ^ (uint32_t)reeds.size() * 2654435761u ^ (k[100] << 3) ^ (k[8000] << 7);
+    if (sig != mapSig) { mapSig = sig; PlanMap(k); }
+    Tick(k, ex, ey, ez, yaw);
+    LoadSheet(lilyS, "Lily", "LIL1"); bool on = On();
+    if (on) { LoadSheet(ducksS, "Ducks", "DCK1"); LoadSheet(dflyS, "Dragonfly", "DFL1"); LoadSheet(birdsS, "Birds", "BRD1"); LoadSheet(whaleS, "Whale", "WHL1"); }
+    std::map<Tex*, std::vector<wl::Vtx>> out;
+    float rx = sinf(yaw), ry = -cosf(yaw), nx = -cosf(yaw), ny = -sinf(yaw);
+    auto mirrorFor = [&](float vx, float vy) { return vx * rx + vy * ry < 0; };   // (the pictures look right: moving left on the screen, mirrored)
+    // lilies: flat on the water
+    if (!lilyS.f.empty() && lilyS.f[0].t) {
+        const Frame& f = lilyS.f[0]; auto& o = out[f.t];
+        for (const Lily& l : lilies) {
+            if (fabsf(l.x - ex) > 9000 || fabsf(l.y - ey) > 9000) continue;
+            float S = 170 * l.size, c = cosf(l.rot), s = sinf(l.rot);
+            float px[4] = {-f.ax, f.w - f.ax, f.w - f.ax, -f.ax}, py[4] = {-f.ay, -f.ay, f.h - f.ay, f.h - f.ay}, uu[4] = {0, 1, 1, 0}, vv[4] = {0, 0, 1, 1};
+            wl::Vtx q[4]; for (int i = 0; i < 4; i++) { float X = px[i] * S, Y = py[i] * S; q[i] = wl::Vtx(l.x + X * c - Y * s, l.y + X * s + Y * c, l.z, uu[i], vv[i]); q[i].nx = 0; q[i].ny = 0; q[i].nz = 1; }
+            o.push_back(q[0]); o.push_back(q[1]); o.push_back(q[2]); o.push_back(q[0]); o.push_back(q[2]); o.push_back(q[3]);
+        }
+    }
+    if (on) {
+        if (ducksS.f.size() >= 24) for (const auto& g : ducks) {
+            if (fabsf(g.cx - ex) > 8000 || fabsf(g.cy - ey) > 8000) continue;
+            for (const auto& dk : g.d) {
+                float rr = g.r + dk.r, x = g.cx + cosf(dk.a) * rr, y = g.cy + sinf(dk.a) * rr;
+                float vx = -sinf(dk.a) * g.dir, vy = cosf(dk.a) * g.dir;
+                const Frame& f = ducksS.f[dk.kind * 8 + ((int)dk.ph & 7)]; if (!f.t) continue;
+                Quad(out[f.t], f, x, y, g.z + 1, 100, mirrorFor(vx, vy), rx, ry, nx, ny);
+            }
+        }
+        if (dflyS.f.size() >= 32) { int fr = (int)(GetTickCount() / 28) & 7;
+            for (const auto& f2 : dflies) {
+                if (fabsf(f2.x - ex) > 3500 || fabsf(f2.y - ey) > 3500) continue;
+                const Frame& f = dflyS.f[f2.col * 8 + ((fr + (int)(f2.hx)) & 7)]; if (!f.t) continue;
+                Quad(out[f.t], f, f2.x, f2.y, f2.z, 15, mirrorFor(f2.vx, f2.vy), rx, ry, nx, ny);
+            } }
+        if (birdsS.f.size() >= 11) for (const auto& g : groups)
+            for (const auto& b : g.b) {
+                int fi; if (b.fly) fi = 3 + ((int)b.ph % 8); else fi = b.peckAt < 0.35f ? 1 : 0;
+                const Frame& f = birdsS.f[fi]; if (!f.t) continue;
+                bool m = b.fly ? mirrorFor(b.vx, b.vy) : (((int)(b.x * 7 + b.y)) & 1);
+                Quad(out[f.t], f, b.x, b.y, b.z, 26, m, rx, ry, nx, ny);
+            }
+        if (whale.on && !whaleS.f.empty()) {
+            int fi = std::min((int)whaleS.f.size() - 1, (int)(whale.t / 4.2f * whaleS.f.size()));
+            const Frame& f = whaleS.f[fi]; if (f.t) Quad(out[f.t], f, whale.x, whale.y, whale.z, 1300, whale.dirX < 0, rx, ry, nx, ny);
+        }
+    }
+    if (out.empty()) return;
+    DWORD at, ab, cm, lt, ar; d->GetRenderState(D3DRS_ALPHATESTENABLE, &at); d->GetRenderState(D3DRS_ALPHABLENDENABLE, &ab); d->GetRenderState(D3DRS_CULLMODE, &cm); d->GetRenderState(D3DRS_LIGHTING, &lt); d->GetRenderState(D3DRS_ALPHAREF, &ar);
+    d->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE); d->SetRenderState(D3DRS_ALPHATESTENABLE, TRUE); d->SetRenderState(D3DRS_ALPHAREF, 0x80); d->SetRenderState(D3DRS_ALPHAFUNC, D3DCMP_GREATEREQUAL);
+    d->SetRenderState(D3DRS_CULLMODE, D3DCULL_NONE); d->SetRenderState(D3DRS_LIGHTING, FALSE);
+    d->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_SELECTARG1); d->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_TEXTURE);
+    d->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_SELECTARG1); d->SetTextureStageState(0, D3DTSS_ALPHAARG1, D3DTA_TEXTURE);
+    d->SetTextureStageState(0, D3DTSS_TEXTURETRANSFORMFLAGS, D3DTTFF_DISABLE);
+    d->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP); d->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
+    d->SetFVF(D3DFVF_XYZ | D3DFVF_NORMAL | D3DFVF_TEX1);
+    D3DMATRIX I = {}; I._11 = I._22 = I._33 = I._44 = 1; d->SetTransform(D3DTS_WORLD, &I);
+    for (auto& kv : out) if (!kv.second.empty()) { d->SetTexture(0, kv.first->t); DrawTris(d, kv.second); }
+    d->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_WRAP); d->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_WRAP);
+    d->SetRenderState(D3DRS_ALPHATESTENABLE, at); d->SetRenderState(D3DRS_ALPHABLENDENABLE, ab); d->SetRenderState(D3DRS_CULLMODE, cm); d->SetRenderState(D3DRS_LIGHTING, lt); d->SetRenderState(D3DRS_ALPHAREF, ar);
+    static DWORD said = 0; if (GetTickCount() - said > 20000) { said = GetTickCount(); Diag("Wildlife: %s - %d sparrow groups, whale %s", on ? "on" : "off ([Display] Wildlife=0)", (int)groups.size(), whale.on ? "breaching" : "away"); }
+}
+}  // namespace wild
+// (8.54, sound.cpp) the nearest duck group and resting sparrows (distance, the way to them), and take-offs since last asked
+bool Gfx_Wildlife(float& duckD, float& duckX, float& duckY, float& birdD, float& birdX, float& birdY, int& takeoffs) {
+    duckD = wild::nearDuck; duckX = wild::nearDuckX; duckY = wild::nearDuckY; birdD = wild::nearBird; birdX = wild::nearBirdX; birdY = wild::nearBirdY;
+    takeoffs = (int)InterlockedExchange(&wild::takeoffs, 0);
+    return GetTickCount() - wild::lastMs < 600 && Rd<int32_t>(mm::INDOOR_OR_OUTDOOR) == 2;
+}
 static void DrawGrass(IDirect3DDevice9* d, float ex, float ey, float yaw) {
     using namespace grass;
     if (g_cfg.dx9Output == 2 && C != &ctxMain && skyPassMode != 1) return;   // (4.90: RTX - the private picture is never seen; 6.03: but the sky check needs it)
@@ -7897,6 +8165,7 @@ static bool DrawImpl(IDirect3DDevice9* d, int vx, int vy, int vw, int vh, int fw
     if (where == 2 && !shotPass) DrawGrass(d, ex, ey, yaw);
     perf::Lap(perf::S_GRASS);
     if (where == 2 && skyPassMode != 1 && !shotPass) DrawReeds(d, ex, ey);
+    if (where == 2 && skyPassMode != 1 && !shotPass && C == &ctxMain) wild::Draw(d, ex, ey, ez, yaw);   // (8.54)
     perf::Lap(perf::S_REEDS);           // (6.55)                          // (6.02: in the sky check too - the sky was laid over grass)
     if (where == 2 && !shotPass) DrawClouds3D(d, ex, ey, ez);                       // (5.98: RTX - the clouds as 3D shapes)
     if (where == 2 && RtxWorldSkyOn()) DrawSkyWorld(d, ex, ey, ez);   // (5.94 / 6.05: the sky as a dome in the world, behind everything)

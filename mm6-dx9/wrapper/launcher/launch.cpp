@@ -1563,6 +1563,9 @@ static void MakeAssetsFolder(const std::string& dir) {
         each("thunder*.wav", data, a + "\\Sounds\\", false);
         take(data + "MM6GraphicsEnhancer-Beach.wav", a + "\\Sounds\\beach.wav");          // (8.52: the shore)
         take(data + "MM6GraphicsEnhancer-River.wav", a + "\\Sounds\\river.wav");
+        for (const char* nm : {"Birds", "Ducks", "Dragonfly", "Lily", "Whale"}) take(data + "MM6GraphicsEnhancer-" + nm + ".bin", a + "\\World\\" + nm + ".bin");   // (8.54: the wildlife)
+        take(data + "MM6GraphicsEnhancer-Ducks.wav", a + "\\Sounds\\ducks.wav"); take(data + "MM6GraphicsEnhancer-BirdChirp2.wav", a + "\\Sounds\\birdchirp.wav");
+        take(data + "MM6GraphicsEnhancer-BirdFlutter.wav", a + "\\Sounds\\birdflutter.wav");
         if (n) { FILE* lg = fopen((dir + "MM6_DX9_launch.log").c_str(), "ab"); if (lg) { fprintf(lg, "Assets: %d of the Graphics Enhancer's look files taken into MM6_DX9_Assets\r\n", n); fclose(lg); } }
     }
     FILE* f = fopen(note.c_str(), "wb"); if (!f) return;   // (8.47: rewritten each start - always the current list)
@@ -1575,6 +1578,8 @@ static void MakeAssetsFolder(const std::string& dir) {
           "Sounds\\thunder*.wav        thunder claps - any number: thunder1.wav, thunder2.wav, ...\r\n"
           "Sounds\\beach.wav         the surf, heard near the sea (played through, then a pause)\r\n"
           "Sounds\\river.wav         a stream, heard near flowing water (it loops)\r\n"
+          "Sounds\\ducks.wav, birdchirp.wav, birdflutter.wav   the ducks, resting sparrows, sparrows taking off\r\n"
+          "World\\Birds.bin, Ducks.bin, Dragonfly.bin, Lily.bin, Whale.bin   the wildlife's pictures\r\n"
           "Textures\\*.bitmaps.lod     HD textures (the 3D world / RTX Remix)\r\n"
           "Textures\\hd.sprites.lod    HD sprites, with Textures\\HDSprites.tsv (name, scale)\r\n"
           "Textures\\TextureToggle.tsv texture name aliases\r\n"

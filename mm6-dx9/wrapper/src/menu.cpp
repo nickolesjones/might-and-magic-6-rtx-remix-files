@@ -118,6 +118,7 @@ static const EnhRow enhRows[] = {
     {"OwnWeather", "Weather", 2, {"Always fair", "Changing"}, {0, 1}, 1, false, "Rain, storms with lightning, clouds and fair days - the Enhancer's kind of weather."},
     {"WeatherSound", "Weather sound", 2, {"Off", "On"}, {0, 1}, 1, true, "Rain you can hear, heavier in a storm, and thunder after the lightning."},
     {"ShoreSound", "Shore sound", 2, {"Off", "On"}, {0, 1}, 1, true, "The surf near the sea and the sound of streams near flowing water."},
+    {"Wildlife", "Wildlife", 2, {"Off", "On"}, {0, 1}, 1, true, "Sparrows on the ground and crossing the sky, ducks on ponds and rivers, dragonflies at the reeds, now and then a whale at sea - by day, with their sounds. The water lilies stay."},
     {"NightLook", "Night", 4, {"MM6's original", "Dark", "Medium", "Bright"}, {0, 1, 2, 3}, 2, true, "How dark the night is in MM6's own (regular) picture. RTX Remix has its own night."},
 };
 static const int ENH_N = sizeof(enhRows) / sizeof(enhRows[0]);

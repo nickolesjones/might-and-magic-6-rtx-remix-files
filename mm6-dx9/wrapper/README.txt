@@ -1,4 +1,4 @@
-MM6 DX9 v8.53 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v8.54 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,24 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+STANDING ALONE: THE ENHANCER'S WILDLIFE (8.54)
+  - With the Enhancer off, the 3D world (RTX Remix / the GPU world) now has the Enhancer's wildlife, from its own
+    pictures - real pictures standing in the world, lit by RTX Remix:
+      * water lilies lying on ponds and lakes near the bank (never on streams or the sea) - always there
+      * ducks on fresh water near the bank: drakes and females alone, in pairs and threes, a mother with a line of
+        ducklings, now and then a flock of 8-15, each group paddling its own round and turning back at the shore
+      * dragonflies at a third of the reed clumps: hovering, then darting to the next spot
+      * sparrows pecking on open level ground (away from water, houses and trees), coming up out of view around you;
+        walk near and they fly off steeply, away from you, and the place stays empty for 3-5 minutes
+      * a small flock crossing the sky now and then
+      * in the open sea, now and then, a whale breaching where you look
+    The animals are out by day only (06:00-20:00) and not in the rain.
+  - Their sounds: the ducks quack near their group, resting sparrows chirp, and a flutter when they take off - from
+    the side they are on, following MM6's sound volume.
+  - launch.exe takes the Enhancer's pictures into MM6_DX9_Assets\World (Birds.bin, Ducks.bin, Dragonfly.bin,
+    Lily.bin, Whale.bin) and its recordings into Sounds (ducks.wav, birdchirp.wav, birdflutter.wav).
+  - Settings > Enhancer > Wildlife (or [Display] Wildlife = 0) turns the animals off at once; the lilies stay.
 
 SETTINGS IN THE GAME MENU; A CRASH IN THE SOUND FIXED (8.53)
   - The game menu (Esc) has a new Settings button under the other six. It opens every setting in that menu's own
