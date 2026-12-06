@@ -1,4 +1,4 @@
-MM6 DX9 v8.37 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v8.38 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,14 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+JANICE IN THE TOWN HALL, FOR REAL (8.38)
+  - From the town hall's dialog dump: Janice the clerk is one of the house's people (not MM6's shop keeper), and she
+    is also the house's owner by name. Her name, which MM6 writes under her face, was taken for the page's head, and
+    Frank Fairchild's name under his face was taken for a topic. The rows came out as Frank's face plus a "Frank
+    Fairchild" topic. A name written right under a person's face is now that face's label only, so the town hall
+    shows Frank Fairchild and Janice, each with their own picture. With nobody chosen, the head's portrait is the
+    person with the owner's name (Janice).
 
 THE RIGHT NAME AND FACE ON EVERY PERSON'S ROW (8.37)
   - In the town hall, Janice the clerk was missing and Frank Fairchild was shown twice: the rows took the names from

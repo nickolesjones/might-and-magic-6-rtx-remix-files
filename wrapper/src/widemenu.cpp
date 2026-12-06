@@ -565,12 +565,19 @@ HsData hsD; int hsSeq = -1; DWORD hsAt = 0; RECT scPlace = {};
 std::vector<std::string> SplitT(const std::string& s, char c) { std::vector<std::string> o; size_t a = 0; for (;;) { size_t b = s.find(c, a); o.push_back(s.substr(a, b == std::string::npos ? std::string::npos : b - a)); if (b == std::string::npos) break; a = b + 1; } return o; }
 std::string Trim(std::string s) { while (!s.empty() && (s.back() == ' ' || s.back() == '\n')) s.pop_back(); size_t i = 0; while (i < s.size() && (s[i] == ' ' || s[i] == '\n')) i++; return s.substr(i); }
 long Area(const RECT& r) { return (long)(r.right - r.left) * (r.bottom - r.top); }
+// 8.38: nobody chosen yet - the house's owner's face: the person with the owner's name (the town hall's Janice is one
+//  of its people, not MM6's shop keeper), the owner picture, else the first person
+int OwnerFacePic() {
+    if (!hsD.oName.empty()) for (auto& q : hsD.people) if (q.name == hsD.oName) return q.pic;
+    if (hsD.oPic > 0) return hsD.oPic;
+    return hsD.people.empty() ? 0 : hsD.people[0].pic;
+}
 // 8.37: the words MM6 writes on or just under a face button (the person's name)
 static std::string FaceName(const std::vector<HsText>& t, const RECT& b) {
     std::string best; int bestD = 9999;
     for (auto& x : t) {
         int cy = x.y + x.h / 2, cx = x.x + 10;
-        if (cx < b.left - 12 || cx > b.right + 12) continue;
+        if (cx < b.left - 50 || cx > b.right + 12) continue;   // (MM6 centres the names: their x is left of the face)
         if (cy < b.top + (b.bottom - b.top) / 2 || cy > b.bottom + 18) continue;
         int dd = abs(cy - b.bottom); if (dd < bestD && x.s.size() >= 2 && x.s.size() <= 40) { bestD = dd; best = x.s; }
     }
@@ -721,6 +728,11 @@ bool HsRead() {
         std::vector<HsText> topics;
         for (auto& x : texts) {
             bool inAny = false; int cy = x.y + x.h / 2;
+            // (8.38: a name MM6 writes under a person's face is that face's label - neither the head nor a topic; the
+            //  town hall's clerk Janice, also the house's owner by name, went to the head and Frank Fairchild was shown twice)
+            { bool label = false;
+              for (auto& b : btn) if (b.bottom - b.top >= 50 && b.right - b.left <= 110 && x.x + 10 >= b.left - 50 && x.x + 10 <= b.right + 12 && cy >= b.bottom - 6 && cy <= b.bottom + 18) label = true;
+              if (label) continue; }
             for (auto& b : btn) if (cy >= b.top - 2 && cy <= b.bottom + 2) inAny = true;
             // (8.23: the house's name and its owner's name / title are the head's, wherever MM6 writes them)
             auto low = [](std::string a) { for (char& c : a) c = (char)tolower((unsigned char)c); return a; };
@@ -808,7 +820,7 @@ bool HsRead() {
         if (exitI >= 0) { HsItem it; it.src = btn[exitI]; it.kind = 2; it.text = "Leave"; it.mp = POINT{(btn[exitI].left + btn[exitI].right) / 2, (btn[exitI].top + btn[exitI].bottom) / 2}; d.items.push_back(it); }
         d.free.erase(std::remove_if(d.free.begin(), d.free.end(), [&](const HsText& x) { for (auto& q : d.people) if (!q.name.empty() && x.s == q.name) return true; return false; }), d.free.end());
         }
-        hsD.items.swap(d.items); hsD.free.swap(d.free); hsD.party.swap(d.party); hsD.people.swap(d.people); hsD.gold = d.gold; hsD.food = d.food; hsD.speech.swap(d.speech); hsD.speechTop = d.speechTop; hsD.screen = d.screen; hsD.hscreen = d.hscreen; hsD.pic = d.pic; hsD.house = d.house; hsD.infoPage = d.infoPage; hsD.sbPage = d.sbPage; hsD.sbQuick = d.sbQuick; for (int i = 0; i < 9; i++) hsD.sbCount[i] = d.sbCount[i]; hsD.spells.swap(d.spells); hsD.quests.swap(d.quests); hsD.notes.swap(d.notes); hsD.mapName = d.mapName; hsD.goods.swap(d.goods); hsD.bag.swap(d.bag); hsD.raw.swap(d.raw); hsD.hour = d.hour; hsD.minute = d.minute; hsD.day = d.day; hsD.month = d.month; hsD.year = d.year;
+        hsD.items.swap(d.items); hsD.free.swap(d.free); hsD.party.swap(d.party); hsD.people.swap(d.people); hsD.gold = d.gold; hsD.food = d.food; hsD.speech.swap(d.speech); hsD.speechTop = d.speechTop; hsD.screen = d.screen; hsD.hscreen = d.hscreen; hsD.pic = d.pic; hsD.house = d.house; hsD.hName = d.hName; hsD.oName = d.oName; hsD.oTitle = d.oTitle; hsD.oPic = d.oPic; hsD.infoPage = d.infoPage; hsD.sbPage = d.sbPage; hsD.sbQuick = d.sbQuick; for (int i = 0; i < 9; i++) hsD.sbCount[i] = d.sbCount[i]; hsD.spells.swap(d.spells); hsD.quests.swap(d.quests); hsD.notes.swap(d.notes); hsD.mapName = d.mapName; hsD.goods.swap(d.goods); hsD.bag.swap(d.bag); hsD.raw.swap(d.raw); hsD.hour = d.hour; hsD.minute = d.minute; hsD.day = d.day; hsD.month = d.month; hsD.year = d.year;
     }
     // (8.16: the words of THIS place and THIS page of it only - 8.15 showed the last house's people and faces for a
     //  moment in the next one; until the new words arrive, the panel is empty)
@@ -1165,7 +1177,7 @@ void LayoutHouseNew(int W, int H) {
     int colW = colR - colL, pad = (int)(22 * k);
     hsTitle.clear(); hsSub.clear();
     for (size_t i = 0; i < hsD.free.size(); i++) { if (i == 0) hsTitle = hsD.free[i].s; else { if (!hsSub.empty()) hsSub += "\n"; hsSub += hsD.free[i].s; } }
-    bool face = (hsD.screen == 13 || hsD.screen == 4) && Portrait(hsD.pic > 0 ? hsD.pic : hsD.people.empty() ? 0 : hsD.people[0].pic);   // (8.25: no portrait on Rest / questions)   // (8.14: choosing whom to talk to: the owner's face)
+    bool face = (hsD.screen == 13 || hsD.screen == 4) && Portrait(hsD.pic > 0 ? hsD.pic : OwnerFacePic());   // (8.25: no portrait on Rest / questions)   // (8.14: choosing whom to talk to: the owner's face)
     std::vector<HsPlate> plates;
     for (double fk = 1.0; fk >= 0.5; fk -= 0.07) {
         plates.clear(); hsFontK = fk;
