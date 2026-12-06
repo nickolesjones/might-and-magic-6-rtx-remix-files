@@ -19,6 +19,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cstdlib>
+#include <functional>
 
 namespace obj3d {
 // ---- a small reader for the data files' Lua tables (numbers, strings, true/false, nested tables)
@@ -112,7 +113,8 @@ inline void Normal(const std::vector<std::array<double, 3>>& vs, double& nx, dou
     else if (fabs(nx) < 0.002 && fabs(ny) < 0.002) { nx = 0; ny = 0; nz = nz > 0 ? 1 : -1; }
 }
 // the models of a data table placed at (px, py, pz), turned by quarter (90 degree steps), into texture groups
-inline void Build(const Val& data, double px, double py, double pz, int quarter, std::map<std::string, Group>& out) {
+inline void Build(const Val& data, double px, double py, double pz, int quarter, std::map<std::string, Group>& out,
+                  const std::function<bool(const std::string&, double&, double&)>& sizeOf = nullptr) {
     const Val* models = data.get("models"); const Val* texs = data.get("textures");
     if (!models || models->type != 4) return;
     static const int C[4] = {1, 0, -1, 0}, S[4] = {0, 1, 0, -1};
@@ -139,7 +141,9 @@ inline void Build(const Val& data, double px, double py, double pz, int quarter,
             double nx, ny, nz; Normal(vs, nx, ny, nz);
             double NX = floor(nx * 65536 + 0.5), NY = floor(ny * 65536 + 0.5), NZ = floor(nz * 65536 + 0.5);
             double tw = 256, th = 256;
-            if (texs) if (const Val* sz = texs->get(bmp.c_str())) if (sz->arr.size() >= 2) { tw = sz->arr[0].n; th = sz->arr[1].n; }
+            bool known = false;
+            if (texs) if (const Val* sz = texs->get(bmp.c_str())) if (sz->arr.size() >= 2) { tw = sz->arr[0].n; th = sz->arr[1].n; known = true; }
+            if (!known && sizeOf) { double w2, h2; if (sizeOf(bmp, w2, h2)) { tw = w2; th = h2; } }   // (one of MM6's own textures)
             double ux, uy, uz, vx, vy, vz; UvDirs(NX, NY, NZ, ux, uy, uz, vx, vy, vz);
             std::vector<double> ul, vl; double umin = 1e30, umax = -1e30, vmin = 1e30, vmax = -1e30;
             for (auto& v : vs) { double u = ux * v[0] + uy * v[1] + uz * v[2], w = vx * v[0] + vy * v[1] + vz * v[2];

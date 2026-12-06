@@ -2679,6 +2679,7 @@ static uint32_t MapReadySig() {
     if (GetTickCount() - pendAt >= 400) settled = now;
     return settled;
 }
+namespace o3 { extern std::set<uint64_t> hiddenFacets; void PlanMapModels(uint32_t models, int nm); }
 static void BuildOutdoor(wl::Geo& g) {
     g.Clear(); shoreQ.clear(); nearWater.clear();
     uint32_t hm = Rd<uint32_t>(mm::OUTDOOR + 180), tm = Rd<uint32_t>(mm::OUTDOOR + 184);
@@ -3543,6 +3544,7 @@ static void BuildOutdoor(wl::Geo& g) {
                        nm, mBadModel, mFac, mOk, mNoId, mPast, nList, mNoTex, mEx.empty() ? "" : " - e.g.", mEx.c_str());
     }
     std::map<int, size_t> preModel; for (auto& kv : g.tris) preModel[kv.first] = kv.second.size();   // (7.45, below)
+    o3::PlanMapModels(models, nm);                                      // (8.49: the Enhancer's rebuilt buildings)
     for (int k = 0; k < nm; k++) {
         const uint8_t* b = (const uint8_t*)(uintptr_t)models + (size_t)k * 0xBC;
         int nv = Get<int32_t>(b + 0x44), nf = Get<int32_t>(b + 0x4C);
@@ -3550,7 +3552,7 @@ static void BuildOutdoor(wl::Geo& g) {
         if (nv <= 0 || nf <= 0 || nv > 10000 || nf > 10000) continue;
         if (!Readable((void*)(uintptr_t)vp, (size_t)nv * 12) || !Readable((void*)(uintptr_t)fp, (size_t)nf * 0x134)) continue;
         wl::AddModel(g, (const uint8_t*)(uintptr_t)fp, nf, (const uint8_t*)(uintptr_t)vp, nv, sizeOfId,
-                     [](int, const uint8_t* f) { return (int)Get<int16_t>(f + 0x110); });
+                     [k](int fi, const uint8_t* f) { return o3::hiddenFacets.count((uint64_t)k << 16 | (uint32_t)fi) ? -1 : (int)Get<int16_t>(f + 0x110); });
     }
     // 7.45: the water in the map's 3D objects (wells, fountains, ponds, pools) - its faces carry the map's water picture,
     //  and since 7.03 that picture's triangles were left to the one water surface, which is the ground's water only:
@@ -3838,6 +3840,124 @@ static bool Ready(Kind& k) {
         if (k.state < 0) Diag("3D objects: no data for \"%s\" (MM6GE_36_%s.lua) - its picture stays", k.dec, k.file);
     }
     return k.state == 1;
+}
+
+// ---- 8.49: the Enhancer's rebuilt buildings (36_Ships3D MODEL_KINDS), drawn here without it: each is recognised among
+//  the map's own models (name, facet count, size, the textures of a few known facets - as the Enhancer checks them), part
+//  of the old model is left out of the 3D world (roofs, posts, pens; MM6 keeps it - doors, signs and their clicks stay)
+//  and the new parts are drawn in the old model's place. New Sorpigal's temple, gate, tavern, stable, wall end, general
+//  store, bank, smithy, town hall, castle, training hall, tower, armour shop, mercenary guild, the harbour-road planters,
+//  the fountain basins and the peasant / plaster houses.
+struct MapPlace { Kind* k; float x, y, z; int q; };
+static std::vector<MapPlace> mapPlaces;                    // (rebuilt with the map's geometry)
+std::set<uint64_t> hiddenFacets;                            // model << 16 | facet
+static Kind mkinds[] = {
+    {"basin", "Basin3DData", false, false, {}}, {"cottage", "Cottage3DData", false, false, {}}, {"houseP2a", "HouseP2a3DData", false, false, {}},
+    {"temple", "Temple3DData", false, false, {}}, {"gate", "Gate3DData", false, false, {}}, {"tavern", "Tavern3DData", false, false, {}},
+    {"stable", "Stable3DData", false, false, {}}, {"wallend", "WallEnd3DData", false, false, {}}, {"genstore", "GenStore3DData", false, false, {}},
+    {"bank", "Bank3DData", false, false, {}}, {"smithy", "Smithy3DData", false, false, {}}, {"townhall", "TownHall3DData", false, false, {}},
+    {"castle", "Castle3DData", false, false, {}}, {"training", "Training3DData", false, false, {}}, {"tower", "Tower3DData", false, false, {}},
+    {"armory", "Armory3DData", false, false, {}}, {"merc", "Merc3DData", false, false, {}}, {"planter", "Planter3DData", false, false, {}}};
+static Kind* MK(const char* key) { for (auto& k : mkinds) if (!strcmp(k.dec, key)) return &k; return nullptr; }
+struct MModel { int idx; std::string name; int nf, nv; const uint8_t* f; const int32_t* v; int minX, minY, minZ, maxX, maxY, maxZ; };
+static std::string MmBmpName(int id) {
+    int n = Rd<int32_t>(mm::BITMAPS_LOD + 0x8EDC); if (id < 0 || id >= n) return "";
+    uint32_t e = mm::BITMAPS_LOD + 0x23C + id * 0x48; if (!Readable((void*)(uintptr_t)e, 16)) return "";
+    char nm[17] = {}; memcpy(nm, (void*)(uintptr_t)e, 16); return wl::Lower(nm);
+}
+static inline const uint8_t* Fc(const MModel& m, int i) { return m.f + (size_t)i * 0x134; }
+static inline std::string FTex(const MModel& m, int i) { return i >= 0 && i < m.nf ? MmBmpName(Get<int16_t>(Fc(m, i) + 0x110)) : ""; }
+static inline int FEv(const MModel& m, int i) { return Get<int16_t>(Fc(m, i) + 0x124); }
+static inline bool Is(const MModel& m, int i, const char* tex) { return FTex(m, i) == wl::Lower(tex); }
+static void HideList(int model, std::initializer_list<int> l) { for (int i : l) hiddenFacets.insert((uint64_t)model << 16 | (uint32_t)i); }
+static void HideRange(int model, int a, int b) { for (int i = a; i <= b; i++) hiddenFacets.insert((uint64_t)model << 16 | (uint32_t)i); }
+static void HideAll(const MModel& m, int except = -1) { for (int i = 0; i < m.nf; i++) if (i != except) hiddenFacets.insert((uint64_t)m.idx << 16 | (uint32_t)i); }
+static int ZBottom(const MModel& m) { int zb = INT32_MAX; for (int i = 0; i < m.nf; i++) { const uint8_t* f = Fc(m, i); int n = f[0x12E]; for (int k = 0; k < n && k < 20; k++) { int vi = Get<int16_t>(f + 0x20 + 2 * k); if (vi >= 0 && vi < m.nv) zb = std::min(zb, (int)m.v[vi * 3 + 2]); } } return zb == INT32_MAX ? m.minZ : zb; }
+static void Place(const char* key, float x, float y, float z, int q) { Kind* k = MK(key); if (k && Ready(*k)) mapPlaces.push_back({k, x, y, z, q}); }
+static float CX(const MModel& m) { return floorf((m.minX + m.maxX) / 2.0f + 0.5f); }
+static float CY(const MModel& m) { return floorf((m.minY + m.maxY) / 2.0f + 0.5f); }
+static void Cottage(const MModel& m, const char* key, const char* doorTex, int out) {
+    int door = -1; int zb = ZBottom(m);
+    for (int i = 0; i < m.nf; i++) if (Is(m, i, doorTex) && FEv(m, i) > 0) door = i;
+    if (door < 0) return;
+    const uint8_t* f = Fc(m, door); int n = f[0x12E]; int lo[3] = {INT32_MAX, INT32_MAX, INT32_MAX}, hi[3] = {INT32_MIN, INT32_MIN, INT32_MIN};
+    for (int k = 0; k < n && k < 20; k++) { int vi = Get<int16_t>(f + 0x20 + 2 * k); if (vi < 0 || vi >= m.nv) return; for (int a = 0; a < 3; a++) { lo[a] = std::min(lo[a], (int)m.v[vi * 3 + a]); hi[a] = std::max(hi[a], (int)m.v[vi * 3 + a]); } }
+    int nx = Get<int32_t>(f), ny = Get<int32_t>(f + 4), q = abs(nx) > abs(ny) ? (nx > 0 ? 0 : 2) : (ny > 0 ? 1 : 3);
+    float cx = (m.minX + m.maxX) / 2.0f, cy = (m.minY + m.maxY) / 2.0f, dx = (lo[0] + hi[0]) / 2.0f - cx, dy = (lo[1] + hi[1]) / 2.0f - cy;
+    static const int EX[4] = {1, 0, -1, 0}, EY[4] = {0, 1, 0, -1}, SX[4] = {0, 64, 0, -64}, SY[4] = {-64, 0, 64, 0};
+    if (hi[2] - lo[2] != 256 || fabsf(dx - EX[q] * out - SX[q]) > 2 || fabsf(dy - EY[q] * out - SY[q]) > 2) return;
+    HideAll(m); Place(key, floorf(cx + 0.5f), floorf(cy + 0.5f), (float)zb, q);
+}
+void PlanMapModels(uint32_t models, int nm) {
+    mapPlaces.clear(); hiddenFacets.clear();
+    if (!On()) return;
+    std::vector<MModel> ms;
+    for (int k = 0; k < nm; k++) {
+        const uint8_t* b = (const uint8_t*)(uintptr_t)models + (size_t)k * 0xBC;
+        MModel m; m.idx = k; char nm2[33] = {}; memcpy(nm2, b, 32); m.name = wl::Lower(nm2);
+        m.nv = Get<int32_t>(b + 0x44); m.nf = Get<int32_t>(b + 0x4C);
+        uint32_t vp = Get<uint32_t>(b + 0x48), fp = Get<uint32_t>(b + 0x54);
+        if (m.nv <= 0 || m.nf <= 0 || m.nv > 10000 || m.nf > 10000 || !Readable((void*)(uintptr_t)vp, (size_t)m.nv * 12) || !Readable((void*)(uintptr_t)fp, (size_t)m.nf * 0x134)) { m.nf = 0; }
+        m.f = (const uint8_t*)(uintptr_t)fp; m.v = (const int32_t*)(uintptr_t)vp;
+        m.minX = Get<int32_t>(b + 0x7C); m.minY = Get<int32_t>(b + 0x80); m.minZ = Get<int32_t>(b + 0x84);
+        m.maxX = Get<int32_t>(b + 0x88); m.maxY = Get<int32_t>(b + 0x8C); m.maxZ = Get<int32_t>(b + 0x90);
+        ms.push_back(m);
+    }
+    auto W = [](const MModel& m) { return m.maxX - m.minX; }; auto H = [](const MModel& m) { return m.maxY - m.minY; };
+    for (const MModel& a : ms) {
+        if (a.nf <= 0) continue;
+        const std::string& n = a.name;
+        if ((n == "fountain" || n == "fountainw") && a.nf == 25) { HideAll(a); Place("basin", CX(a), CY(a), (float)a.minZ, 0); }
+        else if (n.compare(0, 8, "hsep128f") == 0 && a.nf == 17) Cottage(a, "cottage", "STRDR", 128);
+        else if (n.compare(0, 6, "hsep2a") == 0 && a.nf == 19) Cottage(a, "houseP2a", "PXSTRDR", 256);
+        else if (n == "temples" && a.nf == 56 && W(a) == 1280 && H(a) == 1792) {
+            bool door = false; for (int i = 0; i < a.nf; i++) if (Is(a, i, "t1d1") && FEv(a, i) > 0) door = true;
+            if (door) { HideAll(a); Place("temple", CX(a), CY(a), (float)ZBottom(a), 0); }
+        } else if (n == "entrancen" && a.nf == 64 && W(a) == 704 && H(a) == 96) {
+            bool f0 = false, f1 = false; for (int i = 0; i < a.nf; i++) if (Is(a, i, "Sign128") && FEv(a, i) > 0) { if (Get<int32_t>(Fc(a, i) + 4) < 0) f0 = true; else f1 = true; }
+            if (f0 && f1) { HideAll(a); Place("gate", CX(a), CY(a), (float)ZBottom(a), 0); }
+        } else if (n == "tavbckw" && a.nf == 63 && W(a) == 1600 && H(a) == 1088) {
+            const MModel* fr = nullptr;
+            for (const MModel& m : ms) if (m.name == "tavfrntw" && m.nf == 61 && m.minZ == a.minZ && m.minX >= a.minX - 400 && m.maxX <= a.maxX && m.minY >= a.minY && m.maxY <= a.maxY) { fr = &m; break; }
+            if (fr && Is(a, 3, "BemOB2b") && Is(a, 6, "TAVRF") && Is(a, 60, "TAVRF") && Is(*fr, 0, "CedVWal1") && Is(*fr, 57, "BemOB2b")) {
+                HideList(a.idx, {3, 4, 5, 6, 7, 8, 60});
+                HideList(fr->idx, {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 21, 22, 23, 24, 25, 36, 57, 37, 38, 39, 40, 41, 42, 44, 45, 46});
+                Place("tavern", CX(a), CY(a), (float)a.minZ, 0);
+            }
+        } else if (n == "stablese" && a.nf == 54 && W(a) == 896 && H(a) == 896) {
+            if (Is(a, 48, "RHDR2") && FEv(a, 48) > 0 && Is(a, 3, "Pxshings") && Is(a, 46, "Pxshings")) {
+                HideList(a.idx, {3, 4}); HideRange(a.idx, 6, 22); HideRange(a.idx, 29, 47); Place("stable", CX(a), CY(a), (float)a.minZ, 0);
+            }
+        } else if (n == "wer" && a.nf == 17 && W(a) == 512 && H(a) == 64) {
+            if (Is(a, 5, "Tewd") && Is(a, 7, "Tewd") && Is(a, 15, "Tewd")) { HideList(a.idx, {5, 7, 15}); Place("wallend", CX(a), CY(a), (float)a.minZ, 0); }
+        } else if (n == "genstore" && a.nf == 58 && W(a) == 863 && H(a) == 512) {
+            if (Is(a, 34, "THLgDr") && FEv(a, 34) > 0 && Is(a, 5, "Pxshings") && Is(a, 11, "cbMxbrck")) { HideRange(a.idx, 5, 26); HideList(a.idx, {57}); Place("genstore", CX(a), CY(a), (float)a.minZ, 0); }
+        } else if (n == "banke" && a.nf == 60 && W(a) == 896 && H(a) == 512) {
+            if (Is(a, 26, "TAVLGDR") && FEv(a, 26) > 0 && Is(a, 54, "TAVRF") && Is(a, 57, "TAVRF")) { HideRange(a.idx, 4, 11); HideRange(a.idx, 49, 57); Place("bank", CX(a), CY(a), (float)a.minZ, 0); }
+        } else if (n == "blacksmw" && a.nf == 47 && W(a) == 1184 && H(a) == 640) {
+            if (Is(a, 4, "THSmDr") && FEv(a, 4) > 0 && Is(a, 16, "Pxshings") && Is(a, 20, "Pxshings") && Is(a, 21, "CedHWal1")) { HideRange(a.idx, 16, 21); Place("smithy", CX(a), CY(a), (float)a.minZ, 0); }
+        } else if (n == "towne" && a.nf == 61 && W(a) == 768 && H(a) == 896) {
+            if (Is(a, 4, "Plstrdr") && FEv(a, 4) > 0 && Is(a, 3, "T1wl4W") && Is(a, 24, "Pxshings")) { HideAll(a, 4); Place("townhall", CX(a), CY(a), (float)a.minZ, 0); }
+        } else if (n == "evilkc" && a.nf == 63 && W(a) == 1024 && H(a) == 704) {
+            bool ok = Is(a, 29, "D2LgDor") && Is(a, 17, "TDOORB"); for (int i = 49; i <= 60 && ok; i++) ok = Is(a, i, "mystryA");
+            const MModel *kl = nullptr, *kr = nullptr;
+            for (const MModel& m : ms) if (m.nf == 63 && m.minZ == a.minZ && fabsf((m.minY + m.maxY) / 2.0f - (a.minY + a.maxY) / 2.0f) < 400) { if (m.name == "evilkl" && !kl) kl = &m; if (m.name == "evilkr" && !kr) kr = &m; }
+            if (ok && kl && kr) { for (int i = 26; i <= 33; i++) ok = ok && Is(*kl, i, "mystryA"); for (int i = 21; i <= 28; i++) ok = ok && Is(*kr, i, "mystryA"); }
+            if (ok && kl && kr) { HideRange(a.idx, 49, 60); HideRange(kl->idx, 26, 33); HideRange(kr->idx, 21, 28); Place("castle", CX(a), CY(a), (float)a.minZ, 0); }
+        } else if (n == "traininge" && a.nf == 63 && W(a) == 896 && H(a) == 1152) {
+            if (Is(a, 36, "THLgDr") && FEv(a, 36) > 0 && Is(a, 54, "TRAINING")) { HideRange(a.idx, 38, 45); HideList(a.idx, {53}); Place("training", CX(a), CY(a), (float)a.minZ, 0); }
+        } else if (n == "antiflye3w" && a.nf == 59 && W(a) == 704 && H(a) == 704) {
+            if (Is(a, 30, "TAVRF") && Is(a, 15, "TAVWCTR") && Is(a, 53, "solid10") && FEv(a, 53) > 0) { HideRange(a.idx, 23, 37); HideList(a.idx, {43, 44}); Place("tower", CX(a), CY(a), (float)a.minZ, 0); }
+        } else if (n == "armoryw" && a.nf == 49 && W(a) == 752 && H(a) == 672) {
+            if (Is(a, 12, "Pxstrdr") && FEv(a, 12) > 0 && Is(a, 45, "armorpor") && Is(a, 25, "Pxshings")) { HideRange(a.idx, 13, 26); Place("armory", CX(a), CY(a), (float)a.minZ, 0); }
+        } else if (n == "mercn" && a.nf == 46 && W(a) == 768 && H(a) == 640) {
+            if (Is(a, 0, "RHDR2") && FEv(a, 0) > 0 && Is(a, 18, "Pxshings")) { HideRange(a.idx, 18, 28); HideRange(a.idx, 42, 45); Place("merc", CX(a), CY(a), (float)a.minZ, 0); }
+        } else if ((n == "wopl" || n == "wopr") && a.nf == 45 && W(a) == 1152 && H(a) == 160) {
+            if (Is(a, 9, "CrDFlr4")) { bool east = n == "wopl"; HideList(a.idx, {0, 39, 42}); HideRange(a.idx, 5, 17); HideRange(a.idx, 21, 27);
+                Place("planter", (float)(east ? a.minX + 1072 : a.minX + 80), (float)(a.minY + 80), (float)a.minZ, east ? 0 : 2); }
+        }
+    }
+    if (!mapPlaces.empty() || !hiddenFacets.empty()) Diag("3D objects: %u of the map's buildings rebuilt (%u of their old faces left out)", (unsigned)mapPlaces.size(), (unsigned)hiddenFacets.size());
 }
 }
 // the SFT frame of a group at a time (1/32 s), and its picture for a view direction (octant 0 = facing the eye)
@@ -4482,17 +4602,21 @@ static void DrawTrees(IDirect3DDevice9* d, const std::vector<Bill>& bl) {
 }
 // 8.48: the Enhancer's 3D objects at their decorations (o3::places, gathered with the sprites): built once per set of
 //  places (the map's), one draw per texture; a texture that cannot be found leaves that kind's pictures to MM6's sprites
+// (8.49: a texture's size in MM6 units for one the data does not list - MM6's own textures the new parts use)
+static bool TexSizeOf(const std::string& n, double& w, double& h) { Tex* t = NamedTex(n.c_str()); if (!t || t->uw <= 0 || t->uh <= 0) return false; w = t->uw; h = t->uh; return true; }
 static void DrawObjects3D(IDirect3DDevice9* d) {
-    if (o3::places.empty()) return;
+    if (o3::places.empty() && o3::mapPlaces.empty()) return;
     static std::map<std::string, obj3d::Group> geo; static std::map<std::string, std::vector<wl::Vtx>> vtx; static uint64_t sig = 0;
     uint64_t h = 1469598103934665603ull;
     for (auto& p : o3::places) { float k[4] = {p.x, p.y, p.z, (float)p.q}; const uint8_t* b = (const uint8_t*)k; for (int j = 0; j < 16; j++) { h ^= b[j]; h *= 1099511628211ull; } h ^= (uintptr_t)p.k; }
+    for (auto& p : o3::mapPlaces) { float k[4] = {p.x, p.y, p.z, (float)p.q}; const uint8_t* b = (const uint8_t*)k; for (int j = 0; j < 16; j++) { h ^= b[j]; h *= 1099511628211ull; } h ^= (uintptr_t)p.k * 3; }
     if (h != sig) {
         sig = h; geo.clear(); vtx.clear();
-        for (auto& p : o3::places) obj3d::Build(p.k->data, p.x, p.y, p.z, p.q, geo);
+        for (auto& p : o3::places) obj3d::Build(p.k->data, p.x, p.y, p.z, p.q, geo, TexSizeOf);
+        for (auto& p : o3::mapPlaces) obj3d::Build(p.k->data, p.x, p.y, p.z, p.q, geo, TexSizeOf);
         for (auto& g : geo) { auto& o = vtx[g.first]; o.reserve(g.second.v.size()); for (auto& t : g.second.v) { wl::Vtx w(t.x, t.y, t.z, t.u, t.v); w.nx = t.nx; w.ny = t.ny; w.nz = t.nz; o.push_back(w); } }
         size_t tris = 0; for (auto& g : geo) tris += g.second.v.size() / 3;
-        static DWORD said = 0; if (GetTickCount() - said > 10000) { said = GetTickCount(); Diag("3D objects: %u placed, %u textures, %u triangles", (unsigned)o3::places.size(), (unsigned)geo.size(), (unsigned)tris); }
+        static DWORD said = 0; if (GetTickCount() - said > 10000) { said = GetTickCount(); Diag("3D objects: %u placed (%u buildings), %u textures, %u triangles", (unsigned)(o3::places.size() + o3::mapPlaces.size()), (unsigned)o3::mapPlaces.size(), (unsigned)geo.size(), (unsigned)tris); }
     }
     DWORD cull, at, ab; d->GetRenderState(D3DRS_CULLMODE, &cull); d->GetRenderState(D3DRS_ALPHATESTENABLE, &at); d->GetRenderState(D3DRS_ALPHABLENDENABLE, &ab);
     d->SetRenderState(D3DRS_CULLMODE, D3DCULL_NONE); d->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE);

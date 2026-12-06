@@ -1,4 +1,4 @@
-MM6 DX9 v8.48 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v8.49 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,20 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+STANDING ALONE: THE ENHANCER'S 3D OBJECTS, PART 2 - NEW SORPIGAL'S REBUILT BUILDINGS (8.49)
+  - With the Enhancer off, the 3D world now also draws the Enhancer's rebuilt buildings. Each one is found among the
+    map's own buildings by the same checks the Enhancer makes (name, face count, size, the textures of a few known
+    faces), so on any other map, or a changed one, nothing is touched:
+      * the temple, the entrance gate, the tavern (both halves), the stable, the wall end, the general store
+      * the bank, the smithy, the town hall, the castle (with both wings), the training hall, the tower
+      * the armour shop, the mercenary guild, the harbour-road planters
+      * the fountain basins and the peasant and plaster houses
+  - The old parts the Enhancer replaces (roofs, gables, pens, posts) are left out of the 3D world only. MM6 keeps its
+    buildings as they are, so doors, signs and their clicks, walls you bump into and the minimap all stay the same.
+  - Textures the new parts borrow from MM6 itself are laid at their true size. The render log says how many buildings
+    were rebuilt and how many old faces were left out. [Display] Objects3D = 0 turns this off along with part 1.
+  - Next: bridges, docks, piers, wells and signposts, then the wall torches and the cook fire.
 
 STANDING ALONE: THE ENHANCER'S 3D OBJECTS, PART 1 - SHIPS, BARRELS, KEGS, THE FOUNTAIN (8.48)
   - With the Enhancer off, MM6 DX9's 3D world (RTX Remix / the GPU world) now draws its 3D objects itself, from the
