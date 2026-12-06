@@ -262,7 +262,9 @@ RECT qrBack;
 // row on MM6's page); choosing the chosen one again loads it (Load) or starts typing its name (Save) - MM6's own code.
 RECT lsList, lsPrev, lsOk, lsBack, lsUp, lsDown, lsDel, lsAskBox, lsAskYes, lsAskNo; int lsRowH = 30, lsRows = 10, lsTop = 0, lsLastSel = -1;
 std::vector<uint32_t> prevPx; int prevW = 0, prevH = 0, prevIdx = -2; std::string prevFile;
-int LsCount() { int n = RdI4(0x5FB9B4); return n < 0 || n > 1000 ? 0 : n; }
+// (8.35: on Save MM6 keeps all 40 slots by their number - save000..save039, the empty ones too - and 0x5FB9B4 counts
+//  only the saved ones (0x44E1C0): the list there is always the 40 slots, so empty slots are there to save into)
+int LsCount() { if (RdI4(0x4BCDD8) == 11) return 40; int n = RdI4(0x5FB9B4); return n < 0 || n > 1000 ? 0 : n; }
 std::string LsName(int i) {
     uint32_t a = 0x5FB9B8 + i * 100; if (IsBadReadPtr((void*)(uintptr_t)a, 100)) return "";
     char b[21] = {}; memcpy(b, (const void*)(uintptr_t)a, 20); return b;

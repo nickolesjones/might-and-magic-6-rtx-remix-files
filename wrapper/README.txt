@@ -1,4 +1,4 @@
-MM6 DX9 v8.34 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v8.35 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,12 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+EMPTY SLOTS ON THE SAVE SCREEN (8.35)
+  - The redrawn Save Game list showed only as many rows as there were saved games, so there was no empty slot to
+    save a new game into. On Save, MM6 keeps all 40 slots by number, empty ones included, but its count holds only
+    the saved ones. The list now always shows the 40 slots: the saved games under their names and the rest as
+    "Empty", each one ready to save into.
 
 DELETE ON THE LOAD SCREEN; OPTIONS AND THE PARTY TABLE REDRAWN (8.34)
   - Load Game: Delete sits in the row with Load and Back, on the same marble plate, with (Del) or (X) under it. It
