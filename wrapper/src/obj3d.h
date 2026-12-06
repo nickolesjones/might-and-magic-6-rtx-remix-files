@@ -20,6 +20,7 @@
 #include <cctype>
 #include <cstdlib>
 #include <functional>
+#include <set>
 
 namespace obj3d {
 // ---- a small reader for the data files' Lua tables (numbers, strings, true/false, nested tables)
@@ -113,9 +114,12 @@ inline void Normal(const std::vector<std::array<double, 3>>& vs, double& nx, dou
     else if (fabs(nx) < 0.002 && fabs(ny) < 0.002) { nx = 0; ny = 0; nz = nz > 0 ? 1 : -1; }
 }
 // the models of a data table placed at (px, py, pz), turned by quarter (90 degree steps), into texture groups
+// (8.50) a variant's own model list (lengths / heights / layouts), placeholder textures ("@roof" -> the original's)
+// and facet groups to leave out (piles standing on land), as the Enhancer's buildModels takes them
+struct Opts { const Val* models = nullptr; std::map<std::string, std::string> subst; std::set<int> skip; };
 inline void Build(const Val& data, double px, double py, double pz, int quarter, std::map<std::string, Group>& out,
-                  const std::function<bool(const std::string&, double&, double&)>& sizeOf = nullptr) {
-    const Val* models = data.get("models"); const Val* texs = data.get("textures");
+                  const std::function<bool(const std::string&, double&, double&)>& sizeOf = nullptr, const Opts* opt = nullptr) {
+    const Val* models = opt && opt->models ? opt->models : data.get("models"); const Val* texs = data.get("textures");
     if (!models || models->type != 4) return;
     static const int C[4] = {1, 0, -1, 0}, S[4] = {0, 1, 0, -1};
     double c = C[quarter & 3], s = S[quarter & 3];
@@ -132,11 +136,13 @@ inline void Build(const Val& data, double px, double py, double pz, int quarter,
         for (const Val& fd : fl->arr) {
             const Val* vi = fd.get("v"); if (!vi || vi->arr.size() < 3) continue;
             if (fd.has("invisible")) continue;
+            if (opt && !opt->skip.empty()) if (const Val* gr = fd.get("group")) if (gr->type == 1 && opt->skip.count((int)gr->n)) continue;
             std::vector<std::array<double, 3>> vs; bool bad = false;
             for (const Val& k : vi->arr) { int i = (int)k.n - 1; if (i < 0 || i >= (int)verts.size()) { bad = true; break; } vs.push_back(verts[i]); }
             if (bad) continue;
             std::string bmp = fd.str("bmp");
             if (subst) { std::string r = subst->str(bmp.c_str()); if (!r.empty()) bmp = r; }
+            if (opt) { auto it = opt->subst.find(bmp); if (it != opt->subst.end()) bmp = it->second; }
             if ((quarter & 1) && rotated && !fd.has("norot")) { std::string r = rotated->str(bmp.c_str()); if (!r.empty()) bmp = r; }
             double nx, ny, nz; Normal(vs, nx, ny, nz);
             double NX = floor(nx * 65536 + 0.5), NY = floor(ny * 65536 + 0.5), NZ = floor(nz * 65536 + 0.5);

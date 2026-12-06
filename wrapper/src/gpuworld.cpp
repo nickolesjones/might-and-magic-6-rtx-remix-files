@@ -3848,7 +3848,7 @@ static bool Ready(Kind& k) {
 //  and the new parts are drawn in the old model's place. New Sorpigal's temple, gate, tavern, stable, wall end, general
 //  store, bank, smithy, town hall, castle, training hall, tower, armour shop, mercenary guild, the harbour-road planters,
 //  the fountain basins and the peasant / plaster houses.
-struct MapPlace { Kind* k; float x, y, z; int q; };
+struct MapPlace { Kind* k; float x, y, z; int q; obj3d::Opts opt; };
 static std::vector<MapPlace> mapPlaces;                    // (rebuilt with the map's geometry)
 std::set<uint64_t> hiddenFacets;                            // model << 16 | facet
 static Kind mkinds[] = {
@@ -3857,7 +3857,10 @@ static Kind mkinds[] = {
     {"stable", "Stable3DData", false, false, {}}, {"wallend", "WallEnd3DData", false, false, {}}, {"genstore", "GenStore3DData", false, false, {}},
     {"bank", "Bank3DData", false, false, {}}, {"smithy", "Smithy3DData", false, false, {}}, {"townhall", "TownHall3DData", false, false, {}},
     {"castle", "Castle3DData", false, false, {}}, {"training", "Training3DData", false, false, {}}, {"tower", "Tower3DData", false, false, {}},
-    {"armory", "Armory3DData", false, false, {}}, {"merc", "Merc3DData", false, false, {}}, {"planter", "Planter3DData", false, false, {}}};
+    {"armory", "Armory3DData", false, false, {}}, {"merc", "Merc3DData", false, false, {}}, {"planter", "Planter3DData", false, false, {}},
+    {"pier", "Pier3DData", false, false, {}}, {"bigdock", "BigDock3DData", false, false, {}}, {"stonebridge", "StoneBridge3DData", false, false, {}},
+    {"archbridge", "ArchBridge3DData", false, false, {}}, {"well", "Well3DData", false, false, {}}, {"waypost", "WayPost3DData", false, false, {}},
+    {"signpost", "SignPost3DData", false, false, {}}};
 static Kind* MK(const char* key) { for (auto& k : mkinds) if (!strcmp(k.dec, key)) return &k; return nullptr; }
 struct MModel { int idx; std::string name; int nf, nv; const uint8_t* f; const int32_t* v; int minX, minY, minZ, maxX, maxY, maxZ; };
 static std::string MmBmpName(int id) {
@@ -3873,7 +3876,132 @@ static void HideList(int model, std::initializer_list<int> l) { for (int i : l) 
 static void HideRange(int model, int a, int b) { for (int i = a; i <= b; i++) hiddenFacets.insert((uint64_t)model << 16 | (uint32_t)i); }
 static void HideAll(const MModel& m, int except = -1) { for (int i = 0; i < m.nf; i++) if (i != except) hiddenFacets.insert((uint64_t)m.idx << 16 | (uint32_t)i); }
 static int ZBottom(const MModel& m) { int zb = INT32_MAX; for (int i = 0; i < m.nf; i++) { const uint8_t* f = Fc(m, i); int n = f[0x12E]; for (int k = 0; k < n && k < 20; k++) { int vi = Get<int16_t>(f + 0x20 + 2 * k); if (vi >= 0 && vi < m.nv) zb = std::min(zb, (int)m.v[vi * 3 + 2]); } } return zb == INT32_MAX ? m.minZ : zb; }
-static void Place(const char* key, float x, float y, float z, int q) { Kind* k = MK(key); if (k && Ready(*k)) mapPlaces.push_back({k, x, y, z, q}); }
+static void Place(const char* key, float x, float y, float z, int q, const obj3d::Opts* o = nullptr) { Kind* k = MK(key); if (k && Ready(*k)) mapPlaces.push_back({k, x, y, z, q, o ? *o : obj3d::Opts()}); }
+static float Rnd(double v) { return (float)floor(v + 0.5); }
+// (8.50) a facet's box, and the outdoor ground's height (MM6's height map, between its corners) - Map.GetGroundLevel's stand-in
+struct FBox { int lo[3], hi[3]; };
+static FBox Box(const MModel& m, int i) { FBox b{{INT32_MAX, INT32_MAX, INT32_MAX}, {INT32_MIN, INT32_MIN, INT32_MIN}}; const uint8_t* f = Fc(m, i); int n = f[0x12E];
+    for (int k = 0; k < n && k < 20; k++) { int vi = Get<int16_t>(f + 0x20 + 2 * k); if (vi < 0 || vi >= m.nv) continue; for (int a = 0; a < 3; a++) { b.lo[a] = std::min(b.lo[a], (int)m.v[vi * 3 + a]); b.hi[a] = std::max(b.hi[a], (int)m.v[vi * 3 + a]); } } return b; }
+static bool GroundAt(double x, double y, double& z) {
+    uint32_t hm = Rd<uint32_t>(mm::OUTDOOR + 180); if (!Readable((void*)(uintptr_t)hm, 16384)) return false;
+    const uint8_t* h = (const uint8_t*)(uintptr_t)hm; double gx = x / 512 + 64, gy = 64 - y / 512;
+    int ix = (int)floor(gx), iy = (int)floor(gy); if (ix < 0 || iy < 0 || ix >= 127 || iy >= 127) return false;
+    double fx = gx - ix, fy = gy - iy; auto H = [&](int a, int b) { return h[b * 128 + a] * 32.0; };
+    z = (H(ix, iy) * (1 - fx) + H(ix + 1, iy) * fx) * (1 - fy) + (H(ix, iy + 1) * (1 - fx) + H(ix + 1, iy + 1) * fx) * fy; return true;
+}
+static double NZ(const MModel& m, int i) { return Get<int32_t>(Fc(m, i) + 8) / 65536.0; }
+// piers, docks and the long bridges: the data's variant for the length; piles standing on land are left out
+static void PlaceLen(const char* key, const MModel& a, float x, float y, float z, int q, int len) {
+    Kind* k = MK(key); if (!k || !Ready(*k)) return;
+    const obj3d::Val* ls = k->data.get("lengths"); const obj3d::Val* v = ls ? ls->get(std::to_string(len).c_str()) : nullptr;
+    if (!v || !v->get("models")) return;
+    obj3d::Opts o; o.models = v->get("models");
+    static const int C[4] = {1, 0, -1, 0}, S[4] = {0, 1, 0, -1};
+    if (const obj3d::Val* gs = v->get("groups")) for (auto& kv : gs->map) if (kv.second.arr.size() >= 2) {
+        double ax = kv.second.arr[0].n, ay = kv.second.arr[1].n, gz;
+        if (GroundAt(Rnd(x + C[q] * ax - S[q] * ay), Rnd(y + S[q] * ax + C[q] * ay), gz) && gz > z + 12) o.skip.insert(atoi(kv.first.c_str()));
+    }
+    HideAll(a); mapPlaces.push_back({k, x, y, z, q, o});
+}
+static bool RampOf(const MModel& a, int& nx, int& ny, int* fi = nullptr) {
+    bool got = false; for (int i = 0; i < a.nf; i++) { double nz = NZ(a, i); if (nz > 0.8 && nz < 0.95) { nx = Get<int32_t>(Fc(a, i)); ny = Get<int32_t>(Fc(a, i) + 4); if (fi) *fi = i; got = true; } } return got;
+}
+static void Pier(const MModel& a) {
+    int nx, ny; if (!RampOf(a, nx, ny)) return;
+    float cx = Rnd((a.minX + a.maxX) / 2.0), cy = Rnd((a.minY + a.maxY) / 2.0);
+    if (abs(nx) > abs(ny)) { if (a.maxY - a.minY != 256) return; PlaceLen("pier", a, nx < 0 ? a.minX : a.maxX, cy, a.minZ, nx < 0 ? 0 : 2, a.maxX - a.minX); }
+    else { if (a.maxX - a.minX != 256) return; PlaceLen("pier", a, cx, ny < 0 ? a.minY : a.maxY, a.minZ, ny < 0 ? 1 : 3, a.maxY - a.minY); }
+}
+static void BigDock(const MModel& a) {
+    int nx, ny, fi; if (!RampOf(a, nx, ny, &fi)) return;
+    const uint8_t* f = Fc(a, fi); int n = f[0x12E]; double fx = 0, fy = 0; int fn = 0;
+    for (int k = 0; k < n && k < 20; k++) { int vi = Get<int16_t>(f + 0x20 + 2 * k); if (vi >= 0 && vi < a.nv && a.v[vi * 3 + 2] == a.minZ) { fx += a.v[vi * 3]; fy += a.v[vi * 3 + 1]; fn++; } }
+    if (!fn) return;
+    if (abs(nx) > abs(ny)) PlaceLen("bigdock", a, Rnd(fx / fn), Rnd(fy / fn), a.minZ, nx > 0 ? 2 : 0, a.maxX - a.minX);
+    else PlaceLen("bigdock", a, Rnd(fx / fn), Rnd(fy / fn), a.minZ, ny > 0 ? 3 : 1, a.maxY - a.minY);
+}
+static void Well(const MModel& a) {
+    Kind* k = MK("well"); if (!k || !Ready(*k) || a.maxX - a.minX != 176 || a.maxY - a.minY != 176) return;
+    double cx = (a.minX + a.maxX) / 2.0, cy = (a.minY + a.maxY) / 2.0, sx = 0, sy = 0; int rim = -1; std::string post, roof; std::vector<int> top(a.nf);
+    for (int i = 0; i < a.nf; i++) {
+        FBox b = Box(a, i); top[i] = b.hi[2]; int nz = Get<int32_t>(Fc(a, i) + 8);
+        if (nz == 0 && b.hi[0] - b.lo[0] <= 16 && b.hi[1] - b.lo[1] <= 16 && b.hi[2] - b.lo[2] >= 80) {
+            rim = b.lo[2] - a.minZ; post = FTex(a, i); sx = std::max(sx, fabs((b.lo[0] + b.hi[0]) / 2.0 - cx)); sy = std::max(sy, fabs((b.lo[1] + b.hi[1]) / 2.0 - cy));
+        } else if (nz > 0x8000 && b.hi[2] == a.maxZ) roof = FTex(a, i);
+    }
+    const obj3d::Val* hs = k->data.get("heights"); const obj3d::Val* v = hs && rim >= 0 ? hs->get(std::to_string(rim).c_str()) : nullptr;
+    if (!v || !v->get("models") || roof.empty()) return;
+    auto nameOf = [&](const std::string& t, const char* list) { if (const obj3d::Val* l = k->data.get(list)) for (auto& e : l->arr) if (wl::Lower(e.s) == t) return e.s; return std::string(); };
+    std::string R = nameOf(roof, "roofs"), P = nameOf(post, "posts"); if (R.empty() || P.empty()) return;
+    obj3d::Opts o; o.models = v->get("models"); o.subst["@roof"] = R; o.subst["@post"] = P;
+    for (int i = 0; i < a.nf; i++) if (top[i] > a.minZ + rim) hiddenFacets.insert((uint64_t)a.idx << 16 | (uint32_t)i);
+    mapPlaces.push_back({k, Rnd(cx), Rnd(cy), (float)a.minZ, sy > sx ? 1 : 0, o});
+}
+static void WayPost(const MModel& a) {
+    Kind* k = MK("waypost"); if (!k || !Ready(*k)) return;
+    int zb = ZBottom(a); double px = 0, py = 0; int pn = 0;
+    for (int i = 0; i < a.nf; i++) { const uint8_t* f = Fc(a, i); int n = f[0x12E]; for (int j = 0; j < n && j < 20; j++) { int vi = Get<int16_t>(f + 0x20 + 2 * j); if (vi >= 0 && vi < a.nv && a.v[vi * 3 + 2] == zb) { px += a.v[vi * 3]; py += a.v[vi * 3 + 1]; pn++; } } }
+    if (!pn) return; px /= pn; py /= pn;
+    int faces[4] = {}; int ndirs = 0; int bmpOf = INT32_MIN; std::map<int, int> perBmp;
+    for (int i = 0; i < a.nf; i++) {
+        int id = Get<int16_t>(Fc(a, i) + 0x110); perBmp[id]++;
+        FBox b = Box(a, i); int ex = b.hi[0] - b.lo[0], ey = b.hi[1] - b.lo[1], ez = b.hi[2] - b.lo[2];
+        if (ez == 32 && ((ex == 64 && ey == 0) || (ex == 0 && ey == 64)) && b.lo[2] - zb == 224) {
+            int dir = -1;
+            if (ex == 64) { double off = (b.lo[0] + b.hi[0]) / 2.0 - px, side = b.lo[1] - py; if (fabs(side) <= 8 && fabs(off) >= 40 && fabs(off) <= 56) dir = off > 0 ? 0 : 2; }
+            else { double off = (b.lo[1] + b.hi[1]) / 2.0 - py, side = b.lo[0] - px; if (fabs(side) <= 8 && fabs(off) >= 40 && fabs(off) <= 56) dir = off > 0 ? 1 : 3; }
+            if (dir >= 0) { if (!faces[dir]) ndirs++; faces[dir]++; if (bmpOf != INT32_MIN && bmpOf != id) return; bmpOf = id; }
+        }
+    }
+    if (ndirs < 2 || ndirs > 3 || bmpOf == INT32_MIN) return;
+    for (int d = 0; d < 4; d++) if (faces[d] && faces[d] != 2) return;
+    const obj3d::Val* lays = k->data.get("layouts"); if (!lays) return;
+    const obj3d::Val* lay = nullptr; int quarter = 0;
+    for (auto& kv : lays->map) { const obj3d::Val* ds = kv.second.get("dirs"); if (!ds || (int)ds->arr.size() != ndirs) continue;
+        for (int q = 0; q < 4 && !lay; q++) { bool ok = true; for (auto& c : ds->arr) if (!faces[((int)c.n + q) % 4]) { ok = false; break; } if (ok) { lay = &kv.second; quarter = q; } }
+        if (lay) break; }
+    if (!lay || !lay->get("models")) return;
+    std::string board, post; int postCnt = 0, bl = MmBmpName(bmpOf).size() ? 0 : -1; (void)bl;
+    std::string bName = MmBmpName(bmpOf);
+    if (const obj3d::Val* l = k->data.get("boards")) for (auto& e : l->arr) if (wl::Lower(e.s) == bName) board = e.s;
+    if (const obj3d::Val* l = k->data.get("posts")) for (auto& e : l->arr) {
+        int cnt = 0; for (auto& kv : perBmp) if (MmBmpName(kv.first) == wl::Lower(e.s)) cnt += kv.second;
+        if (cnt > postCnt) { post = e.s; postCnt = cnt; } }
+    if (board.empty() || post.empty()) return;
+    obj3d::Opts o; o.models = lay->get("models"); o.subst["@board"] = board; o.subst["@post"] = post;
+    HideAll(a); mapPlaces.push_back({k, Rnd(px), Rnd(py), (float)zb, quarter, o});
+}
+// a sign gallows (stand-alone or part of a tavern): the board stays, post, arm and hangers are rebuilt
+static void SignPost(const MModel& a) {
+    Kind* k = MK("signpost"); if (!k || !Ready(*k)) return;
+    std::map<int, std::vector<int>> byBmp; for (int i = 0; i < a.nf; i++) byBmp[Get<int16_t>(Fc(a, i) + 0x110)].push_back(i);
+    std::vector<FBox> bx(a.nf); for (int i = 0; i < a.nf; i++) bx[i] = Box(a, i);
+    auto inBox = [&](int i, const double lo[3], const double hi[3]) { const uint8_t* f = Fc(a, i); int n = f[0x12E];
+        for (int j = 0; j < n && j < 20; j++) { int vi = Get<int16_t>(f + 0x20 + 2 * j); if (vi < 0 || vi >= a.nv) continue; for (int c = 0; c < 3; c++) { double w = a.v[vi * 3 + c]; if (w < lo[c] || w > hi[c]) return false; } } return true; };
+    for (auto& kv : byBmp) {
+        if (kv.second.size() != 2) continue;
+        int b0[3], b1[3]; for (int c = 0; c < 3; c++) { b0[c] = std::min(bx[kv.second[0]].lo[c], bx[kv.second[1]].lo[c]); b1[c] = std::max(bx[kv.second[0]].hi[c], bx[kv.second[1]].hi[c]); }
+        int ex = b1[0] - b0[0], ey = b1[1] - b0[1];
+        if (b1[2] - b0[2] != 64 || !((ex == 8 && ey == 64) || (ex == 64 && ey == 8))) continue;
+        int p = ex == 8 ? 0 : 1, q = 1 - p; double c = (b0[p] + b1[p]) / 2.0, lo[3], hi[3];
+        lo[p] = c - 17; hi[p] = c + 17; lo[q] = b0[q] - 60; hi[q] = b1[q] + 60; lo[2] = -1e30; hi[2] = b1[2] + 45;
+        std::vector<int> gal; for (int i = 0; i < a.nf; i++) if (i != kv.second[0] && i != kv.second[1] && inBox(i, lo, hi)) gal.push_back(i);
+        if (gal.size() != 25) continue;
+        int zb = INT32_MAX; for (int i : gal) zb = std::min(zb, bx[i].lo[2]);
+        double px = 0, py = 0; int pn = 0;
+        for (int i : gal) { const uint8_t* f = Fc(a, i); int n = f[0x12E]; for (int j = 0; j < n && j < 20; j++) { int vi = Get<int16_t>(f + 0x20 + 2 * j); if (vi >= 0 && vi < a.nv && a.v[vi * 3 + 2] == zb) { px += a.v[vi * 3]; py += a.v[vi * 3 + 1]; pn++; } } }
+        if (!pn) continue; px /= pn; py /= pn;
+        double dx = (b0[0] + b1[0]) / 2.0 - px, dy = (b0[1] + b1[1]) / 2.0 - py;
+        int quarter = fabs(dx) >= fabs(dy) ? (dx > 0 ? 0 : 2) : (dy > 0 ? 1 : 3); double dist = std::max(fabs(dx), fabs(dy));
+        if (dist < 60 || dist > 85) continue;
+        const obj3d::Val* hs = k->data.get("heights"); const obj3d::Val* v = hs ? hs->get(std::to_string(b1[2] - zb).c_str()) : nullptr;
+        if (!v || !v->get("models")) continue;
+        double blo[3] = {b0[0] - 1.0, b0[1] - 1.0, b0[2] - 1.0}, bhi[3] = {b1[0] + 1.0, b1[1] + 1.0, b1[2] + 1.0};
+        for (int i : gal) if (!inBox(i, blo, bhi)) hiddenFacets.insert((uint64_t)a.idx << 16 | (uint32_t)i);
+        obj3d::Opts o; o.models = v->get("models"); mapPlaces.push_back({k, Rnd(px), Rnd(py), (float)zb, quarter, o});
+        return;
+    }
+}
 static float CX(const MModel& m) { return floorf((m.minX + m.maxX) / 2.0f + 0.5f); }
 static float CY(const MModel& m) { return floorf((m.minY + m.maxY) / 2.0f + 0.5f); }
 static void Cottage(const MModel& m, const char* key, const char* doorTex, int out) {
@@ -3907,6 +4035,20 @@ void PlanMapModels(uint32_t models, int nm) {
     for (const MModel& a : ms) {
         if (a.nf <= 0) continue;
         const std::string& n = a.name;
+        SignPost(a);                                                     // (8.50: any model - also the tavern's own sign)
+        auto pre = [&](const char* p) { return n.compare(0, strlen(p), p) == 0; };
+        if (a.nf == 30 && (pre("pier") || pre("docks1"))) Pier(a);
+        else if ((a.nf == 61 && pre("docks3")) || (a.nf == 53 && n == "docks")) BigDock(a);
+        else if (a.nf == 50 && (pre("bridgee") || pre("bridgen"))) {
+            int dx = W(a), dy = H(a);
+            if (dx == 2048 && dy == 384) { HideAll(a); Place("stonebridge", (float)a.minX, Rnd((a.minY + a.maxY) / 2.0), (float)a.minZ, 0); }
+            else if (dy == 2048 && dx == 384) { HideAll(a); Place("stonebridge", Rnd((a.minX + a.maxX) / 2.0), (float)a.minY, (float)a.minZ, 1); }
+        } else if ((a.nf == 56 || a.nf == 62 || a.nf == 64) && n.find("bridge") != std::string::npos) {
+            int dx = W(a), dy = H(a);
+            if (dy == 336 && dx > dy) PlaceLen("archbridge", a, (float)a.minX, Rnd((a.minY + a.maxY) / 2.0), (float)a.minZ, 0, dx);
+            else if (dx == 336 && dy > dx) PlaceLen("archbridge", a, Rnd((a.minX + a.maxX) / 2.0), (float)a.minY, (float)a.minZ, 1, dy);
+        } else if (a.nf == 54 && n.find("well") != std::string::npos) Well(a);
+        else if ((a.nf == 24 || a.nf == 25 || a.nf == 32) && (pre("signpost") || pre("roadsign"))) WayPost(a);
         if ((n == "fountain" || n == "fountainw") && a.nf == 25) { HideAll(a); Place("basin", CX(a), CY(a), (float)a.minZ, 0); }
         else if (n.compare(0, 8, "hsep128f") == 0 && a.nf == 17) Cottage(a, "cottage", "STRDR", 128);
         else if (n.compare(0, 6, "hsep2a") == 0 && a.nf == 19) Cottage(a, "houseP2a", "PXSTRDR", 256);
@@ -4609,11 +4751,11 @@ static void DrawObjects3D(IDirect3DDevice9* d) {
     static std::map<std::string, obj3d::Group> geo; static std::map<std::string, std::vector<wl::Vtx>> vtx; static uint64_t sig = 0;
     uint64_t h = 1469598103934665603ull;
     for (auto& p : o3::places) { float k[4] = {p.x, p.y, p.z, (float)p.q}; const uint8_t* b = (const uint8_t*)k; for (int j = 0; j < 16; j++) { h ^= b[j]; h *= 1099511628211ull; } h ^= (uintptr_t)p.k; }
-    for (auto& p : o3::mapPlaces) { float k[4] = {p.x, p.y, p.z, (float)p.q}; const uint8_t* b = (const uint8_t*)k; for (int j = 0; j < 16; j++) { h ^= b[j]; h *= 1099511628211ull; } h ^= (uintptr_t)p.k * 3; }
+    for (auto& p : o3::mapPlaces) { float k[4] = {p.x, p.y, p.z, (float)p.q}; const uint8_t* b = (const uint8_t*)k; for (int j = 0; j < 16; j++) { h ^= b[j]; h *= 1099511628211ull; } h ^= (uintptr_t)p.k * 3; h ^= (uintptr_t)p.opt.models * 7 + p.opt.skip.size() * 131 + p.opt.subst.size() * 17; h *= 1099511628211ull; for (auto& kv : p.opt.subst) for (char ch : kv.second) { h ^= (uint8_t)ch; h *= 1099511628211ull; } }
     if (h != sig) {
         sig = h; geo.clear(); vtx.clear();
         for (auto& p : o3::places) obj3d::Build(p.k->data, p.x, p.y, p.z, p.q, geo, TexSizeOf);
-        for (auto& p : o3::mapPlaces) obj3d::Build(p.k->data, p.x, p.y, p.z, p.q, geo, TexSizeOf);
+        for (auto& p : o3::mapPlaces) obj3d::Build(p.k->data, p.x, p.y, p.z, p.q, geo, TexSizeOf, &p.opt);
         for (auto& g : geo) { auto& o = vtx[g.first]; o.reserve(g.second.v.size()); for (auto& t : g.second.v) { wl::Vtx w(t.x, t.y, t.z, t.u, t.v); w.nx = t.nx; w.ny = t.ny; w.nz = t.nz; o.push_back(w); } }
         size_t tris = 0; for (auto& g : geo) tris += g.second.v.size() / 3;
         static DWORD said = 0; if (GetTickCount() - said > 10000) { said = GetTickCount(); Diag("3D objects: %u placed (%u buildings), %u textures, %u triangles", (unsigned)(o3::places.size() + o3::mapPlaces.size()), (unsigned)o3::mapPlaces.size(), (unsigned)geo.size(), (unsigned)tris); }
