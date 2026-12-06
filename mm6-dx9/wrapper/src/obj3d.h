@@ -116,13 +116,14 @@ inline void Normal(const std::vector<std::array<double, 3>>& vs, double& nx, dou
 // the models of a data table placed at (px, py, pz), turned by quarter (90 degree steps), into texture groups
 // (8.50) a variant's own model list (lengths / heights / layouts), placeholder textures ("@roof" -> the original's)
 // and facet groups to leave out (piles standing on land), as the Enhancer's buildModels takes them
-struct Opts { const Val* models = nullptr; std::map<std::string, std::string> subst; std::set<int> skip; };
+struct Opts { const Val* models = nullptr; std::map<std::string, std::string> subst; std::set<int> skip; bool xf = false; double c = 1, s = 0; };   // xf: turned to (c, s) - a torch to its wall
 inline void Build(const Val& data, double px, double py, double pz, int quarter, std::map<std::string, Group>& out,
                   const std::function<bool(const std::string&, double&, double&)>& sizeOf = nullptr, const Opts* opt = nullptr) {
     const Val* models = opt && opt->models ? opt->models : data.get("models"); const Val* texs = data.get("textures");
     if (!models || models->type != 4) return;
     static const int C[4] = {1, 0, -1, 0}, S[4] = {0, 1, 0, -1};
     double c = C[quarter & 3], s = S[quarter & 3];
+    if (opt && opt->xf) { c = opt->c; s = opt->s; }
     const Val* rotated = data.get("rotated"); const Val* subst = data.get("subst");
     const Val* flow = data.get("flow"); const Val* flowB = flow ? flow->get("bmps") : nullptr; double flowSp = flow ? flow->num("speed", 60) : 0;
     for (const Val& md : models->arr) {

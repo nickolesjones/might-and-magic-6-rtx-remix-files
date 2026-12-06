@@ -3814,10 +3814,13 @@ struct Bill { Tex* t; float x, y, z, w, h; bool mirror; int pid = 0; int si = -1
 static std::vector<Bill> bills;
 // ---- 8.48: the Graphics Enhancer's 3D objects, drawn here without it (obj3d.h)
 namespace o3 {
-struct Kind { const char* dec; const char* file; bool onWater, turn; obj3d::Val data; int state = 0; };   // state: 0 not read, 1 ready, -1 none
+struct Kind { const char* dec; const char* file; bool onWater, turn; obj3d::Val data; int state = 0; bool keep = false, torch = false; };   // state: 0 not read, 1 ready, -1 none
+// (8.51) keep: the picture stays, as its flame alone (the data's flameFrames) - the cook fire's tripod and kettle and the
+//  wall torches' handle and bracket are 3D; torch: indoors only, turned to the wall behind it
 static Kind kinds[] = {{"shp", "Ship3DData", true, true, {}}, {"barrel", "Barrel3DData", false, false, {}}, {"keg", "Keg3DData", false, false, {}},
-                       {"statue", "Fountain3DData", false, false, {}}};
-struct Place { int si; float x, y, z; int q; Kind* k; };
+                       {"statue", "Fountain3DData", false, false, {}}, {"cookfire", "CookFire3DData", false, true, {}, 0, true, false},
+                       {"torch01", "Torch3DData", false, false, {}, 0, true, true}, {"torch", "Torch3DData", false, false, {}, 0, true, true}};
+struct Place { int si; float x, y, z; int q; Kind* k; float nx = 1, ny = 0; int arm = 0; };
 static std::vector<Place> places;
 static bool On() {
     static int on = -1;
@@ -3836,10 +3839,50 @@ static bool Ready(Kind& k) {
     if (k.state == 0) {
         k.state = -1;
         for (std::string p : {ExeDirPath() + "MM6_DX9_Assets\\Objects\\MM6GE_36_" + k.file + ".lua", ExeDirPath() + "Scripts\\Modules\\MM6GE_36_" + k.file + ".lua"})
-            if (obj3d::ParseFile(p, k.data) && k.data.get("models")) { k.state = 1; Diag("3D objects: %s from %s", k.dec, p.c_str()); break; }
+            if (obj3d::ParseFile(p, k.data) && (k.data.get("models") || k.data.get("lengths") || k.data.get("heights") || k.data.get("layouts") || k.data.get("lods"))) { k.state = 1; Diag("3D objects: %s from %s", k.dec, p.c_str()); break; }
         if (k.state < 0) Diag("3D objects: no data for \"%s\" (MM6GE_36_%s.lua) - its picture stays", k.dec, k.file);
     }
     return k.state == 1;
+}
+
+// ---- 8.51: the wall torches - the nearest wall each one hangs in front of, measured at its holder (36 above the foot), as
+//  the Enhancer's torchWalls: arm = the wall distance rounded up to an even 10..40 (0: touching, or no wall within 41),
+//  (nx, ny) = the wall's normal, flat (the model's +x). Worked out once per torch and map.
+static bool InsideFacet(const uint8_t* f, const int16_t* V, int nv, double x, double y, double z, double nx, double ny, double nz) {
+    double ax = fabs(nx), ay = fabs(ny), az = fabs(nz); int u = 0, v = 1;
+    if (ax >= ay && ax >= az) { u = 1; v = 2; } else if (ay >= az) { u = 0; v = 2; }
+    double p[3] = {x, y, z}; double pu = p[u], pv = p[v];
+    int n = f[0x4D]; const uint16_t* ids = (const uint16_t*)(uintptr_t)Get<uint32_t>(f + 0x20);
+    if (n < 3 || !Readable(ids, n * 2)) return false;
+    bool in = false; int lv = ids[n - 1]; if (lv >= nv) return false;
+    double qu = V[lv * 3 + u], qv = V[lv * 3 + v];
+    for (int k = 0; k < n; k++) { int w = ids[k]; if (w >= nv) return false; double wu = V[w * 3 + u], wv = V[w * 3 + v];
+        if ((wv > pv) != (qv > pv) && pu < (qu - wu) * (pv - wv) / (qv - wv) + wu) in = !in; qu = wu; qv = wv; }
+    return in;
+}
+static void TorchWall(Place& d) {
+    static uint32_t mapSig = 0; static std::map<int, std::tuple<float, float, int>> memo;
+    int nv = Rd<int32_t>(mm::INDOOR + 624), nf = Rd<int32_t>(mm::INDOOR + 632);
+    uint32_t vp = Rd<uint32_t>(mm::INDOOR + 628), fp = Rd<uint32_t>(mm::INDOOR + 636);
+    uint32_t sig = fp ^ (uint32_t)nf * 2654435761u ^ vp;
+    if (sig != mapSig) { mapSig = sig; memo.clear(); }
+    auto it = memo.find(d.si); if (it != memo.end()) { d.nx = std::get<0>(it->second); d.ny = std::get<1>(it->second); d.arm = std::get<2>(it->second); return; }
+    d.arm = 0; d.nx = 1; d.ny = 0;
+    if (nv > 0 && nf > 0 && nv <= 100000 && nf <= 100000 && Readable((void*)(uintptr_t)vp, (size_t)nv * 6) && Readable((void*)(uintptr_t)fp, (size_t)nf * 0x50)) {
+        const int16_t* V = (const int16_t*)(uintptr_t)vp; double px = d.x, py = d.y, pz = d.z + 36, best = 1e30, bnx = 0, bny = 0; bool got = false;
+        for (int i = 0; i < nf; i++) {
+            const uint8_t* f = (const uint8_t*)(uintptr_t)fp + (size_t)i * 0x50; uint32_t bits = Get<uint32_t>(f + 0x1C);
+            if (abs(Get<int32_t>(f + 8)) >= 20000 || (bits & 1) || (bits & 0x2000)) continue;
+            if (px < Get<int16_t>(f + 0x40) - 48 || px > Get<int16_t>(f + 0x42) + 48 || py < Get<int16_t>(f + 0x44) - 48 || py > Get<int16_t>(f + 0x46) + 48) continue;
+            if (pz < Get<int16_t>(f + 0x48) - 4 || pz > Get<int16_t>(f + 0x4A) + 4) continue;
+            double nx = Get<int32_t>(f) / 65536.0, ny = Get<int32_t>(f + 4) / 65536.0, nz = Get<int32_t>(f + 8) / 65536.0;
+            double dist = nx * px + ny * py + nz * pz + Get<int32_t>(f + 12) / 65536.0;
+            if (dist > -2 && dist < 44 && dist < best && InsideFacet(f, V, nv, px - nx * dist, py - ny * dist, pz - nz * dist, nx, ny, nz)) { best = dist; bnx = nx; bny = ny; got = true; }
+        }
+        if (got) { double h = sqrt(bnx * bnx + bny * bny); if (h > 1e-6) { d.nx = (float)(bnx / h); d.ny = (float)(bny / h); double dist = best / h;
+            if (dist >= 9.5 && dist <= 41) d.arm = std::min(40, 2 * (int)ceil(dist / 2)); } }
+    }
+    memo[d.si] = std::make_tuple(d.nx, d.ny, d.arm);
 }
 
 // ---- 8.49: the Enhancer's rebuilt buildings (36_Ships3D MODEL_KINDS), drawn here without it: each is recognised among
@@ -4208,6 +4251,39 @@ static int Octant(float ex, float ey, float ox, float oy, int dir) {
     int a = (int)lroundf(atan2f(ey - oy, ex - ox) * 1024.0f / 3.14159265f);
     return (((dir - a + 128) % 2048 + 2048) % 2048) >> 8;
 }
+// (8.51) a sprite picture by its name - the Enhancer's flame-only frames (HD sprite archive), else MM6's own archive
+static Tex* SpriteTexNamed(const std::string& nameIn, int pal) {
+    std::string name = wl::Lower(nameIn), key = "s:" + name;
+    if (pal > 0 && pal < 1000) key += "#" + std::to_string(pal); else pal = 0;
+    auto it = texCache.find(key); if (it != texCache.end()) return it->second.ok ? &it->second : nullptr;
+    const uint8_t* r; uint32_t sz; bool orig = FindSprite(name, r, sz);
+    const uint8_t* hr; uint32_t hs; wl::Image im; Tex* t = nullptr;
+    if (OwnHDMode() == 0 && lodSprHD.p && LFind(lodSprHD, name, hr, hs) && wl::DecodeSprite(hr, hs, palLod, im, pal)) {
+        t = Upload(key, im);
+        if (t->ok) { if (orig && sz >= 32 && Get<int16_t>(r + 16) > 0) { t->uw = Get<int16_t>(r + 16); t->uh = Get<int16_t>(r + 18); }
+                     else { auto hk = hdSprites.find(name); float f = hk != hdSprites.end() ? hk->second : 1.0f; t->uw = std::max(1, (int)(im.w * f + 0.5f)); t->uh = std::max(1, (int)(im.h * f + 0.5f)); } }
+    } else if (orig && wl::DecodeSprite(r, sz, palLod, im, pal)) { t = Upload(key, im); if (t->ok) { t->uw = im.w; t->uh = im.h; } }
+    else t = &texCache[key];
+    return t->ok ? t : nullptr;
+}
+// the kind's flame-only frame for the picture b shows (torchNN -> trflmNN, ckfyrNN -> cmpfyrNN): the same foot, the size of
+// that picture times the frame's scale (and the data's), the flame lifted to where it burns on the full picture
+static bool FlameFrame(o3::Kind& k, Bill& b, int sft) {
+    const obj3d::Val* ff = k.data.get("flameFrames"); if (!ff) return false;
+    std::string from = wl::Lower(ff->str("from")), to = ff->str("to"); int count = (int)ff->num("count", 0); double scale = ff->num("scale", 1);
+    char nm[13] = {}; uint32_t e = mm::SPRITES_LOD + 0x23C + b.si * 0x28; if (b.si < 0 || !Readable((void*)(uintptr_t)e, 12)) return false;
+    memcpy(nm, (void*)(uintptr_t)e, 12); std::string n = wl::Lower(nm);
+    if (n.compare(0, from.size(), from) != 0) return false;
+    int num = atoi(n.c_str() + from.size()); if (num < 0 || num >= count || n.size() <= from.size()) return false;
+    char nn[24]; snprintf(nn, sizeof nn, "%s%02d", to.c_str(), num);
+    int pal = 0; { int nF = Rd<int32_t>(mm::SFT); uint32_t fr = Rd<uint32_t>(mm::SFT + 0xC); if (sft > 0 && sft < nF && Readable((void*)(uintptr_t)(fr + sft * 56), 56)) pal = Get<int16_t>((const uint8_t*)(uintptr_t)fr + sft * 56 + 48); }
+    Tex* t = SpriteTexNamed(nn, pal); if (!t || t->uw <= 0 || b.t->uw <= 0) return false;
+    float sc = b.w / b.t->uw;                                          // (the frame's scale in the world)
+    float fullH = b.h;
+    b.t = t; b.w = t->uw * sc * (float)scale; b.h = t->uh * sc * (float)scale;
+    if (k.torch) b.z += std::max(0.0f, fullH - t->uh * sc);           // (the flame: the top of the torch picture - 74 above its foot)
+    return true;
+}
 static void CollectSprites(float ex, float ey) {
     bills.clear(); o3::places.clear();
     int t32 = (int)(GetTickCount() * 32ull / 1000);
@@ -4276,10 +4352,12 @@ static void CollectSprites(float ex, float ey) {
             float x = Get<int32_t>(s + 4), y = Get<int32_t>(s + 8), z = Get<int32_t>(s + 12);
             Bill b;
             if (SftPick(Get<int16_t>(d + 72), t32 + i * 7, g_cfg.sprites3D ? 0 : Octant(ex, ey, x, y, Get<int32_t>(s + 0x10)), b)) { b.x = x; b.y = y; b.z = z; b.pid = i << 3 | 5;
-                if (o3::On()) if (o3::Kind* k = o3::KindOf((const char*)d)) if (o3::Ready(*k)) {     // (8.48: the Enhancer's 3D object instead of the picture)
+                if (o3::On()) if (o3::Kind* k = o3::KindOf((const char*)d)) if ((!k->torch || Rd<int32_t>(mm::INDOOR_OR_OUTDOOR) == 1) && o3::Ready(*k)) {     // (8.48: the Enhancer's 3D object instead of the picture)
                     int dir = Get<int32_t>(s + 0x10) & 2047;
-                    o3::places.push_back({i, x, y, k->onWater ? 0.0f : z, k->turn ? ((int)floorf(dir / 512.0f + 0.5f)) & 3 : 0, k});
-                    b.o3d = true;
+                    struct o3::Place pl{i, x, y, k->onWater ? 0.0f : z, k->turn ? ((int)floorf(dir / 512.0f + 0.5f)) & 3 : 0, k};
+                    if (k->torch) o3::TorchWall(pl);
+                    if (!k->keep) { o3::places.push_back(pl); b.o3d = true; }
+                    else if (FlameFrame(*k, b, Get<int16_t>(d + 72))) o3::places.push_back(pl);   // (8.51: only with its flame-only picture)
                 }
                 bills.push_back(b); }
         }
@@ -4750,11 +4828,20 @@ static void DrawObjects3D(IDirect3DDevice9* d) {
     if (o3::places.empty() && o3::mapPlaces.empty()) return;
     static std::map<std::string, obj3d::Group> geo; static std::map<std::string, std::vector<wl::Vtx>> vtx; static uint64_t sig = 0;
     uint64_t h = 1469598103934665603ull;
-    for (auto& p : o3::places) { float k[4] = {p.x, p.y, p.z, (float)p.q}; const uint8_t* b = (const uint8_t*)k; for (int j = 0; j < 16; j++) { h ^= b[j]; h *= 1099511628211ull; } h ^= (uintptr_t)p.k; }
+    for (auto& p : o3::places) { float k[7] = {p.x, p.y, p.z, (float)p.q, p.nx, p.ny, (float)p.arm}; const uint8_t* b = (const uint8_t*)k; for (int j = 0; j < 28; j++) { h ^= b[j]; h *= 1099511628211ull; } h ^= (uintptr_t)p.k; }
     for (auto& p : o3::mapPlaces) { float k[4] = {p.x, p.y, p.z, (float)p.q}; const uint8_t* b = (const uint8_t*)k; for (int j = 0; j < 16; j++) { h ^= b[j]; h *= 1099511628211ull; } h ^= (uintptr_t)p.k * 3; h ^= (uintptr_t)p.opt.models * 7 + p.opt.skip.size() * 131 + p.opt.subst.size() * 17; h *= 1099511628211ull; for (auto& kv : p.opt.subst) for (char ch : kv.second) { h ^= (uint8_t)ch; h *= 1099511628211ull; } }
     if (h != sig) {
         sig = h; geo.clear(); vtx.clear();
-        for (auto& p : o3::places) obj3d::Build(p.k->data, p.x, p.y, p.z, p.q, geo, TexSizeOf);
+        for (auto& p : o3::places) {
+            if (p.k->torch) {                                                 // (8.51: the richest level, the arm for its wall)
+                const obj3d::Val* lods = p.k->data.get("lods"); const obj3d::Val* lod = lods ? lods->get("full") : nullptr;
+                const obj3d::Val* arms = lod ? lod->get("arms") : nullptr; const obj3d::Val* ms = arms ? arms->get(std::to_string(p.arm).c_str()) : nullptr;
+                if (!ms && arms) ms = arms->get("0");
+                if (!ms) continue;
+                obj3d::Opts o; o.models = ms; o.xf = true; o.c = p.nx; o.s = p.ny;
+                obj3d::Build(p.k->data, p.x, p.y, p.z, 0, geo, TexSizeOf, &o);
+            } else obj3d::Build(p.k->data, p.x, p.y, p.z, p.q, geo, TexSizeOf);
+        }
         for (auto& p : o3::mapPlaces) obj3d::Build(p.k->data, p.x, p.y, p.z, p.q, geo, TexSizeOf, &p.opt);
         for (auto& g : geo) { auto& o = vtx[g.first]; o.reserve(g.second.v.size()); for (auto& t : g.second.v) { wl::Vtx w(t.x, t.y, t.z, t.u, t.v); w.nx = t.nx; w.ny = t.ny; w.nz = t.nz; o.push_back(w); } }
         size_t tris = 0; for (auto& g : geo) tris += g.second.v.size() / 3;

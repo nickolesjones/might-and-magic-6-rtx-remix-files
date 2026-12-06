@@ -1,4 +1,4 @@
-MM6 DX9 v8.50 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v8.51 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -90,6 +90,18 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
 
+STANDING ALONE: THE ENHANCER'S 3D OBJECTS, PART 4 - WALL TORCHES AND THE COOK FIRE (8.51)
+  - With the Enhancer off, the 3D world now also draws:
+      * the dungeon wall torches: a 3D handle, holder and wall bracket, each turned to the wall behind it and with
+        the arm as long as its distance from that wall. The flame stays the burning picture, lifted to where it
+        burns on top of the handle.
+      * the cook fire: a 3D tripod and kettle (turned with the decoration), its fire the camp fire's flames.
+    The flame pictures are the Enhancer's flame-only frames (MM6_DX9_Assets\Textures\hd.sprites.lod). Where they are
+    missing, the torch or cook fire stays its old picture.
+  - Fixed: 8.50's bridges, docks, piers, wells, direction posts and sign gallows were never drawn - their data was
+    read but not accepted (it has its shapes per length / height / layout, not one model). They are drawn now.
+  - That completes the Enhancer's 3D objects.
+
 STANDING ALONE: THE ENHANCER'S 3D OBJECTS, PART 3 - BRIDGES, DOCKS, PIERS, WELLS AND SIGNS (8.50)
   - With the Enhancer off, the 3D world now also draws, on every outdoor map where the Enhancer would:
       * the humped stone bridges and the long multi-arch bridges (the arch count follows the bridge's length)
@@ -99,7 +111,6 @@ STANDING ALONE: THE ENHANCER'S 3D OBJECTS, PART 3 - BRIDGES, DOCKS, PIERS, WELLS
       * the hanging sign gallows, stand-alone or on a building (the sign board itself stays)
   - As before, each one is found by the Enhancer's own checks and only the 3D world changes - drinking from a well,
     reading a direction board or a shop sign, walking on a dock all stay MM6's own.
-  - Next: the wall torches and the cook fire.
 
 STANDING ALONE: THE ENHANCER'S 3D OBJECTS, PART 2 - NEW SORPIGAL'S REBUILT BUILDINGS (8.49)
   - With the Enhancer off, the 3D world now also draws the Enhancer's rebuilt buildings. Each one is found among the
