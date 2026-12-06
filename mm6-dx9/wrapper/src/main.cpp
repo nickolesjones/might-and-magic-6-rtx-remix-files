@@ -389,8 +389,15 @@ static HWND WINAPI Hk_GetForegroundWindow() {
 }
 static BOOL WINAPI Hk_WaitMessage() {
     // never sleep forever: lets the keep-active check and the controller run while MM6 idles
+    // (8.57: at most 4 ms, not 50 - where MM6's loop goes through here every frame, the 50 ms held the whole game,
+    //  the GPU world with it, to exactly 20 frames a second (50.0 ms). Input, a timer or a paint still wakes it at once.
+    //  The render log counts the waits, to tell whether MM6 waits here while it plays.)
     Frame_Tick();
-    MsgWaitForMultipleObjects(0, NULL, FALSE, 50, QS_ALLINPUT);
+    static LONG waits = 0; static DWORD since = 0; DWORD now = GetTickCount();
+    if (!since) since = now;
+    waits++;
+    if (now - since >= 10000) { Diag("MM6 waited for input %ld times a second (the last %lu s)", (long)(waits * 1000 / (LONG)(now - since)), (unsigned long)((now - since) / 1000)); waits = 0; since = now; }
+    MsgWaitForMultipleObjects(0, NULL, FALSE, 4, QS_ALLINPUT);
     return TRUE;
 }
 static DWORD WINAPI Hk_GetTickCount() { return GetTickCount() - g_pausedMs; }
@@ -480,7 +487,7 @@ void Hooks_Install() {
     PatchImport(exe, "GDI32.dll", "SetDIBitsToDevice", (void*)Hk_SetDIBitsToDevice);
 }
 
-extern "C" __attribute__((used)) const char g_marker[] = "MM6DX9-WRAPPER v8.56";
+extern "C" __attribute__((used)) const char g_marker[] = "MM6DX9-WRAPPER v8.57";
 
 // MM6 reads its "-nomovie" flag (skip 3DO, JVC and intro videos) at 0x4A6B1F: mov eax,[0x6A5F64].
 // Only touch it if this is exactly that exe.

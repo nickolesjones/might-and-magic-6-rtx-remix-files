@@ -10,7 +10,7 @@ first line of `wrapper/README.txt`, and add the version's section at the top of 
 
 ## Current state
 
-- Version **8.56**. Everything is in `mm6-dx9/` (see `mm6-dx9/README.md`); the wrapper's change list is
+- Version **8.57** (on branch `claude/v8.56`; `main` is 8.55). Everything is in `mm6-dx9/` (see `mm6-dx9/README.md`); the wrapper's change list is
   `mm6-dx9/wrapper/README.txt`.
 - **Builds on GitHub:** `.github/workflows/build.yml` (top of the repo) runs `mm6-dx9/make_release.sh` and the Lua
   tests on every push. The zips (`MM6_DX9.zip` with `launch.exe`, `MM6_DX9_Full.zip`, ...) are the run's
@@ -27,6 +27,9 @@ first line of `wrapper/README.txt`, and add the version's section at the top of 
   `claude/v8.56` meanwhile.
 1. ~~Check that the first GitHub build passes.~~ Done: run 47705144980 passed (build and Lua tests).
 2. The person tries the build in the game: New Sorpigal (the 3D objects, the sounds of 8.55). Then merge.
+3. 8.57's frame rate: the regular mode sat at exactly 20 FPS / 50.0 ms (screenshot, 2026-12-06). Suspect: the 50 ms
+   wait in `Hk_WaitMessage` (main.cpp), now 4 ms. Check the render log's "MM6 waited for input N times a second":
+   about 20 while playing confirms it. If the FPS stays at 20, the limit is elsewhere (MM6's own loop timing).
 
 ## Tests
 
@@ -43,6 +46,10 @@ first line of `wrapper/README.txt`, and add the version's section at the top of 
   (`namespace o3`: `PlanMapModels` and the collectors above it).
 
 ## Log
+
+### 2026-12-06: 8.57 (chat in the second account)
+- The regular mode at exactly 20 FPS / 50.0 ms: `Hk_WaitMessage` waited up to 50 ms; now 4 ms, with a log line
+  counting MM6's waits. Not yet tried in the game.
 
 ### 2026-12-06: 8.56 (chat in the second account)
 - Fixed: a rebuilt building whose data file was missing vanished from the 3D world (its old faces were left out
