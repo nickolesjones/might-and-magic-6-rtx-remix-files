@@ -31,6 +31,7 @@ const int32_t FULL_VIEW[10] = {0, 0, 639, 479, 0, 0, 640, 479, 640, 480};
 bool Ok(uint32_t a, size_t n) { return !IsBadReadPtr((void*)(uintptr_t)a, n); }
 int32_t I4(uint32_t a) { return Ok(a, 4) ? *(volatile int32_t*)(uintptr_t)a : 0; }
 void W4(uint32_t a, int32_t v) { if (!IsBadWritePtr((void*)(uintptr_t)a, 4)) *(volatile int32_t*)(uintptr_t)a = v; }
+double RegNow() { static LARGE_INTEGER f = {}; if (!f.QuadPart) QueryPerformanceFrequency(&f); LARGE_INTEGER c; QueryPerformanceCounter(&c); return c.QuadPart * 1000.0 / f.QuadPart; }
 int Ini(const char* k, int def) { return GetPrivateProfileIntA("Display", k, def, (ExeDirPath() + "MM6_DX9.ini").c_str()); }
 
 struct St {
@@ -52,6 +53,16 @@ std::string Why;
 }
 
 bool GePresent_WndSize(int& w, int& h);
+// 8.30: the rows of passes the frame time allows (2 to start; the average of the last frames' pass time decides)
+static int regRows = 2; static double regAvgMs = -1; static int regSeen = 0;
+static int RegRows() { return regRows; }
+static void RegTimed(double ms, int passes) {
+    regAvgMs = regAvgMs < 0 ? ms : regAvgMs * 0.85 + ms * 0.15;
+    if (++regSeen < 20) return;
+    double perRow = regAvgMs / std::max(1, regRows);
+    if (regAvgMs > 34 && regRows > 1) { regRows--; regSeen = 0; regAvgMs = -1; Diag("Regular world: %d row(s) of passes (%.0f ms for %d passes was too slow)", regRows, ms, passes); }
+    else if (regAvgMs + perRow < 22 && regRows < 4) { regRows++; regSeen = 0; regAvgMs = -1; Diag("Regular world: %d rows of passes (time to spare)", regRows); }
+}
 bool GePresent_RegularFillWanted();
 
 // 1: draw this outdoor frame in passes (the number of passes is returned by MM6DX9_RegBegin)
@@ -82,6 +93,16 @@ extern "C" int WINAPI MM6DX9_RegBegin() {
     static int scale = -1; if (scale < 0) scale = std::max(25, std::min(100, Ini("RegularWorldScale", 100)));
     int vh = b - t + 1;
     int Tw = W * scale / 100, Th = H * scale / 100;
+    // 8.30: as many passes as the frame rate allows - every pass is a whole MM6 render; 2560x1440 took 12 (12 frames a
+    //  second). The picture is a whole number of rows of passes high (480, 960, 1440...), as wide as the window's shape
+    //  wants; the number of rows follows the time the passes take (fewer under ~30 frames a second, more when quick).
+    //  [Display] RegularWorldPasses = 0 (default) chooses; 1..4 fixes the rows.
+    {
+        static int fixedRows = -1; if (fixedRows < 0) fixedRows = std::max(0, std::min(4, Ini("RegularWorldPasses", 0)));
+        int maxRows = std::max(1, (Th + 479) / 480);
+        int rows = fixedRows ? std::min(fixedRows, maxRows) : std::min(RegRows(), maxRows);
+        Th = std::min(Th, rows * 480); Tw = std::min(Tw, (int)((long long)Th * W / H));
+    }
     // (at most 16 passes - past that the picture is made smaller)
     while ((Tw + 639) / 640 * ((Th + 479) / 480) > 16) { Tw = Tw * 9 / 10; Th = Th * 9 / 10; }
     double F = Th / (double)vh;
@@ -107,7 +128,7 @@ extern "C" int WINAPI MM6DX9_RegBegin() {
     // the buildings' side culling angle: wide enough for the wider view (MM6's own sprite cone is 45 degrees each way)
     double halfDeg = std::atan((Tw * 0.5) / mulF) * 57.29578;
     if (s.angle >= 1 && s.angle <= 90) W4(MODEL_ANGLE, std::min(89, std::max<int>(s.angle, (int)std::ceil(halfDeg) + 12)));
-    s.active = true; s.ms = GetTickCount();
+    s.active = true; s.ms = RegNow();
     return s.nx * s.ny;
 }
 
@@ -161,7 +182,8 @@ extern "C" int WINAPI MM6DX9_RegEnd(int ok) {
     }
     s.pickRef = refs; s.pickAt = GetTickCount();
     s.outC.swap(s.hdC); s.outW = s.Tw; s.outH = s.Th; s.outAt = GetTickCount();
-    double ms = GetTickCount() - s.ms;
+    double ms = RegNow() - s.ms;
+    RegTimed(ms, s.nx * s.ny);
     static DWORD said = 0;
     if (GetTickCount() - said > 10000) { said = GetTickCount(); Diag("Regular world in full resolution (outdoors): %dx%d drawn by MM6 in %d passes of 640x480, %.0f ms (MM6's view %d,%d - %d,%d)", s.Tw, s.Th, s.nx * s.ny, ms, s.l, s.t, s.r, s.b); }
     return 1;

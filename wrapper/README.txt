@@ -1,4 +1,4 @@
-MM6 DX9 v8.29 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v8.30 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,14 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+THE REGULAR WORLD FASTER: AS MANY PASSES AS THE FRAME RATE ALLOWS (8.30)
+  - MM6's own (regular) world at the window's resolution is drawn by MM6 in pieces of 640x480, one whole MM6 render
+    each: at 2560x1440 that was 12 a frame - about 12 frames a second outdoors. The picture is now a whole number of
+    rows of pieces high (480, 960, 1440) and as wide as the window's shape wants, and the number of rows follows the
+    time they take: starting at 2 (6 pieces at 16:9), fewer when the frame rate falls under about 30, more when there
+    is time to spare. The window still gets the whole picture, enlarged.
+  - [Display] RegularWorldPasses = 1..4 in MM6_DX9.ini fixes the rows instead (4 = the sharpest, the slowest).
 
 THE LEFT STICK SORTS (8.29)
   - Pressing the left stick in on the backpack did not sort it, nor did the right stick identify: the bridge script
