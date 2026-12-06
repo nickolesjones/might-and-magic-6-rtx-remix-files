@@ -10,6 +10,9 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: mm6-dx9      # (8.56: the workflow sits at the repo's top, where GitHub runs it)
     steps:
       - uses: actions/checkout@v4
       - name: Install MinGW-w64, zlib and LuaJIT
@@ -21,7 +24,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: MM6_DX9_release
-          path: release/*.zip
+          path: mm6-dx9/release/*.zip
       - name: Attach the zips to the GitHub release
         if: github.event_name == 'release'
         env:

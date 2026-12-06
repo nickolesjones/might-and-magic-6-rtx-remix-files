@@ -15,3 +15,6 @@ __pycache__/
 *.LOD
 *.vid
 *.snd
+
+# the maps test works from your own game files
+wrapper/test/maps/work/

@@ -1,4 +1,4 @@
-MM6 DX9 v8.55 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v8.56 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,17 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+A MISSING 3D BUILDING FIXED; BUILT ON GITHUB; TESTED ON THE REAL MAPS (8.56)
+  - Fixed: when one of the rebuilt buildings' data files (MM6GE_36_*3DData.lua) was missing, its old faces were still
+    left out of the 3D world, with nothing drawn in their place - the building (New Sorpigal's temple, say) was simply
+    gone, although the render log said "its picture stays". The old faces are now left out only once the new model is
+    placed.
+  - The release is built on GitHub at every push (the workflow now sits where GitHub runs it): the zips, launch.exe
+    with them, are the run's "MM6_DX9_release" download in the Actions tab.
+  - wrapper/test/maps: runs the 3D objects' code on all 15 outdoor maps of your own Games.lod (Linux: run.sh <MM6
+    folder>). 8.56: 24 long bridges, 3 stone bridges, 4 piers, 7 docks, 18 wells, 12 direction posts, 45 sign gallows
+    and New Sorpigal's 40 buildings - every model the Enhancer's checks match, none left empty.
 
 THE SOUNDS FIXED; THE REGULAR MODE ALWAYS ON THE GRAPHICS CARD (8.55)
   - The sounds of 8.46 - 8.54 (rain, thunder, surf, streams, ducks, birds) were badly broken: since Windows Vista a

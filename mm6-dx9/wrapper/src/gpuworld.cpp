@@ -3969,11 +3969,15 @@ static inline const uint8_t* Fc(const MModel& m, int i) { return m.f + (size_t)i
 static inline std::string FTex(const MModel& m, int i) { return i >= 0 && i < m.nf ? MmBmpName(Get<int16_t>(Fc(m, i) + 0x110)) : ""; }
 static inline int FEv(const MModel& m, int i) { return Get<int16_t>(Fc(m, i) + 0x124); }
 static inline bool Is(const MModel& m, int i, const char* tex) { return FTex(m, i) == wl::Lower(tex); }
-static void HideList(int model, std::initializer_list<int> l) { for (int i : l) hiddenFacets.insert((uint64_t)model << 16 | (uint32_t)i); }
-static void HideRange(int model, int a, int b) { for (int i = a; i <= b; i++) hiddenFacets.insert((uint64_t)model << 16 | (uint32_t)i); }
-static void HideAll(const MModel& m, int except = -1) { for (int i = 0; i < m.nf; i++) if (i != except) hiddenFacets.insert((uint64_t)m.idx << 16 | (uint32_t)i); }
+// (8.56: the old faces wait in "pending" until Place has placed the new model - before, a building whose data file was
+//  missing had its old faces left out with nothing drawn in their place, so it was gone from the 3D world)
+static std::vector<uint64_t> pending;
+static void Commit() { for (uint64_t f : pending) hiddenFacets.insert(f); pending.clear(); }
+static void HideList(int model, std::initializer_list<int> l) { for (int i : l) pending.push_back((uint64_t)model << 16 | (uint32_t)i); }
+static void HideRange(int model, int a, int b) { for (int i = a; i <= b; i++) pending.push_back((uint64_t)model << 16 | (uint32_t)i); }
+static void HideAll(const MModel& m, int except = -1) { for (int i = 0; i < m.nf; i++) if (i != except) pending.push_back((uint64_t)m.idx << 16 | (uint32_t)i); }
 static int ZBottom(const MModel& m) { int zb = INT32_MAX; for (int i = 0; i < m.nf; i++) { const uint8_t* f = Fc(m, i); int n = f[0x12E]; for (int k = 0; k < n && k < 20; k++) { int vi = Get<int16_t>(f + 0x20 + 2 * k); if (vi >= 0 && vi < m.nv) zb = std::min(zb, (int)m.v[vi * 3 + 2]); } } return zb == INT32_MAX ? m.minZ : zb; }
-static void Place(const char* key, float x, float y, float z, int q, const obj3d::Opts* o = nullptr) { Kind* k = MK(key); if (k && Ready(*k)) mapPlaces.push_back({k, x, y, z, q, o ? *o : obj3d::Opts()}); }
+static void Place(const char* key, float x, float y, float z, int q, const obj3d::Opts* o = nullptr) { Kind* k = MK(key); if (k && Ready(*k)) { mapPlaces.push_back({k, x, y, z, q, o ? *o : obj3d::Opts()}); Commit(); } pending.clear(); }
 static float Rnd(double v) { return (float)floor(v + 0.5); }
 // (8.50) a facet's box, and the outdoor ground's height (MM6's height map, between its corners) - Map.GetGroundLevel's stand-in
 struct FBox { int lo[3], hi[3]; };
@@ -3998,7 +4002,7 @@ static void PlaceLen(const char* key, const MModel& a, float x, float y, float z
         double ax = kv.second.arr[0].n, ay = kv.second.arr[1].n, gz;
         if (GroundAt(Rnd(x + C[q] * ax - S[q] * ay), Rnd(y + S[q] * ax + C[q] * ay), gz) && gz > z + 12) o.skip.insert(atoi(kv.first.c_str()));
     }
-    HideAll(a); mapPlaces.push_back({k, x, y, z, q, o});
+    HideAll(a); mapPlaces.push_back({k, x, y, z, q, o}); Commit();
 }
 static bool RampOf(const MModel& a, int& nx, int& ny, int* fi = nullptr) {
     bool got = false; for (int i = 0; i < a.nf; i++) { double nz = NZ(a, i); if (nz > 0.8 && nz < 0.95) { nx = Get<int32_t>(Fc(a, i)); ny = Get<int32_t>(Fc(a, i) + 4); if (fi) *fi = i; got = true; } } return got;
@@ -4129,8 +4133,10 @@ void PlanMapModels(uint32_t models, int nm) {
         ms.push_back(m);
     }
     auto W = [](const MModel& m) { return m.maxX - m.minX; }; auto H = [](const MModel& m) { return m.maxY - m.minY; };
+    pending.clear();
     for (const MModel& a : ms) {
         if (a.nf <= 0) continue;
+        pending.clear();
         const std::string& n = a.name;
         SignPost(a);                                                     // (8.50: any model - also the tavern's own sign)
         auto pre = [&](const char* p) { return n.compare(0, strlen(p), p) == 0; };
@@ -4196,6 +4202,7 @@ void PlanMapModels(uint32_t models, int nm) {
                 Place("planter", (float)(east ? a.minX + 1072 : a.minX + 80), (float)(a.minY + 80), (float)a.minZ, east ? 0 : 2); }
         }
     }
+    pending.clear();
     if (!mapPlaces.empty() || !hiddenFacets.empty()) Diag("3D objects: %u of the map's buildings rebuilt (%u of their old faces left out)", (unsigned)mapPlaces.size(), (unsigned)hiddenFacets.size());
 }
 }
