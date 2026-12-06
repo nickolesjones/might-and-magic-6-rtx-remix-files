@@ -1,0 +1,12 @@
+MM6 DX9 - assets you add
+=========================
+MM6 DX9 brings no sound files of its own. Put your own here and they are used:
+
+Sounds\rain.wav            the rain loop (any PCM WAV; it loops)
+Sounds\heavyrain.wav       the storm's rain loop (optional)
+Sounds\rain_indoor.wav     the rain heard from inside (optional)
+Sounds\thunder*.wav        thunder claps - any number: thunder1.wav, thunder2.wav, ...
+
+Without a file here, the same name in the game's Data folder is used (where the
+Graphics Enhancer keeps its own). [Display] WeatherSound = 0 in MM6_DX9.ini turns
+the weather's sound off.

@@ -1,0 +1,17 @@
+# build output
+wrapper/bin/
+release/
+*.o
+*.exe
+!wrapper/third_party/**
+obj/
+# generator output (made from your own game files)
+tools/3d-decorations/source/out/
+tools/3d-decorations/source/deco.pkl
+tools/3d-decorations/source/preview.png
+__pycache__/
+# game files never go in here
+*.lod
+*.LOD
+*.vid
+*.snd

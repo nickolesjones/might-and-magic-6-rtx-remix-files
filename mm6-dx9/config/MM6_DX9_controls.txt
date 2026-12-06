@@ -1,0 +1,98 @@
+; MM6 DX9 - a copy of all the controls, 2026-11-28 19:32
+; (written by the game whenever the settings are saved; the same lines as in MM6_DX9.ini)
+
+[Controller]
+Enabled=1
+CursorSpeed=10
+Deadzone=25
+SnapDpadInMenus=1
+SnapMagnet=1
+
+[ControllerBindings]
+A=32   ; Interact / talk  [Space]
+B=268   ; Cancel / close (never the game menu)
+X=65   ; Attack  [Q]
+Y=267   ; Open the inventory
+LB (left bumper)=16   ; Run (hold)  [Shift]
+RB (right bumper)=0   ; (nothing)
+LT (left trigger)=85   ; Always run  [U]
+RT (right trigger)=88   ; Jump  [F]
+Back / View=0   ; (nothing)
+Start / Menu=0   ; (nothing)
+L3 (left stick click)=88   ; Jump  [F]
+R3 (right stick click)=35   ; Center view  [End]
+D-pad up=33   ; Look up  [Page Up]
+D-pad down=34   ; Look down  [Page Down]
+D-pad left=67   ; Spellbook  [C]
+D-pad right=82   ; Rest  [R]
+Left stick up=38   ; Move forward  [W]
+Left stick down=40   ; Move back  [S]
+Left stick left=37   ; Turn left  [A]
+Left stick right=39   ; Turn right  [D]
+
+[ControllerBindings2]
+A=256   ; Left mouse click
+B=0   ; (nothing)
+X=0   ; (nothing)
+Y=0   ; (nothing)
+LB (left bumper)=0   ; (nothing)
+RB (right bumper)=0   ; (nothing)
+LT (left trigger)=0   ; (nothing)
+RT (right trigger)=0   ; (nothing)
+Back / View=0   ; (nothing)
+Start / Menu=0   ; (nothing)
+L3 (left stick click)=0   ; (nothing)
+R3 (right stick click)=0   ; (nothing)
+D-pad up=0   ; (nothing)
+D-pad down=0   ; (nothing)
+D-pad left=0   ; (nothing)
+D-pad right=0   ; (nothing)
+Left stick up=0   ; (nothing)
+Left stick down=0   ; (nothing)
+Left stick left=0   ; (nothing)
+Left stick right=0   ; (nothing)
+
+[ControllerCombos]
+Combo1=4 12 263   ; hold LB + press D-pad up = Cursor: jump up
+Combo2=4 13 264   ; hold LB + press D-pad down = Cursor: jump down
+Combo3=4 14 265   ; hold LB + press D-pad left = Cursor: jump left
+Combo4=4 15 266   ; hold LB + press D-pad right = Cursor: jump right
+Combo5=none
+Combo6=none
+Combo7=none
+Combo8=none
+
+[Keyboard]
+RemapEnabled=1
+
+[KeyboardBindings]
+Move forward=87   ; W (MM6's own key: Up)
+Move back=83   ; S (MM6's own key: Down)
+Turn left=65   ; A (MM6's own key: Left)
+Turn right=68   ; D (MM6's own key: Right)
+Interact / talk=32   ; Space (MM6's own key: Space)
+Attack=81   ; Q (MM6's own key: A)
+Quick cast=69   ; E (MM6's own key: S)
+Spellbook=67   ; C (MM6's own key: C)
+Jump=70   ; F (MM6's own key: X)
+Yell=89   ; Y (MM6's own key: Y)
+Turn-based mode=13   ; Enter (MM6's own key: Enter)
+Pass turn=66   ; B (MM6's own key: B)
+Next character=9   ; Tab (MM6's own key: Tab)
+Game menu / cancel=27   ; Esc (MM6's own key: Esc)
+Quests=88   ; X (MM6's own key: Q)
+Quick reference=90   ; Z (MM6's own key: Z)
+Rest=82   ; R (MM6's own key: R)
+Calendar=84   ; T (MM6's own key: T)
+Auto notes=78   ; N (MM6's own key: N)
+Map=77   ; M (MM6's own key: M)
+Always run=85   ; U (MM6's own key: U)
+Look up=33   ; Page Up (MM6's own key: Page Up)
+Look down=34   ; Page Down (MM6's own key: Page Down)
+Center view=35   ; End (MM6's own key: End)
+Fly up=45   ; Insert (MM6's own key: Insert)
+Fly down=46   ; Delete (MM6's own key: Delete)
+Land=86   ; V (MM6's own key: Home)
+Zoom map in=107   ; Num + (MM6's own key: Num +)
+Zoom map out=109   ; Num - (MM6's own key: Num -)
+Run (hold)=16   ; Shift (MM6's own key: Shift)

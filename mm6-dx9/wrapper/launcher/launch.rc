@@ -1,0 +1,25 @@
+1 ICON "mm6dx9.ico"
+101 RCDATA "../bin/ddraw.dll"
+102 RCDATA "../lua/MM6DX9Bridge.lua"
+103 RCDATA "../third_party/dxwrapper/dxwrapper.dll"
+104 RCDATA "../third_party/dxwrapper/dxwrapper.ini"
+105 RCDATA "../third_party/dxwrapper/License.txt"
+1 VERSIONINFO
+FILEVERSION 8,50,0,0
+PRODUCTVERSION 8,50,0,0
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904B0"
+    BEGIN
+      VALUE "FileDescription", "Might and Magic VI DX9 launcher"
+      VALUE "ProductName", "MM6 DX9"
+      VALUE "FileVersion", "8.50"
+      VALUE "OriginalFilename", "launch.exe"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x409, 1200
+  END
+END
