@@ -1,4 +1,4 @@
-MM6 DX9 v8.47 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v8.48 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,20 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+STANDING ALONE: THE ENHANCER'S 3D OBJECTS, PART 1 - SHIPS, BARRELS, KEGS, THE FOUNTAIN (8.48)
+  - With the Enhancer off, MM6 DX9's 3D world (RTX Remix / the GPU world) now draws its 3D objects itself, from the
+    Enhancer's own data (MM6_DX9_Assets\Objects, else Scripts\Modules) and textures (MM6_DX9_Assets\Textures, else
+    Data). Each sits at its decoration, turned to it, with every face's texture laid the way the Enhancer lays it:
+      * ships (on the water, turned to the ship decoration's direction)
+      * barrels and kegs
+      * New Sorpigal's fountain statue, its water streams flowing
+    The decoration's flat picture is not drawn. It is still there for MM6, so clicking a barrel, walking into a ship
+    and a decoration's light all stay as before.
+  - The render log says which data was read, how many objects were placed, and any texture it could not find (that
+    face is then left out). [Display] Objects3D = 0 turns it off. With the Enhancer installed, it places its own as
+    before.
+  - Next: the wall torches and the cook fire, then the rebuilt buildings, bridges, docks, wells and signposts.
 
 STANDING ALONE: THE ENHANCER'S LOOK IN MM6 DX9'S OWN FOLDER (8.47)
   - launch.exe takes the Graphics Enhancer's look files into MM6_DX9_Assets once, so the game keeps its look with the

@@ -23,6 +23,7 @@
 #include <psapi.h>
 #include <cstdarg>
 #include "dxtc.h"
+#include "obj3d.h"
 #include <math.h>
 #include <algorithm>
 #include <functional>
@@ -3807,8 +3808,38 @@ static Tex* GlowTex() {
 }
 
 // ---------------------------------------------------------------- sprites
-struct Bill { Tex* t; float x, y, z, w, h; bool mirror; int pid = 0; int si = -1; bool lying = false; float ang = 0; };   // 5.84: lying - an item at rest on the ground, laid flat at angle ang   // pid: MM6 object reference (index << 3 | kind)
+struct Bill { Tex* t; float x, y, z, w, h; bool mirror; int pid = 0; int si = -1; bool lying = false; float ang = 0; bool o3d = false; };   // (8.48: o3d - drawn as one of the Enhancer's 3D objects, its picture not drawn)   // 5.84: lying - an item at rest on the ground, laid flat at angle ang   // pid: MM6 object reference (index << 3 | kind)
 static std::vector<Bill> bills;
+// ---- 8.48: the Graphics Enhancer's 3D objects, drawn here without it (obj3d.h)
+namespace o3 {
+struct Kind { const char* dec; const char* file; bool onWater, turn; obj3d::Val data; int state = 0; };   // state: 0 not read, 1 ready, -1 none
+static Kind kinds[] = {{"shp", "Ship3DData", true, true, {}}, {"barrel", "Barrel3DData", false, false, {}}, {"keg", "Keg3DData", false, false, {}},
+                       {"statue", "Fountain3DData", false, false, {}}};
+struct Place { int si; float x, y, z; int q; Kind* k; };
+static std::vector<Place> places;
+static bool On() {
+    static int on = -1;
+    if (on < 0) {
+        bool ge = GetFileAttributesA((ExeDirPath() + "Scripts\\General\\MM6GraphicsEnhancer.lua").c_str()) != INVALID_FILE_ATTRIBUTES;   // (it places its own)
+        on = !ge && GetPrivateProfileIntA("Display", "Objects3D", 1, (ExeDirPath() + "MM6_DX9.ini").c_str()) ? 1 : 0;
+    }
+    return on == 1;
+}
+static Kind* KindOf(const char* decName) {
+    char n[33] = {}; for (int i = 0; i < 32 && decName[i]; i++) n[i] = (char)tolower((unsigned char)decName[i]);
+    for (auto& k : kinds) if (!strcmp(n, k.dec)) return &k;
+    return nullptr;
+}
+static bool Ready(Kind& k) {
+    if (k.state == 0) {
+        k.state = -1;
+        for (std::string p : {ExeDirPath() + "MM6_DX9_Assets\\Objects\\MM6GE_36_" + k.file + ".lua", ExeDirPath() + "Scripts\\Modules\\MM6GE_36_" + k.file + ".lua"})
+            if (obj3d::ParseFile(p, k.data) && k.data.get("models")) { k.state = 1; Diag("3D objects: %s from %s", k.dec, p.c_str()); break; }
+        if (k.state < 0) Diag("3D objects: no data for \"%s\" (MM6GE_36_%s.lua) - its picture stays", k.dec, k.file);
+    }
+    return k.state == 1;
+}
+}
 // the SFT frame of a group at a time (1/32 s), and its picture for a view direction (octant 0 = facing the eye)
 static bool SftPick(int group, int t32, int octant, Bill& b) {
     int nFrames = Rd<int32_t>(mm::SFT); uint32_t frames = Rd<uint32_t>(mm::SFT + 0xC);
@@ -3916,7 +3947,7 @@ static int Octant(float ex, float ey, float ox, float oy, int dir) {
     return (((dir - a + 128) % 2048 + 2048) % 2048) >> 8;
 }
 static void CollectSprites(float ex, float ey) {
-    bills.clear();
+    bills.clear(); o3::places.clear();
     int t32 = (int)(GetTickCount() * 32ull / 1000);
     // monsters and NPCs
     int nm = Rd<int32_t>(mm::MONSTERS_N);
@@ -3982,7 +4013,13 @@ static void CollectSprites(float ex, float ey) {
             if (Get<uint16_t>(d + 74) & 0x02) continue;                                       // NoDraw (markers)
             float x = Get<int32_t>(s + 4), y = Get<int32_t>(s + 8), z = Get<int32_t>(s + 12);
             Bill b;
-            if (SftPick(Get<int16_t>(d + 72), t32 + i * 7, g_cfg.sprites3D ? 0 : Octant(ex, ey, x, y, Get<int32_t>(s + 0x10)), b)) { b.x = x; b.y = y; b.z = z; b.pid = i << 3 | 5; bills.push_back(b); }
+            if (SftPick(Get<int16_t>(d + 72), t32 + i * 7, g_cfg.sprites3D ? 0 : Octant(ex, ey, x, y, Get<int32_t>(s + 0x10)), b)) { b.x = x; b.y = y; b.z = z; b.pid = i << 3 | 5;
+                if (o3::On()) if (o3::Kind* k = o3::KindOf((const char*)d)) if (o3::Ready(*k)) {     // (8.48: the Enhancer's 3D object instead of the picture)
+                    int dir = Get<int32_t>(s + 0x10) & 2047;
+                    o3::places.push_back({i, x, y, k->onWater ? 0.0f : z, k->turn ? ((int)floorf(dir / 512.0f + 0.5f)) & 3 : 0, k});
+                    b.o3d = true;
+                }
+                bills.push_back(b); }
         }
     // objects (items on the ground, spells in flight)
     int no = Rd<int32_t>(mm::OBJECTS_N), nl = Rd<int32_t>(mm::OBJLIST); uint32_t ol = Rd<uint32_t>(mm::OBJLIST + 4);
@@ -4443,7 +4480,43 @@ static void DrawTrees(IDirect3DDevice9* d, const std::vector<Bill>& bl) {
         for (UINT k = 0; k < b.t->hangTris; k += 20000) PerfDP(d, D3DPT_TRIANGLELIST, k * 3, std::min<UINT>(20000, b.t->hangTris - k));
     }
 }
-static bool Is3D(const Bill& b) { return g_cfg.sprites3D && (b.pid & 7) == 5 && b.t && (b.t->mesh || b.t->treeBark || b.t->treeLeaf); }
+// 8.48: the Enhancer's 3D objects at their decorations (o3::places, gathered with the sprites): built once per set of
+//  places (the map's), one draw per texture; a texture that cannot be found leaves that kind's pictures to MM6's sprites
+static void DrawObjects3D(IDirect3DDevice9* d) {
+    if (o3::places.empty()) return;
+    static std::map<std::string, obj3d::Group> geo; static std::map<std::string, std::vector<wl::Vtx>> vtx; static uint64_t sig = 0;
+    uint64_t h = 1469598103934665603ull;
+    for (auto& p : o3::places) { float k[4] = {p.x, p.y, p.z, (float)p.q}; const uint8_t* b = (const uint8_t*)k; for (int j = 0; j < 16; j++) { h ^= b[j]; h *= 1099511628211ull; } h ^= (uintptr_t)p.k; }
+    if (h != sig) {
+        sig = h; geo.clear(); vtx.clear();
+        for (auto& p : o3::places) obj3d::Build(p.k->data, p.x, p.y, p.z, p.q, geo);
+        for (auto& g : geo) { auto& o = vtx[g.first]; o.reserve(g.second.v.size()); for (auto& t : g.second.v) { wl::Vtx w(t.x, t.y, t.z, t.u, t.v); w.nx = t.nx; w.ny = t.ny; w.nz = t.nz; o.push_back(w); } }
+        size_t tris = 0; for (auto& g : geo) tris += g.second.v.size() / 3;
+        static DWORD said = 0; if (GetTickCount() - said > 10000) { said = GetTickCount(); Diag("3D objects: %u placed, %u textures, %u triangles", (unsigned)o3::places.size(), (unsigned)geo.size(), (unsigned)tris); }
+    }
+    DWORD cull, at, ab; d->GetRenderState(D3DRS_CULLMODE, &cull); d->GetRenderState(D3DRS_ALPHATESTENABLE, &at); d->GetRenderState(D3DRS_ALPHABLENDENABLE, &ab);
+    d->SetRenderState(D3DRS_CULLMODE, D3DCULL_NONE); d->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE);
+    d->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_WRAP); d->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_WRAP);
+    { wl::Mat I = {{{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {0, 0, 0, 1}}}; SetMat(d, D3DTS_WORLD, I); }
+    static std::map<std::string, int> missing;
+    for (auto& g : geo) {
+        Tex* t = NamedTex(g.first.c_str());
+        if (!t) { if (!missing[g.first]++) Diag("3D objects: texture %s not found (the Enhancer's texture archive in MM6_DX9_Assets\\Textures or Data)", g.first.c_str()); continue; }
+        d->SetRenderState(D3DRS_ALPHATESTENABLE, t->cut ? TRUE : FALSE);
+        if (t->cut) { d->SetRenderState(D3DRS_ALPHAREF, 0x80); d->SetRenderState(D3DRS_ALPHAFUNC, D3DCMP_GREATEREQUAL); }
+        bool flow = g.second.flow && g.second.flowSp > 0;
+        if (flow) {   // (the fountain's streams run down: BitmapV scrolled, units per second)
+            float sc = fmodf((GetTickCount() % 600000) / 1000.0f * g.second.flowSp / std::max(1.0f, g.second.th), 1.0f);
+            D3DMATRIX m = {}; m._11 = m._22 = m._33 = m._44 = 1; m._32 = -sc;
+            d->SetTransform(D3DTS_TEXTURE0, &m); d->SetTextureStageState(0, D3DTSS_TEXTURETRANSFORMFLAGS, D3DTTFF_COUNT2);
+        }
+        d->SetTexture(0, t->t);
+        DrawTris(d, vtx[g.first]);
+        if (flow) d->SetTextureStageState(0, D3DTSS_TEXTURETRANSFORMFLAGS, D3DTTFF_DISABLE);
+    }
+    d->SetRenderState(D3DRS_CULLMODE, cull); d->SetRenderState(D3DRS_ALPHATESTENABLE, at); d->SetRenderState(D3DRS_ALPHABLENDENABLE, ab);
+}
+static bool Is3D(const Bill& b) { return !b.o3d && g_cfg.sprites3D && (b.pid & 7) == 5 && b.t && (b.t->mesh || b.t->treeBark || b.t->treeLeaf); }
 // 7.50: monsters (kind 3) are no longer made into a solid slab from their picture's outline: a bat's thin wings became
 //  a lumpy block lit cell by cell (one wing bright, the other dark, patches between) and, front and back almost
 //  touching, RTX Remix's light caught on the inside - speckled, broken-looking. They are flat again, facing you and
@@ -7345,7 +7418,7 @@ static bool DrawImpl(IDirect3DDevice9* d, int vx, int vy, int vw, int vh, int fw
         // not where it looks: turning the view no longer swings every sprite (and in RTX Remix its shadow) around
         bool any3D = false;
         meshBudget = 6;
-        if (g_cfg.sprites3D) for (const Bill& b : bills) if (b.t) {
+        if (g_cfg.sprites3D) for (const Bill& b : bills) if (b.t && !b.o3d) {
             if ((b.pid & 7) == 5) {
                 if (IsBuoy(b)) continue;                                         // (7.36: drawn as its own round body)
                 if (g_cfg.realTrees && TreeMesh(d, b.t)) any3D = true;
@@ -7354,7 +7427,7 @@ static bool DrawImpl(IDirect3DDevice9* d, int vx, int vy, int vw, int vh, int fw
         }
         for (size_t i = 0; i < bills.size(); i++) {
             const Bill& b = bills[i];
-            if (!Is3D(b) && !Is3DFacing(b) && !(g_cfg.sprites3D && IsBuoy(b))) {
+            if (!b.o3d && !Is3D(b) && !Is3DFacing(b) && !(g_cfg.sprites3D && IsBuoy(b))) {
                 float hw = b.w * 0.5f, u0 = b.mirror ? 1.0f : 0.0f, u1 = 1 - u0;
                 float bx = rx, by = ry, nx = -cosf(yaw), ny = -sinf(yaw);
                 if (g_cfg.steadySprites) { float fx = b.x - ex, fy = b.y - ey, l = sqrtf(fx * fx + fy * fy); if (l > 1) { fx /= l; fy /= l; bx = fy; by = -fx; nx = -fx; ny = -fy; } }
@@ -7417,6 +7490,7 @@ static bool DrawImpl(IDirect3DDevice9* d, int vx, int vy, int vw, int vh, int fw
             d->SetStreamSource(0, NULL, 0, 0);
             SetMat(d, D3DTS_WORLD, I);
         }
+        DrawObjects3D(d);                                                  // (8.48)
     }
     perf::Lap(perf::S_SPRITES);
     if (where == 2 && !shotPass) DrawGrass(d, ex, ey, yaw);
