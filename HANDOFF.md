@@ -23,8 +23,10 @@ first line of `wrapper/README.txt`, and add the version's section at the top of 
 
 ## Next
 
-1. Check that the first GitHub build passes (it has never run before 8.56). If it fails, fix the step its log names.
-2. Try the build in the game: New Sorpigal (the 3D objects, the sounds of 8.55).
+- **Do not merge `claude/v8.56` into `main` until the person has tried it in the game and says so.** Work on top of
+  `claude/v8.56` meanwhile.
+1. ~~Check that the first GitHub build passes.~~ Done: run 47705144980 passed (build and Lua tests).
+2. The person tries the build in the game: New Sorpigal (the 3D objects, the sounds of 8.55). Then merge.
 
 ## Tests
 
