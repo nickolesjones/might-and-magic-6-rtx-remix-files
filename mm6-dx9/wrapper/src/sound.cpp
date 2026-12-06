@@ -45,27 +45,84 @@ std::string Find(const char* name) {
     if (GetFileAttributesA(b.c_str()) != INVALID_FILE_ATTRIBUTES) return b;
     return "";
 }
-// one looping channel (its own waveOut stream: its own volume)
+// ---- 8.55: one mixer. Each waveOut stream used to have its own volume set on it - but since Windows Vista a waveOut
+//  volume is the whole program's (one audio session): the rain, the surf, the stream, the ducks and the birds each set
+//  it many times a second, fighting each other and pulling MM6's own sounds up and down with them. Now every sound of
+//  MM6 DX9 is mixed here into one stream (44.1 kHz stereo) whose volume is never touched: each voice has its own
+//  left / right gain, eased to its target sample by sample (no clicks), any PCM WAV (8 / 16 bit, mono / stereo, any
+//  rate) resampled as it plays.
+namespace mix {
+const int RATE = 44100, FR = 1764, NB = 4;                               // 40 ms buffers, four queued
+struct V { const Wav* w = nullptr; double pos = 0, step = 1; float l = 0, r = 0, tl = 0, tr = 0; bool loop = false, done = false, fadeStop = false; int id = 0; size_t frames = 0; int ch = 2, bits = 16; };
+CRITICAL_SECTION cs; bool init = false; std::vector<V> vs; int nextId = 1; HWAVEOUT h = 0; WAVEHDR hd[NB]; std::vector<int16_t> buf[NB]; HANDLE ev = 0;
+inline float Smp(const V& v, size_t f, int c) {
+    const uint8_t* d = v.w->data.data(); size_t i = f * v.ch + (v.ch > 1 ? c : 0);
+    if (v.bits == 16) return ((const int16_t*)d)[i] * (1.0f / 32768); return (d[i] - 128) * (1.0f / 128);
+}
+void Fill(int k) {
+    static std::vector<float> acc; acc.assign(FR * 2, 0.0f);
+    EnterCriticalSection(&cs);
+    for (V& v : vs) {
+        if (v.done) continue;
+        for (int n = 0; n < FR; n++) {
+            if (v.pos >= v.frames) { if (v.loop && v.frames > 1) v.pos -= v.frames; else { v.done = true; break; } }
+            size_t f0 = (size_t)v.pos, f1 = f0 + 1; if (f1 >= v.frames) f1 = v.loop ? 0 : f0; float t = (float)(v.pos - f0);
+            float a = Smp(v, f0, 0) * (1 - t) + Smp(v, f1, 0) * t, b = Smp(v, f0, 1) * (1 - t) + Smp(v, f1, 1) * t;
+            v.l += (v.tl - v.l) * 0.0015f; v.r += (v.tr - v.r) * 0.0015f;
+            acc[n * 2] += a * v.l; acc[n * 2 + 1] += b * v.r;
+            v.pos += v.step;
+        }
+        if (v.fadeStop && v.l < 0.0005f && v.r < 0.0005f) v.done = true;
+    }
+    vs.erase(std::remove_if(vs.begin(), vs.end(), [](const V& v) { return v.done; }), vs.end());
+    LeaveCriticalSection(&cs);
+    int16_t* o = buf[k].data();
+    for (int n = 0; n < FR * 2; n++) { float x = acc[n]; x = x > 1 ? 1 : x < -1 ? -1 : x; o[n] = (int16_t)(x * 32767); }
+}
+DWORD WINAPI Run(LPVOID) {
+    for (;;) {
+        WaitForSingleObject(ev, 30);
+        for (int k = 0; k < NB; k++) if (hd[k].dwFlags & WHDR_DONE) { Fill(k); waveOutWrite(h, &hd[k], sizeof hd[k]); }
+    }
+}
+bool Start() {
+    if (init) return h != 0;
+    init = true; InitializeCriticalSection(&cs);
+    WAVEFORMATEX f = {}; f.wFormatTag = WAVE_FORMAT_PCM; f.nChannels = 2; f.nSamplesPerSec = RATE; f.wBitsPerSample = 16; f.nBlockAlign = 4; f.nAvgBytesPerSec = RATE * 4;
+    ev = CreateEventA(NULL, FALSE, FALSE, NULL);
+    if (waveOutOpen(&h, WAVE_MAPPER, &f, (DWORD_PTR)ev, 0, CALLBACK_EVENT) != MMSYSERR_NOERROR) { h = 0; Diag("Sound: the mixer's output could not be opened - no MM6 DX9 sounds"); return false; }
+    for (int k = 0; k < NB; k++) { buf[k].assign(FR * 2, 0); hd[k] = WAVEHDR{}; hd[k].lpData = (LPSTR)buf[k].data(); hd[k].dwBufferLength = FR * 4; waveOutPrepareHeader(h, &hd[k], sizeof hd[k]); waveOutWrite(h, &hd[k], sizeof hd[k]); }
+    HANDLE t = CreateThread(NULL, 0, Run, NULL, 0, NULL); if (t) { SetThreadPriority(t, THREAD_PRIORITY_ABOVE_NORMAL); CloseHandle(t); }
+    Diag("Sound: one mixer for all of MM6 DX9's sounds (44.1 kHz stereo; the program's volume left alone)");
+    return true;
+}
+int Play(const Wav& w, bool loop, float l, float r, bool rampIn) {
+    if (!w.ok || !Start()) return 0;
+    V v; v.w = &w; v.ch = std::max<int>(1, w.fmt.nChannels); v.bits = w.fmt.wBitsPerSample == 8 ? 8 : 16;
+    v.frames = w.data.size() / std::max<int>(1, w.fmt.nBlockAlign); v.step = (double)w.fmt.nSamplesPerSec / RATE; v.loop = loop;
+    v.tl = l; v.tr = r; v.l = rampIn ? 0 : l; v.r = rampIn ? 0 : r;
+    if (v.frames < 2) return 0;
+    EnterCriticalSection(&cs); v.id = nextId++; vs.push_back(v); LeaveCriticalSection(&cs);
+    return v.id;
+}
+void Set(int id, float l, float r) { if (!id || !init) return; EnterCriticalSection(&cs); for (V& v : vs) if (v.id == id) { v.tl = l; v.tr = r; } LeaveCriticalSection(&cs); }
+void Stop(int id, bool fade) { if (!id || !init) return; EnterCriticalSection(&cs); for (V& v : vs) if (v.id == id) { if (fade) { v.tl = v.tr = 0; v.fadeStop = true; } else v.done = true; } LeaveCriticalSection(&cs); }
+bool Playing(int id) { if (!id || !init) return false; bool p = false; EnterCriticalSection(&cs); for (V& v : vs) if (v.id == id && !v.done) p = true; LeaveCriticalSection(&cs); return p; }
+}
+// one looping channel (a mixer voice with its own volume)
 struct Loop {
-    Wav w; HWAVEOUT h = 0; WAVEHDR hd = {}; float vol = -1; bool tried = false;
+    Wav w; int id = 0; float vol = -1; bool tried = false;
     void Load(const char* name) { if (tried) return; tried = true; std::string p = Find(name); if (!p.empty() && LoadWav(p, w)) Diag("Weather sound: %s", p.c_str()); }
     void Set(float v) {
         if (!w.ok) return;
         v = std::max(0.0f, std::min(1.0f, v));
-        if (v < 0.005f) { if (h) { waveOutReset(h); waveOutUnprepareHeader(h, &hd, sizeof hd); waveOutClose(h); h = 0; } vol = 0; return; }
-        if (!h) {
-            if (waveOutOpen(&h, WAVE_MAPPER, &w.fmt, 0, 0, CALLBACK_NULL) != MMSYSERR_NOERROR) { h = 0; return; }
-            hd = WAVEHDR{}; hd.lpData = (LPSTR)w.data.data(); hd.dwBufferLength = (DWORD)w.data.size();
-            hd.dwFlags = WHDR_BEGINLOOP | WHDR_ENDLOOP; hd.dwLoops = 0xFFFFFFFF;
-            waveOutPrepareHeader(h, &hd, sizeof hd); waveOutSetVolume(h, 0); waveOutWrite(h, &hd, sizeof hd); vol = 0;
-        }
-        if (fabsf(v - vol) > 0.01f) { DWORD q = (DWORD)(v * 0xFFFF); waveOutSetVolume(h, q | (q << 16)); vol = v; }
+        if (v < 0.005f) { if (id) { mix::Stop(id, true); id = 0; } vol = 0; return; }
+        if (!id || !mix::Playing(id)) { id = mix::Play(w, true, v, v, true); vol = v; return; }
+        if (fabsf(v - vol) > 0.005f) { mix::Set(id, v, v); vol = v; }
     }
 };
 Loop rain, heavy, inside;
 std::vector<Wav> thunder; bool thunderTried = false;
-struct Clap { HWAVEOUT h = 0; WAVEHDR hd = {}; };
-std::list<Clap> claps;                    // (8.53: a list - the header Windows reads must stay where it is)
 DWORD clapAt = 0; bool lastFlash = false; float clapVol = 1;
 void LoadThunder() {
     if (thunderTried) return; thunderTried = true;
@@ -80,28 +137,20 @@ void LoadThunder() {
 void Clap1(float v) {
     if (thunder.empty()) return;
     const Wav& w = thunder[(size_t)(GetTickCount() / 7) % thunder.size()];
-    claps.emplace_back(); Clap& c = claps.back();
-    if (waveOutOpen(&c.h, WAVE_MAPPER, &w.fmt, 0, 0, CALLBACK_NULL) != MMSYSERR_NOERROR) { claps.pop_back(); return; }
-    c.hd.lpData = (LPSTR)w.data.data(); c.hd.dwBufferLength = (DWORD)w.data.size();
-    waveOutPrepareHeader(c.h, &c.hd, sizeof c.hd); DWORD q = (DWORD)(std::max(0.0f, std::min(1.0f, v)) * 0xFFFF); waveOutSetVolume(c.h, q | (q << 16));
-    waveOutWrite(c.h, &c.hd, sizeof c.hd);
+    v = std::max(0.0f, std::min(1.0f, v)); mix::Play(w, false, v, v, false);
 }
 // ---- 8.52: the shore - the surf near the sea (beach.wav: played through, a pause of 3-8 s, again) and the stream near
 //  flowing water (river.wav: copies overlapping 1.5 s, so it never breaks), louder the nearer, to the side it is on.
 //  Files: MM6_DX9_Assets\Sounds\beach.wav / river.wav, else the Enhancer's (Data\MM6GraphicsEnhancer-Beach.wav / -River.wav).
-struct Voice { HWAVEOUT h = 0; WAVEHDR hd = {}; DWORD start = 0, ms = 0; };
+struct Voice { int id = 0; DWORD start = 0, ms = 0; };
 struct Ambient {
     Wav w; bool tried = false; std::list<Voice> v; float vol = 0, pan = 0; DWORD nextAt = 0, quietSince = 0;
     void Load(const char* a, const char* b) { if (tried) return; tried = true; std::string p = Find(a); if (p.empty()) p = Find(b);
         if (!p.empty() && LoadWav(p, w)) Diag("Shore sound: %s", p.c_str()); }
     DWORD Ms() const { return w.fmt.nAvgBytesPerSec ? (DWORD)((uint64_t)w.data.size() * 1000 / w.fmt.nAvgBytesPerSec) : 0; }
-    void Ears(Voice& x) { float l = vol * std::min(1.0f, 1 - pan * 0.7f), r = vol * std::min(1.0f, 1 + pan * 0.7f);
-        DWORD L = (DWORD)(std::max(0.0f, std::min(1.0f, l)) * 0xFFFF), R = (DWORD)(std::max(0.0f, std::min(1.0f, r)) * 0xFFFF); waveOutSetVolume(x.h, L | (R << 16)); }
-    bool Start() { v.emplace_back(); Voice& x = v.back();
-        if (waveOutOpen(&x.h, WAVE_MAPPER, &w.fmt, 0, 0, CALLBACK_NULL) != MMSYSERR_NOERROR) { v.pop_back(); return false; }
-        x.hd.lpData = (LPSTR)w.data.data(); x.hd.dwBufferLength = (DWORD)w.data.size(); waveOutPrepareHeader(x.h, &x.hd, sizeof x.hd);
-        Ears(x); x.start = GetTickCount(); x.ms = Ms(); waveOutWrite(x.h, &x.hd, sizeof x.hd); return true; }
-    void Prune(bool all) { for (auto it = v.begin(); it != v.end();) { if (all || (it->hd.dwFlags & WHDR_DONE)) { waveOutReset(it->h); waveOutUnprepareHeader(it->h, &it->hd, sizeof it->hd); waveOutClose(it->h); it = v.erase(it); } else ++it; } }
+    void Gains(float& l, float& r) const { l = std::max(0.0f, std::min(1.0f, vol * std::min(1.0f, 1 - pan * 0.7f))); r = std::max(0.0f, std::min(1.0f, vol * std::min(1.0f, 1 + pan * 0.7f))); }
+    bool Start() { float l, r; Gains(l, r); int id = mix::Play(w, false, l, r, false); if (!id) return false; Voice x; x.id = id; x.start = GetTickCount(); x.ms = Ms(); v.push_back(x); return true; }
+    void Prune(bool all) { for (auto it = v.begin(); it != v.end();) { if (all || !mix::Playing(it->id)) { if (all) mix::Stop(it->id, true); it = v.erase(it); } else ++it; } }
     // target 0..1, the side (-1 left .. 1 right); overlap: the next copy that long before the end (0: one at a time, then a pause)
     void Tick(float target, float side, DWORD dt, DWORD overlap) {
         if (!w.ok) return;
@@ -112,7 +161,7 @@ struct Ambient {
         quietSince = 0;
         if (overlap) { if (v.empty() || now - v.back().start > v.back().ms - std::min(v.back().ms, overlap)) Start(); }
         else if (v.empty() && (int)(now - nextAt) >= 0) { if (Start()) nextAt = now + Ms() + 3000 + (now * 2654435761u >> 8) % 5000; }
-        for (auto& x : v) Ears(x);
+        float l, r; Gains(l, r); for (auto& x : v) mix::Set(x.id, l, r);
     }
 };
 Ambient beach, river, quack, chirp, flutter;      // (8.54: the wildlife's)
@@ -179,8 +228,6 @@ extern "C" int WINAPI MM6DX9_WxSoundTick() {
         flutter.Prune(false);
         if (ok && offs > 0 && flutter.w.ok && flutter.v.size() < 3) { flutter.vol = 0.6f * master; flutter.pan = 0; flutter.Start(); }
     }
-    for (auto it = claps.begin(); it != claps.end();) {
-        if (it->hd.dwFlags & WHDR_DONE) { waveOutUnprepareHeader(it->h, &it->hd, sizeof it->hd); waveOutClose(it->h); it = claps.erase(it); } else ++it;
-    }
+
     return 1;
 }

@@ -559,7 +559,7 @@ static void AdjustDisplay(int row, int dir) {
     case D_CURSOR: c.softCursor = !c.softCursor; break;
     case D_VSYNC: c.vsync = !c.vsync; if (g_companion) status = "Used from the next start with launch.exe."; break;
     case D_GPUDRAW: c.gpuDraw = !c.gpuDraw; status = "Used from the next start with launch.exe."; break;
-    case D_GPUWORLD: c.gpuWorld = !c.gpuWorld; status = "Used from the next start with launch.exe."; break;
+    case D_GPUWORLD: if (c.dx9Output == 1) { c.gpuWorld = 1; status = "The regular mode is always drawn by the graphics card."; break; } c.gpuWorld = !c.gpuWorld; status = "Used from the next start with launch.exe."; break;
     case D_HDGPU: c.hdGpu = !c.hdGpu; status = c.gpuWorld ? "Used at once (outdoors)." : "Needs \"3D world on graphics card\" on."; break;
     case D_RENDERRES: {
         static const int hs[] = {0, 480, 720, 1080, 1440, 2160};
@@ -1008,6 +1008,7 @@ static std::string DisplayValue(int row) {
         if (!c.gpuWorld) return c.hdGpu ? "On (needs 3D world on graphics card)" : "Off - MM6 draws it on the CPU";
         return c.hdGpu ? "On - graphics card (Direct3D 9), outdoors" : "Off - MM6 draws it on the CPU";
     case D_GPUWORLD:
+        if (c.dx9Output == 1) return "On - always in the regular mode (graphics card)";
         if (c.dx9Output == 0) return c.gpuWorld ? "On (needs Graphics output Direct3D 9 or RTX Remix)" : "Off";
         return c.gpuWorld ? "On - Direct3D 9 geometry (experimental)" : "Off - MM6's CPU picture";
     case D_GPUDRAW:

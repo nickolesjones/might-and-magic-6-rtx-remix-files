@@ -1,4 +1,4 @@
-MM6 DX9 v8.54 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v8.55 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,17 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+THE SOUNDS FIXED; THE REGULAR MODE ALWAYS ON THE GRAPHICS CARD (8.55)
+  - The sounds of 8.46 - 8.54 (rain, thunder, surf, streams, ducks, birds) were badly broken: since Windows Vista a
+    waveOut stream's volume is the whole program's, so each of them setting its own volume (and its side) many times
+    a second pulled every other one - and MM6's own sounds and music - up and down with it. Now all of MM6 DX9's
+    sounds are mixed into one stream (44.1 kHz stereo) whose volume is never touched: each sound has its own volume
+    and side inside the mix, eased smoothly (no clicks), any PCM WAV played at its own rate. MM6's own sounds are
+    left alone.
+  - The regular mode (Mode: Normal - Direct3D 9) is now always drawn by the graphics card (the GPU world): MM6 no
+    longer draws the world by hand there, whatever [General] GpuWorld says, and Select / Back no longer switches it
+    to MM6's own drawing.
 
 STANDING ALONE: THE ENHANCER'S WILDLIFE (8.54)
   - With the Enhancer off, the 3D world (RTX Remix / the GPU world) now has the Enhancer's wildlife, from its own

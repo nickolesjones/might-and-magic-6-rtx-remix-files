@@ -189,6 +189,7 @@ void Cfg_Load() {
     c.gpuDraw = RdI("General", "EnhancerGraphicsCard", c.gpuDraw) ? 1 : 0;
     c.hiHz = RdI("Display", "HighestRefreshRate", c.hiHz) ? 1 : 0;
     c.gpuWorld = RdI("General", "GpuWorld", c.gpuWorld) ? 1 : 0;
+    if (c.dx9Output == 1) c.gpuWorld = 1;   // 8.55: the regular (Direct3D 9) mode is always drawn by the graphics card - MM6 no longer draws the world by hand
     c.rtxMenuWorld = RdI("General", "RtxMenuWorld", c.rtxMenuWorld) ? 1 : 0;
     c.escNewMenu = 0; c.hudNew = 0;      // 4.55: the overlay interfaces are removed
     c.charNew = GetPrivateProfileIntA("Display", "WideMenus", 1, IniPath().c_str()) && RdI("Display", "WideCharacter", 1) ? 1 : 0;   // 7.99: the character screen redrawn, in the frame

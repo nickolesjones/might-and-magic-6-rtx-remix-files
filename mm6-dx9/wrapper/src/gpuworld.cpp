@@ -4457,6 +4457,7 @@ bool GpuWorld_Enabled() {
 int GpuWorld_Toggle() {
     GpuWorld_Enabled();
     if (!g_companion || gwStartDx9 == 0 || gwStartGw == 0) return -1;
+    if (gwStartDx9 == 1) { Diag("GPU world: Select / Back pressed - the regular mode is always drawn by the graphics card (8.55), nothing to switch"); return 1; }
     // (7.79 had kept it on without the Graphics Enhancer - 7.86: back as it was, Select / Back switches between the RTX
     //  world and MM6's own (regular) picture again: off, MM6 draws its world itself and its picking is its own)
     gwLive = gwLive ? 0 : 1;
