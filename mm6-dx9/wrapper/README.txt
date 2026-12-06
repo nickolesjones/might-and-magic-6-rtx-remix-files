@@ -97,6 +97,8 @@ THE REGULAR MODE NO LONGER DRAWN BY HAND UNDERNEATH (8.57, TO BE TRIED)
     switched the Enhancer's world on - all of it under the GPU world's picture. The game sat at 15 - 20 frames a
     second. Now the regular mode always counts as drawn by the graphics card: MM6's drawing of the world is skipped,
     the crash guard no longer switches it off, and a GpuWorld=0 left in MM6_DX9.ini is set back to 1.
+  - The GPU world's textures smoother: anisotropic filtering up to 16x (the graphics card's most; was 8x) - the ground,
+    roads and walls seen at a slant stay sharp instead of blurring or shimmering.
   - MM6 DX9's stand-in for Windows' WaitMessage waits at most 4 ms (was 50 ms - 20 frames a second where MM6's loop
     passes through it); the render log counts it: "MM6 waited for input N times a second".
 

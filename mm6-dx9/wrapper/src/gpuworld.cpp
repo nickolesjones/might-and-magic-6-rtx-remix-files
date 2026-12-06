@@ -7749,7 +7749,8 @@ static bool DrawImpl(IDirect3DDevice9* d, int vx, int vy, int vw, int vh, int fw
     // drawn at the full resolution of the target (the display / window): mipmaps plus anisotropic filtering keep the
     // textures sharp and calm at a distance
     static int aniso = -1;
-    if (aniso < 0) { D3DCAPS9 caps; aniso = SUCCEEDED(d->GetDeviceCaps(&caps)) && (caps.TextureFilterCaps & D3DPTFILTERCAPS_MINFANISOTROPIC) ? std::min<int>(8, std::max<int>(1, caps.MaxAnisotropy)) : 0; }
+    // (8.57: up to 16x, the card's most - was 8x: MM6's small textures smoother on the ground and walls seen at a slant)
+    if (aniso < 0) { D3DCAPS9 caps; aniso = SUCCEEDED(d->GetDeviceCaps(&caps)) && (caps.TextureFilterCaps & D3DPTFILTERCAPS_MINFANISOTROPIC) ? std::min<int>(16, std::max<int>(1, caps.MaxAnisotropy)) : 0; }
     d->SetSamplerState(0, D3DSAMP_MINFILTER, aniso > 1 ? D3DTEXF_ANISOTROPIC : D3DTEXF_LINEAR); d->SetSamplerState(0, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR);
     if (aniso > 1) d->SetSamplerState(0, D3DSAMP_MAXANISOTROPY, aniso);
     d->SetSamplerState(0, D3DSAMP_MIPFILTER, D3DTEXF_LINEAR);
