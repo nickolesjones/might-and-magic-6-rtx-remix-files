@@ -636,8 +636,19 @@ local function dumpParty()
 					if not it or it.Number == 0 then return end
 					local tx = Game.ItemsTxt[it.Number]
 					local name = it.Identified and (call(it, "GetIdentifiedName") or tx.Name) or tx.NotIdentifiedName
+					-- (8.28: what it does in numbers: a weapon's damage, armour's armour class)
+					local st = ""
+					pcall(function()
+						local e = tx.EquipStat or -1
+						if e == 0 or e == 1 or e == 2 then
+							st = "Damage " .. tx.Mod1DiceCount .. "d" .. tx.Mod1DiceSides .. (tx.Mod2 > 0 and ("+" .. tx.Mod2) or "")
+						elseif e >= 3 and e <= 9 then
+							local ac = (tx.Mod1DiceCount or 0) + (tx.Mod2 or 0)
+							if ac > 0 then st = "Armor " .. ac end
+						end
+					end)
 					add("I", i, idx, where, x, y, w, h, tx.Picture, name, call(it, "GetValue") or tx.Value, tx.Notes, it.Broken and 1 or 0, it.Identified and 1 or 0,
-						it.Number, tx.EquipStat or -1, tx.Skill or -1)
+						it.Number, tx.EquipStat or -1, tx.Skill or -1, st)
 				end
 				local inv = pl.Inventory
 				for c = 0, 125 do
@@ -1173,6 +1184,20 @@ local function command(p)
 		if op == 16 then                                  -- 8.26: the redrawn spell book: open school a (0..8) of the chosen hero
 			local pc = Party[Game.CurrentPlayer or 0]
 			if pc and a >= 0 and a <= 8 then pcall(function() pc.SpellBookPage = a end); code = 0 else code = 1 end
+			return
+		end
+		if op == 19 then                                  -- 8.28: sort the hero's backpack (the redrawn screen: L3)
+			local ok, r = pcall(sortInventory, pl); code = (ok and r == 0) and 0 or 1; return
+		end
+		if op == 18 then                                  -- 8.28: try to identify backpack item a (R3) - the hero's Identify Item skill
+			local it = pl.Items[a]; if not it or it.Number == 0 then code = 3; return end
+			if it.Identified then code = 2; return end
+			local tx = Game.ItemsTxt[it.Number]
+			local need = tx and tx.IdRepSt or 0
+			local lv, ms = 0, 0
+			pcall(function() lv, ms = SplitSkill(pl.Skills[const.Skills.IdentifyItem]) end)
+			local mult = ms >= 3 and 3 or ms >= 2 and 2 or 1
+			if need <= 0 or (ms >= 3) or lv * mult >= need then it.Identified = true; code = 0 else code = 4 end
 			return
 		end
 		if op == 7 then                                   -- X on the backpack page

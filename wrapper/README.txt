@@ -1,4 +1,4 @@
-MM6 DX9 v8.27 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v8.28 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,16 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+A CROSSHAIR AND A LOCKED MOUSE; THE BACKPACK ON THE CONTROLLER (8.28)
+  - In the game view the cursor is hidden and kept on the middle, a small crosshair shows there (as in Morrowind),
+    and the mouse looks around; with the controller the same - the right stick looks, the cursor stays on the
+    crosshair, so A / a click hits what is in the middle. P unlocks the cursor (shown, free) and locks it again (the
+    middle mouse button and Caps Lock still do the same).
+  - The backpack with the controller: X wears / uses the item, A picks it up to move or mix it (A again puts it down
+    or mixes it into the potion under it), the left stick pressed sorts the backpack, the right stick pressed tries to
+    identify the item (the hero's Identify Item skill against the item's difficulty).
+  - An item's details show what it does in numbers: a weapon's damage (2d4+3), armour's armour class.
 
 CHESTS: CHEST AND BACKPACK SIDE BY SIDE; GOLD TO THE GOLD (8.27)
   - The chest page shows the chest and the hero's backpack side by side. Drag an item from one to the other (or

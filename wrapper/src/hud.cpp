@@ -380,7 +380,7 @@ std::string ReadStatus() {
 // ---- the layer the frame gets (frame pixels), swapped in under a lock
 struct Layer { std::vector<uint32_t> px; int x = 0, y = 0, w = 0, h = 0, ver = 0; };
 CRITICAL_SECTION lcs; bool lcsInit = false;
-Layer layers[6]; int layerW = 0, layerH = 0;
+Layer layers[7]; int layerW = 0, layerH = 0;
 volatile bool g_shown = false;
 volatile int frameW = 0, frameH = 0;                     // the keyed frames' size (from Hud_MaskRow)
 void Publish(int idx, const HW& w, int x, int y) {
@@ -467,7 +467,7 @@ static volatile bool g_winMode = false;
 void Hud_WindowMode(bool on) { g_winMode = on; }
 // 4.98: a layer for the window overlay (copied when its version changed); false when there is nothing to draw
 bool Hud_Layer(int i, std::vector<uint32_t>& px, int& x, int& y, int& w, int& h, int& ver, int& refW, int& refH) {
-    if (!lcsInit || i < 0 || i > 5 || !HudInFrame()) return false;
+    if (!lcsInit || i < 0 || i > 6 || !HudInFrame()) return false;
     EnterCriticalSection(&lcs);
     const Layer& L = layers[i];
     bool ok = !L.px.empty() && layerW > 0;
@@ -630,4 +630,28 @@ void Hud_Tick() {
     wStatus.ox = m + 320 - STS_W / 2 - 2; wStatus.oy = STS_T - 2;
     if (Surface(wStatus, (int)((STS_W + 4) * s + 1), (int)((STS_H + 4) * s + 1))) { DrawStatus(); Publish(5, wStatus, (int)((m + 320 - STS_W / 2 - 2) * s), (int)((STS_T - 2) * s)); }
     EnterCriticalSection(&lcs); layerW = W; layerH = H; LeaveCriticalSection(&lcs);
+}
+// 8.28: the crosshair (layer 6) - while the mouse / the controller looks around (the cursor hidden, kept on the middle),
+//  a small cross in the middle of the window, as in Morrowind: thin pale lines with a gap, a dark edge round them
+static HW wCross;
+void Hud_Crosshair(bool on) {
+    static int was = -1, lw = 0, lh = 0;
+    if (!lcsInit) return;
+    RECT rc; int W = 0, H = 0; if (g_hwnd && GetClientRect(g_hwnd, &rc)) { W = rc.right; H = rc.bottom; }
+    if (!on || W < 320 || H < 240) { if (was != 0) { was = 0; EnterCriticalSection(&lcs); layers[6].px.clear(); layers[6].ver++; LeaveCriticalSection(&lcs); } return; }
+    if (was == 1 && lw == W && lh == H) return;
+    was = 1; lw = W; lh = H;
+    double s0 = H / 480.0; gS = s0;
+    const double R = 9;                                    // (units: 480 high)
+    wCross.ox = 0; wCross.oy = 0;
+    if (!Surface(wCross, (int)(2 * R * s0 + 3), (int)(2 * R * s0 + 3))) return;
+    Begin(wCross); HDC dc = wCross.dc;
+    double c = R + 0.5, g = 2.2, e = R - 0.5;
+    for (int pass = 0; pass < 2; pass++) {                 // (a dark edge, then the pale cross over it)
+        COLORREF col = pass == 0 ? RGB(14, 12, 10) : RGB(236, 228, 206); double bw = pass == 0 ? 2.6 : 1.1;
+        Line(dc, c - e, c, c - g, c, col, bw); Line(dc, c + g, c, c + e, c, col, bw);
+        Line(dc, c, c - e, c, c - g, col, bw); Line(dc, c, c + g, c, c + e, col, bw);
+    }
+    Opaque(wCross);
+    Publish(6, wCross, (W - wCross.w) / 2, (H - wCross.h2) / 2);
 }

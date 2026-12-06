@@ -335,6 +335,7 @@ static void ClickTrace(); static void StretchHook(); static void Snap_Tick(); st
 static bool openGameRequested = false, openGfxRequested = false, swallowEscUp = false, swallowF9Up = false;
 static void QueueKey(int vk) { int n = (keyQTail + 1) % 64; if (n != keyQHead) { keyQueue[keyQTail] = vk; keyQTail = n; } }
 
+extern volatile LONG mlUnlockToggles;
 static LRESULT CALLBACK LLKeyboard(int code, WPARAM w, LPARAM l) {
     if (code == HC_ACTION) {
         KBDLLHOOKSTRUCT* k = (KBDLLHOOKSTRUCT*)l;
@@ -349,6 +350,12 @@ static LRESULT CALLBACK LLKeyboard(int code, WPARAM w, LPARAM l) {
                 static bool sdSwallowUp[256];                   // 6.77: Delete / Enter / Esc for the delete question
                 if (down) { if (SaveDel_Key(vk)) { sdSwallowUp[vk & 255] = true; return 1; } }
                 else if (sdSwallowUp[vk & 255]) { sdSwallowUp[vk & 255] = false; return 1; }
+            }
+            // 8.28: P - the cursor unlocked (shown, free) / locked again (hidden on the middle, the mouse looks around)
+            if (vk == 'P' && !Menu_IsOpen() && Win_AppActive()) {
+                static bool pDown = false;
+                int scr = IsBadReadPtr((void*)0x4BCDD8, 4) ? -1 : *(volatile int32_t*)0x4BCDD8;
+                if (scr == 0 || pDown) { if (down && !pDown) { pDown = true; InterlockedIncrement(&mlUnlockToggles); } else if (!down) pDown = false; return 1; }
             }
             if (Menu_IsOpen()) {
                 if (down) { QueueKey(vk); return 1; }          // key-ups pass, so nothing sticks in the game
@@ -633,6 +640,7 @@ static void PerfBoost() {
 // MouseLookMaxPitch (MM6's look-angle units, 2048 a full turn; 128 = MM6's own keys' limit, 200 by default).
 static bool RenderRect(RECT& r);
 static volatile LONG mlDx = 0, mlDy = 0; static volatile bool mlRight = false; static volatile LONG mlToggles = 0;
+volatile LONG mlUnlockToggles = 0; volatile bool mlHideNow = false;   // (8.28)
 static LRESULT CALLBACK MlWnd(HWND h, UINT m, WPARAM w, LPARAM l) {
     if (m == WM_INPUT) {
         RAWINPUT ri; UINT sz = sizeof ri;
@@ -747,6 +755,7 @@ static void MouseLook_Tick() {
     LONG dx = InterlockedExchange(&mlDx, 0), dy = InterlockedExchange(&mlDy, 0);
     if (!on) return;
     LONG tg = mlToggles; if (tg != togSeen) { if (Win_AppActive()) active = !active ? true : false; togSeen = tg; }
+    static LONG unSeen = 0; LONG un = mlUnlockToggles; if (un != unSeen) { unSeen = un; if (Win_AppActive()) { active = !active; Diag("Mouse look: P - cursor %s", active ? "locked (hidden, crosshair)" : "unlocked"); } }
     static bool capsWas = false; bool caps = (GetKeyState(VK_CAPITAL) & 1) != 0;
     static bool capsInit = false; if (!capsInit) { capsInit = true; capsWas = caps; }
     if (caps != capsWas) { capsWas = caps; if (Win_AppActive()) active = !active; }
@@ -754,8 +763,13 @@ static void MouseLook_Tick() {
     auto rdI = [](uint32_t a) { return IsBadReadPtr((void*)(uintptr_t)a, 4) ? INT32_MIN : *(volatile int32_t*)(uintptr_t)a; };
     int scr = rdI(0x4BCDD8), mm = rdI(0x5F811C), where = rdI(0x6107D4);
     CURSORINFO ci = {sizeof ci}; bool cursorShown = GetCursorInfo(&ci) && (ci.flags & CURSOR_SHOWING);
-    bool use = active && !mlRight && g_hwnd && Win_AppActive() && !Menu_IsOpen() && !Pad_InUse() && scr == 0 && mm == -1 && (where == 1 || where == 2) && cursorShown;
-    if (use != wasActive) { wasActive = use; Diag("Mouse look: %s", use ? "on (the mouse turns the view; middle button or Caps Lock for a free cursor)" : "free cursor"); }
+    (void)cursorShown;
+    // (8.28: the controller too - the cursor kept on the middle for it, the right stick looks; the cursor hidden, a
+    //  crosshair instead, unless unlocked with P / middle button / Caps Lock)
+    bool use = active && !mlRight && g_hwnd && Win_AppActive() && !Menu_IsOpen() && scr == 0 && mm == -1 && (where == 1 || where == 2);
+    void Hud_Crosshair(bool on); Hud_Crosshair(use);
+    if (use != mlHideNow) { mlHideNow = use; if (g_hwnd) PostMessageA(g_hwnd, WM_APP + 77, use ? 1 : 0, 0); }
+    if (use != wasActive) { wasActive = use; Diag("Mouse look: %s", use ? "on (the mouse turns the view, a crosshair in the middle; P, the middle button or Caps Lock for a free cursor)" : "free cursor"); }
     if (!use) return;
     const uint32_t DIR = 0x908CA4, LOOK = 0x908CA8;
     if ((dx || dy) && !IsBadWritePtr((void*)(uintptr_t)DIR, 8)) {
@@ -988,6 +1002,13 @@ static WNDPROC stretchPrev = nullptr; static HWND stretchWnd = 0;
 static bool LoadInset(RECT& d, RECT& b); static bool LgOnLoad(); static bool RenderRect(RECT& r); static int LgI4(uint32_t a);
 bool GePresent_GfBox(RECT& r); bool GePresent_NoGeFull(); bool GePresent_NoGeBox(RECT& r);
 static LRESULT CALLBACK StretchProc(HWND h, UINT m, WPARAM w, LPARAM l) {
+    if (m == WM_APP + 77) {                                  // (8.28: the cursor hidden / shown on MM6's own thread)
+        static bool hidden = false;
+        if (w && !hidden) { hidden = true; ShowCursor(FALSE); SetCursor(NULL); }
+        else if (!w && hidden) { hidden = false; ShowCursor(TRUE); }
+        return 0;
+    }
+    if (m == WM_SETCURSOR && mlHideNow && LOWORD(l) == HTCLIENT) { SetCursor(NULL); return TRUE; }
     if (WideChar_Active() && m >= WM_MOUSEMOVE && m <= WM_MOUSEWHEEL) {   // 7.99: the redrawn character screen takes the mouse
         RECT cr; GetClientRect(h, &cr);
         if (m == WM_MOUSEWHEEL) WideChar_Mouse(m, 0, 0, (short)HIWORD(w), cr.bottom);

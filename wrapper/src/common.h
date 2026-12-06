@@ -154,7 +154,7 @@ void Menu_Toggle();
 void Menu_Key(int vk);                    // keyboard while open
 void Menu_Mouse(UINT msg, int vx, int vy, int wheel);
 void Menu_PadNav(int action);             // see MenuNav
-enum MenuNav { MN_UP, MN_DOWN, MN_LEFT, MN_RIGHT, MN_ACCEPT, MN_BACK, MN_TABPREV, MN_TABNEXT, MN_RESET, MN_ALT, MN_HEROPREV, MN_HERONEXT };
+enum MenuNav { MN_UP, MN_DOWN, MN_LEFT, MN_RIGHT, MN_ACCEPT, MN_BACK, MN_TABPREV, MN_TABNEXT, MN_RESET, MN_ALT, MN_HEROPREV, MN_HERONEXT, MN_L3, MN_R3 };
 // returns non-null BGRA buffer (MENU_W x MENU_H) when menu needs drawing; sets *dirty when changed
 const uint32_t* Menu_Pixels(bool* dirty);
 enum { MENU_W = 1280, MENU_H = 960 };

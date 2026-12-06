@@ -1485,7 +1485,7 @@ static void DrawGe() {
 // character screen stops the game time itself; the script has to keep running to send the party).
 // Shows; does not move items yet: Y / C hides it until MM6's screen is left, to move items there.
 struct CStat { std::string name; int a = 0, b = 0; };
-struct CItem { int idx = 0, num = 0, estat = -1, skill = -1; char where = 'B'; int x = 0, y = 0, w = 1, h = 1, value = 0; bool broken = false, ident = true; std::string pic, name, notes; };
+struct CItem { int idx = 0, num = 0, estat = -1, skill = -1; char where = 'B'; int x = 0, y = 0, w = 1, h = 1, value = 0; bool broken = false, ident = true; std::string pic, name, notes, stats; };
 struct CHero {
     bool ok = false; std::string name, cls, cond, melee, meleeDmg, ranged, rangedDmg;
     int face = 0, clsIdx = 0, level = 0, levelBase = 0, hp = 0, fhp = 1, sp = 0, fsp = 0, ac = 0, age = 0, skillPts = 0; long long exp = 0;
@@ -1535,7 +1535,7 @@ static bool CharLoad(int* tabOut = nullptr, int* playerOut = nullptr) {
         else if (v[0] == "I") {
             CItem it; it.idx = I(v, 2); it.where = S(v, 3).empty() ? 'B' : S(v, 3)[0]; it.x = I(v, 4); it.y = I(v, 5); it.w = std::max(1, I(v, 6)); it.h = std::max(1, I(v, 7));
             it.pic = S(v, 8); it.name = S(v, 9); it.value = I(v, 10); it.notes = S(v, 11); it.broken = I(v, 12) != 0; it.ident = I(v, 13) != 0;
-            it.num = I(v, 14); it.estat = v.size() > 15 ? I(v, 15) : -1; it.skill = v.size() > 16 ? I(v, 16) : -1;
+            it.num = I(v, 14); it.estat = v.size() > 15 ? I(v, 15) : -1; it.skill = v.size() > 16 ? I(v, 16) : -1; it.stats = v.size() > 17 ? S(v, 17) : "";
             h.items.push_back(it);
         }
     }
@@ -1603,9 +1603,17 @@ static void CharMove(int dx, int dy) {
     } else { if (dx) CharTab(dx); else chScroll = std::max(0, chScroll + dy); }
     Changed();
 }
-static void CharAct(); static int EqHit(int x, int y); static void CharHold();
+static void CharAct(); static int EqHit(int x, int y); static void CharHold(); static const CItem* BagItemAt(const CHero& h, int cx, int cy);
 static void CharPad(int a) {
-    if (a == MN_ACCEPT) { CharAct(); return; }
+    // 8.28 (controller, the backpack): A picks an item up to move / mix it (A again puts it down or mixes), X wears /
+    //  uses it, the left stick pressed sorts the backpack, the right stick pressed identifies (tries to)
+    if (a == MN_ACCEPT) { if (chTab == 2 && chCx < 14) { if (chHeld) CharAct(); else CharHold(); } else CharAct(); return; }
+    if (a == MN_L3) { if (chTab == 2 && !chPend) { chPend = Gfx_Command(19, chHero, 0, 0, 0, nullptr); chStatus = "Sorting the backpack..."; Changed(); } return; }
+    if (a == MN_R3) {
+        if (chTab == 2 && chCx < 14 && !chPend) { const CItem* it = BagItemAt(heroes[chHero], chCx, chCy);
+            if (it) { chPend = Gfx_Command(18, chHero, it->idx, 0, 0, nullptr); chStatus = it->ident ? it->name + " is identified already." : "Trying to identify " + it->name + "..."; Changed(); } }
+        return;
+    }
     switch (a) {
     case MN_UP: CharMove(0, -1); break;
     case MN_DOWN: CharMove(0, 1); break;
@@ -1615,7 +1623,7 @@ static void CharPad(int a) {
     case MN_TABNEXT: CharTab(1); break;
     case MN_HEROPREV: CharHero(-1); break;
     case MN_HERONEXT: CharHero(1); break;
-    case MN_RESET: if (chTab == 5) { if (!chChest.empty() && !chPend) { chPend = Gfx_Command(15, chHero, 0, 0, 0, nullptr); chStatus = "Taking everything..."; Changed(); } } else if (chTab == 2) CharHold(); else CharHero(1); break;   // (8.27: X on the chest: take all)
+    case MN_RESET: if (chTab == 5) { if (!chChest.empty() && !chPend) { chPend = Gfx_Command(15, chHero, 0, 0, 0, nullptr); chStatus = "Taking everything..."; Changed(); } } else if (chTab == 2) { if (chHeld) { chHeld = 0; chStatus = "Let go."; Changed(); } CharAct(); } else CharHero(1); break;   // (8.28: X wears / uses)   // (8.27: X on the chest: take all)
     case MN_ALT: break;                                     // (8.02: one character screen - no classic one)
     case MN_BACK: if (chHeld) { chHeld = 0; chStatus = "Let go."; Changed(); } else Menu_Close(); break;
     }
@@ -2138,7 +2146,9 @@ static void DrawChar() {
             DrawIcon(sel->pic, INV_X + 10, dt + 12, INV_X + 110, CH_CB - 12);
             Text(INV_X + 126, dt + 12, sel->name + (sel->broken ? "  (broken)" : ""), fTab, sel->broken ? RGB(240, 120, 100) : G_GOLD, DT_LEFT, 420);
             Text(INV_X + 14 * INV_C - 10, dt + 16, std::to_string(sel->value) + " gold", fSmall, G_DIM, DT_RIGHT, 160);
-            Wrap(INV_X + 126, dt + 52, INV_X + 14 * INV_C - 10, CH_CB - 10, sel->ident ? sel->notes : "Not identified.", fSmall, G_TEXT);
+            int ny = dt + 52;
+            if (!sel->stats.empty() && sel->ident) { Text(INV_X + 126, ny, sel->stats, fRow, RGB(240, 214, 150), DT_LEFT, 420); ny += 36; }   // (8.28: damage / armour)
+            Wrap(INV_X + 126, ny, INV_X + 14 * INV_C - 10, CH_CB - 10, sel->ident ? sel->notes : "Not identified.", fSmall, G_TEXT);
         } else Text(INV_X + 20, dt + 20, Pad_InUse() ? "Move over an item with the D-pad for its details." : "Point at an item for its details.", fSmall, G_DIM);
     }
     // footer
@@ -2149,8 +2159,12 @@ static void DrawChar() {
     int x = CH_CX + 40;
     x = Prompt(x, y + 2, pad ? "LT/RT" : "Tab", "Hero");
     x = Prompt(x, y + 2, pad ? "LB/RB" : "PgUp/Dn", "Page");
-    x = Prompt(x, y + 2, pad ? "A" : "Enter", chTab == 2 ? "Wear / use" : chTab == 3 ? "Take off" : "Select");
-    if (chTab == 2) x = Prompt(x, y + 2, pad ? "X" : "M / right click", "Hold: move / mix");
+    if (chTab == 2 && pad) {                                   // (8.28)
+        x = Prompt(x, y + 2, "X", "Wear / use"); x = Prompt(x, y + 2, "A", "Move / mix"); x = Prompt(x, y + 2, "L3", "Sort"); x = Prompt(x, y + 2, "R3", "Identify");
+    } else {
+        x = Prompt(x, y + 2, pad ? "A" : "Enter", chTab == 2 ? "Wear / use" : chTab == 3 ? "Take off" : "Select");
+        if (chTab == 2) x = Prompt(x, y + 2, "M / right click", "Hold: move / mix");
+    }
     Prompt(x, y + 2, pad ? "B" : "Esc", "Close");
     ApplyAlpha(0, 0, g_lw, MENU_H, 255, 255);
 }

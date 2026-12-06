@@ -298,6 +298,7 @@ void Pad_Poll() {
             {PI_A, MN_ACCEPT, false}, {PI_B, MN_BACK, false}, {PI_BACK, MN_BACK, false}, {PI_START, MN_BACK, false},
             {PI_LB, MN_TABPREV, false}, {PI_RB, MN_TABNEXT, false}, {PI_X, MN_RESET, false},
             {PI_Y, MN_ALT, false}, {PI_LT, MN_HEROPREV, false}, {PI_RT, MN_HERONEXT, false},
+            {PI_L3, MN_L3, false}, {PI_R3, MN_R3, false},   // (8.28: the sticks pressed - sort, identify)
         };
         for (auto& e : map) {
             if (in[e.pi] && !prevIn[e.pi]) { Menu_PadNav(e.nav); navNext[e.pi] = now + 350; }
