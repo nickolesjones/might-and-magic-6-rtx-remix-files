@@ -1,4 +1,4 @@
-MM6 DX9 v8.41 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v8.42 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,13 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+CREATE PARTY FIXED (8.42)
+  - The hero cards were too short: Speed, Luck and the skills ran out under them over the Class and Skills panels.
+    Everything in a card is now sized from the card's height, so the portrait, name, class, seven statistics and
+    four skills all fit inside it.
+  - Class and Available Skills buttons took their neighbours' words too ("Knight Pal...", "Spear Leat..."). Each of
+    MM6's words now goes to the one button it is centred on, so each button shows its own class or skill.
 
 CREATE PARTY DRAWN ANEW (8.41)
   - Create Party is rebuilt from your recording of it, with nothing left of MM6's old page:

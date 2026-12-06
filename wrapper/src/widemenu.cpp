@@ -1657,12 +1657,25 @@ void DrawCP(int W, int H) {
     }
     for (int h = 0; h < 4 && h < (int)hsD.party.size(); h++) { hero[h].face = hsD.party[h].face; hero[h].cur = hsD.party[h].cur; if (hero[h].name.empty()) hero[h].name = hsD.party[h].name; }
     // the words MM6 writes on a bottom button (a class, an available skill)
-    auto wordsIn = [&](const RECT& b) { std::string w; for (auto& q : bottom) { POINT c = {q.first.left + 6, q.first.top + 6}; RECT bb = {b.left - 30, b.top - 2, b.right + 30, b.bottom + 2}; if (PtInRect(&bb, c) && c.y >= b.top - 2 && c.y < b.bottom) { if (!w.empty()) w += " "; w += q.second; } } return w; };
+    // (8.42: each of MM6's words goes to ONE button - the one its middle is in; MM6 centres them, so the middle is
+    //  about half the word's width right of where it starts; 8.41 gave a button its neighbours' words too)
+    std::vector<HsRaw> bBtns; for (auto& rw : hsD.raw) if (rw.a == 64 || rw.a == 65) bBtns.push_back(rw);
+    std::vector<int> owner(bottom.size(), -1);
+    for (size_t i = 0; i < bottom.size(); i++) {
+        int cx = bottom[i].first.left + (int)(bottom[i].second.size() * 7) / 2, cy = bottom[i].first.top + 8; int best = -1, bd = 1 << 30;
+        for (size_t j = 0; j < bBtns.size(); j++) { const RECT& r = bBtns[j].r; if (cy < r.top - 2 || cy > r.bottom + 2) continue;
+            int d2 = cx < r.left ? r.left - cx : cx > r.right ? cx - r.right : 0; if (d2 < bd) { bd = d2; best = (int)j; } }
+        if (best >= 0 && bd <= 12) owner[i] = best;
+    }
+    auto wordsIn = [&](const RECT& b) { std::string w; for (size_t i = 0; i < bottom.size(); i++) if (owner[i] >= 0 && EqualRect(&bBtns[owner[i]].r, &b)) { if (!w.empty()) w += " "; w += bottom[i].second; } return w; };
     POINT hp = {hoverX, hoverY};
     // the four heroes
-    int top = (int)(66 * u), cardsB = (int)(H - 150 * u), gap = (int)(12 * u), m = (int)(W * 0.04);
+    int top = (int)(66 * u), cardsB = (int)(H - 122 * u), gap = (int)(12 * u), m = (int)(W * 0.04);
     int cw = (W - 2 * m - 3 * gap) / 4;
-    HFONT fName = MakeFont(LabelFace(), (int)(24 * u), true), fCls = MakeFont("Georgia", (int)(17 * u), true), fRow = MakeFont("Georgia", (int)(15 * u), false), fRowB = MakeFont("Georgia", (int)(15 * u), true), fCap = MakeFont("Georgia", (int)(14 * u), true);
+    // (8.42: everything in a card sized from the card's height - 8.41's rows ran out under it into the bottom panels)
+    double ck = (cardsB - top) / (300.0 * u);   // (300 units: portrait 62, name 24, class 20, 7 rows of 14.5, skills 16 + 4 rows)
+    auto cu = [&](double v) { return (int)(v * u * ck); };
+    HFONT fName = MakeFont(LabelFace(), cu(21), true), fCls = MakeFont("Georgia", cu(15), true), fRow = MakeFont("Georgia", cu(13), false), fRowB = MakeFont("Georgia", cu(13), true), fCap = MakeFont("Georgia", cu(12), true);
     std::vector<std::pair<const HIcon*, RECT>> pics;
     SetBkMode(dc, TRANSPARENT);
     auto txt = [&](const std::string& s2, RECT r, HFONT f, COLORREF col, UINT fl) { SelectObject(dc, f); RECT sr = r; OffsetRect(&sr, uu, uu); SetTextColor(dc, RGB(8, 6, 3)); DrawTextA(dc, s2.c_str(), -1, &sr, fl | DT_NOPREFIX); SetTextColor(dc, col); DrawTextA(dc, s2.c_str(), -1, &r, fl | DT_NOPREFIX); };
@@ -1672,37 +1685,37 @@ void DrawCP(int W, int H) {
         bool cur = hero[h].cur;
         Plate(card.left, card.top, card.right, card.bottom, cur ? 0.78f : 0.6f, uu);
         if (cur) GoldFrame(card.left - 2 * uu, card.top - 2 * uu, card.right + 2 * uu, card.bottom + 2 * uu, std::max(2, uu));
-        int ph = (int)(92 * u), pw = ph * 52 / 68, px = x0 + cw / 2 - pw / 2, py = top + (int)(8 * u);
+        int ph = cu(62), pw = ph * 52 / 68, px = x0 + cw / 2 - pw / 2, py = top + cu(7);
         HsHero hh; hh.face = hero[h].face; hh.cond = "Good";
         const HIcon* ic = IconPx(HeroFace(hh)); if (ic) { pw = ph * ic->w / std::max(1, ic->h); px = x0 + cw / 2 - pw / 2; pics.push_back({ic, RECT{px, py, px + pw, py + ph}}); }
         Fill(px - 2 * uu, py - 2 * uu, px + pw + 2 * uu, py + ph + 2 * uu, RGB(20, 16, 10)); GoldFrame(px - 2 * uu, py - 2 * uu, px + pw + 2 * uu, py + ph + 2 * uu, 1);
-        int aw = (int)(26 * u), ah = (int)(40 * u), ay = py + ph / 2 - ah / 2;
+        int aw = cu(22), ah = cu(32), ay = py + ph / 2 - ah / 2;
         CpC al; al.r = RECT{px - aw - (int)(10 * u), ay, px - (int)(10 * u), ay + ah}; al.kind = 1; al.hero = h; al.mx = 86 + 159 * h + 16 - (h >= 2 ? 1 : 0); al.my = 39; al.label = "<"; cpC.push_back(al);
         CpC ar = al; ar.r = RECT{px + pw + (int)(10 * u), ay, px + pw + (int)(10 * u) + aw, ay + ah}; ar.mx = al.mx + 32; ar.label = ">"; cpC.push_back(ar);
-        int y = py + ph + (int)(8 * u);
-        CpC nm; nm.r = RECT{x0 + (int)(8 * u), y, x0 + cw - (int)(8 * u), y + (int)(28 * u)}; nm.kind = 2; nm.hero = h; nm.mx = 8 + 158 * h + 72; nm.my = 132; nm.label = hero[h].name; cpC.push_back(nm);
-        y += (int)(28 * u);
-        txt(hero[h].cls, RECT{x0, y, x0 + cw, y + (int)(20 * u)}, fCls, RGB(230, 196, 120), DT_CENTER | DT_SINGLELINE);
-        y += (int)(26 * u);
-        int rh = (int)(19 * u);
+        int y = py + ph + cu(4);
+        CpC nm; nm.r = RECT{x0 + (int)(8 * u), y, x0 + cw - (int)(8 * u), y + cu(24)}; nm.kind = 2; nm.hero = h; nm.mx = 8 + 158 * h + 72; nm.my = 132; nm.label = hero[h].name; cpC.push_back(nm);
+        y += cu(24);
+        txt(hero[h].cls, RECT{x0, y, x0 + cw, y + cu(18)}, fCls, RGB(230, 196, 120), DT_CENTER | DT_SINGLELINE);
+        y += cu(20);
+        int rh = cu(14.5);
         for (int r = 0; r < 7; r++) {
             CpC st; st.r = RECT{x0 + (int)(10 * u), y, x0 + cw - (int)(10 * u), y + rh}; st.kind = 3; st.hero = h; st.idx = r; st.mx = 23 + 158 * h + 60; st.my = 162 + 16 * r + 6; st.label = hero[h].statName[r] + "\t" + hero[h].stat[r]; cpC.push_back(st);
             y += rh;
         }
-        y += (int)(6 * u);
-        txt("Skills", RECT{x0, y, x0 + cw, y + (int)(18 * u)}, fCap, RGB(214, 180, 110), DT_CENTER | DT_SINGLELINE);
-        y += (int)(20 * u);
+        y += cu(3);
+        txt("Skills", RECT{x0, y, x0 + cw, y + cu(14)}, fCap, RGB(214, 180, 110), DT_CENTER | DT_SINGLELINE);
+        y += cu(15);
         for (int k = 0; k < 4; k++) {
             CpC sk; sk.r = RECT{x0 + (int)(10 * u), y, x0 + cw - (int)(10 * u), y + rh}; sk.kind = 4; sk.hero = h; sk.idx = k; sk.mx = 8 + 158 * h + 75; sk.my = 308 + 16 * k + 8; sk.label = hero[h].skill[k]; cpC.push_back(sk);
             y += rh;
         }
     }
     // the bottom: classes, available skills, bonus points, OK
-    int bt = cardsB + (int)(12 * u), bb = H - (int)(12 * u);
+    int bt = cardsB + (int)(8 * u), bb = H - (int)(10 * u);
     int clW = (int)(W * 0.26), skW = (int)(W * 0.40), rest = W - 2 * m - clW - skW - 2 * gap;
     RECT pCl = {m, bt, m + clW, bb}, pSk = {pCl.right + gap, bt, pCl.right + gap + skW, bb}, pBo = {pSk.right + gap, bt, pSk.right + gap + rest, bb};
     Plate(pCl.left, pCl.top, pCl.right, pCl.bottom, 0.6f, uu); Plate(pSk.left, pSk.top, pSk.right, pSk.bottom, 0.6f, uu); Plate(pBo.left, pBo.top, pBo.right, pBo.bottom, 0.6f, uu);
-    int capH = (int)(20 * u);
+    int capH = (int)(18 * u);
     txt("Class", RECT{pCl.left, pCl.top + (int)(4 * u), pCl.right, pCl.top + capH}, fCap, RGB(214, 180, 110), DT_CENTER | DT_SINGLELINE);
     txt("Available Skills", RECT{pSk.left, pSk.top + (int)(4 * u), pSk.right, pSk.top + capH}, fCap, RGB(214, 180, 110), DT_CENTER | DT_SINGLELINE);
     std::string curCls; for (int h = 0; h < 4; h++) if (hero[h].cur) curCls = hero[h].cls;
