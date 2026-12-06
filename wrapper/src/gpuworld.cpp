@@ -99,10 +99,21 @@ static bool LFind(MappedLod& L, const std::string& name, const uint8_t*& r, uint
     r = b.data(); sz = it->second.second;
     return true;
 }
+// 8.47: the look's assets - the HD textures and sprites, the grass, the reeds, the 3D objects' data - are found in
+//  MM6_DX9_Assets (next to MM6.exe) first, then where the Graphics Enhancer keeps them (Data\, Scripts\Modules\): kept
+//  in MM6 DX9's own folder they no longer need the Enhancer installed.
+//  MM6_DX9_Assets\Textures\  *.bitmaps.lod, hd.sprites.lod, HDSprites.tsv, TextureToggle.tsv
+//  MM6_DX9_Assets\World\     Grass.bin, Reeds.bin
+//  MM6_DX9_Assets\Objects\   *3DData.lua (the 3D objects' data)
+static std::string AssetPath(const char* sub, const char* name, const char* geName) {
+    std::string a = ExeDirPath() + "MM6_DX9_Assets\\" + sub + "\\" + name;
+    if (GetFileAttributesA(a.c_str()) != INVALID_FILE_ATTRIBUTES) return a;
+    return ExeDirPath() + "Data\\" + geName;
+}
 static void OpenLod(MappedLod& L, const char* name) {
     if (L.tried) return;
     L.tried = true;
-    std::string p = ExeDirPath() + "Data\\" + name;
+    std::string p = (strchr(name, ':') ? std::string(name) : ExeDirPath() + "Data\\" + name);   // (8.47: a full path - from the assets folder)
     L.f = CreateFileA(p.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, FILE_FLAG_RANDOM_ACCESS, NULL);
     if (L.f == INVALID_HANDLE_VALUE) return;
     LARGE_INTEGER fsz; GetFileSizeEx(L.f, &fsz);
@@ -154,10 +165,12 @@ static void OpenFiles() {
     if (aliases) return;
     aliases = true;
     {   // the enhancer's 3D object data: "  NAME = {W, H}," lines of their textures tables
-        WIN32_FIND_DATAA fd; HANDLE h = FindFirstFileA((ExeDirPath() + "Scripts\\Modules\\MM6GE_36_*3DData.lua").c_str(), &fd);
+        std::string objDir = ExeDirPath() + "MM6_DX9_Assets\\Objects\\";
+        WIN32_FIND_DATAA fd; HANDLE h = FindFirstFileA((objDir + "*3DData.lua").c_str(), &fd);
+        if (h == INVALID_HANDLE_VALUE) { objDir = ExeDirPath() + "Scripts\\Modules\\"; h = FindFirstFileA((objDir + "MM6GE_36_*3DData.lua").c_str(), &fd); }
         if (h != INVALID_HANDLE_VALUE) {
             do {
-                FILE* f = fopen((ExeDirPath() + "Scripts\\Modules\\" + fd.cFileName).c_str(), "r");
+                FILE* f = fopen((objDir + fd.cFileName).c_str(), "r");
                 if (!f) continue;
                 char l[512]; bool inTex = false;
                 while (fgets(l, sizeof l, f)) {
@@ -190,22 +203,29 @@ static void OpenFiles() {
         FILE* g = fopen((ExeDirPath() + "Data\\MM6GraphicsEnhancer.ini").c_str(), "r");
         if (g) { char l[256]; while (fgets(l, sizeof l, g)) { int x; if (sscanf(l, " TexturesHD = %d", &x) == 1) hdOn = x != 0; } fclose(g); }
         if (Gfx_Ready()) hdOn = Gfx_Get(4) != 0;
+        // (8.47: MM6 DX9's own switch decides when set - [Display] HDTextures = 1 / 0; without the Enhancer they are on)
+        { int v = (int)GetPrivateProfileIntA("Display", "HDTextures", -1, (ExeDirPath() + "MM6_DX9.ini").c_str()); if (v >= 0) hdOn = v != 0;
+          else if (GetFileAttributesA((ExeDirPath() + "Scripts\\General\\MM6GraphicsEnhancer.lua").c_str()) == INVALID_FILE_ATTRIBUTES) hdOn = true; }
     }
     if (hdOn) {
         std::vector<std::string> names;
-        for (const char* pat : {"Data\\*.bitmaps.lod", "Data\\*.bitmaps.lod.mm6dx9"}) {   // (7.90: kept from the game as .mm6dx9 while the enhancer is off)
+        std::vector<std::string> seenN;
+        for (const char* pat : {"MM6_DX9_Assets\\Textures\\*.bitmaps.lod", "Data\\*.bitmaps.lod", "Data\\*.bitmaps.lod.mm6dx9"}) {   // (7.90: kept from the game as .mm6dx9 while the enhancer is off; 8.47: the assets folder first)
+            std::string dirP = pat; dirP = dirP.substr(0, dirP.rfind('\\') + 1);
             WIN32_FIND_DATAA fd; HANDLE h = FindFirstFileA((ExeDirPath() + pat).c_str(), &fd);
             if (h != INVALID_HANDLE_VALUE) {
                 do {
-                    std::string n = wl::Lower(fd.cFileName);
-                    if (n != "bitmaps.lod" && n != "00 patch.bitmaps.lod" && (n.size() < 12 || n.compare(n.size() - 11, 11, "bitmaps.lod") == 0 || n.compare(n.size() - 7, 7, ".mm6dx9") == 0)) names.push_back(fd.cFileName);
+                    std::string n = wl::Lower(fd.cFileName), base = n.size() > 7 && n.compare(n.size() - 7, 7, ".mm6dx9") == 0 ? n.substr(0, n.size() - 7) : n;
+                    if (std::find(seenN.begin(), seenN.end(), base) != seenN.end()) continue;   // (the same archive in both places: once)
+                    if (n != "bitmaps.lod" && n != "00 patch.bitmaps.lod" && (n.size() < 12 || n.compare(n.size() - 11, 11, "bitmaps.lod") == 0 || n.compare(n.size() - 7, 7, ".mm6dx9") == 0)) { seenN.push_back(base); names.push_back(dirP[0] == 'M' ? ExeDirPath() + dirP + fd.cFileName : std::string(fd.cFileName)); }
                 } while (FindNextFileA(h, &fd));
                 FindClose(h);
             }
         }
-        std::sort(names.begin(), names.end(), [](const std::string& a, const std::string& b) { return wl::Lower(a) > wl::Lower(b); });
+        auto fileOf = [](const std::string& x) { size_t k = x.rfind('\\'); return wl::Lower(k == std::string::npos ? x : x.substr(k + 1)); };
+        std::sort(names.begin(), names.end(), [&](const std::string& a, const std::string& b) { return fileOf(a) > fileOf(b); });
         for (auto& n : names) { MappedLod* L = new MappedLod; OpenLod(*L, n.c_str()); if (L->p) hdBmp.push_back(L); else delete L; }
-        FILE* t = fopen((ExeDirPath() + "Data\\MM6GraphicsEnhancer-HDSprites.tsv").c_str(), "r");
+        FILE* t = fopen(AssetPath("Textures", "HDSprites.tsv", "MM6GraphicsEnhancer-HDSprites.tsv").c_str(), "r");
         if (t) {
             char l[256];
             while (fgets(l, sizeof l, t)) {
@@ -215,11 +235,11 @@ static void OpenFiles() {
                 if (n >= 1 && a[0]) hdSprites[wl::Lower(a)] = n == 2 && k > 0 ? k : 0.25f;
             }
             fclose(t);
-            if (!hdSprites.empty()) OpenLod(lodSprHD, "hd.sprites.lod");
+            if (!hdSprites.empty()) { std::string sp = AssetPath("Textures", "hd.sprites.lod", "hd.sprites.lod"); OpenLod(lodSprHD, sp.find("MM6_DX9_Assets") != std::string::npos ? sp.c_str() : "hd.sprites.lod"); }
         }
         Diag("GPU world: HD textures from %u extra bitmap archive(s), %u HD sprites%s", (unsigned)hdBmp.size(), (unsigned)hdSprites.size(), lodSprHD.p ? "" : " (hd.sprites.lod not found)");
     } else Diag("GPU world: the enhancer's HD textures are off - MM6's own textures");
-    FILE* f = fopen((ExeDirPath() + "Data\\MM6GraphicsEnhancer-TextureToggle.tsv").c_str(), "r");
+    FILE* f = fopen(AssetPath("Textures", "TextureToggle.tsv", "MM6GraphicsEnhancer-TextureToggle.tsv").c_str(), "r");
     if (!f) return;
     char line[256];
     while (fgets(line, sizeof line, f)) {
@@ -4486,7 +4506,7 @@ static void Load() {
     //  grass texture beyond). A larger number reaches further (heavier).
     { int gr = (int)GetPrivateProfileIntA("Display", "GrassRange", 2200, (ExeDirPath() + "MM6_DX9.ini").c_str()); if (gr > 0 && range > 0) range = std::min(20000, gr); }
     if (!range) { Diag("GPU world: grass off (the enhancer's Grass setting)"); return; }
-    file = CreateFileA((ExeDirPath() + "Data\\MM6GraphicsEnhancer-Grass.bin").c_str(), GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_FLAG_RANDOM_ACCESS, NULL);
+    file = CreateFileA(AssetPath("World", "Grass.bin", "MM6GraphicsEnhancer-Grass.bin").c_str(), GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_FLAG_RANDOM_ACCESS, NULL);
     if (file == INVALID_HANDLE_VALUE) { if (!g_cfg.realGrass) range = 0; else Diag("GPU world: real grass, range %d", range); return; }
     uint8_t hd[12];
     if (!ReadAt(file, 0, hd, 12) || memcmp(hd, "GRS1", 4)) { if (!g_cfg.realGrass) range = 0; return; }
@@ -4672,7 +4692,7 @@ static Tex* ReedTex(int pose, float& aw, float& ah, float& ax, float& ay) {
     char key[16]; snprintf(key, sizeof key, "reed:%d", pose);
     if (!tried) {
         tried = true;
-        std::vector<char> f; if (FILE* fp = fopen((ExeDirPath() + "Data\\MM6GraphicsEnhancer-Reeds.bin").c_str(), "rb")) { fseek(fp, 0, SEEK_END); long n = ftell(fp); fseek(fp, 0, SEEK_SET); if (n > 0 && n < (64 << 20)) { f.resize(n); if (fread(f.data(), 1, n, fp) != (size_t)n) f.clear(); } fclose(fp); }
+        std::vector<char> f; if (FILE* fp = fopen(AssetPath("World", "Reeds.bin", "MM6GraphicsEnhancer-Reeds.bin").c_str(), "rb")) { fseek(fp, 0, SEEK_END); long n = ftell(fp); fseek(fp, 0, SEEK_SET); if (n > 0 && n < (64 << 20)) { f.resize(n); if (fread(f.data(), 1, n, fp) != (size_t)n) f.clear(); } fclose(fp); }
         if (f.size() > 32 && !memcmp(f.data(), "RED1", 4)) {
             int np = *(const int32_t*)(f.data() + 4); refH = *(const float*)(f.data() + 8); size_t o = 12;
             for (int p = 0; p < np && p < 16 && o + 20 <= f.size(); p++) {

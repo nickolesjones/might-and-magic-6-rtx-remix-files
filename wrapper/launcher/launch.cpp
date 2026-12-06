@@ -1526,15 +1526,59 @@ static void FirstRunSetup(const std::string& dir) {
 static void MakeAssetsFolder(const std::string& dir) {
     std::string a = dir + "MM6_DX9_Assets", sd = a + "\\Sounds", note = a + "\\READ ME.txt";
     CreateDirectoryA(a.c_str(), NULL); CreateDirectoryA(sd.c_str(), NULL);
-    if (GetFileAttributesA(note.c_str()) != INVALID_FILE_ATTRIBUTES) return;
-    FILE* f = fopen(note.c_str(), "wb"); if (!f) return;
+    // 8.47: the Graphics Enhancer's look - its HD textures and sprites, grass, reeds, 3D objects' data and weather
+    //  sounds - taken into MM6 DX9's own folder, so the game keeps that look without the Enhancer installed. Each file
+    //  once, only when MM6 DX9's folder does not have it yet; a hard link where the drive allows it (no second copy on
+    //  the disk), else a copy. The Enhancer's own files stay where they are.
+    {
+        const char* subs[] = {"\\Textures", "\\World", "\\Objects"};
+        for (const char* sb : subs) CreateDirectoryA((a + sb).c_str(), NULL);
+        int n = 0;
+        auto take = [&](const std::string& from, const std::string& to) {
+            if (GetFileAttributesA(from.c_str()) == INVALID_FILE_ATTRIBUTES || GetFileAttributesA(to.c_str()) != INVALID_FILE_ATTRIBUTES) return;
+            if (CreateHardLinkA(to.c_str(), from.c_str(), NULL) || CopyFileA(from.c_str(), to.c_str(), TRUE)) n++;
+        };
+        auto each = [&](const std::string& pat, const std::string& fromDir, const std::string& toDir, bool strip) {
+            WIN32_FIND_DATAA fd; HANDLE h = FindFirstFileA((fromDir + pat).c_str(), &fd);
+            if (h == INVALID_HANDLE_VALUE) return;
+            do {
+                std::string nm = fd.cFileName, lo = nm; for (char& c : lo) c = (char)tolower((unsigned char)c);
+                if (lo == "bitmaps.lod" || lo == "00 patch.bitmaps.lod" || lo == "00 patch.bitmaps.lod.mm6dx9") continue;
+                std::string out = nm;
+                if (strip && lo.size() > 7 && lo.compare(lo.size() - 7, 7, ".mm6dx9") == 0) out = nm.substr(0, nm.size() - 7);
+                take(fromDir + nm, toDir + out);
+            } while (FindNextFileA(h, &fd));
+            FindClose(h);
+        };
+        std::string data = dir + "Data\\";
+        each("*.bitmaps.lod", data, a + "\\Textures\\", false);
+        each("*.bitmaps.lod.mm6dx9", data, a + "\\Textures\\", true);
+        take(data + "hd.sprites.lod", a + "\\Textures\\hd.sprites.lod");
+        take(data + "MM6GraphicsEnhancer-HDSprites.tsv", a + "\\Textures\\HDSprites.tsv");
+        take(data + "MM6GraphicsEnhancer-TextureToggle.tsv", a + "\\Textures\\TextureToggle.tsv");
+        take(data + "MM6GraphicsEnhancer-Grass.bin", a + "\\World\\Grass.bin");
+        take(data + "MM6GraphicsEnhancer-Reeds.bin", a + "\\World\\Reeds.bin");
+        each("MM6GE_36_*3DData.lua", dir + "Scripts\\Modules\\", a + "\\Objects\\", false);
+        for (const char* w : {"rain.wav", "heavyrain.wav", "rain_indoor.wav", "heavyrain_indoor.wav"}) take(data + w, a + "\\Sounds\\" + w);
+        each("thunder*.wav", data, a + "\\Sounds\\", false);
+        if (n) { FILE* lg = fopen((dir + "MM6_DX9_launch.log").c_str(), "ab"); if (lg) { fprintf(lg, "Assets: %d of the Graphics Enhancer's look files taken into MM6_DX9_Assets\r\n", n); fclose(lg); } }
+    }
+    FILE* f = fopen(note.c_str(), "wb"); if (!f) return;   // (8.47: rewritten each start - always the current list)
     fputs("MM6 DX9 - assets you add\r\n"
           "=========================\r\n"
           "MM6 DX9 brings no sound files of its own. Put your own here and they are used:\r\n\r\n"
           "Sounds\\rain.wav            the rain loop (any PCM WAV; it loops)\r\n"
           "Sounds\\heavyrain.wav       the storm's rain loop (optional)\r\n"
           "Sounds\\rain_indoor.wav     the rain heard from inside (optional)\r\n"
-          "Sounds\\thunder*.wav        thunder claps - any number: thunder1.wav, thunder2.wav, ...\r\n\r\n"
+          "Sounds\\thunder*.wav        thunder claps - any number: thunder1.wav, thunder2.wav, ...\r\n"
+          "Textures\\*.bitmaps.lod     HD textures (the 3D world / RTX Remix)\r\n"
+          "Textures\\hd.sprites.lod    HD sprites, with Textures\\HDSprites.tsv (name, scale)\r\n"
+          "Textures\\TextureToggle.tsv texture name aliases\r\n"
+          "World\\Grass.bin, Reeds.bin  the 3D grass and reeds\r\n"
+          "Objects\\*3DData.lua        the 3D objects' data\r\n\r\n"
+          "launch.exe takes the Graphics Enhancer's own look files into these folders once\r\n"
+          "(a hard link, no second copy where the drive allows), so the game keeps its look\r\n"
+          "without the Enhancer installed.\r\n\r\n"
           "Without a file here, the same name in the game's Data folder is used (where the\r\n"
           "Graphics Enhancer keeps its own). [Display] WeatherSound = 0 in MM6_DX9.ini turns\r\n"
           "the weather's sound off.\r\n", f);

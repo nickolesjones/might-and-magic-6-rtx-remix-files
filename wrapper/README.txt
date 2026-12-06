@@ -1,4 +1,4 @@
-MM6 DX9 v8.46 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v8.47 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,20 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+STANDING ALONE: THE ENHANCER'S LOOK IN MM6 DX9'S OWN FOLDER (8.47)
+  - launch.exe takes the Graphics Enhancer's look files into MM6_DX9_Assets once, so the game keeps its look with the
+    Enhancer removed. It makes a hard link where the drive allows (no second copy on the disk), else a copy, and
+    leaves the Enhancer's own files where they are:
+      Textures\  its HD texture archives (*.bitmaps.lod), hd.sprites.lod, HDSprites.tsv, TextureToggle.tsv
+      World\     Grass.bin, Reeds.bin (the 3D grass and reeds)
+      Objects\   the 3D objects' data (*3DData.lua)
+      Sounds\    rain.wav, heavyrain.wav, rain_indoor.wav, thunder*.wav
+    MM6_DX9_launch.log says how many were taken.
+  - MM6 DX9's 3D world (RTX Remix / the GPU world) looks in MM6_DX9_Assets first, then where the Enhancer keeps them.
+  - The HD textures are on without the Enhancer: [Display] HDTextures = 1 / 0 decides (the Enhancer's TexturesHD
+    setting no longer has to be on).
+  - Your own files can go into the same folders (the READ ME there lists the names).
 
 STANDING ALONE: THE WEATHER'S SOUND, AND A FOLDER FOR YOUR ASSETS (8.46)
   - Rain you can hear: the rain loop swells and fades with the rain, heavier rain in a storm, and thunder a moment
