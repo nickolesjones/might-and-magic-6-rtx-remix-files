@@ -1,4 +1,4 @@
-MM6 DX9 v8.45 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v8.46 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,16 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+STANDING ALONE: THE WEATHER'S SOUND, AND A FOLDER FOR YOUR ASSETS (8.46)
+  - Rain you can hear: the rain loop swells and fades with the rain, heavier rain in a storm, and thunder a moment
+    after each lightning flash (louder in a strong storm). From inside it is quieter (or rain_indoor.wav). It follows
+    MM6's sound volume, is heard only in the game, and goes quiet on MM6's main menu.
+  - MM6 DX9 brings no sound files of its own. launch.exe makes the folder MM6_DX9_Assets\Sounds next to MM6.exe (with
+    a READ ME). Put your own there: rain.wav, heavyrain.wav, rain_indoor.wav and any number of thunder*.wav
+    (thunder1.wav, thunder2.wav ...), any PCM WAV. Without them, the same names in the game's Data folder are used
+    (where the Graphics Enhancer keeps its own). [Display] WeatherSound = 0 turns it off. With the Enhancer
+    installed, its own weather sound plays as before.
 
 STANDING ALONE: MM6 DX9'S OWN NIGHT (8.45)
   - Without the Graphics Enhancer's Night System, MM6's own world fell back to MM6's original night: everything

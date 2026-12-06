@@ -2292,7 +2292,19 @@ do
 		end
 	end
 end
-function events.Tick() step(); pcall(houseFeed); if nightTickF then pcall(nightTickF) end end
+-- (8.46: the weather's sound - ddraw.dll sound.cpp - with MM6 DX9's own weather; the Enhancer plays its own)
+local wxSoundF
+do
+	local g = io.open(AppPath .. "Scripts\\General\\MM6GraphicsEnhancer.lua", "r")
+	if g then g:close() else
+		wxSoundF = function()
+			if not ddrawDll then return end
+			local ok2, f = pcall(function() return ddrawDll.MM6DX9_WxSoundTick end)
+			if ok2 and f then wxSoundF = function() pcall(f) end; pcall(f) end
+		end
+	end
+end
+function events.Tick() step(); pcall(houseFeed); if nightTickF then pcall(nightTickF) end; if wxSoundF then pcall(wxSoundF) end end
 -- (8.39: Create Party is before the game - its frames come through BeforeDraw too)
 local hfAt = 0
 local function houseFeedMenu() if i4[0x4BCDD8] == 21 then local t = os.clock(); if t - hfAt > 0.1 then hfAt = t; Shared(); pcall(houseFeed) end end end

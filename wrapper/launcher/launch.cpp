@@ -1521,6 +1521,25 @@ static void FirstRunSetup(const std::string& dir) {
     }
 }
 
+// 8.46: the folder for assets the player adds (MM6 DX9 brings no sound or picture files of its own): made once, with a
+//  note of what goes where
+static void MakeAssetsFolder(const std::string& dir) {
+    std::string a = dir + "MM6_DX9_Assets", sd = a + "\\Sounds", note = a + "\\READ ME.txt";
+    CreateDirectoryA(a.c_str(), NULL); CreateDirectoryA(sd.c_str(), NULL);
+    if (GetFileAttributesA(note.c_str()) != INVALID_FILE_ATTRIBUTES) return;
+    FILE* f = fopen(note.c_str(), "wb"); if (!f) return;
+    fputs("MM6 DX9 - assets you add\r\n"
+          "=========================\r\n"
+          "MM6 DX9 brings no sound files of its own. Put your own here and they are used:\r\n\r\n"
+          "Sounds\\rain.wav            the rain loop (any PCM WAV; it loops)\r\n"
+          "Sounds\\heavyrain.wav       the storm's rain loop (optional)\r\n"
+          "Sounds\\rain_indoor.wav     the rain heard from inside (optional)\r\n"
+          "Sounds\\thunder*.wav        thunder claps - any number: thunder1.wav, thunder2.wav, ...\r\n\r\n"
+          "Without a file here, the same name in the game's Data folder is used (where the\r\n"
+          "Graphics Enhancer keeps its own). [Display] WeatherSound = 0 in MM6_DX9.ini turns\r\n"
+          "the weather's sound off.\r\n", f);
+    fclose(f);
+}
 int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmdIn, int) {
     // 4.21: real pixels, like the game (MM6 DX9's ddraw.dll makes it system DPI aware): at 125% / 150% display scaling
     // the work area and window frame are then measured in the same units the game window uses
@@ -1577,6 +1596,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmdIn, int) {
     std::vector<char> clbuf(cl.begin(), cl.end()); clbuf.push_back(0);
     bool companion = Exists(dir + "MM6patch.dll") && GetPrivateProfileIntA("General", "Mode", 0, (dir + "MM6_DX9.ini").c_str()) != 1;
     SyncIniFiles(dir, companion);
+    MakeAssetsFolder(dir);
     bool modeSet = SetGameDisplayMode(dir + "MM6_DX9.ini", companion);
     WriteSyncLog(dir);
     FILETIME logBefore = FileTimeOf(dir + "ErrorLog.txt");

@@ -43,3 +43,4 @@ MM6DX9_SetBuf=MM6DX9_SetBuf@0
 MM6DX9_HouseBuf=MM6DX9_HouseBuf@0
 MM6DX9_NightCapture=MM6DX9_NightCapture@8
 MM6DX9_NightTick=MM6DX9_NightTick@0
+MM6DX9_WxSoundTick=MM6DX9_WxSoundTick@0
