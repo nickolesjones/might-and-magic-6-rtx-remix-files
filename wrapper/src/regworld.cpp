@@ -13,8 +13,8 @@
 // GrayFace's patch puts its own copy of the picking buffer back after the world is drawn; ours is written again
 // after it (MM6DX9_RestorePick, 0x4352A5).
 //
-// Outdoors only for now; indoors MM6's renderer keeps per-row tables of 480 rows - there the 3D view is shown at its
-// own proportions (7.87). [Display] RegularWorldHD = 0 switches it off; RegularWorldScale (percent, default 100)
+// 8.31: indoors too - every pass hands MM6's BSP renderer a whole 640x480 viewport (its per-row tables hold 480 rows)
+// and this piece's projection (MM6DX9_RegBeginIn / MM6DX9_RegInCam). [Display] RegularWorldHD = 0 switches it off; RegularWorldScale (percent, default 100)
 // draws the big picture smaller than the window (fewer passes, faster).
 #include "common.h"
 #include <vector>
@@ -26,6 +26,7 @@ const uint32_t VIEW_STRUCT = 0x9DE398, CLIP_LEFT = 0x9DE3A8, CLIP_TOP = 0x9DE3AC
 const uint32_t CENTER_X = 0x9DE3C0, CENTER_Y = 0x9DE3C4, VIEW_MUL = 0x6296F4, VIEW_DIV = 0x6296F8, MODEL_ANGLE = 0x6296F0;
 const uint32_t RENDER_FLAGS = 0x90E838, BUFFER_PTR = 0x9B108C, REFS_PTR = 0x9B1090, PITCH = 0x971074, HALF_RES = 0x52D278;
 const int VIEW_FIELDS = 12;
+const uint32_t CAM = 0x524720;              // indoors: the BSP renderer's camera (filled by 0x434480 from 0x437040's block)
 const int32_t FULL_VIEW[10] = {0, 0, 639, 479, 0, 0, 640, 479, 640, 480};
 
 bool Ok(uint32_t a, size_t n) { return !IsBadReadPtr((void*)(uintptr_t)a, n); }
@@ -47,6 +48,8 @@ struct St {
     std::vector<uint32_t> pick; int pl = 0, pt = 0, pw = 0, ph = 0; uint32_t pickRef = 0; DWORD pickAt = 0;   // its picking in MM6's view
     bool dirty = false;                     // the last frame was drawn in passes (MM6's surface list is the last pass's)
     double ms = 0; LONG restored = 0;
+    // 8.31 indoors: MM6's BSP renderer is handed one 640x480 piece per pass through its camera block (0x524720)
+    bool indoor = false; int32_t camVp[4] = {}; int32_t focalBig = 0; int tile = 0;
 } s;
 
 std::string Why;
@@ -71,7 +74,7 @@ static bool RegWanted(std::string& why) {
     if (!on) { why = "off ([Display] RegularWorldHD=0)"; return false; }
     if (!GePresent_RegularFillWanted()) { why = "not the regular world (GPU world on, own HUD off or RegularWorldFill=0)"; return false; }
     if (I4(0x5F811C) != -1 || I4(0x4BCDD8) != 0) { why = "not the game view"; return false; }
-    if (I4(0x6107D4) != 2) { why = "indoors - MM6's own view at its proportions"; return false; }
+    { int w = I4(0x6107D4); if (w != 1 && w != 2) { why = "not indoors or outdoors"; return false; } }
     if (Ok(HALF_RES, 1) && *(volatile uint8_t*)HALF_RES) { why = "MM6's half resolution is on"; return false; }
     return true;
 }
@@ -84,6 +87,7 @@ extern "C" int WINAPI MM6DX9_RegBegin() {
     GpuWorld_FixSpriteScales();
     std::string why;
     if (!RegWanted(why)) { Why = why; return 0; }
+    if (I4(0x6107D4) != 2) { Why = "indoors (drawn through MM6DX9_RegBeginIn)"; return 0; }
     int W = 0, H = 0;
     if (!GePresent_WndSize(W, H) || W < 320 || H < 240) { Why = "no window size yet"; return 0; }
     int l = I4(CLIP_LEFT), t = I4(CLIP_TOP), r = I4(CLIP_RIGHT), b = I4(CLIP_BOTTOM);
@@ -111,7 +115,7 @@ extern "C" int WINAPI MM6DX9_RegBegin() {
     F = mulF / (double)mul;
     uint32_t buf = (uint32_t)I4(BUFFER_PTR), refs = (uint32_t)I4(REFS_PTR); int pitch = I4(PITCH);
     if (!buf || !refs || pitch < 640 || pitch > 4096 || !Ok(buf, (size_t)pitch * 2 * 480) || !Ok(refs, (size_t)pitch * 4 * 480)) { Why = "MM6's buffers not readable"; return 0; }
-    s.Tw = Tw; s.Th = Th; s.nx = (Tw + 639) / 640; s.ny = (Th + 479) / 480;
+    s.Tw = Tw; s.Th = Th; s.nx = (Tw + 639) / 640; s.ny = (Th + 479) / 480; s.indoor = false;
     s.Cx = Tw / 2; s.Cy = (int)std::floor(F * (cy - t + 0.5) + 0.5);
     s.l = l; s.t = t; s.r = r; s.b = b; s.buf = buf; s.refs = refs; s.pitch = pitch;
     for (int i = 0; i < VIEW_FIELDS; i++) s.view[i] = I4(VIEW_STRUCT + i * 4);
@@ -134,6 +138,7 @@ extern "C" int WINAPI MM6DX9_RegBegin() {
 
 extern "C" int WINAPI MM6DX9_RegPass(int i) {
     if (!s.active || i < 0 || i >= s.nx * s.ny) return 0;
+    if (s.indoor) { s.tile = i; return 1; }
     int tx = i % s.nx, ty = i / s.nx;
     W4(CENTER_X, s.Cx - tx * 640); W4(CENTER_Y, s.Cy - ty * 480);
     for (int k = 0; k < 10; k++) W4(VIEW_STRUCT + k * 4, FULL_VIEW[k]);
@@ -157,9 +162,14 @@ extern "C" int WINAPI MM6DX9_RegTile(int i) {
 extern "C" int WINAPI MM6DX9_RegEnd(int ok) {
     if (!s.active) return 0;
     s.active = false;
-    for (int i = 0; i < VIEW_FIELDS; i++) W4(VIEW_STRUCT + i * 4, s.view[i]);
-    W4(VIEW_MUL, s.mul); W4(VIEW_DIV, s.div); W4(RENDER_FLAGS, s.flags);
-    if (s.angle >= 1 && s.angle <= 90) W4(MODEL_ANGLE, s.angle);
+    if (s.indoor) {
+        // (0x434480 works out the next frame's centre and size from this camera's last viewport: MM6's own one back)
+        for (int k = 0; k < 4; k++) W4(CAM + 0x44 + k * 4, s.camVp[k]);
+    } else {
+        for (int i = 0; i < VIEW_FIELDS; i++) W4(VIEW_STRUCT + i * 4, s.view[i]);
+        W4(VIEW_MUL, s.mul); W4(VIEW_DIV, s.div); W4(RENDER_FLAGS, s.flags);
+        if (s.angle >= 1 && s.angle <= 90) W4(MODEL_ANGLE, s.angle);
+    }
     uint32_t buf = s.buf, refs = s.refs; int pitch = s.pitch;
     for (int y = 0; y < 480; y++) {
         memcpy((uint16_t*)(uintptr_t)buf + (size_t)y * pitch, &s.bakC[(size_t)y * 640], 640 * 2);
@@ -185,7 +195,71 @@ extern "C" int WINAPI MM6DX9_RegEnd(int ok) {
     double ms = RegNow() - s.ms;
     RegTimed(ms, s.nx * s.ny);
     static DWORD said = 0;
-    if (GetTickCount() - said > 10000) { said = GetTickCount(); Diag("Regular world in full resolution (outdoors): %dx%d drawn by MM6 in %d passes of 640x480, %.0f ms (MM6's view %d,%d - %d,%d)", s.Tw, s.Th, s.nx * s.ny, ms, s.l, s.t, s.r, s.b); }
+    if (GetTickCount() - said > 10000) { said = GetTickCount(); Diag(s.indoor ? "Regular world in full resolution (indoors): %dx%d drawn by MM6 in %d passes of 640x480, %.0f ms (MM6's view %d,%d - %d,%d)" : "Regular world in full resolution (outdoors): %dx%d drawn by MM6 in %d passes of 640x480, %.0f ms (MM6's view %d,%d - %d,%d)", s.Tw, s.Th, s.nx * s.ny, ms, s.l, s.t, s.r, s.b); }
+    return 1;
+}
+
+// ---- 8.31: indoors. 0x437040 fills a block on its stack (+0x1C field of view in degrees, +0x20 buffer, +0x24 pitch,
+// +0x28 rows, +0x2C..+0x38 viewport x1 y1 x2 y2, +0x3C horizon fraction, +0x40 picking buffer) and calls the BSP
+// renderer 0x4346E0, whose first step (0x433040 -> 0x434480) turns it into the camera at 0x524720: focal length +0x30
+// (16.16) and its inverse +0x34, height/width +0x5C/+0x60, projection centre +0x64/+0x68. The Lua hook gives every pass
+// the viewport 0,0,639,479; right after 0x434480 (0x433051) MM6DX9_RegInCam puts the big picture's focal length and
+// this piece's centre in - everything after (portals, walls, sprites) works from those, as MM6's own frame does.
+static double RdD(uint32_t a, double def) { if (!Ok(a, 8)) return def; double v = *(volatile double*)(uintptr_t)a; return (v > 0 && v < 10) ? v : def; }
+extern "C" int WINAPI MM6DX9_RegBeginIn(uint32_t block) {
+    if (s.active || !block || !Ok(block, 0x44)) return 0;
+    GpuWorld_FixSpriteScales();
+    std::string why;
+    if (!RegWanted(why)) { Why = why; return 0; }
+    if (I4(0x6107D4) != 1) { Why = "outdoors (drawn through MM6DX9_RegBegin)"; return 0; }
+    int W = 0, H = 0;
+    if (!GePresent_WndSize(W, H) || W < 320 || H < 240) { Why = "no window size yet"; return 0; }
+    int fov = I4(block + 0x1C), x1 = I4(block + 0x2C), y1 = I4(block + 0x30), x2 = I4(block + 0x34), y2 = I4(block + 0x38);
+    int32_t frac = I4(block + 0x3C);
+    if (fov < 10 || fov > 170 || x1 < 0 || y1 < 0 || x2 > 639 || y2 > 479 || x2 - x1 < 100 || y2 - y1 < 100) { Why = "MM6's indoor view block not sane"; return 0; }
+    if (I4(block + 0x24) != 640 || I4(block + 0x28) != 480) { Why = "MM6's indoor buffer not 640x480"; return 0; }
+    int vw = x2 - x1 + 1, vh = y2 - y1 + 1;
+    // MM6's own focal length: (w * 0.5) / tan((fov >> 1) * k) + 0.5 (0x434480's constants)
+    double c5 = RdD(0x4B93D0, 0.5), kr = RdD(0x4B93E8, 3.14159265358979 / 180);
+    double f = vw * c5 / std::tan((fov >> 1) * kr) + c5;
+    if (f < 50 || f > 5000) { Why = "MM6's indoor focal length not sane"; return 0; }
+    int cyRel = (y2 - (int)(((int64_t)vh * frac) >> 16)) - y1;
+    static int scale = -1; if (scale < 0) scale = std::max(25, std::min(100, Ini("RegularWorldScale", 100)));
+    int Tw = W * scale / 100, Th = H * scale / 100;
+    {
+        static int fixedRows = -1; if (fixedRows < 0) fixedRows = std::max(0, std::min(4, Ini("RegularWorldPasses", 0)));
+        int maxRows = std::max(1, (Th + 479) / 480);
+        int rows = fixedRows ? std::min(fixedRows, maxRows) : std::min(RegRows(), maxRows);
+        Th = std::min(Th, rows * 480); Tw = std::min(Tw, (int)((long long)Th * W / H));
+    }
+    while ((Tw + 639) / 640 * ((Th + 479) / 480) > 16) { Tw = Tw * 9 / 10; Th = Th * 9 / 10; }
+    double F = Th / (double)vh;
+    int32_t fBig = (int32_t)std::floor(f * F);
+    if (fBig <= (int)f) { Why = "the window is not larger than MM6's view"; return 0; }
+    uint32_t buf = (uint32_t)I4(block + 0x20), refs = (uint32_t)I4(block + 0x40); int pitch = 640;
+    if (!buf || !refs || !Ok(buf, (size_t)pitch * 2 * 480) || !Ok(refs, (size_t)pitch * 4 * 480)) { Why = "MM6's buffers not readable"; return 0; }
+    s.Tw = Tw; s.Th = Th; s.nx = (Tw + 639) / 640; s.ny = (Th + 479) / 480; s.indoor = true; s.tile = 0;
+    s.Cx = Tw / 2; s.Cy = (int)std::floor(F * (cyRel + 0.5) + 0.5); s.focalBig = fBig;
+    s.l = x1; s.t = y1; s.r = x2 + 1; s.b = y2; s.buf = buf; s.refs = refs; s.pitch = pitch;
+    for (int k = 0; k < 4; k++) s.camVp[k] = I4(CAM + 0x44 + k * 4);
+    s.bakC.resize((size_t)640 * 480); s.bakR.resize((size_t)640 * 480);
+    for (int y = 0; y < 480; y++) {
+        memcpy(&s.bakC[(size_t)y * 640], (const uint16_t*)(uintptr_t)buf + (size_t)y * pitch, 640 * 2);
+        memcpy(&s.bakR[(size_t)y * 640], (const uint32_t*)(uintptr_t)refs + (size_t)y * pitch, 640 * 4);
+    }
+    s.hdC.assign((size_t)Tw * Th, 0); s.hdR.assign((size_t)Tw * Th, 0);
+    s.active = true; s.ms = RegNow();
+    return s.nx * s.ny;
+}
+// right after 0x434480 filled the camera (0x433051): this pass's projection
+extern "C" int WINAPI MM6DX9_RegInCam() {
+    if (!s.active || !s.indoor) return 0;
+    int tx = s.tile % s.nx, ty = s.tile / s.nx;
+    int32_t f16 = s.focalBig << 16;
+    W4(CAM + 0x30, f16);
+    W4(CAM + 0x34, (int32_t)(((int64_t)0x10000 << 16) / f16));
+    W4(CAM + 0x5C, 480); W4(CAM + 0x60, 640);
+    W4(CAM + 0x64, s.Cx - tx * 640); W4(CAM + 0x68, s.Cy - ty * 480);
     return 1;
 }
 

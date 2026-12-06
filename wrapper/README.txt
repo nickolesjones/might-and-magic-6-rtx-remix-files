@@ -1,4 +1,4 @@
-MM6 DX9 v8.30 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v8.31 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,14 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+INDOORS IN FULL RESOLUTION TOO (8.31)
+  - Dungeons, caves and castles in MM6's own (regular) world were shown at MM6's 640x480 size, enlarged. Now MM6 draws
+    them at the window's resolution and shape the same way as outdoors: in pieces of 640x480, each one a whole render
+    of MM6's indoor renderer with its own piece of the projection (its tables hold 480 rows, so each piece gets the
+    full 640x480 view). Walls, floors, monsters, items and the light sparks all come out sharp; a wide screen sees
+    more to the sides. The number of rows of pieces follows the frame rate as outdoors (8.30), and clicking, the
+    right-click information and the crosshair hit what is shown. [Display] RegularWorldHD = 0 turns it off.
 
 THE REGULAR WORLD FASTER: AS MANY PASSES AS THE FRAME RATE ALLOWS (8.30)
   - MM6's own (regular) world at the window's resolution is drawn by MM6 in pieces of 640x480, one whole MM6 render

@@ -1811,7 +1811,47 @@ end
 -- up its camera and works out what is in view (0x433040 - kept: the GPU world takes its indoor camera from there), then
 -- draws every wall, floor and sprite on the processor - that part is skipped when ddraw.dll filled the picking buffer.
 local INDOOR_DRAW, INDOOR_DRAW_HEAD, INDOOR_SETUP = 0x4346E0, {0x51, 0x53, 0x56, 0x57, 0xE8}, 0x433040
-if gpuWorld and skipWorld and type(mem.hookfunction) == "function" and type(mem.call) == "function" then
+-- 8.31: indoors at the window's resolution (the GPU world off): MM6's BSP renderer draws the big picture in 640x480
+-- pieces, each pass with the whole 640x480 viewport; ddraw.dll puts each piece's projection into the renderer's camera
+-- right after MM6 filled it (0x433051, MM6DX9_RegInCam).
+local partOk = mem.u1[0x46A290] == 0x83 and mem.u1[0x46A291] == 0xEC and mem.u1[0x46A292] == 0x08 and mem.u1[0x4371BE] == 0xE8
+local function regDrawIn(def, block)
+	local d = ddrawDll
+	local okB, n = pcall(function() return d.MM6DX9_RegBeginIn(block) end)
+	if not okB or not n or n <= 0 then return def(block) end
+	local sv = {}
+	for o = 0x2C, 0x38, 4 do sv[o] = i4[block + o] end
+	local ret
+	local ok = pcall(function()
+		for i = 0, n - 1 do
+			i4[block + 0x2C], i4[block + 0x30], i4[block + 0x34], i4[block + 0x38] = 0, 0, 639, 479
+			d.MM6DX9_RegPass(i)
+			ret = def(block)
+			-- (the indoor light particles - drawn by 0x437040 right after: into every piece too, with its projection)
+			if partOk then pcall(mem.call, 0x46A290, 0) end
+			d.MM6DX9_RegTile(i)
+		end
+	end)
+	for o = 0x2C, 0x38, 4 do i4[block + o] = sv[o] end
+	pcall(function() d.MM6DX9_RegEnd(ok and 1 or 0) end)
+	if not ok then return def(block) end
+	return ret
+end
+if regHD and type(mem.autohook) == "function" then
+	-- 0x433051: mov eax, [0x908EE8] - the instruction right after 0x433040's call of 0x434480
+	local CAM_AFTER, CAM_BYTES = 0x433051, {0xA1, 0xE8, 0x8E, 0x90, 0x00}
+	local ok = mem.u1[CAM_AFTER - 5] == 0xE8
+	for i = 1, #CAM_BYTES do ok = ok and mem.u1[CAM_AFTER + i - 1] == CAM_BYTES[i] end
+	if ok then
+		local camF
+		pcall(mem.autohook, CAM_AFTER, function()
+			if not ddrawDll then return end
+			if not camF then local ok2, f = pcall(function() return ddrawDll.MM6DX9_RegInCam end); if ok2 and f then camF = f else return end end
+			pcall(camF)
+		end, 5)
+	end
+end
+if ((gpuWorld and skipWorld) or regHD) and type(mem.hookfunction) == "function" and type(mem.call) == "function" then
 	local okHead = true
 	for i = 1, #INDOOR_DRAW_HEAD do okHead = okHead and mem.u1[INDOOR_DRAW + i - 1] == INDOOR_DRAW_HEAD[i] end
 	-- (the call in it must still go to 0x433040)
@@ -1822,6 +1862,10 @@ if gpuWorld and skipWorld and type(mem.hookfunction) == "function" and type(mem.
 			local p = Shared()
 			if p then i4[p + 3340] = i4[p + 3340] + 1 end
 			if not (p and ddrawDll) or i4[0x5F811C] ~= -1 or i4[0x4BCDD8] ~= 0 or i4[0x6107D4] ~= 1 then return def(block) end
+			if not (gpuWorld and skipWorld) then
+				if regHD then return regDrawIn(def, block) end
+				return def(block)
+			end
 			if not hdF then local ok, f = pcall(function() return ddrawDll.MM6DX9_HDWorld end); if ok and f then hdF = f else return def(block) end end
 			local u4 = mem.u4
 			local col, ref = u4[0x9B108C], u4[0x9B1090]
