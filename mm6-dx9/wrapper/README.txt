@@ -1,4 +1,4 @@
-MM6 DX9 v8.51 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v8.52 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,19 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+STANDING ALONE: THE SOUND OF THE SHORE (8.52)
+  - With the Enhancer off, the world outdoors now sounds like the Enhancer's did near water:
+      * the surf near the sea: the waves recording played through, a pause of 3 to 8 seconds, again
+      * a stream near flowing water: one endless stream (each copy overlaps the next, so it never breaks)
+    Louder the nearer you are (the surf from about 3000 units away, a stream from about 2200), from the side the water
+    is on, turning as you turn. They fade in and out smoothly, quieter in heavy rain, silent indoors, on the menus
+    and while loading, and they follow MM6's sound volume.
+  - What is sea and what is a stream comes from the map itself: the sea is water joined to the map's edge (600 tiles or
+    more), a stream is other water at most 3 tiles across. Lakes and ponds are quiet. The render log says how many of
+    each the map has.
+  - launch.exe takes the Enhancer's two recordings into MM6_DX9_Assets\Sounds as beach.wav and river.wav (put your
+    own there under those names). [Display] ShoreSound = 0 turns it off. With the Enhancer installed, its own plays.
 
 STANDING ALONE: THE ENHANCER'S 3D OBJECTS, PART 4 - WALL TORCHES AND THE COOK FIRE (8.51)
   - With the Enhancer off, the 3D world now also draws:

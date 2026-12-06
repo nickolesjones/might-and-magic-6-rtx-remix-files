@@ -16,6 +16,7 @@
 #include <algorithm>
 
 bool Gfx_Weather(float& cloud, float& rain, float& storm, int& mode, bool& roof, bool& flash);
+bool Gfx_Shore(float& seaD, float& seaX, float& seaY, float& rivD, float& rivX, float& rivY);
 
 namespace {
 struct Wav { std::vector<uint8_t> data; WAVEFORMATEX fmt = {}; bool ok = false; };
@@ -82,6 +83,36 @@ void Clap1(float v) {
     waveOutPrepareHeader(c.h, &c.hd, sizeof c.hd); DWORD q = (DWORD)(std::max(0.0f, std::min(1.0f, v)) * 0xFFFF); waveOutSetVolume(c.h, q | (q << 16));
     waveOutWrite(c.h, &c.hd, sizeof c.hd); claps.push_back(c);
 }
+// ---- 8.52: the shore - the surf near the sea (beach.wav: played through, a pause of 3-8 s, again) and the stream near
+//  flowing water (river.wav: copies overlapping 1.5 s, so it never breaks), louder the nearer, to the side it is on.
+//  Files: MM6_DX9_Assets\Sounds\beach.wav / river.wav, else the Enhancer's (Data\MM6GraphicsEnhancer-Beach.wav / -River.wav).
+struct Voice { HWAVEOUT h = 0; WAVEHDR hd = {}; DWORD start = 0, ms = 0; };
+struct Ambient {
+    Wav w; bool tried = false; std::vector<Voice> v; float vol = 0, pan = 0; DWORD nextAt = 0, quietSince = 0;
+    void Load(const char* a, const char* b) { if (tried) return; tried = true; std::string p = Find(a); if (p.empty()) p = Find(b);
+        if (!p.empty() && LoadWav(p, w)) Diag("Shore sound: %s", p.c_str()); }
+    DWORD Ms() const { return w.fmt.nAvgBytesPerSec ? (DWORD)((uint64_t)w.data.size() * 1000 / w.fmt.nAvgBytesPerSec) : 0; }
+    void Ears(Voice& x) { float l = vol * std::min(1.0f, 1 - pan * 0.7f), r = vol * std::min(1.0f, 1 + pan * 0.7f);
+        DWORD L = (DWORD)(std::max(0.0f, std::min(1.0f, l)) * 0xFFFF), R = (DWORD)(std::max(0.0f, std::min(1.0f, r)) * 0xFFFF); waveOutSetVolume(x.h, L | (R << 16)); }
+    bool Start() { Voice x; if (waveOutOpen(&x.h, WAVE_MAPPER, &w.fmt, 0, 0, CALLBACK_NULL) != MMSYSERR_NOERROR) return false;
+        x.hd.lpData = (LPSTR)w.data.data(); x.hd.dwBufferLength = (DWORD)w.data.size(); waveOutPrepareHeader(x.h, &x.hd, sizeof x.hd);
+        Ears(x); waveOutWrite(x.h, &x.hd, sizeof x.hd); x.start = GetTickCount(); x.ms = Ms(); v.push_back(x); return true; }
+    void Prune(bool all) { for (auto it = v.begin(); it != v.end();) { if (all || (it->hd.dwFlags & WHDR_DONE)) { waveOutReset(it->h); waveOutUnprepareHeader(it->h, &it->hd, sizeof it->hd); waveOutClose(it->h); it = v.erase(it); } else ++it; } }
+    // target 0..1, the side (-1 left .. 1 right); overlap: the next copy that long before the end (0: one at a time, then a pause)
+    void Tick(float target, float side, DWORD dt, DWORD overlap) {
+        if (!w.ok) return;
+        DWORD now = GetTickCount();
+        vol += (target - vol) * std::min(1.0f, dt / (target > vol ? 900.0f : 1500.0f)); pan += (side - pan) * std::min(1.0f, dt / 400.0f);
+        Prune(false);
+        if (vol < 0.004f && target <= 0) { if (!quietSince) quietSince = now; if (now - quietSince > 1500) { Prune(true); vol = 0; } return; }
+        quietSince = 0;
+        if (overlap) { if (v.empty() || now - v.back().start > v.back().ms - std::min(v.back().ms, overlap)) Start(); }
+        else if (v.empty() && (int)(now - nextAt) >= 0) { if (Start()) nextAt = now + Ms() + 3000 + (now * 2654435761u >> 8) % 5000; }
+        for (auto& x : v) Ears(x);
+    }
+};
+Ambient beach, river;
+float Near(float d, float nearD, float farD) { float k = (farD - d) / (farD - nearD); k = k < 0 ? 0 : k > 1 ? 1 : k; return k * sqrtf(k); }
 int32_t I4(uint32_t a) { return IsBadReadPtr((void*)(uintptr_t)a, 4) ? INT32_MIN : *(volatile int32_t*)(uintptr_t)a; }
 float Smooth(float a, float b, float x) { float t = (x - a) / (b - a); t = t < 0 ? 0 : t > 1 ? 1 : t; return t * t * (3 - 2 * t); }
 }
@@ -90,7 +121,7 @@ float Smooth(float a, float b, float x) { float t = (x - a) / (b - a); t = t < 0
 static volatile LONG lastTick = 0; static CRITICAL_SECTION sndCs; static bool sndInit = false;
 static DWORD WINAPI Watch(LPVOID) {
     for (;;) { Sleep(200);
-        if (GetTickCount() - (DWORD)lastTick > 600) { EnterCriticalSection(&sndCs); rain.Set(0); heavy.Set(0); inside.Set(0); LeaveCriticalSection(&sndCs); } }
+        if (GetTickCount() - (DWORD)lastTick > 600) { EnterCriticalSection(&sndCs); rain.Set(0); heavy.Set(0); inside.Set(0); beach.Prune(true); beach.vol = 0; river.Prune(true); river.vol = 0; LeaveCriticalSection(&sndCs); } }
 }
 extern "C" int WINAPI MM6DX9_WxSoundTick() {
     static int on = -1; if (on < 0) on = GetPrivateProfileIntA("Display", "WeatherSound", 1, (ExeDirPath() + "MM6_DX9.ini").c_str()) ? 1 : 0;
@@ -120,6 +151,18 @@ extern "C" int WINAPI MM6DX9_WxSoundTick() {
     if (flash && !lastFlash && !clapAt && master > 0) { clapAt = now + 300 + (now * 37) % 2200; clapVol = (0.55f + 0.45f * s) * master * (indoor ? 0.5f : 1.0f); }
     lastFlash = flash;
     if (clapAt && (int)(now - clapAt) >= 0) { clapAt = 0; Clap1(clapVol); }
+    // the shore (outdoors, in the game; [Display] ShoreSound = 0 off)
+    static int shoreOn = -1; if (shoreOn < 0) shoreOn = GetPrivateProfileIntA("Display", "ShoreSound", 1, (ExeDirPath() + "MM6_DX9.ini").c_str()) ? 1 : 0;
+    if (shoreOn) {
+        beach.Load("beach.wav", "MM6GraphicsEnhancer-Beach.wav"); river.Load("river.wav", "MM6GraphicsEnhancer-River.wav");
+        static DWORD lastS = 0; DWORD dt = lastS ? std::min<DWORD>(250, now - lastS) : 0; lastS = now;
+        float sd, sx = 0, sy = 0, rd, rx = 0, ry = 0; bool ok = !indoor && master > 0 && Gfx_Shore(sd, sx, sy, rd, rx, ry);
+        int dir = I4(0x908CA4); float yaw = (dir == INT32_MIN ? 0 : dir & 2047) * 3.14159265f / 1024;
+        auto side = [&](float x, float y) { return x * sinf(yaw) - y * cosf(yaw); };
+        float rainHush = 1 - 0.5f * Smooth(0.3f, 1, r);                   // (the rain covers part of it)
+        beach.Tick(ok ? 0.8f * Near(sd, 400, 3000) * master * rainHush : 0, ok ? side(sx, sy) : 0, dt, 0);
+        river.Tick(ok ? 0.4f * Near(rd, 300, 2200) * master * rainHush : 0, ok ? side(rx, ry) : 0, dt, 1500);
+    }
     for (auto it = claps.begin(); it != claps.end();) {
         if (it->hd.dwFlags & WHDR_DONE) { waveOutUnprepareHeader(it->h, &it->hd, sizeof it->hd); waveOutClose(it->h); it = claps.erase(it); } else ++it;
     }

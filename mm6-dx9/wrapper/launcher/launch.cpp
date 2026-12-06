@@ -1561,6 +1561,8 @@ static void MakeAssetsFolder(const std::string& dir) {
         each("MM6GE_36_*3DData.lua", dir + "Scripts\\Modules\\", a + "\\Objects\\", false);
         for (const char* w : {"rain.wav", "heavyrain.wav", "rain_indoor.wav", "heavyrain_indoor.wav"}) take(data + w, a + "\\Sounds\\" + w);
         each("thunder*.wav", data, a + "\\Sounds\\", false);
+        take(data + "MM6GraphicsEnhancer-Beach.wav", a + "\\Sounds\\beach.wav");          // (8.52: the shore)
+        take(data + "MM6GraphicsEnhancer-River.wav", a + "\\Sounds\\river.wav");
         if (n) { FILE* lg = fopen((dir + "MM6_DX9_launch.log").c_str(), "ab"); if (lg) { fprintf(lg, "Assets: %d of the Graphics Enhancer's look files taken into MM6_DX9_Assets\r\n", n); fclose(lg); } }
     }
     FILE* f = fopen(note.c_str(), "wb"); if (!f) return;   // (8.47: rewritten each start - always the current list)
@@ -1571,6 +1573,8 @@ static void MakeAssetsFolder(const std::string& dir) {
           "Sounds\\heavyrain.wav       the storm's rain loop (optional)\r\n"
           "Sounds\\rain_indoor.wav     the rain heard from inside (optional)\r\n"
           "Sounds\\thunder*.wav        thunder claps - any number: thunder1.wav, thunder2.wav, ...\r\n"
+          "Sounds\\beach.wav         the surf, heard near the sea (played through, then a pause)\r\n"
+          "Sounds\\river.wav         a stream, heard near flowing water (it loops)\r\n"
           "Textures\\*.bitmaps.lod     HD textures (the 3D world / RTX Remix)\r\n"
           "Textures\\hd.sprites.lod    HD sprites, with Textures\\HDSprites.tsv (name, scale)\r\n"
           "Textures\\TextureToggle.tsv texture name aliases\r\n"

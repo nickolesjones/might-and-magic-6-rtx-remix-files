@@ -2679,6 +2679,54 @@ static uint32_t MapReadySig() {
     if (GetTickCount() - pendAt >= 400) settled = now;
     return settled;
 }
+
+// ---- 8.52: the shore's sound (sound.cpp) - where the sea and the streams are, from MM6's own tile map: the sea is water
+//  joined to the map's edge, 600 tiles or more; a stream is other water at most 3 tiles across one way. Worked out once
+//  per map; asked every tick: the nearest of each to the party (distance, and the way to it).
+bool Gfx_Shore(float& seaD, float& seaX, float& seaY, float& rivD, float& rivX, float& rivY) {
+    seaD = rivD = 1e9f;
+    if (Rd<int32_t>(mm::INDOOR_OR_OUTDOOR) != 2) return false;
+    uint32_t tm = Rd<uint32_t>(mm::OUTDOOR + 184); int nTiles = Rd<int32_t>(mm::TILEBIN); uint32_t tiles = Rd<uint32_t>(mm::TILEBIN + 4);
+    if (!Readable((void*)(uintptr_t)tm, 16384) || nTiles <= 0 || !Readable((void*)(uintptr_t)tiles, (size_t)nTiles * 0x1A)) return false;
+    static uint32_t sig = 0; static std::vector<uint8_t> kind;           // 0 land, 1 sea, 2 stream, 3 other water
+    uint32_t h = 2166136261u; { const uint8_t* t = (const uint8_t*)(uintptr_t)tm; for (int i = 0; i < 16384; i += 7) { h ^= t[i]; h *= 16777619u; } h ^= tm ^ (uint32_t)nTiles; }
+    if (h != sig || kind.size() != 16384) {
+        sig = h; kind.assign(16384, 0);
+        int16_t offs[4]; for (int i = 0; i < 4; i++) offs[i] = Rd<int16_t>(mm::OUTDOOR + 162 + 4 * i);
+        const uint8_t* tl = (const uint8_t*)(uintptr_t)tm; std::vector<uint8_t> w(16384, 0);
+        for (int i = 0; i < 16384; i++) { int idx = wl::TileIndex(tl[i], offs); if (idx >= 0 && idx < nTiles && (Get<uint16_t>((const uint8_t*)(uintptr_t)tiles + idx * 0x1A + 24) & 0x02)) w[i] = 1; }
+        std::vector<int> comp(16384, -1); std::vector<int> q;
+        for (int s0 = 0; s0 < 16384; s0++) {
+            if (!w[s0] || comp[s0] >= 0) continue;
+            q.clear(); q.push_back(s0); comp[s0] = s0; bool edge = false;
+            for (size_t k = 0; k < q.size(); k++) { int c = q[k], x = c & 127, y = c >> 7; if (x == 0 || y == 0 || x == 127 || y == 127) edge = true;
+                const int nb[4][2] = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+                for (auto& d : nb) { int nx = x + d[0], ny = y + d[1]; if (nx < 0 || ny < 0 || nx > 127 || ny > 127) continue; int n = ny * 128 + nx; if (w[n] && comp[n] < 0) { comp[n] = s0; q.push_back(n); } } }
+            bool sea = edge && q.size() >= 600;
+            for (int c : q) {
+                if (sea) { kind[c] = 1; continue; }
+                int x = c & 127, y = c >> 7, rx = 1, ry = 1;
+                for (int k = x + 1; k < 128 && w[y * 128 + k]; k++) rx++; for (int k = x - 1; k >= 0 && w[y * 128 + k]; k--) rx++;
+                for (int k = y + 1; k < 128 && w[k * 128 + x]; k++) ry++; for (int k = y - 1; k >= 0 && w[k * 128 + x]; k--) ry++;
+                kind[c] = std::min(rx, ry) <= 3 ? 2 : 3;
+            }
+        }
+        int ns = 0, nr = 0; for (uint8_t k : kind) { ns += k == 1; nr += k == 2; }
+        Diag("Shore sound: this map has %d sea tiles and %d stream tiles", ns, nr);
+    }
+    float px = (float)Rd<int32_t>(mm::PARTY_X), py = (float)Rd<int32_t>(mm::PARTY_X + 4);
+    int cx = (int)floorf(px / 512) + 64, cy = 64 - (int)ceilf(py / 512);
+    for (int y = std::max(0, cy - 10); y <= std::min(127, cy + 10); y++)
+        for (int x = std::max(0, cx - 10); x <= std::min(127, cx + 10); x++) {
+            uint8_t k = kind[y * 128 + x]; if (k != 1 && k != 2) continue;
+            float x0 = (float)(x - 64) * 512, x1 = x0 + 512, y1 = (float)(64 - y) * 512, y0 = y1 - 512;
+            float qx = std::max(x0, std::min(x1, px)), qy = std::max(y0, std::min(y1, py)), d = sqrtf((qx - px) * (qx - px) + (qy - py) * (qy - py));
+            float dx = (x0 + x1) / 2 - px, dy = (y0 + y1) / 2 - py, l = sqrtf(dx * dx + dy * dy); if (l > 1) { dx /= l; dy /= l; } else { dx = 0; dy = 0; }
+            if (k == 1 && d < seaD) { seaD = d; seaX = dx; seaY = dy; }
+            if (k == 2 && d < rivD) { rivD = d; rivX = dx; rivY = dy; }
+        }
+    return true;
+}
 namespace o3 { extern std::set<uint64_t> hiddenFacets; void PlanMapModels(uint32_t models, int nm); }
 static void BuildOutdoor(wl::Geo& g) {
     g.Clear(); shoreQ.clear(); nearWater.clear();
