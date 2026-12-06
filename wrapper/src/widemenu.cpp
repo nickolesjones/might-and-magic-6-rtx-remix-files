@@ -339,7 +339,7 @@ bool SplitScreen(int s) { return s == 4 || s == 7 || s == 10 || s == 13 || s == 
 //  person's face, their words) large on the left, MM6's right-hand panel taken apart - every button of it (the people,
 //  the topics, Exit) on its own gold-framed marble plate down the right, as large as fits - and the portraits band
 //  under them. Each part maps back to its own spot of MM6's screen, so MM6 does what it always does.
-bool HouseScreen(int s) { return s == 13 || s == 4 || s == 5 || s == 18 || s == 3 || s == 8; }   // (8.22: Rest, MM6's questions)
+bool HouseScreen(int s) { return s == 13 || s == 4 || s == 5 || s == 18 || s == 3 || s == 8 || s == 19 || s == 22; }   // (8.32: MM6's messages)   // (8.22: Rest, MM6's questions)
 RECT hsContent, hsBand; double hsKc = 1, hsKb = 1;
 struct HsPlate { RECT src, dst; bool click = true; std::string text; bool piece = true; POINT mp = {-1, -1}; bool leave = false; bool esc = false; std::string icon; int cmd = -1; bool dim = false; }; std::vector<HsPlate> hsPlates; SRWLOCK hsLock = SRWLOCK_INIT;
 void LayoutHouse(int W, int H, const std::vector<RECT>& btn) {
@@ -426,7 +426,7 @@ struct HsHero { std::string name, cond; int face = 0, hp = 0, fhp = 0, sp = 0, f
 struct HsPerson { int pic = 0; std::string name, alt; };
 struct HsGood { int slot = 0, value = 0, equip = -1; std::string pic, name; };
 struct HsBag { int x = 0, y = 0, w = 1, h = 1, value = 0; bool broken = false, ident = true; std::string pic, name; };
-struct HsRaw { int a = 0, p = 0; RECT r = {}; };
+struct HsRaw { int a = 0, p = 0, layer = 0; RECT r = {}; };
 struct HsSpell { int slot = 0, id = 0, cost = 0; bool known = false; std::string name; };
 struct HsData { int sbPage = -1, sbQuick = 0; int sbCount[9] = {}; std::vector<HsSpell> spells; int infoPage = -1; std::vector<std::string> quests, notes; std::string mapName; std::string hName, oName, oTitle; int hour = -1, minute = 0, day = 0, month = 0, year = 0; std::vector<HsRaw> raw; std::vector<HsGood> goods; std::vector<HsBag> bag; int house = -1; std::string speech; int speechTop = 9999; int screen = -1, hscreen = -9, pic = 0, gold = 0, food = 0; std::vector<HsItem> items; std::vector<HsText> free; std::vector<HsHero> party; std::vector<HsPerson> people; };
 HsData hsD; int hsSeq = -1; DWORD hsAt = 0; RECT scPlace = {};
@@ -437,7 +437,7 @@ bool HsRead() {
     std::string t; int seq;
     if (Gfx_HouseData(t, seq) && seq != hsSeq) {
         hsSeq = seq; hsAt = GetTickCount();
-        HsData d; std::vector<HsText> texts, speech; std::vector<RECT> btn;
+        HsData d; std::vector<HsText> texts, speech, msgT; std::vector<RECT> btn;
         for (auto& line : SplitT(t, '\n')) {
             auto f = SplitT(line, '\t');
             if (f[0] == "S" && f.size() >= 5) { d.screen = atoi(f[1].c_str()); d.hscreen = atoi(f[2].c_str()); d.pic = atoi(f[3].c_str()); d.house = f.size() >= 6 ? atoi(f[5].c_str()) : -1; }
@@ -459,7 +459,7 @@ bool HsRead() {
                 int x = atoi(f[4].c_str()), y = atoi(f[5].c_str()), w = atoi(f[6].c_str()), h = atoi(f[7].c_str()), sh = atoi(f[8].c_str());
                 if (w <= 0) continue;
                 RECT r = sh == 2 ? RECT{x - w, y - w, x + w, y + w} : RECT{x, y, x + w, y + h};
-                { HsRaw rw; rw.a = atoi(f[2].c_str()); rw.p = atoi(f[3].c_str()); rw.r = r; d.raw.push_back(rw); }
+                { HsRaw rw; rw.a = atoi(f[2].c_str()); rw.p = atoi(f[3].c_str()); rw.layer = atoi(f[1].c_str()); rw.r = r; d.raw.push_back(rw); }
                 int cx = (r.left + r.right) / 2, cy = (r.top + r.bottom) / 2;
                 if (cx < 468 || cx >= 640 || cy < 0 || cy >= 352 || r.right - r.left >= 200 || r.bottom - r.top >= 360) continue;
                 r.left = std::max<LONG>(468, r.left); r.top = std::max<LONG>(0, r.top); r.right = std::min<LONG>(640, r.right); r.bottom = std::min<LONG>(352, r.bottom);
@@ -471,6 +471,11 @@ bool HsRead() {
                 std::string s; for (size_t i = 8; i < f.size(); i++) { if (i > 8) s += ' '; s += f[i]; }
                 s = s.substr(0, s.find('\0'));
                 if (Trim(s).empty() || x.y < 0 || x.y >= 352) continue;
+                if (d.screen == 19 || d.screen == 22) {           // (8.32: a message - every line kept with its place)
+                    std::string t2 = s; for (char& c : t2) if (c == '\v') c = ' '; t2 = Trim(t2);
+                    if (!t2.empty()) { HsText q = x; q.s = t2; msgT.push_back(q); }
+                    continue;
+                }
                 bool scene = x.x < 462 && dx < 462;
                 // 8.12: MM6 writes a list of topics in ONE call, blank lines between them (the tavern's four came out as
                 //  one row): each part between blank lines is a topic of its own, at its own line of MM6's screen
@@ -490,7 +495,35 @@ bool HsRead() {
         for (auto& x : speech) { if (!d.speech.empty()) d.speech += " "; d.speech += x.s; d.speechTop = std::min(d.speechTop, x.y); }
         // 8.22: Rest (5) and MM6's "Enter ...?" (18) built from MM6's own buttons by their actions - MM6's words where it
         //  writes them, the rest of the page drawn here
-        bool generic = d.screen == 5 || d.screen == 18 || d.screen == 3 || d.screen == 8;
+        bool generic = d.screen == 5 || d.screen == 18 || d.screen == 3 || d.screen == 8 || d.screen == 19 || d.screen == 22;
+        if (d.screen == 19 || d.screen == 22) {            // (8.32: MM6's messages - its words on the panel, its buttons as rows)
+            d.speech.clear(); d.free.clear();
+            std::vector<bool> used(msgT.size(), false);
+            int top = 0; for (auto& rw : d.raw) top = std::max(top, rw.layer);   // (the message's own dialog: the last one opened)
+            for (auto& rw : d.raw) {
+                if (rw.layer != top) continue;
+                LONG bw = rw.r.right - rw.r.left, bh = rw.r.bottom - rw.r.top;
+                if (bw <= 0 || bh <= 0 || bw >= 400 || bh >= 300) continue;      // (an area over the whole screen: a click anywhere)
+                std::string lab;
+                for (size_t i = 0; i < msgT.size(); i++) {
+                    POINT c = {msgT[i].x + 4, msgT[i].y + msgT[i].h / 2};
+                    if (!used[i] && PtInRect(&rw.r, c)) { if (!lab.empty()) lab += " "; lab += msgT[i].s; used[i] = true; }
+                }
+                bool dup = false; for (auto& it : d.items) if (EqualRect(&it.src, &rw.r)) dup = true;
+                if (dup) continue;
+                HsItem it; it.src = rw.r; it.mp = POINT{(rw.r.left + rw.r.right) / 2, (rw.r.top + rw.r.bottom) / 2};
+                it.text = lab.empty() ? "OK" : lab;
+                d.items.push_back(it);
+            }
+            std::vector<HsText> rest; for (size_t i = 0; i < msgT.size(); i++) if (!used[i]) rest.push_back(msgT[i]);
+            std::sort(rest.begin(), rest.end(), [](const HsText& a2, const HsText& b2) { return a2.y != b2.y ? a2.y < b2.y : a2.x < b2.x; });
+            HsText t1; t1.s = d.screen == 22 ? "Game" : "Message";
+            size_t from = 0;
+            if (rest.size() >= 2 && rest[0].s.size() <= 40) { t1.s = rest[0].s; from = 1; }
+            d.free.push_back(t1);
+            for (size_t i = from; i < rest.size(); i++) { if (!d.speech.empty()) d.speech += (rest[i].y - rest[i - 1].y > rest[i].h * 2 ? "\n\n" : " "); d.speech += rest[i].s; }
+            if (d.speech.empty() && from == 0 && !rest.empty()) d.speech = rest[0].s;
+        }
         if (d.screen == 8) {                               // (8.26: the spell book - the schools, MM6's own cast / quick spell buttons)
             static const char* schools[9] = {"Fire", "Air", "Water", "Earth", "Spirit", "Mind", "Body", "Light", "Dark"};
             static const char* pre[9] = {"FIRE", "AIR", "WTR", "EARTH", "SPRT", "MIND", "BODY", "LITE", "DARK"};

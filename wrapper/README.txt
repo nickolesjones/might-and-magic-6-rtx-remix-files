@@ -1,4 +1,4 @@
-MM6 DX9 v8.31 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v8.32 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,13 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+MM6'S MESSAGES REDRAWN (8.32)
+  - MM6's message boxes (screens 19 and 22) are now drawn in the same style as the houses, the rest screen and the
+    spell book. MM6's own words go on the panel: the first short line is the title and the rest is the text,
+    scrolled with the wheel. Each of the message's buttons is a row labelled with the words MM6 writes on it.
+    A message with no button of its own gets "Back", which closes it with Escape as MM6 does. Only the message's own
+    buttons are taken, not those of the screens under it.
 
 INDOORS IN FULL RESOLUTION TOO (8.31)
   - Dungeons, caves and castles in MM6's own (regular) world were shown at MM6's 640x480 size, enlarged. Now MM6 draws
