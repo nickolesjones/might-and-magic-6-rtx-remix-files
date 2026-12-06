@@ -260,7 +260,7 @@ RECT qrBack;
 // MM6's list in memory: count 0x5FB9B4, headers 0x5FB9B8 (100 each: name, then the place), files 0x5F883C (280 each),
 // good flags 0x610444, the top row shown 0x6A5F68, the chosen one 0x6A5F6C. A row is chosen with action 165 (its
 // row on MM6's page); choosing the chosen one again loads it (Load) or starts typing its name (Save) - MM6's own code.
-RECT lsList, lsPrev, lsOk, lsBack, lsUp, lsDown, lsDel, lsAskBox, lsAskYes, lsAskNo; int lsRowH = 30, lsRows = 10, lsTop = 0, lsLastSel = -1;
+RECT lsList, lsPrev, lsOk, lsBack, lsUp, lsDown, lsDel, lsName, lsAskBox, lsAskYes, lsAskNo; int lsRowH = 30, lsRows = 10, lsTop = 0, lsLastSel = -1;
 std::vector<uint32_t> prevPx; int prevW = 0, prevH = 0, prevIdx = -2; std::string prevFile;
 // (8.35: on Save MM6 keeps all 40 slots by their number - save000..save039, the empty ones too - and 0x5FB9B4 counts
 //  only the saved ones (0x44E1C0): the list there is always the 40 slots, so empty slots are there to save into)
@@ -343,7 +343,11 @@ void LayoutLS(int W, int H) {
     int bw = (int)(170 * u), bh = (int)(44 * u), by = H - (int)(76 * u);
     lsOk = RECT{W / 2 - bw - (int)(14 * u), by, W / 2 - (int)(14 * u), by + bh};
     lsBack = RECT{W / 2 + (int)(14 * u), by, W / 2 + (int)(14 * u) + bw, by + bh};
-    lsDel = RECT{};
+    lsDel = RECT{}; lsName = RECT{};
+    if (Screen() == 11) {                                   // (8.36: Save, Name, Back)
+        int g = (int)(28 * u), x0 = W / 2 - (3 * bw + 2 * g) / 2;
+        lsOk = RECT{x0, by, x0 + bw, by + bh}; lsName = RECT{x0 + bw + g, by, x0 + 2 * bw + g, by + bh}; lsBack = RECT{x0 + 2 * (bw + g), by, x0 + 3 * bw + 2 * g, by + bh};
+    }
     if (Screen() == 12) {                                   // (8.34: Load, Delete, Back - one row, the same plates)
         int g = (int)(28 * u), x0 = W / 2 - (3 * bw + 2 * g) / 2;
         lsOk = RECT{x0, by, x0 + bw, by + bh}; lsDel = RECT{x0 + bw + g, by, x0 + 2 * bw + g, by + bh}; lsBack = RECT{x0 + 2 * (bw + g), by, x0 + 3 * bw + 2 * g, by + bh};
@@ -415,6 +419,13 @@ void DrawLS(int W, int H, bool save) {
     HFONT fb = MakeFont(LabelFace(), (int)(30 * u), true);
     Plate(lsOk.left, lsOk.top, lsOk.right, lsOk.bottom, PtInRect(&lsOk, hp) ? 1.12f : 0.94f, uu); GoldText(save ? "Save" : "Load", lsOk, fb, PtInRect(&lsOk, hp), uu);
     Plate(lsBack.left, lsBack.top, lsBack.right, lsBack.bottom, PtInRect(&lsBack, hp) ? 1.12f : 0.94f, uu); GoldText("Back", lsBack, fb, PtInRect(&lsBack, hp), uu);
+    if (save && lsName.right > lsName.left) {           // (8.36: naming the chosen slot - MM6's own typing, started for it)
+        bool can = sel >= 0 && sel < n;
+        Plate(lsName.left, lsName.top, lsName.right, lsName.bottom, !can ? 0.7f : PtInRect(&lsName, hp) ? 1.12f : 0.94f, uu); GoldText(Typing() ? "Typing..." : "Name", lsName, fb, can && PtInRect(&lsName, hp), uu);
+        HFONT fk = MakeFont("Georgia", (int)(15 * u), true);
+        RECT kr = {lsList.left, lsList.top - (int)(17 * u), lsList.right, lsList.top - (int)(1 * u)};
+        GoldText(Typing() ? "Type the name - Enter saves, Esc stops" : "Choose a slot, then Name (or click it again) to name it", kr, fk, false, uu); DeleteObject(fk);
+    }
     bool canDel = !save && lsDel.right > lsDel.left && n > 0 && sel >= 0 && sel < n;
     if (lsDel.right > lsDel.left && !save) {
         Plate(lsDel.left, lsDel.top, lsDel.right, lsDel.bottom, !canDel ? 0.7f : PtInRect(&lsDel, hp) ? 1.12f : 0.94f, uu); GoldText("Delete", lsDel, fb, canDel && PtInRect(&lsDel, hp), uu);
@@ -1667,7 +1678,7 @@ const uint32_t* WideMenu_Frame(int W, int H, const uint16_t* fr) {
     else {
         FollowSel();
         POINT hp = {hoverX, hoverY}; int hz = RowAt(hp) + 2;
-        int bz = PtInRect(&lsOk, hp) ? 1 : PtInRect(&lsBack, hp) ? 2 : PtInRect(&lsUp, hp) ? 3 : PtInRect(&lsDown, hp) ? 4 : PtInRect(&lsDel, hp) ? 5 : 0;
+        int bz = PtInRect(&lsOk, hp) ? 1 : PtInRect(&lsBack, hp) ? 2 : PtInRect(&lsUp, hp) ? 3 : PtInRect(&lsDown, hp) ? 4 : PtInRect(&lsDel, hp) ? 5 : PtInRect(&lsName, hp) ? 6 : 0;
         { std::string an; if (SaveDel_Asking(an)) bz += 8 + (PtInRect(&lsAskYes, hp) ? 16 : PtInRect(&lsAskNo, hp) ? 32 : 0); }
         if (Pad_InUse()) bz += 64;
         std::string t = Typing() ? TypedText() : std::string();
@@ -1732,6 +1743,10 @@ bool WideMenu_Click(POINT c, bool down) {
         std::string an;
         if (SaveDel_Asking(an)) { if (down) { if (PtInRect(&lsAskYes, c)) SaveDel_Answer(true); else if (PtInRect(&lsAskNo, c)) SaveDel_Answer(false); } return true; }
         if (PtInRect(&lsDel, c)) { if (down) SaveDel_Open("mouse"); return true; }
+    }
+    if (shownScreen == 11 && PtInRect(&lsName, c)) {         // (8.36: start typing the chosen slot's name)
+        if (down && !Typing()) { int sel = RdI4(0x6A5F6C); if (sel >= 0 && sel < LsCount()) ChooseRow(sel); }
+        return true;
     }
     if (PtInRect(&lsUp, c)) { if (down) lsTop = std::max(0, lsTop - std::max(1, lsRows - 1)); return true; }
     if (PtInRect(&lsDown, c)) { if (down) lsTop = std::min(std::max(0, LsCount() - lsRows), lsTop + std::max(1, lsRows - 1)); return true; }

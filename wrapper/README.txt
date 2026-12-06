@@ -1,4 +1,4 @@
-MM6 DX9 v8.35 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v8.36 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,11 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+NAMING SAVED GAMES (8.36)
+  - The Save Game screen has a Name button between Save and Back. Choose a slot, press Name (or click the slot again),
+    type the name, and Enter saves it under that name. Esc stops typing. A line above the list says which step you
+    are on, and the name shows in the slot as you type. It is MM6's own naming, started for the chosen slot.
 
 EMPTY SLOTS ON THE SAVE SCREEN (8.35)
   - The redrawn Save Game list showed only as many rows as there were saved games, so there was no empty slot to
