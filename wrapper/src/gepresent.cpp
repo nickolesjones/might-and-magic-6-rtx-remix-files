@@ -184,6 +184,7 @@ static bool NoGeFrame(HWND wnd, bool keyView) {
     // 7.94: MM6's screens redrawn for the window's shape (widemenu.cpp) - the whole window, MM6's buttons behind it
     bool WideChar_Active();
     bool WideMenu_Hold(); const uint32_t* WideMenu_Held(int W, int H);
+    { void WideMenu_NoteGame(const uint16_t* f, int w, int h); if (keyView && W == 640 && !GpuWorld_Enabled() && !WideMenu_Hold()) WideMenu_NoteGame(fr.data(), W, H); }   // (8.33: the world behind MM6's messages)
     if (!keyView || WideChar_Active() || WideMenu_Hold()) {   // (8.03: the character screen is up over the game view too - MM6's own was left)
         RECT c; GetClientRect(wnd, &c);
         const uint32_t* wp = nullptr;

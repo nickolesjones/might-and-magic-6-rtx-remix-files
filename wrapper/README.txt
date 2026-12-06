@@ -1,4 +1,4 @@
-MM6 DX9 v8.32 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v8.33 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,13 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+NO GREY BOX BEHIND THE MESSAGES (8.33)
+  - Behind a redrawn message, the picture on the left was MM6's own frame, and MM6 had already drawn its grey box
+    with the text in it. The box showed there first and then the text appeared in the right-hand panel. Now the
+    left side shows the world as it was just before the message opened, kept from the game view. MM6's frame with
+    the box is never used there, even before the words reach the panel. With the GPU world on (RTX Remix), MM6 has
+    no picture of the world of its own, so a plain dark backdrop is shown instead.
 
 MM6'S MESSAGES REDRAWN (8.32)
   - MM6's message boxes (screens 19 and 22) are now drawn in the same style as the houses, the rest screen and the

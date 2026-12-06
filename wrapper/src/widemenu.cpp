@@ -339,6 +339,7 @@ bool SplitScreen(int s) { return s == 4 || s == 7 || s == 10 || s == 13 || s == 
 //  person's face, their words) large on the left, MM6's right-hand panel taken apart - every button of it (the people,
 //  the topics, Exit) on its own gold-framed marble plate down the right, as large as fits - and the portraits band
 //  under them. Each part maps back to its own spot of MM6's screen, so MM6 does what it always does.
+static std::vector<uint16_t> gameSnap; static DWORD gameSnapAt = 0; static bool gameSnapLit = false;   // (8.33)
 bool HouseScreen(int s) { return s == 13 || s == 4 || s == 5 || s == 18 || s == 3 || s == 8 || s == 19 || s == 22; }   // (8.32: MM6's messages)   // (8.22: Rest, MM6's questions)
 RECT hsContent, hsBand; double hsKc = 1, hsKb = 1;
 struct HsPlate { RECT src, dst; bool click = true; std::string text; bool piece = true; POINT mp = {-1, -1}; bool leave = false; bool esc = false; std::string icon; int cmd = -1; bool dim = false; }; std::vector<HsPlate> hsPlates; SRWLOCK hsLock = SRWLOCK_INIT;
@@ -1306,6 +1307,12 @@ void DrawHouseNew(int W, int H, const uint16_t* fr, bool panel = true) {
     //  world through: black is made the darkest grey instead)
     for (size_t i = 0, n = (size_t)W * H; i < n; i++) bits[i] = (bits[i] & 0xFFFFFFu) ? bits[i] | 0xFF000000u : 0xFF010101u;
     }
+    if (!OwnContent() && (hsD.screen == 19 || hsD.screen == 22 || Screen() == 19 || Screen() == 22)) {
+        // (8.33: a message - the world as it was before MM6 put its grey box over it; never MM6's frame with the box)
+        DWORD age = GetTickCount() - gameSnapAt;
+        if (!gameSnap.empty() && gameSnapLit && age < 120000) SceneHQ(gameSnap.data(), 460, hsContent, fr);
+        else { HRRect(hsContent.left, hsContent.top, hsContent.right, hsContent.bottom, 0, RGB(14, 12, 10), RGB(14, 12, 10), 1); GdiFlush(); }
+    } else
     if (!OwnContent()) {   // (8.11: the scene - the house's film or picture - denoised and upscaled; behind what the person says, the last
         //  clear picture of this place, since the words are in the panel now)
         bool shop = hsD.hscreen >= 2 && hsD.hscreen <= 8;
@@ -1384,6 +1391,16 @@ void DrawSplit(int W, int H, const uint16_t* fr) {
     Piece(fr, SP_SPLIT, 480, spBot);
 }
 DWORD shownAt = 0; int shownScreen = -1; uint64_t lastKey = 0;
+}
+// 8.33: the game view's 3D picture, kept while the game view is up - shown behind MM6's messages instead of MM6's frame
+//  with its grey box
+void WideMenu_NoteGame(const uint16_t* f, int w, int h) {
+    if (!f || w != 640 || h < 352) return;
+    DWORD now = GetTickCount(); if (now - gameSnapAt < 100) return;
+    gameSnap.resize(460 * 344); int lit = 0;
+    for (int y = 0; y < 344; y++) { memcpy(&gameSnap[(size_t)y * 460], f + (size_t)(8 + y) * 640 + 8, 460 * 2);
+        if ((y & 15) == 0) for (int x = 0; x < 460; x += 23) { uint16_t c = gameSnap[(size_t)y * 460 + x]; if (c && c != 0xF81F) lit++; } }
+    gameSnapLit = lit > 20; gameSnapAt = now;
 }
 
 static bool Wanted(int s) { return s == 1 || s == 11 || s == 12 || SplitScreen(s) || HouseScreen(s); }
