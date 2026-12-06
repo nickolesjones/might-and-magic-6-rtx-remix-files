@@ -15,6 +15,7 @@
 #include <string>
 #include <map>
 
+bool SaveDel_Asking(std::string& name); void SaveDel_Answer(bool del);   // (8.34, companion.cpp)
 namespace {
 int Ini(const char* k, int d) { return GetPrivateProfileIntA("Display", k, d, (ExeDirPath() + "MM6_DX9.ini").c_str()); }
 int RdI4(uint32_t a) { return IsBadReadPtr((void*)(uintptr_t)a, 4) ? INT32_MIN : *(volatile int32_t*)(uintptr_t)a; }
@@ -166,11 +167,100 @@ void DrawGM(int W, int H) {
     DeleteObject(fb);
 }
 
+// =============================== 8.34: Options (MM6 screen 2) and the party's quick reference (104)
+// Options: drawn here from MM6's own settings (sound 0x6107E3, voices 0x6107E4, music 0x6107E5 - 0..9; walk sound
+// 0x6107E8, show damage 0x6107EC; graphics detail 0x6107F0 - 0 high, 1 medium, 2 low; turn rate 0x6107F4 - 0x80 16x,
+// 0x40 32x, 0 smooth); every control clicks the spot of MM6's own button for it (0x42D583 makes them: detail 0x83 at
+// y 211, turn 0xB8 at y 261, walk sound 0xB9 y 293, damage 0xBB y 312, sound 0x6F / music 0x70 / voices 0xBA: arrows
+// at x 262 and 438, the ten steps x 278..437, at y 161 / 212 / 262; Resume 0x71 at 261,292 194x37).
+struct OpC { RECT r = {}; int mx = 0, my = 0; int kind = 0; int row = 0, idx = 0; };   // kind 0 button 1 choice 2 toggle 3 arrow 4 step
+std::vector<OpC> opC; RECT opBoxL[4], opBoxR[3], opResume, opControls;
+uint8_t RdU1(uint32_t a) { return IsBadReadPtr((void*)(uintptr_t)a, 1) ? 0 : *(volatile uint8_t*)(uintptr_t)a; }
+void LayoutOP(int W, int H) {
+    double u = H / 480.0; opC.clear();
+    int top = (int)(150 * u), colW = (int)std::min(W * 0.40, 330 * u), gap = (int)(26 * u);
+    int lx = W / 2 - gap / 2 - colW, rx = W / 2 + gap / 2;
+    int boxH = (int)(64 * u), vg = (int)(14 * u);
+    for (int i = 0; i < 4; i++) opBoxL[i] = RECT{lx, top + i * (boxH + vg), lx + colW, top + i * (boxH + vg) + boxH};
+    for (int i = 0; i < 3; i++) opBoxR[i] = RECT{rx, top + i * (boxH + vg), rx + colW, top + i * (boxH + vg) + boxH};
+    opControls = opBoxL[0];
+    OpC c; c.r = opControls; c.mx = 130; c.my = 160; c.kind = 0; c.row = 0; opC.push_back(c);
+    // detail and turn: three choices under a caption
+    for (int row = 0; row < 2; row++) {
+        RECT b = opBoxL[1 + row]; int ct = b.top + (b.bottom - b.top) / 2 + (int)(2 * u), cw = (b.right - b.left - (int)(16 * u)) / 3;
+        for (int i = 0; i < 3; i++) { OpC q; q.r = RECT{b.left + (int)(8 * u) + i * cw, ct, b.left + (int)(8 * u) + (i + 1) * cw - (int)(4 * u), b.bottom - (int)(6 * u)};
+            q.mx = 20 + 37 + i * 75; q.my = row == 0 ? 220 : 269; q.kind = 1; q.row = 1 + row; q.idx = i; opC.push_back(q); }
+    }
+    { RECT b = opBoxL[3]; int hh = (b.bottom - b.top) / 2;
+      OpC q; q.r = RECT{b.left, b.top, b.right, b.top + hh}; q.mx = 130; q.my = 300; q.kind = 2; q.row = 3; q.idx = 0; opC.push_back(q);
+      q.r = RECT{b.left, b.top + hh, b.right, b.bottom}; q.my = 319; q.idx = 1; opC.push_back(q); }
+    static const int vy[3] = {169, 220, 270};
+    for (int row = 0; row < 3; row++) {
+        RECT b = opBoxR[row]; int ct = b.top + (b.bottom - b.top) / 2 + (int)(2 * u), bt = b.bottom - (int)(6 * u), aw = (int)(24 * u);
+        OpC q; q.kind = 3; q.row = 4 + row; q.my = vy[row];
+        q.r = RECT{b.left + (int)(8 * u), ct, b.left + (int)(8 * u) + aw, bt}; q.mx = 270; q.idx = 0; opC.push_back(q);
+        q.r = RECT{b.right - (int)(8 * u) - aw, ct, b.right - (int)(8 * u), bt}; q.mx = 446; q.idx = 1; opC.push_back(q);
+        int sl = b.left + (int)(14 * u) + aw, sr = b.right - (int)(14 * u) - aw, sw = (sr - sl) / 10;
+        for (int i = 0; i < 10; i++) { OpC t; t.kind = 4; t.row = 4 + row; t.idx = i; t.my = vy[row]; t.mx = 278 + i * 16 + 8; t.r = RECT{sl + i * sw, ct, sl + (i + 1) * sw - (int)(2 * u), bt}; opC.push_back(t); }
+    }
+    opResume = RECT{rx, opBoxL[3].top, rx + colW, opBoxL[3].bottom};
+    OpC q; q.r = opResume; q.mx = 358; q.my = 310; q.kind = 0; q.row = 9; opC.push_back(q);
+}
+int HoverOP() { POINT p = {hoverX, hoverY}; for (size_t i = 0; i < opC.size(); i++) if (PtInRect(&opC[i].r, p)) return (int)i; return -1; }
+uint64_t KeyOP() {
+    uint64_t k = (uint64_t)(HoverOP() + 2);
+    k = k * 31 + RdU1(0x6107E3); k = k * 31 + RdU1(0x6107E4); k = k * 31 + RdU1(0x6107E5); k = k * 31 + (RdI4(0x6107E8) != 0);
+    k = k * 31 + (RdI4(0x6107EC) != 0); k = k * 31 + RdU1(0x6107F0); k = k * 1031 + (uint32_t)RdI4(0x6107F4); return k;
+}
+void DrawOP(int W, int H) {
+    double u = H / 480.0; int uu = std::max(1, (int)lround(u));
+    MakeBg(W, H); memcpy(bits, bg.data(), (size_t)W * H * 4);
+    GoldFrame(0, 0, W, H, std::max(2, (int)(3 * u)));
+    TitlePlate(W, u, uu, "Options", nullptr, (int)(26 * u), (int)(120 * u));
+    int hot = HoverOP();
+    HFONT fb = MakeFont(LabelFace(), (int)(34 * u), true), fc = MakeFont("Georgia", (int)(19 * u), true), fs = MakeFont("Georgia", (int)(17 * u), true);
+    static const char* capL[3] = {"", "Graphics Detail", "Turn Rate"};
+    static const char* capR[3] = {"Sound Volume", "Music Volume", "Voice Volume"};
+    static const char* ch[2][3] = {{"Low", "Medium", "High"}, {"16x", "32x", "Smooth"}};
+    for (int i = 1; i < 3; i++) { RECT b = opBoxL[i]; Plate(b.left, b.top, b.right, b.bottom, 0.8f, uu); RECT cr = {b.left, b.top + (int)(4 * u), b.right, b.top + (b.bottom - b.top) / 2}; GoldText(capL[i], cr, fc, false, uu); }
+    { RECT b = opBoxL[3]; Plate(b.left, b.top, b.right, b.bottom, 0.8f, uu); }
+    for (int i = 0; i < 3; i++) { RECT b = opBoxR[i]; Plate(b.left, b.top, b.right, b.bottom, 0.8f, uu); RECT cr = {b.left, b.top + (int)(4 * u), b.right, b.top + (b.bottom - b.top) / 2}; GoldText(capR[i], cr, fc, false, uu); }
+    int detail = RdU1(0x6107F0), turn = RdI4(0x6107F4);
+    int vol[3] = {RdU1(0x6107E3), RdU1(0x6107E5), RdU1(0x6107E4)};
+    bool tog[2] = {RdI4(0x6107E8) != 0, RdI4(0x6107EC) != 0};
+    for (size_t i = 0; i < opC.size(); i++) {
+        const OpC& c = opC[i]; bool h = (int)i == hot; const RECT& r = c.r;
+        if (c.kind == 0) { Plate(r.left, r.top, r.right, r.bottom, h ? 1.12f : 0.94f, uu); GoldText(c.row == 0 ? "Controls" : "Resume Game", r, fb, h, uu); }
+        else if (c.kind == 1) {
+            bool on = c.row == 1 ? (detail == 2 - c.idx) : (turn == (c.idx == 0 ? 0x80 : c.idx == 1 ? 0x40 : 0));
+            if (on) Fill(r.left, r.top, r.right, r.bottom, RGB(96, 70, 26)); else if (h) Fill(r.left, r.top, r.right, r.bottom, RGB(60, 48, 30));
+            GoldText(ch[c.row - 1][c.idx], r, fs, on || h, uu);
+        } else if (c.kind == 2) {
+            int bx = (int)(20 * u); RECT box = {r.left + (int)(10 * u), (r.top + r.bottom) / 2 - bx / 2, r.left + (int)(10 * u) + bx, (r.top + r.bottom) / 2 + bx / 2};
+            if (h) Fill(r.left + 2, r.top + 2, r.right - 2, r.bottom - 2, RGB(60, 48, 30));
+            Fill(box.left, box.top, box.right, box.bottom, RGB(24, 20, 14)); GoldFrame(box.left, box.top, box.right, box.bottom, 1);
+            if (tog[c.idx]) { RECT ck = box; GoldText("x", ck, fc, true, uu); }
+            RECT tr = {box.right + (int)(10 * u), r.top, r.right, r.bottom};
+            SelectObject(dc, fs); SetBkMode(dc, TRANSPARENT); SetTextColor(dc, h ? RGB(255, 232, 150) : RGB(236, 210, 150));
+            DrawTextA(dc, c.idx == 0 ? "Walk Sound" : "Show Damage", -1, &tr, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+        } else if (c.kind == 3) { Plate(r.left, r.top, r.right, r.bottom, h ? 1.15f : 0.9f, uu); GoldText(c.idx == 0 ? "<" : ">", r, fs, h, uu); }
+        else if (c.kind == 4) {
+            int v = vol[c.row - 4]; bool lit = c.idx < v || (v > 0 && c.idx == v - 1) || (c.idx == 0 && v >= 1);
+            lit = c.idx < v; int hh = (r.bottom - r.top) * (3 + c.idx) / 12;
+            Fill(r.left, r.bottom - hh, r.right, r.bottom, lit ? (h ? RGB(255, 220, 120) : RGB(214, 170, 70)) : (h ? RGB(110, 96, 70) : RGB(58, 50, 38)));
+        }
+    }
+    DeleteObject(fb); DeleteObject(fc); DeleteObject(fs);
+}
+// Quick reference: MM6's own words for it (caught from its text functions by the bridge script, with their places)
+// laid out as a table - the row names, a column per hero, the reputation and fame line under it.
+RECT qrBack;
+
 // =============================== Load (12) and Save (11)
 // MM6's list in memory: count 0x5FB9B4, headers 0x5FB9B8 (100 each: name, then the place), files 0x5F883C (280 each),
 // good flags 0x610444, the top row shown 0x6A5F68, the chosen one 0x6A5F6C. A row is chosen with action 165 (its
 // row on MM6's page); choosing the chosen one again loads it (Load) or starts typing its name (Save) - MM6's own code.
-RECT lsList, lsPrev, lsOk, lsBack, lsUp, lsDown; int lsRowH = 30, lsRows = 10, lsTop = 0, lsLastSel = -1;
+RECT lsList, lsPrev, lsOk, lsBack, lsUp, lsDown, lsDel, lsAskBox, lsAskYes, lsAskNo; int lsRowH = 30, lsRows = 10, lsTop = 0, lsLastSel = -1;
 std::vector<uint32_t> prevPx; int prevW = 0, prevH = 0, prevIdx = -2; std::string prevFile;
 int LsCount() { int n = RdI4(0x5FB9B4); return n < 0 || n > 1000 ? 0 : n; }
 std::string LsName(int i) {
@@ -251,6 +341,14 @@ void LayoutLS(int W, int H) {
     int bw = (int)(170 * u), bh = (int)(44 * u), by = H - (int)(76 * u);
     lsOk = RECT{W / 2 - bw - (int)(14 * u), by, W / 2 - (int)(14 * u), by + bh};
     lsBack = RECT{W / 2 + (int)(14 * u), by, W / 2 + (int)(14 * u) + bw, by + bh};
+    lsDel = RECT{};
+    if (Screen() == 12) {                                   // (8.34: Load, Delete, Back - one row, the same plates)
+        int g = (int)(28 * u), x0 = W / 2 - (3 * bw + 2 * g) / 2;
+        lsOk = RECT{x0, by, x0 + bw, by + bh}; lsDel = RECT{x0 + bw + g, by, x0 + 2 * bw + g, by + bh}; lsBack = RECT{x0 + 2 * (bw + g), by, x0 + 3 * bw + 2 * g, by + bh};
+    }
+    { int aw2 = (int)(330 * u), ah2 = (int)(150 * u); lsAskBox = RECT{W / 2 - aw2 / 2, H / 2 - ah2 / 2, W / 2 + aw2 / 2, H / 2 + ah2 / 2};
+      int qb = (int)(120 * u), qh = (int)(38 * u), qy = lsAskBox.bottom - qh - (int)(16 * u);
+      lsAskYes = RECT{W / 2 - qb - (int)(10 * u), qy, W / 2 - (int)(10 * u), qy + qh}; lsAskNo = RECT{W / 2 + (int)(10 * u), qy, W / 2 + (int)(10 * u) + qb, qy + qh}; }
     int aw = (int)(30 * u);
     lsUp = RECT{lsList.right + (int)(6 * u), lsList.top, lsList.right + (int)(6 * u) + aw, lsList.top + aw};
     lsDown = RECT{lsUp.left, lsList.bottom - aw, lsUp.right, lsList.bottom};
@@ -315,7 +413,27 @@ void DrawLS(int W, int H, bool save) {
     HFONT fb = MakeFont(LabelFace(), (int)(30 * u), true);
     Plate(lsOk.left, lsOk.top, lsOk.right, lsOk.bottom, PtInRect(&lsOk, hp) ? 1.12f : 0.94f, uu); GoldText(save ? "Save" : "Load", lsOk, fb, PtInRect(&lsOk, hp), uu);
     Plate(lsBack.left, lsBack.top, lsBack.right, lsBack.bottom, PtInRect(&lsBack, hp) ? 1.12f : 0.94f, uu); GoldText("Back", lsBack, fb, PtInRect(&lsBack, hp), uu);
+    bool canDel = !save && lsDel.right > lsDel.left && n > 0 && sel >= 0 && sel < n;
+    if (lsDel.right > lsDel.left && !save) {
+        Plate(lsDel.left, lsDel.top, lsDel.right, lsDel.bottom, !canDel ? 0.7f : PtInRect(&lsDel, hp) ? 1.12f : 0.94f, uu); GoldText("Delete", lsDel, fb, canDel && PtInRect(&lsDel, hp), uu);
+        HFONT fk = MakeFont("Georgia", (int)(15 * u), true);
+        RECT kr = {lsDel.left, lsDel.bottom + (int)(2 * u), lsDel.right, lsDel.bottom + (int)(22 * u)};
+        GoldText(Pad_InUse() ? "(X)" : "(Del)", kr, fk, false, uu); DeleteObject(fk);
+    }
     DeleteObject(fb);
+    std::string askName;
+    if (!save && SaveDel_Asking(askName)) {               // (8.34: the question on the screen itself, no window of its own)
+        GdiFlush(); for (size_t i = 0, nn = (size_t)W * H; i < nn; i++) { uint32_t c = bits[i]; bits[i] = (c >> 1) & 0x7F7F7F; }   // (the screen dimmed under it)
+        Plate(lsAskBox.left, lsAskBox.top, lsAskBox.right, lsAskBox.bottom, 1.0f, uu);
+        HFONT f1 = MakeFont(LabelFace(), (int)(26 * u), true), f2 = MakeFont("Georgia", (int)(18 * u), true), f3 = MakeFont("Georgia", (int)(14 * u), false);
+        RECT t1 = {lsAskBox.left, lsAskBox.top + (int)(12 * u), lsAskBox.right, lsAskBox.top + (int)(44 * u)}; GoldText("Delete this saved game?", t1, f1, false, uu);
+        RECT t2 = {lsAskBox.left + (int)(12 * u), t1.bottom, lsAskBox.right - (int)(12 * u), t1.bottom + (int)(26 * u)}; GoldText("\"" + askName + "\"", t2, f2, true, uu);
+        RECT t3 = {lsAskBox.left, t2.bottom, lsAskBox.right, t2.bottom + (int)(20 * u)}; GoldText("It goes to the Recycle Bin.", t3, f3, false, uu);
+        bool pad = Pad_InUse();
+        Plate(lsAskYes.left, lsAskYes.top, lsAskYes.right, lsAskYes.bottom, PtInRect(&lsAskYes, hp) ? 1.12f : 0.94f, uu); GoldText(pad ? "Delete (A)" : "Delete", lsAskYes, f2, PtInRect(&lsAskYes, hp), uu);
+        Plate(lsAskNo.left, lsAskNo.top, lsAskNo.right, lsAskNo.bottom, PtInRect(&lsAskNo, hp) ? 1.12f : 0.94f, uu); GoldText(pad ? "Keep (B)" : "Keep", lsAskNo, f2, PtInRect(&lsAskNo, hp), uu);
+        DeleteObject(f1); DeleteObject(f2); DeleteObject(f3);
+    }
 }
 // a row of the list clicked: MM6's page moved so the row is on it, then MM6 chooses it (as a click on that row)
 void ChooseRow(int i) {
@@ -429,7 +547,7 @@ struct HsGood { int slot = 0, value = 0, equip = -1; std::string pic, name; };
 struct HsBag { int x = 0, y = 0, w = 1, h = 1, value = 0; bool broken = false, ident = true; std::string pic, name; };
 struct HsRaw { int a = 0, p = 0, layer = 0; RECT r = {}; };
 struct HsSpell { int slot = 0, id = 0, cost = 0; bool known = false; std::string name; };
-struct HsData { int sbPage = -1, sbQuick = 0; int sbCount[9] = {}; std::vector<HsSpell> spells; int infoPage = -1; std::vector<std::string> quests, notes; std::string mapName; std::string hName, oName, oTitle; int hour = -1, minute = 0, day = 0, month = 0, year = 0; std::vector<HsRaw> raw; std::vector<HsGood> goods; std::vector<HsBag> bag; int house = -1; std::string speech; int speechTop = 9999; int screen = -1, hscreen = -9, pic = 0, gold = 0, food = 0; std::vector<HsItem> items; std::vector<HsText> free; std::vector<HsHero> party; std::vector<HsPerson> people; };
+struct HsData { int sbPage = -1, sbQuick = 0; int sbCount[9] = {}; std::vector<HsSpell> spells; int infoPage = -1; std::vector<std::string> quests, notes; std::string mapName; std::string hName, oName, oTitle; int hour = -1, minute = 0, day = 0, month = 0, year = 0; std::vector<HsRaw> raw; std::vector<HsText> qr; std::vector<HsGood> goods; std::vector<HsBag> bag; int house = -1; std::string speech; int speechTop = 9999; int screen = -1, hscreen = -9, pic = 0, gold = 0, food = 0; std::vector<HsItem> items; std::vector<HsText> free; std::vector<HsHero> party; std::vector<HsPerson> people; };
 HsData hsD; int hsSeq = -1; DWORD hsAt = 0; RECT scPlace = {};
 std::vector<std::string> SplitT(const std::string& s, char c) { std::vector<std::string> o; size_t a = 0; for (;;) { size_t b = s.find(c, a); o.push_back(s.substr(a, b == std::string::npos ? std::string::npos : b - a)); if (b == std::string::npos) break; a = b + 1; } return o; }
 std::string Trim(std::string s) { while (!s.empty() && (s.back() == ' ' || s.back() == '\n')) s.pop_back(); size_t i = 0; while (i < s.size() && (s[i] == ' ' || s[i] == '\n')) i++; return s.substr(i); }
@@ -472,6 +590,11 @@ bool HsRead() {
                 std::string s; for (size_t i = 8; i < f.size(); i++) { if (i > 8) s += ' '; s += f[i]; }
                 s = s.substr(0, s.find('\0'));
                 if (Trim(s).empty() || x.y < 0 || x.y >= 352) continue;
+                if (d.screen == 104) {                             // (8.34: the quick reference - every line with its place)
+                    auto ls = SplitT(s, '\v'); int k2 = 0;
+                    for (auto& l : ls) { std::string t2 = Trim(l); if (!t2.empty()) { HsText q = x; q.s = t2; q.y = x.y + k2 * std::max(8, x.h - 3); d.qr.push_back(q); } k2++; }
+                    continue;
+                }
                 if (d.screen == 19 || d.screen == 22) {           // (8.32: a message - every line kept with its place)
                     std::string t2 = s; for (char& c : t2) if (c == '\v') c = ' '; t2 = Trim(t2);
                     if (!t2.empty()) { HsText q = x; q.s = t2; msgT.push_back(q); }
@@ -1390,6 +1513,59 @@ void DrawSplit(int W, int H, const uint16_t* fr) {
     Piece(fr, 0, SP_SPLIT, spTop);
     Piece(fr, SP_SPLIT, 480, spBot);
 }
+void DrawQR(int W, int H) {
+    double u = H / 480.0; int uu = std::max(1, (int)lround(u));
+    MakeBg(W, H); memcpy(bits, bg.data(), (size_t)W * H * 4);
+    GoldFrame(0, 0, W, H, std::max(2, (int)(3 * u)));
+    TitlePlate(W, u, uu, "The Party", nullptr, (int)(18 * u), (int)(84 * u));
+    // rows of MM6's words by their line, columns by MM6's: the row names, then one per hero
+    std::vector<HsText> t = hsD.screen == 104 ? hsD.qr : std::vector<HsText>();
+    std::sort(t.begin(), t.end(), [](const HsText& a, const HsText& b) { return a.y != b.y ? a.y < b.y : a.x < b.x; });
+    std::vector<std::vector<HsText>> rows; std::vector<HsText> foot;
+    for (auto& x : t) {
+        if (x.s.find("Reputation") != std::string::npos || x.s.find("Fame") != std::string::npos || x.y >= 310) { foot.push_back(x); continue; }
+        if (rows.empty() || x.y - rows.back()[0].y > 5) rows.push_back({});
+        rows.back().push_back(x);
+    }
+    int tl = (int)(W * 0.06), tr = W - tl, tt = (int)(98 * u), fh = (int)(40 * u), bb = H - (int)(70 * u), tb = bb - fh - (int)(12 * u);
+    Plate(tl, tt, tr, tb, 0.62f, uu);
+    int labW = (int)((tr - tl) * 0.18), colW = (tr - tl - labW - (int)(20 * u)) / 4;
+    int n = (int)rows.size(); int rh = n > 0 ? std::min((int)(34 * u), (tb - tt - (int)(16 * u)) / n) : (int)(30 * u);
+    HFONT fh1 = MakeFont("Georgia", (int)(rh * 0.70), true), fv = MakeFont("Georgia", (int)(rh * 0.62), false), fl = MakeFont("Georgia", (int)(rh * 0.62), true);
+    SetBkMode(dc, TRANSPARENT);
+    for (int c = 1; c < 5; c++) { int x0 = tl + (int)(10 * u) + labW + (c - 1) * colW; Fill(x0 - 1, tt + (int)(8 * u), x0 + 1, tb - (int)(8 * u), RGB(120, 96, 50)); }
+    for (int r = 0; r < n; r++) {
+        int y0 = tt + (int)(8 * u) + r * rh;
+        if (r == 0) Fill(tl + (int)(6 * u), y0 + rh - 1, tr - (int)(6 * u), y0 + rh + 1, RGB(150, 118, 54));
+        else if (r % 2 == 0) Fill(tl + (int)(6 * u), y0, tr - (int)(6 * u), y0 + rh, RGB(70, 60, 46));
+        for (auto& x : rows[r]) {
+            int col = x.x < 80 ? 0 : std::min(4, 1 + (x.x - 80) / 94);
+            RECT cr = col == 0 ? RECT{tl + (int)(16 * u), y0, tl + (int)(10 * u) + labW, y0 + rh} : RECT{tl + (int)(18 * u) + labW + (col - 1) * colW, y0, tl + (int)(6 * u) + labW + col * colW, y0 + rh};
+            std::string lab = rows[r][0].s;
+            bool hp = lab == "HP" && col > 0;
+            SelectObject(dc, r == 0 ? fh1 : col == 0 ? fl : fv);
+            RECT sr = cr; OffsetRect(&sr, uu, uu); SetTextColor(dc, RGB(10, 8, 4)); DrawTextA(dc, x.s.c_str(), -1, &sr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
+            SetTextColor(dc, r == 0 && col > 0 ? RGB(255, 222, 120) : col == 0 ? RGB(236, 210, 150) : hp ? RGB(250, 214, 90) : RGB(240, 232, 214));
+            DrawTextA(dc, x.s.c_str(), -1, &cr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
+        }
+    }
+    if (n == 0) { RECT cr = {tl, tt, tr, tb}; GoldText("...", cr, fh1, false, uu); }
+    // the reputation and fame line, and Back
+    int bw = (int)(150 * u);
+    RECT fr2 = {tl, tb + (int)(12 * u), tr - bw - (int)(16 * u), bb};
+    Plate(fr2.left, fr2.top, fr2.right, fr2.bottom, 0.8f, uu);
+    std::sort(foot.begin(), foot.end(), [](const HsText& a, const HsText& b) { return a.x < b.x; });
+    for (size_t i = 0; i < foot.size() && i < 2; i++) {
+        RECT cr = {fr2.left + (int)(16 * u), fr2.top, fr2.right - (int)(16 * u), fr2.bottom};
+        SelectObject(dc, fl); SetTextColor(dc, RGB(240, 224, 180));
+        DrawTextA(dc, foot[i].s.c_str(), -1, &cr, (i == 0 ? DT_LEFT : DT_RIGHT) | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+    }
+    qrBack = RECT{tr - bw, fr2.top, tr, fr2.bottom};
+    POINT hp = {hoverX, hoverY}; bool h = PtInRect(&qrBack, hp);
+    HFONT fb = MakeFont(LabelFace(), (int)(28 * u), true);
+    Plate(qrBack.left, qrBack.top, qrBack.right, qrBack.bottom, h ? 1.12f : 0.94f, uu); GoldText("Back", qrBack, fb, h, uu);
+    DeleteObject(fb); DeleteObject(fh1); DeleteObject(fv); DeleteObject(fl);
+}
 DWORD shownAt = 0; int shownScreen = -1; uint64_t lastKey = 0;
 }
 // 8.33: the game view's 3D picture, kept while the game view is up - shown behind MM6's messages instead of MM6's frame
@@ -1403,7 +1579,7 @@ void WideMenu_NoteGame(const uint16_t* f, int w, int h) {
     gameSnapLit = lit > 20; gameSnapAt = now;
 }
 
-static bool Wanted(int s) { return s == 1 || s == 11 || s == 12 || SplitScreen(s) || HouseScreen(s); }
+static bool Wanted(int s) { return s == 1 || s == 2 || s == 104 || s == 11 || s == 12 || SplitScreen(s) || HouseScreen(s); }
 // 8.17: MM6 shows the game view for a frame or two between a house's pages and when it opens one (its screen 0 while
 //  the house is still up): the last redrawn picture stays for up to 0.25 s instead of the world flashing through
 bool WideMenu_Hold() {
@@ -1414,6 +1590,8 @@ bool WideMenu_Want() {
     static int on = -1; if (on < 0) on = Ini("WideMenus", 1) ? 1 : 0;
     return on && Wanted(Screen());
 }
+bool WideMenu_Active();
+bool WideMenu_LoadUp() { return WideMenu_Active() && shownScreen == 12; }   // (8.34)
 bool WideMenu_Active() { return shownAt && GetTickCount() - shownAt < 300 && Wanted(Screen()) && Screen() == shownScreen; }
 // the screen at the window's size (BGRA, top-down) - nullptr: not now
 const uint32_t* WideMenu_Frame(int W, int H, const uint16_t* fr) {
@@ -1454,6 +1632,24 @@ const uint32_t* WideMenu_Frame(int W, int H, const uint16_t* fr) {
         shownAt = GetTickCount(); shownScreen = s; lastKey = ~0ull; lastW = W; lastH = H;
         return bits;
     }
+    if (s == 2 || s == 104) {   // (8.34: Options and the party's quick reference, drawn anew)
+        if (W != lastW || H != lastH || s != shownScreen) { if (s == 2) LayoutOP(W, H); lastW = W; lastH = H; lastKey = ~0ull; }
+        uint64_t key;
+        if (s == 2) key = KeyOP();
+        else {
+            HsRead();
+            uint64_t dk = 1469598103934665603ull; if (hsD.screen == 104) for (auto& x : hsD.qr) { for (char c : x.s) dk = (dk ^ (uint8_t)c) * 1099511628211ull; dk = (dk ^ (uint64_t)(x.x * 1000 + x.y)) * 1099511628211ull; }
+            POINT hp = {hoverX, hoverY}; key = dk ^ (PtInRect(&qrBack, hp) ? 0x5555ull : 0);
+        }
+        if (key != lastKey) {
+            if (s == 2) DrawOP(W, H); else DrawQR(W, H);
+            GdiFlush(); for (size_t i = 0, n = (size_t)W * H; i < n; i++) bits[i] |= 0xFF000000u;
+            lastKey = key;
+            static int said[2] = {}; if (!said[s == 2]) { said[s == 2] = 1; Diag("Wide menus: %s drawn for the window (%dx%d)", s == 2 ? "Options" : "the quick reference", W, H); }
+        }
+        shownAt = GetTickCount(); shownScreen = s;
+        return bits;
+    }
     if (SplitScreen(s)) {   // (7.98: MM6's own screen in two parts, recomposed every frame)
         if (!fr) return nullptr;
         if (W != lastW || H != lastH || s != shownScreen) { LayoutSplit(W, H); LayoutGM(W, H); LayoutLS(W, H); lastW = W; lastH = H; lastKey = ~0ull; }
@@ -1469,7 +1665,9 @@ const uint32_t* WideMenu_Frame(int W, int H, const uint16_t* fr) {
     else {
         FollowSel();
         POINT hp = {hoverX, hoverY}; int hz = RowAt(hp) + 2;
-        int bz = PtInRect(&lsOk, hp) ? 1 : PtInRect(&lsBack, hp) ? 2 : PtInRect(&lsUp, hp) ? 3 : PtInRect(&lsDown, hp) ? 4 : 0;
+        int bz = PtInRect(&lsOk, hp) ? 1 : PtInRect(&lsBack, hp) ? 2 : PtInRect(&lsUp, hp) ? 3 : PtInRect(&lsDown, hp) ? 4 : PtInRect(&lsDel, hp) ? 5 : 0;
+        { std::string an; if (SaveDel_Asking(an)) bz += 8 + (PtInRect(&lsAskYes, hp) ? 16 : PtInRect(&lsAskNo, hp) ? 32 : 0); }
+        if (Pad_InUse()) bz += 64;
         std::string t = Typing() ? TypedText() : std::string();
         uint64_t th = 1469598103934665603ull; for (char c : t) th = (th ^ (uint8_t)c) * 1099511628211ull;
         key = (uint64_t)hz | (uint64_t)bz << 12 | (uint64_t)(RdI4(0x6A5F6C) & 0xFFF) << 16 | (uint64_t)(lsTop & 0xFFF) << 28 | (uint64_t)(LsCount() & 0xFFF) << 40 | (Typing() ? 1ull << 52 : 0) | (th & 0x7FF) << 53;
@@ -1490,6 +1688,8 @@ bool WideMenu_Map(POINT c, double& mx, double& my) {
     int fx, fy; Mm6FreeSpot(fx, fy);
     mx = fx; my = fy;
     if (shownScreen == 1) { for (int i = 0; i < 6; i++) if (PtInRect(&gm[i].r, c)) { mx = gm[i].mx; my = gm[i].my; } return true; }
+    if (shownScreen == 2) { int i = HoverOP(); if (i >= 0) { mx = opC[i].mx; my = opC[i].my; } return true; }   // (8.34)
+    if (shownScreen == 104) return true;
     if (HouseScreen(shownScreen)) {
         bool hit = false;
         if (PtInRect(&hsContent, c) && OwnContent()) { double ax, ay; if (OwnContentMap(c, ax, ay)) { mx = ax; my = ay; } hit = true; }   // (8.18: a card / a cell - or no button)
@@ -1524,7 +1724,13 @@ bool WideMenu_Click(POINT c, bool down) {
     if (WideMenu_Active() && HouseScreen(shownScreen)) { int cmd = -1; AcquireSRWLockShared(&hsLock); for (auto& p : hsPlates) if (p.cmd >= 0 && PtInRect(&p.dst, c)) cmd = p.cmd; ReleaseSRWLockShared(&hsLock); if (cmd >= 0) { if (down) Gfx_Command(16, 0, cmd, 0, 0, nullptr); return true; } }   // (8.26: a school of the spell book)
     if (WideMenu_Active() && HouseScreen(shownScreen)) { bool e = false; AcquireSRWLockShared(&hsLock); for (auto& p : hsPlates) if (p.esc && PtInRect(&p.dst, c)) e = true; ReleaseSRWLockShared(&hsLock); if (e) { if (down) Pad_TapKey(BC_RAWKEY | VK_ESCAPE); return true; } }
     if (WideMenu_Active() && HouseScreen(shownScreen) && hsD.screen == shownScreen && !hsD.party.empty()) { bool h = false; for (auto& r : hsCards) if (PtInRect(&r, c)) h = true; if (h) { if (down) HouseCardClick(c); return true; } }
-    if (!WideMenu_Active() || shownScreen == 1 || SplitScreen(shownScreen)) return false;
+    if (WideMenu_Active() && shownScreen == 104) { if (PtInRect(&qrBack, c)) { if (down) Pad_TapKey(BC_RAWKEY | VK_ESCAPE); } return true; }   // (8.34)
+    if (!WideMenu_Active() || shownScreen == 1 || shownScreen == 2 || SplitScreen(shownScreen)) return false;
+    if (shownScreen == 12) {                               // (8.34: deleting a saved game, on this screen)
+        std::string an;
+        if (SaveDel_Asking(an)) { if (down) { if (PtInRect(&lsAskYes, c)) SaveDel_Answer(true); else if (PtInRect(&lsAskNo, c)) SaveDel_Answer(false); } return true; }
+        if (PtInRect(&lsDel, c)) { if (down) SaveDel_Open("mouse"); return true; }
+    }
     if (PtInRect(&lsUp, c)) { if (down) lsTop = std::max(0, lsTop - std::max(1, lsRows - 1)); return true; }
     if (PtInRect(&lsDown, c)) { if (down) lsTop = std::min(std::max(0, LsCount() - lsRows), lsTop + std::max(1, lsRows - 1)); return true; }
     int i = RowAt(c);
@@ -1537,7 +1743,7 @@ bool WideMenu_Wheel(int delta) {
         if (hsSpeech.bottom > hsSpeech.top) { POINT p = {hoverX, hoverY}; if (PtInRect(&hsSpeech, p) || true) { InterlockedExchangeAdd(&hsSpeechScroll, delta > 0 ? -(LONG)(60 * bmH / 960) : (LONG)(60 * bmH / 960)); return true; } }
         return false;
     }
-    if (!WideMenu_Active() || shownScreen == 1 || SplitScreen(shownScreen)) return false;
+    if (!WideMenu_Active() || shownScreen == 1 || shownScreen == 2 || shownScreen == 104 || SplitScreen(shownScreen)) return false;
     lsTop = std::max(0, std::min(std::max(0, LsCount() - lsRows), lsTop - (delta > 0 ? 3 : -3)));
     return true;
 }

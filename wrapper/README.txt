@@ -1,4 +1,4 @@
-MM6 DX9 v8.33 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v8.34 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,19 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+DELETE ON THE LOAD SCREEN; OPTIONS AND THE PARTY TABLE REDRAWN (8.34)
+  - Load Game: Delete sits in the row with Load and Back, on the same marble plate, with (Del) or (X) under it. It
+    is no longer a separate box under the window. Asking "Delete this saved game?" happens on the screen itself
+    (the screen dims, Delete / Keep plates). Del, X, Enter / A and Esc / B work as before, and the save still goes
+    to the Recycle Bin.
+  - Options (the game menu's Controls page) is drawn anew over the whole window, in the style of the game menu:
+    Controls, Graphics Detail (Low / Medium / High), Turn Rate (16x / 32x / Smooth), Walk Sound and Show Damage,
+    and Sound, Music and Voice volume as ten steps with arrows, plus Resume Game. It shows MM6's own settings, and
+    every control clicks MM6's own button for it.
+  - The party's quick reference (the table of level, class, HP, SP, AC, attack, damage, skills, condition and
+    quick spell for each hero) is drawn anew as a table over the whole window. The words are MM6's own, caught as
+    it writes them. Reputation and fame are underneath, with a Back button (Esc).
 
 NO GREY BOX BEHIND THE MESSAGES (8.33)
   - Behind a redrawn message, the picture on the left was MM6's own frame, and MM6 had already drawn its grey box

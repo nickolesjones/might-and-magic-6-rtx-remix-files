@@ -1472,6 +1472,8 @@ static void LoadGame_Tick() {
 //  top / chosen 0x6A5F68 / 0x6A5F6C), then the row is chosen again (action 165) so the picture and details follow.
 static HWND sdBtn = 0, sdAsk = 0; static int sdSel = -1; static char sdName[64] = "", sdFile[300] = "";
 static bool sdHot = false;
+static bool sdInline = false;   // (8.34: asked inside the redrawn Load Game screen - no window of its own)
+bool WideMenu_LoadUp();
 static bool LoadInset(RECT& d, RECT& b);
 static std::string SdPath(const char* f) {
     if (!f[0]) return "";
@@ -1498,6 +1500,7 @@ static HFONT SdFont(int h, bool bold) {
 }
 static void SaveDel_Close(const char* why) {
     if (sdAsk) { DestroyWindow(sdAsk); sdAsk = 0; }
+    sdInline = false;
     if (why) Diag("Delete save: %s", why);
 }
 static RECT SdAskBtn(int i) { RECT c; GetClientRect(sdAsk, &c); int w = (c.right - 60) / 2; return RECT{20 + i * (w + 20), c.bottom - 58, 20 + i * (w + 20) + w, c.bottom - 18}; }
@@ -1594,7 +1597,10 @@ static HWND SdMake(int x, int y, int w, int hh, BYTE alpha) {
     if (h) { SetLayeredWindowAttributes(h, 0, alpha, LWA_ALPHA); ShowWindow(h, SW_SHOWNOACTIVATE); }
     return h;
 }
-bool SaveDel_Active() { return sdAsk != 0; }
+bool SaveDel_Active() { return sdAsk != 0 || sdInline; }
+// 8.34: for the redrawn Load Game screen: the question being asked (the saved game's name) and its two answers
+bool SaveDel_Asking(std::string& name) { if (!sdInline) return false; name = sdName[0] ? sdName : sdFile; return true; }
+void SaveDel_Answer(bool del) { if (!sdInline) return; if (del) SaveDel_Do(); else SaveDel_Close("kept"); }
 void SaveDel_Open(const char* who) {
     if (sdAsk || !LgOnLoad() || Menu_IsOpen()) return;
     int n = LgI4(0x5FB9B4), sel = LgI4(0x6A5F6C);
@@ -1604,6 +1610,7 @@ void SaveDel_Open(const char* who) {
     sdSel = sel;
     memcpy(sdFile, (const void*)(uintptr_t)(0x5F883C + sel * 280), 279); sdFile[279] = 0;
     memcpy(sdName, (const void*)(uintptr_t)(0x5FB9B8 + sel * 100), 20); sdName[20] = 0;
+    if (WideMenu_LoadUp()) { sdInline = true; Diag("Delete save (%s): asking about %d \"%s\" (%s) on the redrawn screen", who, sel, sdName, sdFile); return; }
     RECT v; if (!SdArea(v)) GetClientRect(g_hwnd, &v);
     POINT p = {(v.left + v.right) / 2, (v.top + v.bottom) / 2}; ClientToScreen(g_hwnd, &p);
     int w = 440, hh = 180;
@@ -1622,7 +1629,8 @@ bool SaveDel_Key(int vk) {
 }
 static void SaveDel_Tick() {
     bool on = LgOnLoad() && g_hwnd && IsWindow(g_hwnd) && !IsIconic(g_hwnd) && !Menu_IsOpen() && Win_AppActive();
-    if (!on) { if (sdAsk) SaveDel_Close("Load Game closed"); if (sdBtn) { DestroyWindow(sdBtn); sdBtn = 0; } return; }
+    if (!on) { if (SaveDel_Active()) SaveDel_Close("Load Game closed"); if (sdBtn) { DestroyWindow(sdBtn); sdBtn = 0; } return; }
+    if (WideMenu_LoadUp()) { if (sdBtn) { DestroyWindow(sdBtn); sdBtn = 0; } if (sdAsk) { SaveDel_Close(nullptr); } return; }   // (8.34: the redrawn screen has its own Delete button)
     if (LgI4(0x5FB9B4) <= 0) { if (sdBtn) { DestroyWindow(sdBtn); sdBtn = 0; } return; }
     RECT v; if (!SdArea(v)) return;
     RECT c; GetClientRect(g_hwnd, &c);
