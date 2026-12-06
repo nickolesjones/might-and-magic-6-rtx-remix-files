@@ -1,4 +1,4 @@
-MM6 DX9 v8.42 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v8.43 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,14 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+THE KEYBOARD CONTROLS PAGE IN THE NEW STYLE (8.43)
+  - The page Options' Controls button opens (MM6's keyboard controls) is drawn anew on marble in a gold frame at the
+    window's size. MM6's own words (each action and its key) and buttons keep their places on the page, scaled up as
+    one, in the new fonts. Buttons light up under the mouse, and each one clicks MM6's own: choose an action, press
+    its new key, as in MM6.
+  - Before, the redrawn Options page stayed up over it: MM6 keeps the same screen number for both pages and only
+    opens another dialog for the keyboard page. Which page is open is now told apart by that dialog.
 
 CREATE PARTY FIXED (8.42)
   - The hero cards were too short: Speed, Luck and the skills ran out under them over the Class and Skills panels.

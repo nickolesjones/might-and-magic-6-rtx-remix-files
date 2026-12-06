@@ -254,7 +254,7 @@ void DrawOP(int W, int H) {
 }
 // Quick reference: MM6's own words for it (caught from its text functions by the bridge script, with their places)
 // laid out as a table - the row names, a column per hero, the reputation and fame line under it.
-RECT qrBack; RECT cpBox;
+RECT qrBack; RECT cpBox; bool kcShown = false;
 
 // =============================== Load (12) and Save (11)
 // MM6's list in memory: count 0x5FB9B4, headers 0x5FB9B8 (100 each: name, then the place), files 0x5F883C (280 each),
@@ -620,7 +620,7 @@ bool HsRead() {
                 int dx = atoi(f[6].c_str());
                 std::string s; for (size_t i = 8; i < f.size(); i++) { if (i > 8) s += ' '; s += f[i]; }
                 s = s.substr(0, s.find('\0'));
-                if (d.screen == 21 && !Trim(s).empty() && x.y >= 0 && x.y < 480) { HsText q = x; q.s = Trim(s); d.qr.push_back(q); continue; }   // (8.41: Create Party - every line, the whole page)
+                if ((d.screen == 21 || d.screen == 2) && !Trim(s).empty() && x.y >= 0 && x.y < 480) { HsText q = x; q.s = Trim(s); d.qr.push_back(q); continue; }   // (8.41: Create Party - every line, the whole page)
                 if (Trim(s).empty() || x.y < 0 || x.y >= 352) continue;
                 if (d.screen == 104) {                             // (8.34: the quick reference - every line with its place)
                     auto ls = SplitT(s, '\v'); int k2 = 0;
@@ -1767,6 +1767,56 @@ void DrawCP(int W, int H) {
     GdiFlush();
     for (auto& q : pics) BlitPx(q.first->px, q.first->w, q.first->h, q.second);
 }
+// ---- 8.43: MM6's keyboard controls page (screen 2 with its dialog 8, opened by Options' Controls - action 128):
+//  MM6's own words and buttons (from the bridge script) laid out on marble at the window's size, each in its place on
+//  MM6's page, scaled up as one; every button clicks MM6's own (choose an action, press its key - MM6's own setting).
+bool KeyConfigUp() {
+    if (Screen() != 2) return false;
+    int cnt = RdI4(0x4D46BC); if (cnt == INT32_MIN || cnt < 0 || cnt > 20) return false;
+    for (int k = 1; k <= cnt; k++) { int idx = RdI4(0x4CB5F8 + k * 4) - 1; if (idx < 1 || idx >= 20) continue; if (RdI4(0x4D48F8 + idx * 0x54 + 0x18) == 8) return true; }
+    return false;
+}
+RECT kcBox; double kcK = 1;
+struct KcB { RECT r; RECT src; }; std::vector<KcB> kcBtn;
+int HoverKC() { POINT p = {hoverX, hoverY}; int best = -1; LONG area = LONG_MAX;
+    for (size_t i = 0; i < kcBtn.size(); i++) if (PtInRect(&kcBtn[i].r, p)) { LONG a = (kcBtn[i].r.right - kcBtn[i].r.left) * (kcBtn[i].r.bottom - kcBtn[i].r.top); if (a < area) { area = a; best = (int)i; } }
+    return best; }
+void DrawKC(int W, int H) {
+    double u = H / 480.0; int uu = std::max(1, (int)lround(u));
+    MakeBg(W, H); memcpy(bits, bg.data(), (size_t)W * H * 4);
+    GoldFrame(0, 0, W, H, std::max(2, (int)(3 * u)));
+    // MM6's page (640x480) scaled as one into the window, the shape kept, centred
+    kcK = std::min((W - 40 * u) / 640.0, (H - 30 * u) / 480.0);
+    int bw = (int)(640 * kcK), bh = (int)(480 * kcK);
+    kcBox = RECT{(W - bw) / 2, (H - bh) / 2, (W - bw) / 2 + bw, (H - bh) / 2 + bh};
+    Plate(kcBox.left, kcBox.top, kcBox.right, kcBox.bottom, 0.62f, uu);
+    auto M = [&](RECT r) { return RECT{kcBox.left + (LONG)(r.left * kcK), kcBox.top + (LONG)(r.top * kcK), kcBox.left + (LONG)(r.right * kcK), kcBox.top + (LONG)(r.bottom * kcK)}; };
+    kcBtn.clear();
+    int top = 0; for (auto& rw : hsD.raw) top = std::max(top, rw.layer);
+    if (hsD.screen == 2) for (auto& rw : hsD.raw) {
+        LONG w = rw.r.right - rw.r.left, h = rw.r.bottom - rw.r.top;
+        if (rw.layer != top || w <= 0 || h <= 0 || w >= 600 || h >= 400) continue;
+        bool dup = false; for (auto& b : kcBtn) if (EqualRect(&b.src, &rw.r)) dup = true; if (dup) continue;
+        KcB b; b.src = rw.r; b.r = M(rw.r); kcBtn.push_back(b);
+    }
+    int hot = HoverKC();
+    for (size_t i = 0; i < kcBtn.size(); i++) { const RECT& r = kcBtn[i].r; bool h2 = (int)i == hot;
+        HRRect(r.left, r.top, r.right, r.bottom, (int)(6 * kcK), h2 ? RGB(96, 70, 26) : RGB(40, 34, 26), h2 ? RGB(220, 180, 90) : RGB(120, 96, 50), 1); }
+    GdiFlush();
+    SetBkMode(dc, TRANSPARENT);
+    std::vector<HsText> t = hsD.screen == 2 ? hsD.qr : std::vector<HsText>();
+    for (auto& x : t) {
+        int fh = std::max(10, (int)(x.h * kcK * 0.95));
+        HFONT f = MakeFont(x.h >= 24 ? LabelFace() : "Georgia", fh, true);
+        SelectObject(dc, f);
+        RECT r = {kcBox.left + (LONG)(x.x * kcK), kcBox.top + (LONG)(x.y * kcK), kcBox.right, kcBox.top + (LONG)(x.y * kcK) + fh + 4};
+        bool inHot = false; if (hot >= 0) { POINT c = {kcBox.left + (LONG)((x.x + 6) * kcK), kcBox.top + (LONG)((x.y + x.h / 2) * kcK)}; inHot = PtInRect(&kcBtn[hot].r, c) != 0; }
+        RECT sr = r; OffsetRect(&sr, uu, uu); SetTextColor(dc, RGB(8, 6, 3)); DrawTextA(dc, x.s.c_str(), -1, &sr, DT_LEFT | DT_TOP | DT_SINGLELINE | DT_NOPREFIX);
+        SetTextColor(dc, inHot ? RGB(255, 236, 160) : x.h >= 24 ? RGB(240, 200, 110) : RGB(238, 226, 200)); DrawTextA(dc, x.s.c_str(), -1, &r, DT_LEFT | DT_TOP | DT_SINGLELINE | DT_NOPREFIX);
+        DeleteObject(f);
+    }
+    if (t.empty()) { HFONT f = MakeFont("Georgia", (int)(22 * u), true); GoldText("Controls", kcBox, f, false, uu); DeleteObject(f); }
+}
 DWORD shownAt = 0; int shownScreen = -1; uint64_t lastKey = 0;
 }
 // 8.33: the game view's 3D picture, kept while the game view is up - shown behind MM6's messages instead of MM6's frame
@@ -1849,6 +1899,17 @@ const uint32_t* WideMenu_Frame(int W, int H, const uint16_t* fr) {
         shownAt = GetTickCount(); shownScreen = s;
         return bits;
     }
+    if (s == 2 && KeyConfigUp()) {   // (8.43: the keyboard controls page)
+        HsRead();
+        if (W != lastW || H != lastH || s != shownScreen || !kcShown) { lastW = W; lastH = H; lastKey = ~0ull; }
+        uint64_t key = 1469598103934665603ull;
+        if (hsD.screen == 2) { for (auto& x : hsD.qr) { for (char c : x.s) key = (key ^ (uint8_t)c) * 1099511628211ull; key = (key ^ (uint64_t)(x.x * 1000 + x.y)) * 1099511628211ull; } key ^= hsD.raw.size() * 0x51ull; }
+        key ^= (uint64_t)(HoverKC() + 3) * 0x9E3779B97F4A7C15ull;
+        if (key != lastKey) { DrawKC(W, H); GdiFlush(); for (size_t i = 0, n = (size_t)W * H; i < n; i++) bits[i] |= 0xFF000000u; lastKey = key; }
+        kcShown = true; shownAt = GetTickCount(); shownScreen = s;
+        return bits;
+    }
+    if (s == 2 && kcShown) { kcShown = false; lastKey = ~0ull; LayoutOP(W, H); }
     if (s == 2 || s == 104) {   // (8.34: Options and the party's quick reference, drawn anew)
         if (W != lastW || H != lastH || s != shownScreen) { if (s == 2) LayoutOP(W, H); lastW = W; lastH = H; lastKey = ~0ull; }
         uint64_t key;
@@ -1905,6 +1966,11 @@ bool WideMenu_Map(POINT c, double& mx, double& my) {
     int fx, fy; Mm6FreeSpot(fx, fy);
     mx = fx; my = fy;
     if (shownScreen == 1) { for (int i = 0; i < 6; i++) if (PtInRect(&gm[i].r, c)) { mx = gm[i].mx; my = gm[i].my; } return true; }
+    if (shownScreen == 2 && kcShown) {                    // (8.43: the keyboard page - MM6's own spot, scaled back)
+        double k = kcK > 0 ? kcK : 1; mx = (c.x - kcBox.left + 0.5) / k; my = (c.y - kcBox.top + 0.5) / k;
+        mx = std::max(0.0, std::min(639.0, mx)); my = std::max(0.0, std::min(479.0, my));
+        return true;
+    }
     if (shownScreen == 2) { int i = HoverOP(); if (i >= 0) { mx = opC[i].mx; my = opC[i].my; } return true; }   // (8.34)
     if (shownScreen == 104) return true;
     if (shownScreen == 21) {                               // (8.41: each control clicks MM6's own button for it)

@@ -1932,7 +1932,7 @@ local hsTexts, hsSeen, hsBufP, hsSeq, hsHooked, hsLast = {}, {}, nil, 0, false, 
 -- (8.21: also MM6's other screens still to be redrawn - Info (quests, notes, map, calendar) 3, Rest 5, the spell book
 --  8, the questions 18, the messages 19 and 22: their buttons and words go to MM6_DX9_dialogs.txt, for drawing them
 --  anew from what MM6 really has on them)
-local hsMore = {[3] = true, [5] = true, [8] = true, [18] = true, [19] = true, [22] = true, [104] = true, [21] = true}   -- (8.34: 104 the quick reference; 8.39: 21 Create Party - its buttons and words to MM6_DX9_dialogs.txt)
+local hsMore = {[3] = true, [5] = true, [8] = true, [18] = true, [19] = true, [22] = true, [104] = true, [21] = true, [2] = true}   -- (8.34: 104 the quick reference; 8.39: 21 Create Party - its buttons and words to MM6_DX9_dialogs.txt)
 local function hsScreen() local s = i4[0x4BCDD8]; return s == 13 or s == 4 or hsMore[s] == true end
 local menuFeed   -- (8.40: Create Party - fed from MM6's own text drawing, the game's events do not run before the game)
 local function hsCatch(d, kind)
