@@ -620,6 +620,7 @@ bool HsRead() {
                 int dx = atoi(f[6].c_str());
                 std::string s; for (size_t i = 8; i < f.size(); i++) { if (i > 8) s += ' '; s += f[i]; }
                 s = s.substr(0, s.find('\0'));
+                if (d.screen == 21 && !Trim(s).empty() && x.y >= 0 && x.y < 480) { HsText q = x; q.s = Trim(s); d.qr.push_back(q); continue; }   // (8.41: Create Party - every line, the whole page)
                 if (Trim(s).empty() || x.y < 0 || x.y >= 352) continue;
                 if (d.screen == 104) {                             // (8.34: the quick reference - every line with its place)
                     auto ls = SplitT(s, '\v'); int k2 = 0;
@@ -820,7 +821,7 @@ bool HsRead() {
         if (exitI >= 0) { HsItem it; it.src = btn[exitI]; it.kind = 2; it.text = "Leave"; it.mp = POINT{(btn[exitI].left + btn[exitI].right) / 2, (btn[exitI].top + btn[exitI].bottom) / 2}; d.items.push_back(it); }
         d.free.erase(std::remove_if(d.free.begin(), d.free.end(), [&](const HsText& x) { for (auto& q : d.people) if (!q.name.empty() && x.s == q.name) return true; return false; }), d.free.end());
         }
-        hsD.items.swap(d.items); hsD.free.swap(d.free); hsD.party.swap(d.party); hsD.people.swap(d.people); hsD.gold = d.gold; hsD.food = d.food; hsD.speech.swap(d.speech); hsD.speechTop = d.speechTop; hsD.screen = d.screen; hsD.hscreen = d.hscreen; hsD.pic = d.pic; hsD.house = d.house; hsD.hName = d.hName; hsD.oName = d.oName; hsD.oTitle = d.oTitle; hsD.oPic = d.oPic; hsD.infoPage = d.infoPage; hsD.sbPage = d.sbPage; hsD.sbQuick = d.sbQuick; for (int i = 0; i < 9; i++) hsD.sbCount[i] = d.sbCount[i]; hsD.spells.swap(d.spells); hsD.quests.swap(d.quests); hsD.notes.swap(d.notes); hsD.mapName = d.mapName; hsD.goods.swap(d.goods); hsD.bag.swap(d.bag); hsD.raw.swap(d.raw); hsD.hour = d.hour; hsD.minute = d.minute; hsD.day = d.day; hsD.month = d.month; hsD.year = d.year;
+        hsD.items.swap(d.items); hsD.free.swap(d.free); hsD.party.swap(d.party); hsD.people.swap(d.people); hsD.gold = d.gold; hsD.food = d.food; hsD.speech.swap(d.speech); hsD.speechTop = d.speechTop; hsD.screen = d.screen; hsD.hscreen = d.hscreen; hsD.pic = d.pic; hsD.house = d.house; hsD.hName = d.hName; hsD.oName = d.oName; hsD.oTitle = d.oTitle; hsD.oPic = d.oPic; hsD.infoPage = d.infoPage; hsD.sbPage = d.sbPage; hsD.sbQuick = d.sbQuick; for (int i = 0; i < 9; i++) hsD.sbCount[i] = d.sbCount[i]; hsD.spells.swap(d.spells); hsD.quests.swap(d.quests); hsD.notes.swap(d.notes); hsD.mapName = d.mapName; hsD.goods.swap(d.goods); hsD.bag.swap(d.bag); hsD.raw.swap(d.raw); hsD.qr.swap(d.qr); hsD.hour = d.hour; hsD.minute = d.minute; hsD.day = d.day; hsD.month = d.month; hsD.year = d.year;
     }
     // (8.16: the words of THIS place and THIS page of it only - 8.15 showed the last house's people and faces for a
     //  moment in the next one; until the new words arrive, the panel is empty)
@@ -1616,6 +1617,143 @@ void DrawQR(int W, int H) {
     Plate(qrBack.left, qrBack.top, qrBack.right, qrBack.bottom, h ? 1.12f : 0.94f, uu); GoldText("Back", qrBack, fb, h, uu);
     DeleteObject(fb); DeleteObject(fh1); DeleteObject(fv); DeleteObject(fl);
 }
+// ---- 8.41: Create Party (MM6 screen 21), drawn anew. MM6's own page holds (from its words and buttons, as MM6 writes
+//  them): per hero a column (choose: action 118, x 5 + 158 i), the face arrows (171 / 172 at y 31), the name (60, y 120),
+//  the class (written at y 97), seven statistics (rows of 16 from y 162, x 23 + 158 i - MM6 writes "Might" then a
+//  3-digit tab and the value), four skills (72..75, y 308 + 16 k); under them the classes (65, param = class), the
+//  available skills (64, param 0..8), Bonus Pts, - (63) and + (62) at y 392, OK (66 at 511,438).
+struct CpC { RECT r = {}; int mx = 0, my = 0; int kind = 0; int hero = -1, idx = -1; std::string label; };
+std::vector<CpC> cpC; int cpStat = -1;
+int HoverCP() { POINT p = {hoverX, hoverY}; int best = -1; LONG area = LONG_MAX;
+    for (size_t i = 0; i < cpC.size(); i++) if (PtInRect(&cpC[i].r, p)) { LONG a = (cpC[i].r.right - cpC[i].r.left) * (cpC[i].r.bottom - cpC[i].r.top); if (a < area) { area = a; best = (int)i; } }
+    return best; }
+void CpClicked(POINT c) { int i = HoverCP(); (void)c; if (i >= 0 && cpC[i].kind == 3) cpStat = cpC[i].hero * 7 + cpC[i].idx; }
+static std::string CpDigitsTail(const std::string& t, size_t from) {   // "Might 49313" -> "13" (MM6's 3-digit tab dropped)
+    std::string d; for (size_t i = from; i < t.size(); i++) if (isdigit((unsigned char)t[i])) d += t[i]; else if (!d.empty()) break;
+    return d.size() > 3 ? d.substr(3) : d;
+}
+void DrawCP(int W, int H) {
+    double u = H / 480.0; int uu = std::max(1, (int)lround(u));
+    MakeBg(W, H); memcpy(bits, bg.data(), (size_t)W * H * 4);
+    GoldFrame(0, 0, W, H, std::max(2, (int)(3 * u)));
+    TitlePlate(W, u, uu, "Create Party", nullptr, (int)(10 * u), (int)(58 * u));
+    cpC.clear();
+    std::vector<HsText> t = hsD.screen == 21 ? hsD.qr : std::vector<HsText>();
+    struct Hero { std::string name, cls, stat[7], statName[7], skill[4]; int face = -1; bool cur = false; } hero[4];
+    static const char* sn[7] = {"Might", "Intellect", "Personality", "Endurance", "Accuracy", "Speed", "Luck"};
+    for (int i = 0; i < 7; i++) for (int h = 0; h < 4; h++) hero[h].statName[i] = sn[i];
+    std::string bonus; std::vector<std::pair<RECT, std::string>> bottom;
+    for (auto& x : t) {
+        if (x.y < 390) {
+            int c = x.x < 163 ? 0 : x.x < 321 ? 1 : x.x < 479 ? 2 : 3;
+            if (x.y >= 90 && x.y < 110) hero[c].cls = x.s;
+            else if (x.y >= 115 && x.y < 140) hero[c].name = x.s;
+            else if (x.y >= 155 && x.y < 275) { int r = (x.y - 160 + 8) / 16; if (r >= 0 && r < 7) { size_t sp = x.s.find(' '); hero[c].statName[r] = x.s.substr(0, sp); hero[c].stat[r] = CpDigitsTail(x.s, sp == std::string::npos ? x.s.size() : sp); } }
+            else if (x.y >= 300 && x.y < 375) { int k = (x.y - 308 + 8) / 16; if (k >= 0 && k < 4) { std::string v = Trim(x.s); size_t j = 0; while (j < v.size() && j < 3 && isdigit((unsigned char)v[j])) j++; hero[c].skill[k] = Trim(v.substr(j)); } }
+        } else {
+            if (x.x >= 500 && x.y >= 404 && x.y < 430) { bool num = !x.s.empty(); for (char ch : x.s) if (!isdigit((unsigned char)ch)) num = false; if (num) bonus = x.s; }
+            bottom.push_back({RECT{x.x, x.y, x.x + 8, x.y + x.h}, x.s});
+        }
+    }
+    for (int h = 0; h < 4 && h < (int)hsD.party.size(); h++) { hero[h].face = hsD.party[h].face; hero[h].cur = hsD.party[h].cur; if (hero[h].name.empty()) hero[h].name = hsD.party[h].name; }
+    // the words MM6 writes on a bottom button (a class, an available skill)
+    auto wordsIn = [&](const RECT& b) { std::string w; for (auto& q : bottom) { POINT c = {q.first.left + 6, q.first.top + 6}; RECT bb = {b.left - 30, b.top - 2, b.right + 30, b.bottom + 2}; if (PtInRect(&bb, c) && c.y >= b.top - 2 && c.y < b.bottom) { if (!w.empty()) w += " "; w += q.second; } } return w; };
+    POINT hp = {hoverX, hoverY};
+    // the four heroes
+    int top = (int)(66 * u), cardsB = (int)(H - 150 * u), gap = (int)(12 * u), m = (int)(W * 0.04);
+    int cw = (W - 2 * m - 3 * gap) / 4;
+    HFONT fName = MakeFont(LabelFace(), (int)(24 * u), true), fCls = MakeFont("Georgia", (int)(17 * u), true), fRow = MakeFont("Georgia", (int)(15 * u), false), fRowB = MakeFont("Georgia", (int)(15 * u), true), fCap = MakeFont("Georgia", (int)(14 * u), true);
+    std::vector<std::pair<const HIcon*, RECT>> pics;
+    SetBkMode(dc, TRANSPARENT);
+    auto txt = [&](const std::string& s2, RECT r, HFONT f, COLORREF col, UINT fl) { SelectObject(dc, f); RECT sr = r; OffsetRect(&sr, uu, uu); SetTextColor(dc, RGB(8, 6, 3)); DrawTextA(dc, s2.c_str(), -1, &sr, fl | DT_NOPREFIX); SetTextColor(dc, col); DrawTextA(dc, s2.c_str(), -1, &r, fl | DT_NOPREFIX); };
+    for (int h = 0; h < 4; h++) {
+        int x0 = m + h * (cw + gap); RECT card = {x0, top, x0 + cw, cardsB};
+        CpC sel; sel.r = card; sel.kind = 0; sel.hero = h; sel.mx = 5 + 158 * h + 20; sel.my = 290; cpC.push_back(sel);
+        bool cur = hero[h].cur;
+        Plate(card.left, card.top, card.right, card.bottom, cur ? 0.78f : 0.6f, uu);
+        if (cur) GoldFrame(card.left - 2 * uu, card.top - 2 * uu, card.right + 2 * uu, card.bottom + 2 * uu, std::max(2, uu));
+        int ph = (int)(92 * u), pw = ph * 52 / 68, px = x0 + cw / 2 - pw / 2, py = top + (int)(8 * u);
+        HsHero hh; hh.face = hero[h].face; hh.cond = "Good";
+        const HIcon* ic = IconPx(HeroFace(hh)); if (ic) { pw = ph * ic->w / std::max(1, ic->h); px = x0 + cw / 2 - pw / 2; pics.push_back({ic, RECT{px, py, px + pw, py + ph}}); }
+        Fill(px - 2 * uu, py - 2 * uu, px + pw + 2 * uu, py + ph + 2 * uu, RGB(20, 16, 10)); GoldFrame(px - 2 * uu, py - 2 * uu, px + pw + 2 * uu, py + ph + 2 * uu, 1);
+        int aw = (int)(26 * u), ah = (int)(40 * u), ay = py + ph / 2 - ah / 2;
+        CpC al; al.r = RECT{px - aw - (int)(10 * u), ay, px - (int)(10 * u), ay + ah}; al.kind = 1; al.hero = h; al.mx = 86 + 159 * h + 16 - (h >= 2 ? 1 : 0); al.my = 39; al.label = "<"; cpC.push_back(al);
+        CpC ar = al; ar.r = RECT{px + pw + (int)(10 * u), ay, px + pw + (int)(10 * u) + aw, ay + ah}; ar.mx = al.mx + 32; ar.label = ">"; cpC.push_back(ar);
+        int y = py + ph + (int)(8 * u);
+        CpC nm; nm.r = RECT{x0 + (int)(8 * u), y, x0 + cw - (int)(8 * u), y + (int)(28 * u)}; nm.kind = 2; nm.hero = h; nm.mx = 8 + 158 * h + 72; nm.my = 132; nm.label = hero[h].name; cpC.push_back(nm);
+        y += (int)(28 * u);
+        txt(hero[h].cls, RECT{x0, y, x0 + cw, y + (int)(20 * u)}, fCls, RGB(230, 196, 120), DT_CENTER | DT_SINGLELINE);
+        y += (int)(26 * u);
+        int rh = (int)(19 * u);
+        for (int r = 0; r < 7; r++) {
+            CpC st; st.r = RECT{x0 + (int)(10 * u), y, x0 + cw - (int)(10 * u), y + rh}; st.kind = 3; st.hero = h; st.idx = r; st.mx = 23 + 158 * h + 60; st.my = 162 + 16 * r + 6; st.label = hero[h].statName[r] + "\t" + hero[h].stat[r]; cpC.push_back(st);
+            y += rh;
+        }
+        y += (int)(6 * u);
+        txt("Skills", RECT{x0, y, x0 + cw, y + (int)(18 * u)}, fCap, RGB(214, 180, 110), DT_CENTER | DT_SINGLELINE);
+        y += (int)(20 * u);
+        for (int k = 0; k < 4; k++) {
+            CpC sk; sk.r = RECT{x0 + (int)(10 * u), y, x0 + cw - (int)(10 * u), y + rh}; sk.kind = 4; sk.hero = h; sk.idx = k; sk.mx = 8 + 158 * h + 75; sk.my = 308 + 16 * k + 8; sk.label = hero[h].skill[k]; cpC.push_back(sk);
+            y += rh;
+        }
+    }
+    // the bottom: classes, available skills, bonus points, OK
+    int bt = cardsB + (int)(12 * u), bb = H - (int)(12 * u);
+    int clW = (int)(W * 0.26), skW = (int)(W * 0.40), rest = W - 2 * m - clW - skW - 2 * gap;
+    RECT pCl = {m, bt, m + clW, bb}, pSk = {pCl.right + gap, bt, pCl.right + gap + skW, bb}, pBo = {pSk.right + gap, bt, pSk.right + gap + rest, bb};
+    Plate(pCl.left, pCl.top, pCl.right, pCl.bottom, 0.6f, uu); Plate(pSk.left, pSk.top, pSk.right, pSk.bottom, 0.6f, uu); Plate(pBo.left, pBo.top, pBo.right, pBo.bottom, 0.6f, uu);
+    int capH = (int)(20 * u);
+    txt("Class", RECT{pCl.left, pCl.top + (int)(4 * u), pCl.right, pCl.top + capH}, fCap, RGB(214, 180, 110), DT_CENTER | DT_SINGLELINE);
+    txt("Available Skills", RECT{pSk.left, pSk.top + (int)(4 * u), pSk.right, pSk.top + capH}, fCap, RGB(214, 180, 110), DT_CENTER | DT_SINGLELINE);
+    std::string curCls; for (int h = 0; h < 4; h++) if (hero[h].cur) curCls = hero[h].cls;
+    {   int n = 0; std::vector<HsRaw> cls; for (auto& rw : hsD.raw) if (rw.a == 65) cls.push_back(rw);
+        int gw = (pCl.right - pCl.left - (int)(16 * u)) / 2, gh = (pCl.bottom - pCl.top - capH - (int)(14 * u)) / 3;
+        for (auto& rw : cls) { int col = rw.r.left < 100 ? 0 : 1, row = std::min(2, std::max(0, (int)(rw.r.top - 417) / 16));
+            CpC c; c.r = RECT{pCl.left + (int)(8 * u) + col * gw, pCl.top + capH + (int)(6 * u) + row * gh, pCl.left + (int)(8 * u) + (col + 1) * gw - (int)(4 * u), pCl.top + capH + (int)(6 * u) + (row + 1) * gh - (int)(4 * u)};
+            c.kind = 5; c.mx = (rw.r.left + rw.r.right) / 2; c.my = (rw.r.top + rw.r.bottom) / 2; c.label = wordsIn(rw.r); c.idx = c.label == curCls ? 1 : 0; cpC.push_back(c); n++; }
+        (void)n; }
+    {   std::vector<HsRaw> sk; for (auto& rw : hsD.raw) if (rw.a == 64) sk.push_back(rw);
+        int gw = (pSk.right - pSk.left - (int)(16 * u)) / 3, gh = (pSk.bottom - pSk.top - capH - (int)(14 * u)) / 3;
+        for (auto& rw : sk) { int col = std::min(2, std::max(0, (int)(rw.r.left - 230) / 80)), row = std::min(2, std::max(0, (int)(rw.r.top - 417) / 16));
+            CpC c; c.r = RECT{pSk.left + (int)(8 * u) + col * gw, pSk.top + capH + (int)(6 * u) + row * gh, pSk.left + (int)(8 * u) + (col + 1) * gw - (int)(4 * u), pSk.top + capH + (int)(6 * u) + (row + 1) * gh - (int)(4 * u)};
+            c.kind = 6; c.mx = (rw.r.left + rw.r.right) / 2; c.my = (rw.r.top + rw.r.bottom) / 2; c.label = wordsIn(rw.r); cpC.push_back(c); }
+    }
+    {   int pw2 = pBo.right - pBo.left, bh2 = (pBo.bottom - pBo.top);
+        txt("Bonus Points", RECT{pBo.left, pBo.top + (int)(4 * u), pBo.right, pBo.top + capH}, fCap, RGB(214, 180, 110), DT_CENTER | DT_SINGLELINE);
+        int rowT = pBo.top + capH + (int)(4 * u), rowH = (int)(bh2 * 0.36);
+        int bw2 = (int)(rowH * 0.9);
+        CpC mi; mi.r = RECT{pBo.left + (int)(10 * u), rowT, pBo.left + (int)(10 * u) + bw2, rowT + rowH}; mi.kind = 7; mi.mx = 492; mi.my = 409; mi.label = "-"; cpC.push_back(mi);
+        CpC pl; pl.r = RECT{pBo.right - (int)(10 * u) - bw2, rowT, pBo.right - (int)(10 * u), rowT + rowH}; pl.kind = 7; pl.mx = 591; pl.my = 409; pl.label = "+"; cpC.push_back(pl);
+        HFONT fb2 = MakeFont(LabelFace(), (int)(rowH * 0.8), true);
+        txt(bonus.empty() ? "-" : bonus, RECT{mi.r.right, rowT, pl.r.left, rowT + rowH}, fb2, RGB(255, 226, 130), DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        DeleteObject(fb2);
+        CpC ok; ok.r = RECT{pBo.left + (int)(10 * u), rowT + rowH + (int)(8 * u), pBo.right - (int)(10 * u), pBo.bottom - (int)(8 * u)}; ok.kind = 8; ok.mx = 542; ok.my = 452; ok.label = "OK"; cpC.push_back(ok);
+        (void)pw2;
+    }
+    // the controls
+    int hot = HoverCP();
+    HFONT fBtn = MakeFont(LabelFace(), (int)(30 * u), true), fArr = MakeFont("Georgia", (int)(26 * u), true);
+    for (size_t i = 0; i < cpC.size(); i++) {
+        const CpC& c = cpC[i]; bool h2 = (int)i == hot; const RECT& r = c.r;
+        switch (c.kind) {
+        case 1: Plate(r.left, r.top, r.right, r.bottom, h2 ? 1.15f : 0.9f, uu); GoldText(c.label, r, fArr, h2, uu); break;
+        case 2: if (h2) Fill(r.left, r.top, r.right, r.bottom, RGB(60, 48, 30)); txt(c.label, r, fName, h2 ? RGB(255, 236, 170) : RGB(246, 230, 196), DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS); break;
+        case 3: { bool s2 = cpStat == c.hero * 7 + c.idx; if (s2) Fill(r.left, r.top, r.right, r.bottom, RGB(96, 70, 26)); else if (h2) Fill(r.left, r.top, r.right, r.bottom, RGB(60, 48, 30));
+            size_t tb = c.label.find('\t'); txt(c.label.substr(0, tb), r, fRow, RGB(226, 214, 190), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+            txt(tb == std::string::npos ? "" : c.label.substr(tb + 1), r, fRowB, s2 || h2 ? RGB(255, 226, 130) : RGB(240, 210, 140), DT_RIGHT | DT_VCENTER | DT_SINGLELINE); break; }
+        case 4: { bool none = c.label.empty() || c.label == "None"; if (h2) Fill(r.left, r.top, r.right, r.bottom, RGB(60, 48, 30));
+            txt(none ? "(choose a skill)" : c.label, r, fRow, none ? RGB(150, 136, 112) : RGB(236, 222, 196), DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS); break; }
+        case 5: case 6: { bool on = c.kind == 5 && c.idx == 1; if (on) Fill(r.left, r.top, r.right, r.bottom, RGB(96, 70, 26)); else if (h2) Fill(r.left, r.top, r.right, r.bottom, RGB(60, 48, 30));
+            txt(c.label, r, fRowB, on || h2 ? RGB(255, 232, 150) : RGB(236, 214, 170), DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS); break; }
+        case 7: Plate(r.left, r.top, r.right, r.bottom, h2 ? 1.15f : 0.9f, uu); GoldText(c.label, r, fArr, h2, uu); break;
+        case 8: Plate(r.left, r.top, r.right, r.bottom, h2 ? 1.12f : 0.94f, uu); GoldText("OK", r, fBtn, h2, uu); break;
+        default: break;
+        }
+    }
+    DeleteObject(fName); DeleteObject(fCls); DeleteObject(fRow); DeleteObject(fRowB); DeleteObject(fCap); DeleteObject(fBtn); DeleteObject(fArr);
+    GdiFlush();
+    for (auto& q : pics) BlitPx(q.first->px, q.first->w, q.first->h, q.second);
+}
 DWORD shownAt = 0; int shownScreen = -1; uint64_t lastKey = 0;
 }
 // 8.33: the game view's 3D picture, kept while the game view is up - shown behind MM6's messages instead of MM6's frame
@@ -1682,24 +1820,18 @@ const uint32_t* WideMenu_Frame(int W, int H, const uint16_t* fr) {
         shownAt = GetTickCount(); shownScreen = s; lastKey = ~0ull; lastW = W; lastH = H;
         return bits;
     }
-    if (s == 21) {               // (8.39: Create Party - MM6's own page as large as the window's height allows, smoothly
-        //  enlarged, in the marble and gold frame of the other screens; every point maps back to MM6's own spot)
-        if (!fr) return (shownScreen == s && lastW == W && lastH == H && bits) ? bits : nullptr;
-        double u = H / 480.0; int m = std::max(4, (int)(10 * u));
-        int bh = H - 2 * m, bw = bh * 4 / 3; if (bw > W - 2 * m) { bw = W - 2 * m; bh = bw * 3 / 4; }
-        cpBox = RECT{(W - bw) / 2, (H - bh) / 2, (W - bw) / 2 + bw, (H - bh) / 2 + bh};
-        uint64_t key = 1469598103934665603ull ^ (uint64_t)W * 7 ^ (uint64_t)H * 13;
-        for (int y = 0; y < 480; y += 3) for (int x = (y / 3) % 4; x < 640; x += 4) key = (key ^ fr[(size_t)y * 640 + x]) * 1099511628211ull;
-        if (key != lastKey || s != shownScreen || W != lastW || H != lastH) {
-            if (W != lastW || H != lastH || s != shownScreen) { MakeBg(W, H); }
-            memcpy(bits, bg.data(), (size_t)W * H * 4);
-            GoldFrame(0, 0, W, H, std::max(2, (int)(3 * u)));
-            GoldFrame(cpBox.left - 3 * std::max(1, (int)u), cpBox.top - 3 * std::max(1, (int)u), cpBox.right + 3 * std::max(1, (int)u), cpBox.bottom + 3 * std::max(1, (int)u), std::max(1, (int)u));
-            GdiFlush();
-            PieceRect(fr, RECT{0, 0, 640, 480}, cpBox);
-            for (size_t i = 0, n = (size_t)W * H; i < n; i++) bits[i] |= 0xFF000000u;
-            lastKey = key; lastW = W; lastH = H;
-            static int said = 0; if (!said) { said = 1; Diag("Wide menus: Create Party - MM6's page at %ldx%ld in the window (%dx%d)", cpBox.right - cpBox.left, cpBox.bottom - cpBox.top, W, H); }
+    if (s == 21) {               // (8.41: Create Party drawn anew from MM6's own words and buttons)
+        HsRead();
+        if (W != lastW || H != lastH || s != shownScreen) { lastW = W; lastH = H; lastKey = ~0ull; }
+        uint64_t key = 1469598103934665603ull;
+        if (hsD.screen == 21) { for (auto& x : hsD.qr) { for (char c : x.s) key = (key ^ (uint8_t)c) * 1099511628211ull; key = (key ^ (uint64_t)(x.x * 1000 + x.y)) * 1099511628211ull; }
+            for (auto& h : hsD.party) key = (key ^ (uint64_t)(h.face * 7 + h.cur)) * 1099511628211ull; }
+        key ^= (uint64_t)(HoverCP() + 3) * 0x9E3779B97F4A7C15ull ^ (uint64_t)(cpStat + 5) * 0xC2B2AE3D27D4EB4Full;
+        if (key != lastKey) {
+            DrawCP(W, H);
+            GdiFlush(); for (size_t i = 0, n = (size_t)W * H; i < n; i++) bits[i] |= 0xFF000000u;
+            lastKey = key;
+            static int said = 0; if (!said && hsD.screen == 21) { said = 1; Diag("Wide menus: Create Party drawn anew (%d lines, %d buttons of MM6's)", (int)hsD.qr.size(), (int)hsD.raw.size()); }
         }
         shownAt = GetTickCount(); shownScreen = s;
         return bits;
@@ -1762,10 +1894,8 @@ bool WideMenu_Map(POINT c, double& mx, double& my) {
     if (shownScreen == 1) { for (int i = 0; i < 6; i++) if (PtInRect(&gm[i].r, c)) { mx = gm[i].mx; my = gm[i].my; } return true; }
     if (shownScreen == 2) { int i = HoverOP(); if (i >= 0) { mx = opC[i].mx; my = opC[i].my; } return true; }   // (8.34)
     if (shownScreen == 104) return true;
-    if (shownScreen == 21) {                               // (8.39: the page's own spot under the cursor)
-        double bw = cpBox.right - cpBox.left, bh = cpBox.bottom - cpBox.top;
-        if (bw > 0 && bh > 0) { mx = (c.x - cpBox.left + 0.5) * 640.0 / bw; my = (c.y - cpBox.top + 0.5) * 480.0 / bh; }
-        mx = std::max(0.0, std::min(639.0, mx)); my = std::max(0.0, std::min(479.0, my));
+    if (shownScreen == 21) {                               // (8.41: each control clicks MM6's own button for it)
+        int i = HoverCP(); if (i >= 0) { mx = cpC[i].mx; my = cpC[i].my; }
         return true;
     }
     if (HouseScreen(shownScreen)) {
@@ -1802,6 +1932,7 @@ bool WideMenu_Click(POINT c, bool down) {
     if (WideMenu_Active() && HouseScreen(shownScreen)) { int cmd = -1; AcquireSRWLockShared(&hsLock); for (auto& p : hsPlates) if (p.cmd >= 0 && PtInRect(&p.dst, c)) cmd = p.cmd; ReleaseSRWLockShared(&hsLock); if (cmd >= 0) { if (down) Gfx_Command(16, 0, cmd, 0, 0, nullptr); return true; } }   // (8.26: a school of the spell book)
     if (WideMenu_Active() && HouseScreen(shownScreen)) { bool e = false; AcquireSRWLockShared(&hsLock); for (auto& p : hsPlates) if (p.esc && PtInRect(&p.dst, c)) e = true; ReleaseSRWLockShared(&hsLock); if (e) { if (down) Pad_TapKey(BC_RAWKEY | VK_ESCAPE); return true; } }
     if (WideMenu_Active() && HouseScreen(shownScreen) && hsD.screen == shownScreen && !hsD.party.empty()) { bool h = false; for (auto& r : hsCards) if (PtInRect(&r, c)) h = true; if (h) { if (down) HouseCardClick(c); return true; } }
+    if (WideMenu_Active() && shownScreen == 21) { if (down) CpClicked(c); return false; }   // (8.41: remember the statistic chosen; MM6 gets the click)
     if (WideMenu_Active() && shownScreen == 104) { if (PtInRect(&qrBack, c)) { if (down) Pad_TapKey(BC_RAWKEY | VK_ESCAPE); } return true; }   // (8.34)
     if (!WideMenu_Active() || shownScreen == 1 || shownScreen == 2 || shownScreen == 21 || SplitScreen(shownScreen)) return false;
     if (shownScreen == 12) {                               // (8.34: deleting a saved game, on this screen)
