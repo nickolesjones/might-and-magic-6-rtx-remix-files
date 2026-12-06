@@ -560,11 +560,22 @@ struct HsGood { int slot = 0, value = 0, equip = -1; std::string pic, name; };
 struct HsBag { int x = 0, y = 0, w = 1, h = 1, value = 0; bool broken = false, ident = true; std::string pic, name; };
 struct HsRaw { int a = 0, p = 0, layer = 0; RECT r = {}; };
 struct HsSpell { int slot = 0, id = 0, cost = 0; bool known = false; std::string name; };
-struct HsData { int sbPage = -1, sbQuick = 0; int sbCount[9] = {}; std::vector<HsSpell> spells; int infoPage = -1; std::vector<std::string> quests, notes; std::string mapName; std::string hName, oName, oTitle; int hour = -1, minute = 0, day = 0, month = 0, year = 0; std::vector<HsRaw> raw; std::vector<HsText> qr; std::vector<HsGood> goods; std::vector<HsBag> bag; int house = -1; std::string speech; int speechTop = 9999; int screen = -1, hscreen = -9, pic = 0, gold = 0, food = 0; std::vector<HsItem> items; std::vector<HsText> free; std::vector<HsHero> party; std::vector<HsPerson> people; };
+struct HsData { int sbPage = -1, sbQuick = 0; int sbCount[9] = {}; std::vector<HsSpell> spells; int infoPage = -1; std::vector<std::string> quests, notes; std::string mapName; std::string hName, oName, oTitle; int oPic = 0; int hour = -1, minute = 0, day = 0, month = 0, year = 0; std::vector<HsRaw> raw; std::vector<HsText> qr; std::vector<HsGood> goods; std::vector<HsBag> bag; int house = -1; std::string speech; int speechTop = 9999; int screen = -1, hscreen = -9, pic = 0, gold = 0, food = 0; std::vector<HsItem> items; std::vector<HsText> free; std::vector<HsHero> party; std::vector<HsPerson> people; };
 HsData hsD; int hsSeq = -1; DWORD hsAt = 0; RECT scPlace = {};
 std::vector<std::string> SplitT(const std::string& s, char c) { std::vector<std::string> o; size_t a = 0; for (;;) { size_t b = s.find(c, a); o.push_back(s.substr(a, b == std::string::npos ? std::string::npos : b - a)); if (b == std::string::npos) break; a = b + 1; } return o; }
 std::string Trim(std::string s) { while (!s.empty() && (s.back() == ' ' || s.back() == '\n')) s.pop_back(); size_t i = 0; while (i < s.size() && (s[i] == ' ' || s[i] == '\n')) i++; return s.substr(i); }
 long Area(const RECT& r) { return (long)(r.right - r.left) * (r.bottom - r.top); }
+// 8.37: the words MM6 writes on or just under a face button (the person's name)
+static std::string FaceName(const std::vector<HsText>& t, const RECT& b) {
+    std::string best; int bestD = 9999;
+    for (auto& x : t) {
+        int cy = x.y + x.h / 2, cx = x.x + 10;
+        if (cx < b.left - 12 || cx > b.right + 12) continue;
+        if (cy < b.top + (b.bottom - b.top) / 2 || cy > b.bottom + 18) continue;
+        int dd = abs(cy - b.bottom); if (dd < bestD && x.s.size() >= 2 && x.s.size() <= 40) { bestD = dd; best = x.s; }
+    }
+    return best;
+}
 bool HsRead() {
     std::string t; int seq;
     if (Gfx_HouseData(t, seq) && seq != hsSeq) {
@@ -583,7 +594,7 @@ bool HsRead() {
             else if (f[0] == "K" && f.size() >= 2) d.quests.push_back(f[1]);
             else if (f[0] == "U" && f.size() >= 2) d.notes.push_back(f[1]);
             else if (f[0] == "M" && f.size() >= 2) d.mapName = f[1];
-            else if (f[0] == "Q" && f.size() >= 4) { d.hName = f[1]; d.oName = f[2]; d.oTitle = f[3]; }
+            else if (f[0] == "Q" && f.size() >= 4) { d.hName = f[1]; d.oName = f[2]; d.oTitle = f[3]; if (f.size() >= 5) d.oPic = atoi(f[4].c_str()); }
             else if (f[0] == "R" && f.size() >= 6) { d.hour = atoi(f[1].c_str()); d.minute = atoi(f[2].c_str()); d.day = atoi(f[3].c_str()); d.month = atoi(f[4].c_str()); d.year = atoi(f[5].c_str()); }
             else if (f[0] == "G" && f.size() >= 3) { d.gold = atoi(f[1].c_str()); d.food = atoi(f[2].c_str()); }
             else if (f[0] == "N" && f.size() >= 3) { HsPerson q; q.pic = atoi(f[1].c_str()); q.name = f[2]; if (f.size() >= 4) q.alt = f[3]; d.people.push_back(q); }
@@ -704,6 +715,7 @@ bool HsRead() {
         }
         std::sort(nonc.begin(), nonc.end(), [&](int a, int b) { return btn[a].top != btn[b].top ? btn[a].top < btn[b].top : btn[a].left < btn[b].left; });
         std::sort(texts.begin(), texts.end(), [](const HsText& a, const HsText& b) { return a.y != b.y ? a.y < b.y : a.x < b.x; });
+        const std::vector<HsText> allT = texts;             // (8.37: every word of the panel, for the names at the faces)
         // the head's words: above every button (the place, the person); the rest are topics
         int firstTop = nonc.empty() ? 352 : btn[nonc[0]].top;
         std::vector<HsText> topics;
@@ -742,7 +754,20 @@ bool HsRead() {
             for (int i = 0; i < (int)nonc.size(); i++) {
                 const RECT& b = btn[nonc[i]];
                 HsItem it; it.src = b; it.mp = POINT{(b.left + b.right) / 2, (b.top + b.bottom) / 2};
-                if (i < nFaces) { it.kind = 1; if (i < (int)d.people.size()) { it.text = d.people[i].name; it.pic = d.people[i].pic; } if (it.text.empty()) it.text = "Talk"; }
+                if (i < nFaces) { it.kind = 1; if (i < (int)d.people.size()) { it.text = d.people[i].name; it.pic = d.people[i].pic; }
+                    // (8.37: the name MM6 itself writes at this face wins - the town hall showed Frank Fairchild twice and
+                    //  not Janice the clerk; the portrait goes with that name)
+                    std::string mmName = FaceName(allT, b);
+                    if (!mmName.empty()) {
+                        auto low = [](std::string x) { for (char& c : x) c = (char)tolower((unsigned char)c); return x; };
+                        std::string ln = low(mmName); int pic2 = 0;
+                        for (auto& q : d.people) { std::string n1 = low(q.name), n2 = low(q.alt); if ((!n1.empty() && (ln == n1 || ln.find(n1) != std::string::npos || n1.find(ln) != std::string::npos)) || (!n2.empty() && ln.find(n2) != std::string::npos)) { pic2 = q.pic; break; } }
+                        if (low(it.text) != ln) {
+                            bool owner = !d.oName.empty() && (ln == low(d.oName) || ln.find(low(d.oName)) != std::string::npos);
+                            it.text = mmName; it.pic = pic2 ? pic2 : owner && d.oPic > 0 ? d.oPic : 0;   // (no portrait rather than someone else's)
+                        }
+                    }
+                    if (it.text.empty()) it.text = "Talk"; }
                 else { it.kind = 0; it.text = topics[i - nFaces].s; }
                 d.items.push_back(it);
             }

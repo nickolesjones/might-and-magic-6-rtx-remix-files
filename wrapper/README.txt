@@ -1,4 +1,4 @@
-MM6 DX9 v8.36 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v8.37 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,13 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+THE RIGHT NAME AND FACE ON EVERY PERSON'S ROW (8.37)
+  - In the town hall, Janice the clerk was missing and Frank Fairchild was shown twice: the rows took the names from
+    the house's list of people by their order, and that list did not match what MM6 showed there. Each person's row
+    now takes the name MM6 itself writes at that face. The portrait goes with that name: the person of that name, or
+    the house's owner picture for the owner. A row never shows someone else's face; if no picture is found, it shows
+    none.
 
 NAMING SAVED GAMES (8.36)
   - The Save Game screen has a Name button between Save and Back. Choose a slot, press Name (or click the slot again),
