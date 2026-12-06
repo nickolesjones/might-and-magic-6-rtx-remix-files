@@ -1,4 +1,4 @@
-MM6 DX9 v8.38 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v8.39 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,12 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+CREATE PARTY IN THE NEW FRAME (8.39)
+  - MM6's Create Party page fills the window's height, smoothly enlarged, inside the marble and gold frame of the
+    other redrawn screens. It is no longer a small 4:3 picture. Every click, the portraits' arrows, the classes, the
+    skills, the bonus points, the names and OK act on MM6's own spot under the cursor.
+  - Its buttons and words now also go to MM6_DX9_dialogs.txt, the groundwork for drawing the page completely anew.
 
 JANICE IN THE TOWN HALL, FOR REAL (8.38)
   - From the town hall's dialog dump: Janice the clerk is one of the house's people (not MM6's shop keeper), and she

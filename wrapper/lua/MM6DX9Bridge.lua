@@ -1932,7 +1932,7 @@ local hsTexts, hsSeen, hsBufP, hsSeq, hsHooked, hsLast = {}, {}, nil, 0, false, 
 -- (8.21: also MM6's other screens still to be redrawn - Info (quests, notes, map, calendar) 3, Rest 5, the spell book
 --  8, the questions 18, the messages 19 and 22: their buttons and words go to MM6_DX9_dialogs.txt, for drawing them
 --  anew from what MM6 really has on them)
-local hsMore = {[3] = true, [5] = true, [8] = true, [18] = true, [19] = true, [22] = true, [104] = true}   -- (8.34: 104 the quick reference)
+local hsMore = {[3] = true, [5] = true, [8] = true, [18] = true, [19] = true, [22] = true, [104] = true, [21] = true}   -- (8.34: 104 the quick reference; 8.39: 21 Create Party - its buttons and words to MM6_DX9_dialogs.txt)
 local function hsScreen() local s = i4[0x4BCDD8]; return s == 13 or s == 4 or hsMore[s] == true end
 local function hsCatch(d, kind)
 	if not hsScreen() or #hsTexts > 200 then return end
@@ -2174,4 +2174,7 @@ local function houseFeed()
 	end
 end
 function events.Tick() step(); pcall(houseFeed) end
-function events.BeforeDraw() step() end
+-- (8.39: Create Party is before the game - its frames come through BeforeDraw too)
+local hfAt = 0
+local function houseFeedMenu() if i4[0x4BCDD8] == 21 then local t = os.clock(); if t - hfAt > 0.1 then hfAt = t; pcall(houseFeed) end end end
+function events.BeforeDraw() step(); houseFeedMenu() end

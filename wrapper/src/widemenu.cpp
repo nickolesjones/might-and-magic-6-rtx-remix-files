@@ -254,7 +254,7 @@ void DrawOP(int W, int H) {
 }
 // Quick reference: MM6's own words for it (caught from its text functions by the bridge script, with their places)
 // laid out as a table - the row names, a column per hero, the reputation and fame line under it.
-RECT qrBack;
+RECT qrBack; RECT cpBox;
 
 // =============================== Load (12) and Save (11)
 // MM6's list in memory: count 0x5FB9B4, headers 0x5FB9B8 (100 each: name, then the place), files 0x5F883C (280 each),
@@ -1629,7 +1629,7 @@ void WideMenu_NoteGame(const uint16_t* f, int w, int h) {
     gameSnapLit = lit > 20; gameSnapAt = now;
 }
 
-static bool Wanted(int s) { return s == 1 || s == 2 || s == 104 || s == 11 || s == 12 || SplitScreen(s) || HouseScreen(s); }
+static bool Wanted(int s) { return s == 1 || s == 2 || s == 21 || s == 104 || s == 11 || s == 12 || SplitScreen(s) || HouseScreen(s); }
 // 8.17: MM6 shows the game view for a frame or two between a house's pages and when it opens one (its screen 0 while
 //  the house is still up): the last redrawn picture stays for up to 0.25 s instead of the world flashing through
 bool WideMenu_Hold() {
@@ -1680,6 +1680,28 @@ const uint32_t* WideMenu_Frame(int W, int H, const uint16_t* fr) {
             DrawHouseNew(W, H, fr);
         }
         shownAt = GetTickCount(); shownScreen = s; lastKey = ~0ull; lastW = W; lastH = H;
+        return bits;
+    }
+    if (s == 21) {               // (8.39: Create Party - MM6's own page as large as the window's height allows, smoothly
+        //  enlarged, in the marble and gold frame of the other screens; every point maps back to MM6's own spot)
+        if (!fr) return (shownScreen == s && lastW == W && lastH == H && bits) ? bits : nullptr;
+        double u = H / 480.0; int m = std::max(4, (int)(10 * u));
+        int bh = H - 2 * m, bw = bh * 4 / 3; if (bw > W - 2 * m) { bw = W - 2 * m; bh = bw * 3 / 4; }
+        cpBox = RECT{(W - bw) / 2, (H - bh) / 2, (W - bw) / 2 + bw, (H - bh) / 2 + bh};
+        uint64_t key = 1469598103934665603ull ^ (uint64_t)W * 7 ^ (uint64_t)H * 13;
+        for (int y = 0; y < 480; y += 3) for (int x = (y / 3) % 4; x < 640; x += 4) key = (key ^ fr[(size_t)y * 640 + x]) * 1099511628211ull;
+        if (key != lastKey || s != shownScreen || W != lastW || H != lastH) {
+            if (W != lastW || H != lastH || s != shownScreen) { MakeBg(W, H); }
+            memcpy(bits, bg.data(), (size_t)W * H * 4);
+            GoldFrame(0, 0, W, H, std::max(2, (int)(3 * u)));
+            GoldFrame(cpBox.left - 3 * std::max(1, (int)u), cpBox.top - 3 * std::max(1, (int)u), cpBox.right + 3 * std::max(1, (int)u), cpBox.bottom + 3 * std::max(1, (int)u), std::max(1, (int)u));
+            GdiFlush();
+            PieceRect(fr, RECT{0, 0, 640, 480}, cpBox);
+            for (size_t i = 0, n = (size_t)W * H; i < n; i++) bits[i] |= 0xFF000000u;
+            lastKey = key; lastW = W; lastH = H;
+            static int said = 0; if (!said) { said = 1; Diag("Wide menus: Create Party - MM6's page at %ldx%ld in the window (%dx%d)", cpBox.right - cpBox.left, cpBox.bottom - cpBox.top, W, H); }
+        }
+        shownAt = GetTickCount(); shownScreen = s;
         return bits;
     }
     if (s == 2 || s == 104) {   // (8.34: Options and the party's quick reference, drawn anew)
@@ -1740,6 +1762,12 @@ bool WideMenu_Map(POINT c, double& mx, double& my) {
     if (shownScreen == 1) { for (int i = 0; i < 6; i++) if (PtInRect(&gm[i].r, c)) { mx = gm[i].mx; my = gm[i].my; } return true; }
     if (shownScreen == 2) { int i = HoverOP(); if (i >= 0) { mx = opC[i].mx; my = opC[i].my; } return true; }   // (8.34)
     if (shownScreen == 104) return true;
+    if (shownScreen == 21) {                               // (8.39: the page's own spot under the cursor)
+        double bw = cpBox.right - cpBox.left, bh = cpBox.bottom - cpBox.top;
+        if (bw > 0 && bh > 0) { mx = (c.x - cpBox.left + 0.5) * 640.0 / bw; my = (c.y - cpBox.top + 0.5) * 480.0 / bh; }
+        mx = std::max(0.0, std::min(639.0, mx)); my = std::max(0.0, std::min(479.0, my));
+        return true;
+    }
     if (HouseScreen(shownScreen)) {
         bool hit = false;
         if (PtInRect(&hsContent, c) && OwnContent()) { double ax, ay; if (OwnContentMap(c, ax, ay)) { mx = ax; my = ay; } hit = true; }   // (8.18: a card / a cell - or no button)
@@ -1775,7 +1803,7 @@ bool WideMenu_Click(POINT c, bool down) {
     if (WideMenu_Active() && HouseScreen(shownScreen)) { bool e = false; AcquireSRWLockShared(&hsLock); for (auto& p : hsPlates) if (p.esc && PtInRect(&p.dst, c)) e = true; ReleaseSRWLockShared(&hsLock); if (e) { if (down) Pad_TapKey(BC_RAWKEY | VK_ESCAPE); return true; } }
     if (WideMenu_Active() && HouseScreen(shownScreen) && hsD.screen == shownScreen && !hsD.party.empty()) { bool h = false; for (auto& r : hsCards) if (PtInRect(&r, c)) h = true; if (h) { if (down) HouseCardClick(c); return true; } }
     if (WideMenu_Active() && shownScreen == 104) { if (PtInRect(&qrBack, c)) { if (down) Pad_TapKey(BC_RAWKEY | VK_ESCAPE); } return true; }   // (8.34)
-    if (!WideMenu_Active() || shownScreen == 1 || shownScreen == 2 || SplitScreen(shownScreen)) return false;
+    if (!WideMenu_Active() || shownScreen == 1 || shownScreen == 2 || shownScreen == 21 || SplitScreen(shownScreen)) return false;
     if (shownScreen == 12) {                               // (8.34: deleting a saved game, on this screen)
         std::string an;
         if (SaveDel_Asking(an)) { if (down) { if (PtInRect(&lsAskYes, c)) SaveDel_Answer(true); else if (PtInRect(&lsAskNo, c)) SaveDel_Answer(false); } return true; }
@@ -1797,7 +1825,7 @@ bool WideMenu_Wheel(int delta) {
         if (hsSpeech.bottom > hsSpeech.top) { POINT p = {hoverX, hoverY}; if (PtInRect(&hsSpeech, p) || true) { InterlockedExchangeAdd(&hsSpeechScroll, delta > 0 ? -(LONG)(60 * bmH / 960) : (LONG)(60 * bmH / 960)); return true; } }
         return false;
     }
-    if (!WideMenu_Active() || shownScreen == 1 || shownScreen == 2 || shownScreen == 104 || SplitScreen(shownScreen)) return false;
+    if (!WideMenu_Active() || shownScreen == 1 || shownScreen == 2 || shownScreen == 21 || shownScreen == 104 || SplitScreen(shownScreen)) return false;
     lsTop = std::max(0, std::min(std::max(0, LsCount() - lsRows), lsTop - (delta > 0 ? 3 : -3)));
     return true;
 }
