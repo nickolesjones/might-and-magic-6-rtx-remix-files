@@ -1,4 +1,4 @@
-MM6 DX9 v8.28 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v8.29 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,10 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+THE LEFT STICK SORTS (8.29)
+  - Pressing the left stick in on the backpack did not sort it, nor did the right stick identify: the bridge script
+    ran those two before it had looked up the hero they were for. Both work now.
 
 A CROSSHAIR AND A LOCKED MOUSE; THE BACKPACK ON THE CONTROLLER (8.28)
   - In the game view the cursor is hidden and kept on the middle, a small crosshair shows there (as in Morrowind),

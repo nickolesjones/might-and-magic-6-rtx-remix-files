@@ -1186,8 +1186,13 @@ local function command(p)
 			if pc and a >= 0 and a <= 8 then pcall(function() pc.SpellBookPage = a end); code = 0 else code = 1 end
 			return
 		end
+		-- (8.29: the hero for 18 / 19 - they came before "pl" is set below, so they did nothing: L3 did not sort)
+		local pl = Party.PlayersArray and Party.PlayersArray[who] or Party[who]
+		if (op == 18 or op == 19) and not pl then code = 3; return end
 		if op == 19 then                                  -- 8.28: sort the hero's backpack (the redrawn screen: L3)
-			local ok, r = pcall(sortInventory, pl); code = (ok and r == 0) and 0 or 1; return
+			local ok, r = pcall(sortInventory, pl)
+			if not ok then print("MM6DX9Bridge: sort: " .. tostring(r)) end
+			code = (ok and r == 0) and 0 or 1; return
 		end
 		if op == 18 then                                  -- 8.28: try to identify backpack item a (R3) - the hero's Identify Item skill
 			local it = pl.Items[a]; if not it or it.Number == 0 then code = 3; return end
