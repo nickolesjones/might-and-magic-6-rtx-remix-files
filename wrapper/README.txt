@@ -1,4 +1,4 @@
-MM6 DX9 v8.43 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v8.44 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,19 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+STANDING ALONE: MM6 DX9'S OWN WEATHER (8.44)
+  - Without the Graphics Enhancer nothing decided the weather any more, so the world was always fair. MM6 DX9 now runs
+    its own, the same kind of weather the Enhancer's New Weather System had:
+      * once per game day and outdoor map it rolls: 6 in 10 days are rain days (snow and desert maps keep MM6's own
+        weather)
+      * a rain day is one arc in minutes of play: the day's sky, then clouds build, then rain that grows and eases,
+        now and then a storm of about a minute with lightning, then it clears and stays fair for the rest of the day
+      * it runs only while you play outdoors; resting or travelling past 2 hours ends it
+      * the state goes into your savegame, so loading carries on where it was
+  - The clouds, grey sky, fog, rain streaks, storm wind and lightning are drawn by MM6 DX9's 3D world (RTX Remix or the
+    GPU world). There is no rain or thunder sound yet. [Display] OwnWeather = 0 turns it off. With the Enhancer
+    installed, its weather still decides as before.
 
 THE KEYBOARD CONTROLS PAGE IN THE NEW STYLE (8.43)
   - The page Options' Controls button opens (MM6's keyboard controls) is drawn anew on marble in a gold frame at the

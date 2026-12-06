@@ -805,6 +805,94 @@ local function ownStormMist(...)
 	if origStormMist then return origStormMist(...) end
 	return false
 end
+-- ---- 8.44: standing alone, the weather. Without the Graphics Enhancer nothing decided the weather any more (its
+-- New Weather System gave ddraw.dll cloud, rain and storm levels): MM6 DX9's own now. Once per game day and outdoor map
+-- a roll (rain 40 %, a rain day with storms 20 %; snow and desert maps keep MM6's own weather): a rain day is one arc
+-- in seconds of play - the day's sky, clouds build, rain that grows and eases, now and then a storm of about a minute
+-- (lightning), then it clears. The arc follows from (seed, time) alone and goes into the savegame (vars), so a reload
+-- carries on where it was. Resting or travelling past 2 hours ends it. [Display] OwnWeather = 0 turns it off.
+local ownWx = {on = true}
+do
+	local f = io.open(AppPath .. "MM6_DX9.ini", "r")
+	if f then local t = f:read("*a") or ""; f:close(); if t:match("[\r\n]%s*OwnWeather%s*=%s*0") then ownWx.on = false end end
+end
+local function wxSmooth(a, b, x) local t = (x - a) / (b - a); if t < 0 then t = 0 elseif t > 1 then t = 1 end; return t * t * (3 - 2 * t) end
+local function wxProfile(seed)
+	local st = math.floor(tonumber(seed) or 1) % 2147483648
+	local function r(n) st = (st * 1103515245 + 12345) % 2147483648; return st / 2147483648 * (n or 1) end
+	local p = {}
+	p.delay, p.build, p.rain, p.clear = 20 + r(100), 150 + r(90), 360 + r(360), 150 + r(90)
+	p.r0 = p.delay + p.build; p.c0 = p.r0 + p.rain; p.total = p.c0 + p.clear
+	p.P1, p.P2, p.f1, p.f2 = 70 + r(80), 25 + r(30), r(6.2832), r(6.2832)
+	local roll = r(1); local n = roll < 0.2 and 0 or roll < 0.75 and 1 or 2
+	p.bursts = {}
+	local span = (p.rain - 120) / math.max(1, n)
+	for i = 1, n do local d = 50 + r(40); p.bursts[i] = {t = p.r0 + 60 + (i - 1) * span + r(math.max(0, span - d)), d = d} end
+	return p
+end
+local function wxLevels(p, t)
+	local cloud = wxSmooth(p.delay, p.delay + p.build, t) * (1 - wxSmooth(p.c0 + 0.3 * p.clear, p.total, t))
+	local storm = 0
+	for _, b in ipairs(p.bursts) do storm = math.max(storm, wxSmooth(b.t, b.t + 15, t) * (1 - wxSmooth(b.t + b.d - 20, b.t + b.d, t))) end
+	local rain = 0
+	if t >= p.r0 and t < p.total then
+		local base = 0.45 + 0.2 * math.sin(6.2832 * t / p.P1 + p.f1) + 0.12 * math.sin(6.2832 * t / p.P2 + p.f2)
+		base = math.max(0.15, math.min(0.8, base))
+		rain = math.max(base, 0.55 + 0.45 * storm) * wxSmooth(p.r0, p.r0 + 40, t) * (1 - wxSmooth(p.c0, p.c0 + 0.5 * p.clear, t))
+	end
+	return cloud, rain, storm
+end
+local function wxRainAllowed()
+	local ok, g = pcall(function() return Map.Tilesets[0].Group end)
+	g = ok and tonumber(g) or 0
+	return g ~= 1 and g ~= 2                                    -- (MM6's tile groups: 1 snow, 2 sand)
+end
+local function wxOwn()
+	if not ownWx.on then return 0, 0, 0, 0 end
+	local okO, outdoor = pcall(function() return Map.IsOutdoor and Map:IsOutdoor() end)
+	if not (okO and outdoor) then ownWx.d = nil; return 0, 0, 0, 0 end
+	local okM, mapName = pcall(function() return tostring(Map.Name or ""):lower() end)
+	local day = math.floor((tonumber(Game.Time) or 0) / ((const and tonumber(const.Day)) or 368640))
+	local v = type(vars) == "table" and vars or nil
+	if v ~= ownWx.v then ownWx.v = v; ownWx.d = nil end   -- (another game loaded: its own weather state)
+	local d = ownWx.d
+	if not d or d.map ~= mapName or d.day ~= day then
+		-- a new map or a new day: the savegame's state for exactly this map and day, else a new roll
+		local sv = v and v.MM6DX9Weather
+		d = {map = mapName, day = day}
+		if type(sv) == "table" and sv.map == mapName and tonumber(sv.day) == day then
+			d.kind, d.seed, d.t = sv.kind, tonumber(sv.seed), tonumber(sv.t) or 0
+		elseif d.prevRain and d.prevMap == mapName then d.kind = "normal"
+		else
+			local roll = math.random(0, 99)
+			d.kind = (wxRainAllowed() and roll < 60) and "rain" or "normal"
+			d.seed, d.t = math.random(1, 2147483646), 0
+		end
+		if d.kind == "rain" then d.p = wxProfile(d.seed) end
+		ownWx.d = d
+		if v then v.MM6DX9Weather = {map = d.map, day = d.day, kind = d.kind, seed = d.seed, t = d.t} end
+	end
+	if d.kind ~= "rain" or not d.p then return 0, 0, 0, 0 end
+	local now = os.clock()
+	local dt = d.last and (now - d.last) or 0; d.last = now
+	if dt < 0 or dt > 2 then dt = 0 end
+	local gt = tonumber(Game.Time) or 0
+	if d.gt and gt - d.gt > ((const and tonumber(const.Hour)) or 15360) * 2 then d.t = d.p.total end   -- (rested / travelled: it moved on)
+	d.gt = gt
+	if i4[0x4BCDD8] == 0 then d.t = d.t + dt end
+	if d.t >= d.p.total then d.kind = "normal"; if v then v.MM6DX9Weather = {map = d.map, day = d.day, kind = "normal"} end; return 0, 0, 0, 0 end
+	if v and (not d.saveT or d.t - d.saveT >= 2) then d.saveT = d.t; v.MM6DX9Weather = {map = d.map, day = d.day, kind = "rain", seed = d.seed, t = d.t} end
+	local c, r, st = wxLevels(d.p, d.t)
+	-- lightning in a storm: a flash now and then (a second one right after it sometimes)
+	local flash = 0
+	if st > 0.55 then
+		local ms = now * 1000
+		if not d.nextFlash then d.nextFlash = ms + 2500 + math.random(0, 6000) end
+		if ms >= d.nextFlash then d.flashTo = ms + 110 + math.random(0, 90); d.nextFlash = ms + (math.random(0, 3) == 0 and 260 or 3000 + math.random(0, 8000)) end
+		if d.flashTo and ms < d.flashTo then flash = 1 end
+	else d.nextFlash = nil end
+	return c, r, st, flash
+end
 local function weatherDump(p)
 	local ge = rawget(_G, "MM6GraphicsEnhancerBridgeV67")
 	local lc = type(ge) == "table" and ge.liveCompare
@@ -818,6 +906,7 @@ local function weatherDump(p)
 		roof = lc.rainUnderRoof == true and 1 or 0
 		flash = (tonumber(lc.lightningPhase) or 0) > 0 and 1 or 0
 	end
+	if type(lc) ~= "table" then local okW, a, b, d2, f2 = pcall(wxOwn); if okW then c, r, s, flash = a or 0, b or 0, d2 or 0, f2 or 0 end end   -- (8.44)
 	local function k(v) v = math.floor(v * 1000 + 0.5); if v < 0 then v = 0 elseif v > 1000 then v = 1000 end; return v end
 	i4[p + 3244] = k(c); i4[p + 3248] = k(r); i4[p + 3252] = k(s)
 	i4[p + 3256] = mode; i4[p + 3260] = roof; i4[p + 3264] = flash
