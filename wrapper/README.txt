@@ -1,4 +1,4 @@
-MM6 DX9 v8.39 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v8.40 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,12 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+CREATE PARTY RECORDED (8.40)
+  - 8.39 meant to record Create Party's buttons and words to MM6_DX9_dialogs.txt, but the game's per-frame events do
+    not run before a game is started, so nothing was written. Now MM6's own text drawing triggers the recording, and
+    the bridge script catches it from the start. Open Create Party, try a face, a class, a skill and a stat point, and
+    the file has the page.
 
 CREATE PARTY IN THE NEW FRAME (8.39)
   - MM6's Create Party page fills the window's height, smoothly enlarged, inside the marble and gold frame of the
