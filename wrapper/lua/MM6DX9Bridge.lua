@@ -2264,7 +2264,35 @@ local function houseFeed()
 		if f then f:write(s:gsub("\v", " / "), "\n--\n"); f:close() end
 	end
 end
-function events.Tick() step(); pcall(houseFeed) end
+-- ---- 8.45: standing alone, the night of MM6's own world (ddraw.dll night.cpp): MM6's palette shade rows, captured as
+-- MM6 builds them (0x47C440, thiscall BuildRows(slot)), rewritten into a moonlit night by ddraw.dll. Not with the
+-- Graphics Enhancer installed (its Night System does this).
+local nightTickF
+do
+	local geThere = false
+	local g = io.open(AppPath .. "Scripts\\General\\MM6GraphicsEnhancer.lua", "r"); if g then g:close(); geThere = true end
+	local BUILD_ROWS, HEAD = 0x47C440, {0x81, 0xEC, 0x44, 0x0C, 0x00, 0x00, 0x53, 0x8B, 0x9C, 0x24, 0x4C, 0x0C, 0x00, 0x00}
+	local ok = not geThere and type(mem.hookfunction) == "function"
+	for i = 1, #HEAD do ok = ok and mem.u1[BUILD_ROWS + i - 1] == HEAD[i] end
+	if ok then
+		local capF
+		pcall(mem.hookfunction, BUILD_ROWS, 1, 1, function(d, def, this, slot)
+			local r = def(this, slot)
+			pcall(function()
+				if not ddrawDll then Shared() end
+				if not capF and ddrawDll then local ok2, f = pcall(function() return ddrawDll.MM6DX9_NightCapture end); if ok2 and f then capF = f end end
+				if capF then capF(this % 4294967296, slot) end
+			end)
+			return r
+		end)
+		nightTickF = function()
+			if not ddrawDll then return end
+			local ok2, f = pcall(function() return ddrawDll.MM6DX9_NightTick end)
+			if ok2 and f then nightTickF = function() pcall(f) end; pcall(f) end
+		end
+	end
+end
+function events.Tick() step(); pcall(houseFeed); if nightTickF then pcall(nightTickF) end end
 -- (8.39: Create Party is before the game - its frames come through BeforeDraw too)
 local hfAt = 0
 local function houseFeedMenu() if i4[0x4BCDD8] == 21 then local t = os.clock(); if t - hfAt > 0.1 then hfAt = t; Shared(); pcall(houseFeed) end end end

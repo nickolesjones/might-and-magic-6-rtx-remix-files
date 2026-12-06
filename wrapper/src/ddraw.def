@@ -41,3 +41,5 @@ MM6DX9_CharBuf=MM6DX9_CharBuf@0
 MM6DX9_HudBuf=MM6DX9_HudBuf@0
 MM6DX9_SetBuf=MM6DX9_SetBuf@0
 MM6DX9_HouseBuf=MM6DX9_HouseBuf@0
+MM6DX9_NightCapture=MM6DX9_NightCapture@8
+MM6DX9_NightTick=MM6DX9_NightTick@0

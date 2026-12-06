@@ -1,4 +1,4 @@
-MM6 DX9 v8.44 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v8.45 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,18 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+STANDING ALONE: MM6 DX9'S OWN NIGHT (8.45)
+  - Without the Graphics Enhancer's Night System, MM6's own world fell back to MM6's original night: everything
+    beyond the party's light at 13 % brightness, cut down to a few colours with a green cast. MM6 DX9 now makes the
+    night itself, the same way the Night System did. MM6 darkens its world through each palette's shade rows; as MM6
+    builds them they are kept, and by night rewritten into a moonlit version of each colour: slightly desaturated,
+    a cool tint, dark tones lifted, rounded instead of cut down. They are blended in with MM6's own dusk (20:00-21:00)
+    and dawn (05:00-06:00). By day and indoors MM6's rows are untouched. Every MM6 drawer reads these rows, so it
+    costs nothing per frame.
+  - [Display] NightLook = 0 MM6's original night, 1 dark, 2 medium (default), 3 bright. This is for MM6's own world;
+    the GPU world and RTX Remix have their own night. With the Enhancer installed, its Night System does this as before.
+  - Not yet rebuilt from the Night System: the star sky after midnight and the true-colour light around fires.
 
 STANDING ALONE: MM6 DX9'S OWN WEATHER (8.44)
   - Without the Graphics Enhancer nothing decided the weather any more, so the world was always fair. MM6 DX9 now runs
