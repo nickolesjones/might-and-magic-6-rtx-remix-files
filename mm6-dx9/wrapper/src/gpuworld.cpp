@@ -3879,6 +3879,21 @@ static Tex* GlowTex() {
 // ---------------------------------------------------------------- sprites
 struct Bill { Tex* t; float x, y, z, w, h; bool mirror; int pid = 0; int si = -1; bool lying = false; float ang = 0; bool o3d = false; bool moved = false; float sx = 0, sy = 0; };   // (8.63: moved - stood on its foot; sx, sy its own spot)   // (8.48: o3d - drawn as one of the Enhancer's 3D objects, its picture not drawn)   // 5.84: lying - an item at rest on the ground, laid flat at angle ang   // pid: MM6 object reference (index << 3 | kind)
 static std::vector<Bill> bills;
+// 8.70: things kept still (the player: no bending, no reshaping with distance or the looking angle).
+//  [Display] SolidDecorations = 1: bushes, rocks and statues as the thick cut-out shapes made from their pictures
+//  again (they changed shape walking round them and popped from flat to solid as they were made); default 0: flat.
+//  SolidMonsters = 1: monsters as cut-out bodies again (they bent seen from aside); default 0: flat pictures.
+static bool SolidDecor() { return DxIni("SolidDecorations", 0) != 0; }
+static bool SolidMonsters() { return DxIni("SolidMonsters", 0) != 0; }
+// plants: standing still as three crossed pictures (a star seen from above) fixed in the world - from every side the
+//  same plant, nothing turning to face you, nothing bending
+static bool IsPlantName(const std::string& n0) {
+    std::string n = n0; size_t h = n.find('#'); if (h != std::string::npos) n = n.substr(0, h);
+    for (char& c : n) c = (char)tolower((unsigned char)c);
+    static const char* pre[] = {"bush", "flower", "cac", "mushrm", "3herb", "herb", "fern", "plant", "shrub", "weed", "grass", "trotree", "palm", "lily", "reed", "vine", "ivy"};
+    for (const char* p : pre) if (n.compare(0, strlen(p), p) == 0) return true;
+    return false;
+}
 static inline float SolidTurn(float x, float y) { uint32_t h = (uint32_t)(int)x * 73856093u ^ (uint32_t)(int)y * 19349663u; h ^= h >> 16; h *= 0x7feb352d; h ^= h >> 15; h *= 0x846ca68b; h ^= h >> 16; return (h & 1023) / 1024.0f * 1.0471976f; }   // (the solid decorations' fixed turn)
 // ---- 8.48: the Graphics Enhancer's 3D objects, drawn here without it (obj3d.h)
 namespace o3 {
@@ -4501,7 +4516,7 @@ static void CollectSprites(float ex, float ey) {
             if (Get<uint16_t>(d + 74) & 0x02) continue;                                       // NoDraw (markers)
             float x = Get<int32_t>(s + 4), y = Get<int32_t>(s + 8), z = Get<int32_t>(s + 12);
             Bill b;
-            if (SftPick(Get<int16_t>(d + 72), t32 + i * 7, g_cfg.sprites3D ? 0 : Octant(ex, ey, x, y, Get<int32_t>(s + 0x10)), b)) { b.x = x; b.y = y; b.z = z; b.pid = i << 3 | 5;
+            if (SftPick(Get<int16_t>(d + 72), t32 + i * 7, (g_cfg.sprites3D || DxIni("StillPlants", 1)) ? 0 : Octant(ex, ey, x, y, Get<int32_t>(s + 0x10)), b)) { b.x = x; b.y = y; b.z = z; b.pid = i << 3 | 5;
                 { char pn[13] = {}; uint32_t pe = mm::SPRITES_LOD + 0x23C + b.si * 0x28; if (b.si >= 0 && Readable((void*)(uintptr_t)pe, 12)) { memcpy(pn, (void*)(uintptr_t)pe, 12);
                     float k = trees::Scale(i, pn, x, y); if (k != 1) { b.w *= k; b.h *= k; } } }   // (8.56: the Enhancer's tree sizes)
                 // 8.60: the Enhancer's fireplace fire (66_FireplaceFire): in the dungeons whose camp fires stand in a fireplace,
@@ -4524,10 +4539,10 @@ static void CollectSprites(float ex, float ey) {
                 // 8.63: the Enhancer's sprite feet (47_SpriteFeet): a decoration stands on its foot, not on its picture's middle -
                 //  moved across the view so the middle of its lowest pixels is on its spot (it no longer circles the spot as
                 //  you walk round it). Not the trees made 3D (their trunk is built on the spot) nor the Enhancer's 3D objects.
-                if (b.t && !b.o3d && fabsf(b.t->footFx) > 0.015f && DxIni("SpriteFeet", 1) && !(g_cfg.sprites3D && g_cfg.realTrees && pt::KindOf(b.t->name) != pt::NONE)) {
+                if (b.t && !b.o3d && fabsf(b.t->footFx) > 0.015f && DxIni("SpriteFeet", 1) && !(g_cfg.sprites3D && g_cfg.realTrees && pt::KindOf(b.t->name) != pt::NONE) && !(IsPlantName(b.t->name) && DxIni("StillPlants", 1))) {
                     b.sx = b.x; b.sy = b.y; b.moved = true;
                     float rx, ry, sh = -b.t->footFx * (b.mirror ? -b.w : b.w);
-                    if (g_cfg.sprites3D) { float a = SolidTurn(b.x, b.y); rx = cosf(a); ry = sinf(a); }   // (a solid shape: along its own fixed width)
+                    if (g_cfg.sprites3D && SolidDecor()) { float a = SolidTurn(b.x, b.y); rx = cosf(a); ry = sinf(a); }   // (a solid shape: along its own fixed width)
                     else { float fx = b.x - ex, fy = b.y - ey, l = std::max(1.0f, sqrtf(fx * fx + fy * fy)); rx = fy / l; ry = -fx / l; }   // (a picture: across the view)
                     b.x += rx * sh; b.y += ry * sh;
                 }
@@ -5049,12 +5064,12 @@ static void DrawObjects3D(IDirect3DDevice9* d) {
     }
     d->SetRenderState(D3DRS_CULLMODE, cull); d->SetRenderState(D3DRS_ALPHATESTENABLE, at); d->SetRenderState(D3DRS_ALPHABLENDENABLE, ab);
 }
-static bool Is3D(const Bill& b) { return !b.o3d && g_cfg.sprites3D && (b.pid & 7) == 5 && b.t && (b.t->mesh || b.t->treeBark || b.t->treeLeaf); }
+static bool Is3D(const Bill& b) { return !b.o3d && g_cfg.sprites3D && (b.pid & 7) == 5 && b.t && (b.t->treeBark || b.t->treeLeaf || (b.t->mesh && SolidDecor())); }
 // 7.50: monsters (kind 3) are no longer made into a solid slab from their picture's outline: a bat's thin wings became
 //  a lumpy block lit cell by cell (one wing bright, the other dark, patches between) and, front and back almost
 //  touching, RTX Remix's light caught on the inside - speckled, broken-looking. They are flat again, facing you and
 //  lit evenly (as MM6 drew them); items on the ground and spells keep their 3D body.
-static bool Is3DFacing(const Bill& b) { return g_cfg.sprites3D && g_cfg.sprites3DAll && (b.pid & 7) != 5 && b.t && b.t->mesh; }   // (7.51: monsters 3D again)
+static bool Is3DFacing(const Bill& b) { return g_cfg.sprites3D && g_cfg.sprites3DAll && (b.pid & 7) != 5 && b.t && b.t->mesh && (b.lying || SolidMonsters()); }   // (8.70: items lying on the ground keep their body; the rest flat unless SolidMonsters)   // (7.51: monsters 3D again)
 // the eye-facing body: its front (the picture) towards the eye's place, as wide and tall as the picture
 // 5.84: an item at rest: its body laid flat on the ground - the picture's top pointing along ang, its thickness upwards
 static void DrawSpriteLying(IDirect3DDevice9* d, const Bill& b) {
@@ -8350,6 +8365,11 @@ static bool DrawImpl(IDirect3DDevice9* d, int vx, int vy, int vw, int vh, int fw
         // 8.61: the field of view (the Enhancer's 02_FOV): the focal length shortened - a wider view round the same centre.
         //  The clicks follow by themselves: the picking is drawn with this very camera (g_fullV / g_fullP)
         { static const float k[4] = {1.0f, 1.2f, 1.4f, 1.65f}; int fv = std::max(0, std::min(3, DxIni("FieldOfView", 0))); f /= k[fv]; }
+        // 8.70: past about 80 degrees across, a flat picture of the world pulls things out wide towards its sides (they
+        //  seemed to stretch and bend as they moved there while turning): the view across is kept within it - on a very
+        //  wide window or with a wide field of view the focal length is lengthened to fit. [Display] MaxViewAcross = 60 .. 120
+        { float mx = (float)std::max(60, std::min(120, DxIni("MaxViewAcross", 80))) * 0.5f * 3.14159265f / 180.0f;
+          float half = std::max(cx, Wt - cx); float fmin = half / tanf(mx); if (f < fmin) f = fmin; }
         static DWORD said = 0;
         if (GetTickCount() - said > 30000) { said = GetTickCount(); Diag("RTX camera (whole window): focal %.0f, centre %.0f,%.0f of %.0fx%.0f (MM6's view %d,%d-%d,%d; horizon %.0f%% down), width x%.3f for square pixels", f, cx + xL, cy + ft, Wt, Ht, bx1, by1, bx2, by2, hv * 100, g_fullXFix); }
     }
@@ -8846,9 +8866,10 @@ static bool DrawImpl(IDirect3DDevice9* d, int vx, int vy, int vw, int vh, int fw
             if ((b.pid & 7) == 5) {
                 if (IsBuoy(b)) continue;                                         // (7.36: drawn as its own round body)
                 if (g_cfg.realTrees && TreeMesh(d, b.t)) any3D = true;
-                else if (Sprite3DMesh(d, b.t)) any3D = true;
-            } else if (g_cfg.sprites3DAll && Sprite3DMesh(d, b.t, 1)) any3D = true;
+                else if (SolidDecor() && Sprite3DMesh(d, b.t)) any3D = true;
+            } else if (g_cfg.sprites3DAll && (b.lying || SolidMonsters()) && Sprite3DMesh(d, b.t, 1)) any3D = true;
         }
+        DWORD spCull = D3DCULL_NONE; d->GetRenderState(D3DRS_CULLMODE, &spCull); d->SetRenderState(D3DRS_CULLMODE, D3DCULL_NONE);   // (8.70: the plants' crossed pictures seen from both sides)
         for (size_t i = 0; i < bills.size(); i++) {
             const Bill& b = bills[i];
             if (!b.o3d && !Is3D(b) && !Is3DFacing(b) && !(g_cfg.sprites3D && IsBuoy(b))) {
@@ -8858,10 +8879,20 @@ static bool DrawImpl(IDirect3DDevice9* d, int vx, int vy, int vw, int vh, int fw
                 wl::Vtx a(b.x - bx * hw, b.y - by * hw, b.z + b.h, u0, 0), c(b.x + bx * hw, b.y + by * hw, b.z + b.h, u1, 0);
                 wl::Vtx e(b.x + bx * hw, b.y + by * hw, b.z, u1, 1), g(b.x - bx * hw, b.y - by * hw, b.z, u0, 1);
                 for (wl::Vtx* t : {&a, &c, &e, &g}) { t->nx = nx; t->ny = ny; t->nz = 0; }   // facing the eye
+                if ((b.pid & 7) == 5 && !b.lying && IsPlantName(b.t->name) && DxIni("StillPlants", 1)) {   // (8.70: a plant: three crossed pictures fixed in the world)
+                    float a0 = b.moved ? SolidTurn(b.sx, b.sy) : SolidTurn(b.x, b.y);
+                    for (int k = 0; k < 3; k++) { float an = a0 + k * 1.0471976f, px = cosf(an), py = sinf(an);
+                        wl::Vtx A(b.x - px * hw, b.y - py * hw, b.z + b.h, u0, 0), Cc(b.x + px * hw, b.y + py * hw, b.z + b.h, u1, 0);
+                        wl::Vtx E(b.x + px * hw, b.y + py * hw, b.z, u1, 1), G(b.x - px * hw, b.y - py * hw, b.z, u0, 1);
+                        for (wl::Vtx* t : {&A, &Cc, &E, &G}) { t->nx = -py; t->ny = px; t->nz = 0.35f; }
+                        q.push_back(A); q.push_back(Cc); q.push_back(E); q.push_back(A); q.push_back(E); q.push_back(G); }
+                } else {
                 q.push_back(a); q.push_back(c); q.push_back(e); q.push_back(a); q.push_back(e); q.push_back(g);
+                }
             }
             if ((i + 1 == bills.size() || bills[i + 1].t != b.t) && !q.empty()) { d->SetTexture(0, b.t->t); DrawTris(d, q); q.clear(); }
         }
+        d->SetRenderState(D3DRS_CULLMODE, spCull);
         if (g_cfg.sprites3D) DrawBuoys(d, bills);                          // (7.36)
         if (any3D) {
             // 7.55: the decorations (bushes, rocks, flowers, statues - hundreds, all standing still) were one draw call

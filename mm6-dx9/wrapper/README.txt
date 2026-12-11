@@ -1,4 +1,4 @@
-MM6 DX9 v8.69 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v8.70 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,21 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+THINGS STAY STILL - NO BENDING OR RESHAPING WITH DISTANCE AND THE LOOKING ANGLE (8.70)
+  - Plants (bushes, flowers, cacti, mushrooms, ferns): three crossed pictures fixed in the world, like a star seen
+    from above - from every side the same plant, nothing turning to face you, nothing bending. Settings > Enhancer >
+    Plants standing still ([Display] StillPlants).
+  - Rocks, statues, signs and the other decorations: flat again, one picture for every direction (no picture swapped
+    as you walk round them), instead of the thick shapes cut from their pictures - those changed shape seen from
+    different sides and popped from flat to solid as they were made. [Display] SolidDecorations = 1 brings the
+    cut-out shapes back. The trees made 3D and the Enhancer's 3D objects stay 3D: they are real models and hold still.
+  - Monsters and peasants: flat pictures as MM6 drew them (with MM6's own pictures for each direction), not thick
+    bodies that bent seen from the side. [Display] SolidMonsters = 1 for the bodies. Items lying on the ground keep
+    their body, flat on the ground.
+  - The view across is kept within 80 degrees: past that, a flat picture of the world pulls things out wide towards
+    its sides - they seemed to stretch and bend while you turned. On a very wide window or with a wide Field of view
+    the focal length is lengthened to fit. Settings > Enhancer > Widest view across ([Display] MaxViewAcross).
 
 THE NEW GAME STORY SCREEN REBUILT (8.69)
   - MM6's new game screen (its story and Create Party / Quick Start) is built anew for the window, any size and
