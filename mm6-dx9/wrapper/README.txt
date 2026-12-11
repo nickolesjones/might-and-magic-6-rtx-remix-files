@@ -1,4 +1,4 @@
-MM6 DX9 v8.80 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v8.81 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -5380,6 +5380,12 @@ BUILDING FROM SOURCE
     src/forward.cpp    pass-through of ddraw.dll's internal exports
     lua/MM6DX9Bridge.lua  MMExtension script for the Graphics tab
     launcher/       launch.exe (embeds bin/ddraw.dll and the bridge script)
+==== v8.81 - settings in the marble look again ====
+- The settings page is back to the marble wall with gold frames and dark lettering (as
+  before 8.78). Everything else from 8.78-8.80 stays: the one "World & effects" list, and
+  Settings from the game menu opening without the freeze. [Display] ModernSettings=1 in
+  MM6_DX9.ini gives the dark glass look instead.
+
 ==== v8.80 - Settings from the game menu works ====
 - The game menu's Settings button opens MM6 DX9's settings in the new look, drawn into the
   game's own picture. Opening it also paused MM6, and a paused MM6 stops drawing - so the

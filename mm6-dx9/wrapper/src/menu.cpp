@@ -1308,7 +1308,7 @@ static void MGoldFrame(int l, int t, int r, int b, int w) {      // (in layout u
 }
 // 8.78: the settings in the new look (as the new game screen): the title painting softened and darkened behind, dark
 //  glass plates with a gold hairline, cream and gold lettering. [Display] ModernSettings=0: the marble and gold again.
-static bool Modern() { return marble && DxIni("ModernSettings", 1) != 0; }
+static bool Modern() { return marble && DxIni("ModernSettings", 0) != 0; }   // (8.81: the marble look by default again)
 static void MPlateModern(int l, int t, int r, int b, float shade, int w) {
     GdiFlush(); int dl, dt, dr, db; MDev(l, t, r, b, dl, dt, dr, db);
     float k = shade >= 1.15f ? 0.62f : shade >= 1.03f ? 0.52f : 0.38f; int lift = shade >= 1.15f ? 30 : shade >= 1.03f ? 14 : 0;
