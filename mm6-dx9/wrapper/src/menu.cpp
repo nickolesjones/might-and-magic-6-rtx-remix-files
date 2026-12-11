@@ -209,7 +209,10 @@ bool Menu_IsOpen() { return screen != SCR_NONE; }
 bool Menu_IsChar() { return screen == SCR_CHAR || (screen == SCR_SETTINGS && marble); }   // (8.53: drawn into the picture like it)
 bool Menu_IsWideSettings() { return screen == SCR_SETTINGS && marble; }
 static int LX() { return (screen == SCR_CHAR || (screen == SCR_SETTINGS && marble)) ? g_lw : (int)MENU_W; }
-static int MOx() { return marble && screen == SCR_SETTINGS ? std::max(0, (LX() - (int)MENU_W) / 2) : 0; }   // (the 1280-wide layout centred)
+// 8.81: the marble settings fit the window's whole width (as the game menu does): the panels stretch across, not a
+//  1280-wide layout in the middle with empty marble each side
+static int MOx() { return 0; }
+static int MarbleR() { return PANEL_R + ((marble && screen == SCR_SETTINGS) ? std::max(0, LX() - (int)MENU_W) : 0); }
 static void Changed() { redraw = true; }
 static int RowCount() { if (dRows.empty()) BuildDisplayRows(); return tab == TAB_PAD ? PI_COUNT : tab == TAB_COMBO ? NUM_COMBOS : tab == TAB_KEYS ? g_numActions : tab == TAB_GFX ? (EnhTab() ? ENH_N : GfxCount()) : (int)dRows.size(); }
 void Menu_Refresh() { redraw = true; }
@@ -785,7 +788,7 @@ void Menu_Mouse(UINT msg, int x, int y, int wheel) {
         return;
     }
     if (msg == WM_MOUSEWHEEL) { sel += wheel > 0 ? -3 : 3; sel = std::max(0, std::min(sel, RowCount() - 1)); ClampSel(); Changed(); return; }
-    x -= MOx();
+    x -= MOx(); const int PANEL_R = MarbleR();
     int tw = g_companion ? 150 : 178, tx0 = PANEL_L + 40;
     int ht = -1;
     if (y >= TAB_T && y < TAB_B && x >= tx0 && x < tx0 + TabCountN() * (tw + 12)) ht = (x - tx0) / (tw + 12);
@@ -1344,6 +1347,7 @@ static COLORREF ModernInk(COLORREF c) {   // (8.78: the marble's dark inks as li
 }
 static void MInk(const std::string& t, RECT r, HFONT f, COLORREF c, UINT al) { if (Modern()) c = ModernInk(c); SelectObject(mdc, f); SetTextColor(mdc, c); DrawTextA(mdc, t.c_str(), -1, &r, al | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS); }
 static void DrawSettingsMarble() {
+    const int PANEL_R = MarbleR();
     MarbleFonts();
     ModifyWorldTransform(mdc, NULL, MWT_IDENTITY);
     { bool WideMenu_ModernBg(uint32_t* dst, int W, int H);

@@ -5385,6 +5385,8 @@ BUILDING FROM SOURCE
   before 8.78). Everything else from 8.78-8.80 stays: the one "World & effects" list, and
   Settings from the game menu opening without the freeze. [Display] ModernSettings=1 in
   MM6_DX9.ini gives the dark glass look instead.
+- It fits the window's size like the game menu: the panels stretch across the whole width
+  (on 16:9 no more empty marble down both sides), the height fills the window.
 
 ==== v8.80 - Settings from the game menu works ====
 - The game menu's Settings button opens MM6 DX9's settings in the new look, drawn into the
