@@ -1,4 +1,4 @@
-MM6 DX9 v8.62 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v8.63 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,16 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+DECORATIONS STAND ON THEIR FOOT; THE SECOND SPARROW CHIRP (8.63)
+  - Sprite feet (the Enhancer's 47_SpriteFeet), without it: MM6 stands a decoration on the middle of its picture, so
+    one whose foot is off to the side (a leaning bush, a sign on a post, a statue) circled its spot as you walked
+    round it. Now the middle of its lowest visible pixels stands on the spot - for the flat pictures across the view,
+    for the solid 3D decorations along their own fixed width. The trees made 3D and the Enhancer's 3D objects are
+    built on their spot already and stay as they are. Clicks follow. Settings > Enhancer > Decorations on their foot;
+    [Display] SpriteFeet = 1 / 0.
+  - The sparrows chirp with both of the Enhancer's recordings in turn (BirdChirp2 and BirdChirp3; the launcher
+    copies the second one to MM6_DX9_Assets\Sounds\birdchirp2.wav).
 
 THE ENHANCER'S PAINTED BUFF MEDALLIONS AND CLOCK WINDOW; RTX REMIX RESTS BEHIND THE REGULAR PICTURE (8.62)
   - The party's spells on the HUD (8.59) now use the Enhancer's own painted medallions (fire, cold, electricity,

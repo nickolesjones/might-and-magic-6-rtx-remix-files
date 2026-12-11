@@ -1565,7 +1565,7 @@ static void MakeAssetsFolder(const std::string& dir) {
         take(data + "MM6GraphicsEnhancer-River.wav", a + "\\Sounds\\river.wav");
         for (const char* nm : {"Birds", "Ducks", "Dragonfly", "Lily", "Whale"}) take(data + "MM6GraphicsEnhancer-" + nm + ".bin", a + "\\World\\" + nm + ".bin");   // (8.54: the wildlife)
         take(data + "MM6GraphicsEnhancer-Ducks.wav", a + "\\Sounds\\ducks.wav"); take(data + "MM6GraphicsEnhancer-BirdChirp2.wav", a + "\\Sounds\\birdchirp.wav");
-        take(data + "MM6GraphicsEnhancer-BirdFlutter.wav", a + "\\Sounds\\birdflutter.wav");
+        take(data + "MM6GraphicsEnhancer-BirdFlutter.wav", a + "\\Sounds\\birdflutter.wav"); take(data + "MM6GraphicsEnhancer-BirdChirp3.wav", a + "\\Sounds\\birdchirp2.wav");
         // (8.62: the HUD's painted pictures: buff medallions, buff pins, the clock's day / night window)
         for (const char* k : {"angel", "cold", "elec", "eye", "feather", "fire", "fly", "magic", "poison", "water"}) take(data + "MM6GraphicsEnhancer-Buff-" + k + "-1.r565", a + "\\Hud\\Buff-" + k + "-1.r565");
         for (const char* k : {"angel", "bless", "cold", "elec", "feather", "fire", "fly", "haste", "heroism", "magic", "poison", "shield", "stoneskin", "torch", "water", "wizardeye"}) take(data + "MM6GraphicsEnhancer-HudBG3-Pin-" + k + ".r565", a + "\\Hud\\HudBG3-Pin-" + k + ".r565");

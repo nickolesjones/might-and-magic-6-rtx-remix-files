@@ -164,7 +164,7 @@ struct Ambient {
         float l, r; Gains(l, r); for (auto& x : v) mix::Set(x.id, l, r);
     }
 };
-Ambient beach, river, quack, chirp, flutter;      // (8.54: the wildlife's)
+Ambient beach, river, quack, chirp, chirp2, flutter;      // (8.54: the wildlife's)
 float Near(float d, float nearD, float farD) { float k = (farD - d) / (farD - nearD); k = k < 0 ? 0 : k > 1 ? 1 : k; return k * sqrtf(k); }
 int32_t I4(uint32_t a) { return IsBadReadPtr((void*)(uintptr_t)a, 4) ? INT32_MIN : *(volatile int32_t*)(uintptr_t)a; }
 float Smooth(float a, float b, float x) { float t = (x - a) / (b - a); t = t < 0 ? 0 : t > 1 ? 1 : t; return t * t * (3 - 2 * t); }
@@ -174,7 +174,7 @@ float Smooth(float a, float b, float x) { float t = (x - a) / (b - a); t = t < 0
 static volatile LONG lastTick = 0; static CRITICAL_SECTION sndCs; static bool sndInit = false;
 static DWORD WINAPI Watch(LPVOID) {
     for (;;) { Sleep(200);
-        if (GetTickCount() - (DWORD)lastTick > 600) { EnterCriticalSection(&sndCs); rain.Set(0); heavy.Set(0); inside.Set(0); beach.Prune(true); beach.vol = 0; river.Prune(true); river.vol = 0; quack.Prune(true); quack.vol = 0; chirp.Prune(true); chirp.vol = 0; flutter.Prune(true); LeaveCriticalSection(&sndCs); } }
+        if (GetTickCount() - (DWORD)lastTick > 600) { EnterCriticalSection(&sndCs); rain.Set(0); heavy.Set(0); inside.Set(0); beach.Prune(true); beach.vol = 0; river.Prune(true); river.vol = 0; quack.Prune(true); quack.vol = 0; chirp.Prune(true); chirp.vol = 0; chirp2.Prune(true); chirp2.vol = 0; flutter.Prune(true); LeaveCriticalSection(&sndCs); } }
 }
 extern "C" int WINAPI MM6DX9_WxSoundTick() {
     if (!DxIni("WeatherSound", 1)) { if (sndInit) { EnterCriticalSection(&sndCs); rain.Set(0); heavy.Set(0); inside.Set(0); LeaveCriticalSection(&sndCs); } return 0; }
@@ -217,14 +217,17 @@ extern "C" int WINAPI MM6DX9_WxSoundTick() {
     }
     // 8.54: the wildlife - ducks quacking near their group, sparrows chirping where they rest, a flutter when they fly off
     {
-        quack.Load("ducks.wav", "MM6GraphicsEnhancer-Ducks.wav"); chirp.Load("birdchirp.wav", "MM6GraphicsEnhancer-BirdChirp2.wav"); flutter.Load("birdflutter.wav", "MM6GraphicsEnhancer-BirdFlutter.wav");
+        quack.Load("ducks.wav", "MM6GraphicsEnhancer-Ducks.wav"); chirp.Load("birdchirp.wav", "MM6GraphicsEnhancer-BirdChirp2.wav"); flutter.Load("birdflutter.wav", "MM6GraphicsEnhancer-BirdFlutter.wav"); chirp2.Load("birdchirp2.wav", "MM6GraphicsEnhancer-BirdChirp3.wav");
         static DWORD lastW = 0; DWORD dtw = lastW ? std::min<DWORD>(250, now - lastW) : 0; lastW = now;
         float dd = 1e9f, dx = 0, dy = 0, bd = 1e9f, bx = 0, by = 0; int offs = 0;
         bool ok = !indoor && master > 0 && DxIni("Wildlife", 1) && Gfx_Wildlife(dd, dx, dy, bd, bx, by, offs);
         int dir = I4(0x908CA4); float yaw = (dir == INT32_MIN ? 0 : dir & 2047) * 3.14159265f / 1024;
         auto side = [&](float x, float y) { return x * sinf(yaw) - y * cosf(yaw); };
         quack.Tick(ok ? 0.5f * Near(dd, 250, 2200) * master : 0, ok ? side(dx, dy) : 0, dtw, 1200);
-        chirp.Tick(ok ? 0.45f * Near(bd, 200, 1800) * master : 0, ok ? side(bx, by) : 0, dtw, 1200);
+        // (8.63: the Enhancer's two chirp recordings in turn, a few seconds each)
+        bool second = chirp2.w.ok && ((now / 7000) & 1);
+        float cv = ok ? 0.45f * Near(bd, 200, 1800) * master : 0, cs = ok ? side(bx, by) : 0;
+        chirp.Tick(second ? 0 : cv, cs, dtw, 1200); chirp2.Tick(second ? cv : 0, cs, dtw, 1200);
         flutter.Prune(false);
         if (ok && offs > 0 && flutter.w.ok && flutter.v.size() < 3) { flutter.vol = 0.6f * master; flutter.pan = 0; flutter.Start(); }
     }

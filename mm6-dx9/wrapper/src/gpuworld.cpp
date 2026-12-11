@@ -341,7 +341,8 @@ static bool FindSprite(const std::string& n, const uint8_t*& r, uint32_t& sz) {
 
 // ---------------------------------------------------------------- textures on the device
 struct Tex { IDirect3DTexture9* t = nullptr; int w = 0, h = 0; int uw = 0, uh = 0; bool ok = false; bool cut = false;
-             std::vector<uint8_t> mask; int mw = 0, mh = 0; float mcu = 0, mcv = 0;          // 4.88 (sprites): where the picture is solid, by cells
+             std::vector<uint8_t> mask; int mw = 0, mh = 0; float mcu = 0, mcv = 0; float footFx = 0;   // (8.63: footFx - where its foot stands across the picture, from its middle, -0.5 .. 0.5)
+                      // 4.88 (sprites): where the picture is solid, by cells
              IDirect3DVertexBuffer9* mesh = nullptr; UINT meshTris = 0; bool meshTried = false; std::vector<wl::Vtx> meshCpu;   // (7.55: its copy, for batching)
              std::string name; pt::Shape shape; bool shapeOk = false;                        // 4.92 (sprites): its name, what its picture looks like
              IDirect3DVertexBuffer9 *treeBark = nullptr, *treeLeaf = nullptr; UINT barkTris = 0, leafTris = 0;   // 4.92: a real tree in its place
@@ -1164,6 +1165,13 @@ static Tex* Upload(const std::string& key, const wl::Image& srcIn) {
             int n = 0, tot = 0;
             for (int y = cy * cs; y < std::min(im.h, cy * cs + cs); y++) for (int x = cx * cs; x < std::min(im.w, cx * cs + cs); x++) { tot++; if ((im.px[(size_t)y * im.w + x] >> 24) >= 0x80) n++; }
             t.mask[(size_t)cy * mw + cx] = tot && n * 8 >= tot;
+        }
+        {   // 8.63: the foot (the Enhancer's 47_SpriteFeet): the middle of the lowest visible pixels - the bottom 4 % of the
+            //  picture above its lowest solid row
+            int yb = -1; for (int y = im.h - 1; y >= 0 && yb < 0; y--) for (int x = 0; x < im.w; x++) if ((im.px[(size_t)y * im.w + x] >> 24) >= 0x80) { yb = y; break; }
+            if (yb >= 0) { int band = std::max(2, im.h / 25); double sx = 0; int n = 0;
+                for (int y = yb; y > yb - band && y >= 0; y--) for (int x = 0; x < im.w; x++) if ((im.px[(size_t)y * im.w + x] >> 24) >= 0x80) { sx += x; n++; }
+                if (n) t.footFx = (float)((sx / n + 0.5) / im.w - 0.5); }
         }
         t.name = key.substr(2); t.shape = pt::Measure(im); t.shapeOk = true;
         { pt::Kind tk = pt::KindOf(t.name); if (tk == pt::BROADLEAF || tk == pt::CHERRY) { if (!pt::CrownLeafTex(im, t.shape.crownBot, t.crown)) t.crown = wl::Image(); } }   // (6.69)
@@ -3869,8 +3877,9 @@ static Tex* GlowTex() {
 }
 
 // ---------------------------------------------------------------- sprites
-struct Bill { Tex* t; float x, y, z, w, h; bool mirror; int pid = 0; int si = -1; bool lying = false; float ang = 0; bool o3d = false; };   // (8.48: o3d - drawn as one of the Enhancer's 3D objects, its picture not drawn)   // 5.84: lying - an item at rest on the ground, laid flat at angle ang   // pid: MM6 object reference (index << 3 | kind)
+struct Bill { Tex* t; float x, y, z, w, h; bool mirror; int pid = 0; int si = -1; bool lying = false; float ang = 0; bool o3d = false; bool moved = false; float sx = 0, sy = 0; };   // (8.63: moved - stood on its foot; sx, sy its own spot)   // (8.48: o3d - drawn as one of the Enhancer's 3D objects, its picture not drawn)   // 5.84: lying - an item at rest on the ground, laid flat at angle ang   // pid: MM6 object reference (index << 3 | kind)
 static std::vector<Bill> bills;
+static inline float SolidTurn(float x, float y) { uint32_t h = (uint32_t)(int)x * 73856093u ^ (uint32_t)(int)y * 19349663u; h ^= h >> 16; h *= 0x7feb352d; h ^= h >> 15; h *= 0x846ca68b; h ^= h >> 16; return (h & 1023) / 1024.0f * 1.0471976f; }   // (the solid decorations' fixed turn)
 // ---- 8.48: the Graphics Enhancer's 3D objects, drawn here without it (obj3d.h)
 namespace o3 {
 struct Kind { const char* dec; const char* file; bool onWater, turn; obj3d::Val data; int state = 0; bool keep = false, torch = false; };   // state: 0 not read, 1 ready, -1 none
@@ -4497,6 +4506,16 @@ static void CollectSprites(float ex, float ey) {
                     if (!k->keep) { o3::places.push_back(pl); b.o3d = true; }
                     else if (FlameFrame(*k, b, Get<int16_t>(d + 72))) o3::places.push_back(pl);   // (8.51: only with its flame-only picture)
                 }
+                // 8.63: the Enhancer's sprite feet (47_SpriteFeet): a decoration stands on its foot, not on its picture's middle -
+                //  moved across the view so the middle of its lowest pixels is on its spot (it no longer circles the spot as
+                //  you walk round it). Not the trees made 3D (their trunk is built on the spot) nor the Enhancer's 3D objects.
+                if (b.t && !b.o3d && fabsf(b.t->footFx) > 0.015f && DxIni("SpriteFeet", 1) && !(g_cfg.sprites3D && g_cfg.realTrees && pt::KindOf(b.t->name) != pt::NONE)) {
+                    b.sx = b.x; b.sy = b.y; b.moved = true;
+                    float rx, ry, sh = -b.t->footFx * (b.mirror ? -b.w : b.w);
+                    if (g_cfg.sprites3D) { float a = SolidTurn(b.x, b.y); rx = cosf(a); ry = sinf(a); }   // (a solid shape: along its own fixed width)
+                    else { float fx = b.x - ex, fy = b.y - ey, l = std::max(1.0f, sqrtf(fx * fx + fy * fy)); rx = fy / l; ry = -fx / l; }   // (a picture: across the view)
+                    b.x += rx * sh; b.y += ry * sh;
+                }
                 bills.push_back(b); }
         }
     // objects (items on the ground, spells in flight)
@@ -4798,8 +4817,7 @@ static bool Sprite3DMesh(IDirect3DDevice9* d, Tex* t, int slices = 3) {
 }
 static inline uint32_t Hash3D(uint32_t x) { x ^= x >> 16; x *= 0x7feb352d; x ^= x >> 15; x *= 0x846ca68b; x ^= x >> 16; return x; }
 static void DrawSprite3D(IDirect3DDevice9* d, const Bill& b) {
-    uint32_t h = Hash3D((uint32_t)(int)b.x * 73856093u ^ (uint32_t)(int)b.y * 19349663u);
-    float a = (h & 1023) / 1024.0f * 1.0471976f, ca = cosf(a), sa = sinf(a);   // (a 60-degree turn repeats the shape)
+    float a = b.moved ? SolidTurn(b.sx, b.sy) : SolidTurn(b.x, b.y), ca = cosf(a), sa = sinf(a);   // (a 60-degree turn repeats the shape; 8.63: from its own spot)
     float sxw = b.mirror ? -b.w : b.w;
     D3DMATRIX W = {};
     W._11 = sxw * ca; W._12 = sxw * sa;
@@ -8851,8 +8869,7 @@ static bool DrawImpl(IDirect3DDevice9* d, int vx, int vy, int vw, int vh, int fw
                         if (bt.sig != sig || bt.v.empty()) {
                             bt.sig = sig; bt.v.clear(); bt.v.reserve(cnt * t->meshCpu.size()); bt.ver++;
                             for (size_t i = i0; i < i1; i++) { const Bill& b = bills[i]; if (!Is3D(b) || IsTree(b) || IsBuoy(b)) continue;
-                                uint32_t h = Hash3D((uint32_t)(int)b.x * 73856093u ^ (uint32_t)(int)b.y * 19349663u);   // (as DrawSprite3D)
-                                float a = (h & 1023) / 1024.0f * 1.0471976f, ca = cosf(a), sa = sinf(a), sxw = b.mirror ? -b.w : b.w;
+                                float a = b.moved ? SolidTurn(b.sx, b.sy) : SolidTurn(b.x, b.y), ca = cosf(a), sa = sinf(a), sxw = b.mirror ? -b.w : b.w;
                                 float m11 = sxw * ca, m12 = sxw * sa, m21 = -b.w * sa, m22 = b.w * ca, m33 = b.h;
                                 float det = m11 * m22 - m12 * m21; if (fabsf(det) < 1e-9f) continue;
                                 // (normals by the inverse transpose of the 2 x 2 turn-and-scale, and 1 / height upwards)
