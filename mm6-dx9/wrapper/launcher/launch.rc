@@ -6,8 +6,8 @@
 105 RCDATA "../third_party/dxwrapper/License.txt"
 106 RCDATA "../bin/MM6patch.dll"
 1 VERSIONINFO
-FILEVERSION 8,92,0,0
-PRODUCTVERSION 8,92,0,0
+FILEVERSION 8,93,0,0
+PRODUCTVERSION 8,93,0,0
 BEGIN
   BLOCK "StringFileInfo"
   BEGIN
@@ -15,7 +15,7 @@ BEGIN
     BEGIN
       VALUE "FileDescription", "Might and Magic VI DX9 launcher"
       VALUE "ProductName", "MM6 DX9"
-      VALUE "FileVersion", "8.92"
+      VALUE "FileVersion", "8.93"
       VALUE "OriginalFilename", "launch.exe"
     END
   END

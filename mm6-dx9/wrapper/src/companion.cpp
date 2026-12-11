@@ -738,12 +738,12 @@ static BOOL WINAPI Hk_S2C(HWND h, LPPOINT p) {
 //  point: it is replaced by the one wanted.
 typedef BOOL (WINAPI* GCP_t)(LPPOINT);
 static GCP_t prevGCP = nullptr; static volatile LONG gcpMoved = 0;
+static POINT WindowToMm6(HWND h, POINT c);
 static BOOL WINAPI Hk_GCP(LPPOINT p) {
     BOOL r = prevGCP ? prevGCP(p) : ::GetCursorPos(p);
     if (OwnPatch() && r && p && g_hwnd) {                    // (8.92: MM6's 640x480 point, as GrayFace's patch gave it)
         POINT c = *p; ::ScreenToClient(g_hwnd, &c);
-        RECT B; double mx, my; POINT q;
-        if (WantMM6(g_hwnd, c, mx, my, B)) q = POINT{(LONG)mx, (LONG)my}; else q = ClientToMm6(g_hwnd, c);
+        POINT q = WindowToMm6(g_hwnd, c);
         bool windowed = !IsBadReadPtr((void*)0x9B10B4, 4) && *(volatile int32_t*)0x9B10B4 != 0;
         if (windowed) { POINT sc = q; ::ClientToScreen(g_hwnd, &sc); *p = sc; } else *p = q;   // (in a window MM6 calls ScreenToClient itself)
         static bool said = false; if (!said) { said = true; Diag("MM6 DX9 Patch: MM6's mouse given as its 640x480 point (window %ld,%ld -> %ld,%ld)%s", c.x, c.y, q.x, q.y, windowed ? " - MM6 in a window" : ""); }
@@ -781,6 +781,22 @@ static void TakeSlot(uintptr_t slot, void* fn, void** prev, const char* what) {
 static void FullViewMouse_Init() {                         // (called again every second: if another hook replaced ours, ours goes on top)
     TakeSlot(0x4B9224, (void*)&Hk_S2C, (void**)&prevS2C, "ScreenToClient");
     TakeSlot(0x4B9168, (void*)&Hk_GCP, (void**)&prevGCP, "GetCursorPos");
+}
+// 8.93: with MM6 DX9's own patch the cursor stays on the game's window while the game is in front (with several
+//  monitors it no longer slides onto the next screen in the middle of a fight); free again the moment another program
+//  is in front, the window is minimised or MM6 DX9's own menus are open. [Controls] KeepCursorInWindow = 0: never.
+static void OwnPatchClip_Tick() {
+    static bool clipped = false; static RECT last = {};
+    bool want = OwnPatch() && g_hwnd && !IsIconic(g_hwnd) && GetForegroundWindow() == g_hwnd && !Menu_IsOpen() && MlIni("KeepCursorInWindow", 1) != 0;
+    if (want) {
+        RECT cr; GetClientRect(g_hwnd, &cr); POINT a = {0, 0}, b = {cr.right, cr.bottom}; ClientToScreen(g_hwnd, &a); ClientToScreen(g_hwnd, &b);
+        RECT r = {a.x, a.y, b.x, b.y}, cur;
+        if (r.right > r.left && r.bottom > r.top && (!clipped || memcmp(&r, &last, sizeof r) || (GetClipCursor(&cur) && memcmp(&cur, &r, sizeof r)))) {
+            ClipCursor(&r); last = r;
+            if (!clipped) Diag("MM6 DX9 Patch: the cursor kept on the game's window (%ld,%ld - %ld,%ld)", r.left, r.top, r.right, r.bottom);
+            clipped = true;
+        }
+    } else if (clipped) { ClipCursor(NULL); clipped = false; }
 }
 static void MouseLook_Init() {
     if (!MlIni("MouseLook", 1)) { Log("mouse look: off (MM6_DX9.ini [Controls] MouseLook=0)"); return; }
@@ -864,6 +880,7 @@ static DWORD WINAPI CompanionThread(LPVOID) {
         Crash_Tick();
         Hud_Tick();
         MouseLook_Tick();
+        { static DWORD clAt = 0; if (now - clAt > 200) { clAt = now; OwnPatchClip_Tick(); } }   // (8.93)
         { static DWORD fvAt = 0; if (now - fvAt > 1000) { fvAt = now; FullViewMouse_Init(); } }
         Gfx_SkipNote();
         RegWorld_Note();
@@ -1042,9 +1059,16 @@ bool Gfx_Weather(float& cloud, float& rain, float& storm, int& mode, bool& roof,
 static WNDPROC stretchPrev = nullptr;
 static bool LoadInset(RECT& d, RECT& b); static bool LgOnLoad(); static bool RenderRect(RECT& r); static int LgI4(uint32_t a);
 bool GePresent_GfBox(RECT& r); bool GePresent_NoGeFull(); bool GePresent_NoGeBox(RECT& r);
-static LRESULT PassOn(HWND h, UINT m, WPARAM w, LPARAM l) {   // (8.92: with MM6 DX9's own patch the mouse messages carry MM6's 640x480 points)
+// (8.93: the window's point straight to MM6's - the same mapping as the pointer's position (Hk_GCP): what is drawn under
+//  the cursor on every screen, the redrawn ones included, not GrayFace's plain 4:3 box; rounded to the nearest point)
+static POINT WindowToMm6(HWND h, POINT c) {
+    RECT B; double mx, my;
+    if (WantMM6(h, c, mx, my, B)) return POINT{(LONG)std::min(639.0, std::max(0.0, floor(mx))), (LONG)std::min(479.0, std::max(0.0, floor(my)))};
+    return ClientToMm6(h, c);
+}
+static LRESULT PassOn(HWND h, UINT m, WPARAM w, LPARAM l, bool boxPoint = false) {   // (8.92: with MM6 DX9's own patch the mouse messages carry MM6's 640x480 points)
     if (OwnPatch() && m >= WM_MOUSEMOVE && m <= WM_MBUTTONDBLCLK && m != WM_MOUSEWHEEL) {
-        POINT c = {(short)LOWORD(l), (short)HIWORD(l)}; POINT q = ClientToMm6(h, c); l = MAKELPARAM((WORD)q.x, (WORD)q.y);
+        POINT c = {(short)LOWORD(l), (short)HIWORD(l)}; POINT q = boxPoint ? ClientToMm6(h, c) : WindowToMm6(h, c); l = MAKELPARAM((WORD)q.x, (WORD)q.y);
     }
     return stretchPrev ? CallWindowProcA(stretchPrev, h, m, w, l) : DefWindowProcA(h, m, w, l);
 }
@@ -1102,6 +1126,8 @@ static LRESULT CALLBACK StretchProc(HWND h, UINT m, WPARAM w, LPARAM l) {
                 s2cOutX = qx; s2cOutY = qy; s2cOutAt = GetTickCount();
                 l = MAKELPARAM((WORD)(short)qx, (WORD)(short)qy);
                 static int said = 0; if (m == WM_LBUTTONDOWN && said < 20) { said++; Diag("Wide menus: click at %ld,%ld of the window -> MM6's %d,%d (its point %ld,%ld)", c.x, c.y, (int)mx, (int)my, qx, qy); }
+                if (OwnPatch()) { LPARAM l2 = MAKELPARAM((WORD)std::min(639.0, std::max(0.0, floor(mx))), (WORD)std::min(479.0, std::max(0.0, floor(my))));   // (8.93: MM6's point as it is)
+                                  return stretchPrev ? CallWindowProcA(stretchPrev, h, m, w, l2) : DefWindowProcA(h, m, w, l2); }
                 return PassOn(h, m, w, l);
             }
         }
@@ -1136,7 +1162,7 @@ static LRESULT CALLBACK StretchProc(HWND h, UINT m, WPARAM w, LPARAM l) {
             int nx = b.left + (int)((x - d.left) * (long long)(b.right - b.left) / std::max(1L, d.right - d.left));
             int ny = b.top + (int)((y - d.top) * (long long)(b.bottom - b.top) / std::max(1L, d.bottom - d.top));
             nx = std::max(b.left, std::min(b.right - 1, (LONG)nx)); ny = std::max(b.top, std::min(b.bottom - 1, (LONG)ny));
-            return PassOn(h, m, w, MAKELPARAM(nx, ny));
+            return PassOn(h, m, w, MAKELPARAM(nx, ny), true);
         }
     }
     if (g_cfg.stretch && m >= WM_MOUSEMOVE && m <= WM_MBUTTONDBLCLK && m != WM_MOUSEWHEEL) {

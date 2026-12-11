@@ -1,4 +1,4 @@
-MM6 DX9 v8.92 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v8.93 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -5380,6 +5380,16 @@ BUILDING FROM SOURCE
     src/forward.cpp    pass-through of ddraw.dll's internal exports
     lua/MM6DX9Bridge.lua  MMExtension script for the Graphics tab
     launcher/       launch.exe (embeds bin/ddraw.dll and the bridge script)
+==== v8.93 - MM6 DX9's own patch: the mouse better than GrayFace's ====
+- Exact on every screen: a click goes to what is drawn under the cursor - on MM6 DX9's
+  redrawn wide screens too (title, game menu, load / save, houses), not GrayFace's plain
+  4:3 box mapped over them. The pointer's position and the clicks use the same mapping, so
+  hovering and clicking always agree; rounded to the nearest of MM6's points.
+- The cursor stays on the game's window while the game is in front - with several monitors
+  it no longer slides onto the next screen. Free again as soon as another program is in
+  front, the game is minimised or MM6 DX9's menus are open. [Controls]
+  KeepCursorInWindow=0 turns it off.
+
 ==== v8.92 - MM6 DX9's own patch: the mouse works in MM6's menus ====
 - GrayFace's patch handed MM6 its mouse as MM6's own 640x480 points; without it MM6 got the
   screen's points (2560x1440) and every click fell outside its screen - the title menu could
