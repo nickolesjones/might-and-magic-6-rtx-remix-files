@@ -110,6 +110,7 @@ static bool RtxConfSet(const char* key, bool on) {
 struct EnhRow { const char* key; const char* label; int n; const char* names[5]; int vals[5]; int def; bool live; const char* help; };
 static const EnhRow enhRows[] = {
     {"HDTextures", "HD textures", 3, {"Automatic (on)", "Off", "On"}, {-1, 0, 1, 0, 0}, -1, false, "The Enhancer's high-resolution textures and sprites (MM6_DX9_Assets\\Textures) in the 3D world."},
+    {"FieldOfView", "Field of view", 4, {"Original", "Wide", "Very wide", "Extreme"}, {0, 1, 2, 3}, 0, true, "How wide you see (MM6's view x1.2 / x1.4 / x1.65 across), in RTX Remix's picture and the regular one alike. Clicks on the world land on what is drawn under the cursor."},
     {"Objects3D", "3D objects and buildings", 2, {"Off", "On"}, {0, 1}, 1, true, "Ships, barrels, the fountain, New Sorpigal's rebuilt buildings, bridges, docks, wells, signs, wall torches and the cook fire in 3D."},
     {"GrassRange", "Grass distance", 4, {"Near", "Normal", "Far", "Very far"}, {1500, 2200, 3500, 6000}, 2200, true, "How far the 3D grass reaches around you. Further costs more frames."},
     {"Reeds3D", "Reeds", 2, {"Flat pictures", "3D"}, {0, 1}, 1, true, "The reeds along the banks as real 3D blades, or as flat pictures."},

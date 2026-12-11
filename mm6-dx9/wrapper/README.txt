@@ -1,4 +1,4 @@
-MM6 DX9 v8.60 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v8.61 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -90,6 +90,16 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
 
+THE FIELD OF VIEW; RTX MODE'S REGULAR PICTURE IN THE SAME VIEW (8.61)
+  - The field of view (the Enhancer's 02_FOV), without it: Settings > Enhancer > Field of view - Original, Wide (x1.2
+    across), Very wide (x1.4), Extreme (x1.65), at once, round the same centre and horizon. In RTX Remix's picture and
+    the regular one alike, the game view over the whole window. Clicks, the crosshair and the right-click
+    information land on what is drawn under the cursor: MM6 DX9's picking is drawn with the very same camera.
+    [Display] FieldOfView = 0 .. 3.
+  - Fixed: RTX mode's regular picture (Select / Back, 8.56) was drawn with MM6's own 640x480 view laid over the
+    window instead of the whole-window view RTX Remix's picture uses - the world in it came out a little larger and
+    shifted against where the clicks landed. It now uses the same camera.
+
 HIRELINGS ON THE HUD, THE ENHANCER'S TERRAIN FIXES AND FIREPLACE FIRES (8.60)
   - The hirelings (the Enhancer's 34_Hirelings): their portraits in small gold rings on the HUD, between the last
     hero and the gold.
@@ -100,9 +110,7 @@ HIRELINGS ON THE HUD, THE ENHANCER'S TERRAIN FIXES AND FIREPLACE FIRES (8.60)
   - Fireplace fires (66_FireplaceFire): in the dungeons whose camp fires stand in a fireplace (d02, d03, d07, d10,
     d17, t7) logs burn on an ash bed instead of the camp fire's ring of stones (the Enhancer's HD pictures), and the
     fires of d02 and t7 that sat a little below their hearth stand on it. Settings > Enhancer > Fireplace fires.
-  - The Enhancer's book (quests, notes, maps, calendar) was redrawn by MM6 DX9 already (8.22); its field of view is
-    the one piece not taken over: MM6 DX9's clicks on the world follow MM6's own view, and a wider view would have
-    to move them too - left for later.
+  - The Enhancer's book (quests, notes, maps, calendar) was redrawn by MM6 DX9 already.
 
 THE ENHANCER'S HUD EXTRAS ON MM6 DX9'S OWN HUD: SPELLS, THE DAY / NIGHT DIAL, THE INDOOR MINIMAP (8.59)
   - The party's spells as small ivory medallions hanging at the lower left of the minimap's gold ring (the Enhancer's

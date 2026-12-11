@@ -8302,16 +8302,22 @@ static bool DrawImpl(IDirect3DDevice9* d, int vx, int vy, int vw, int vh, int fw
     //  down shift (it refuses only a sideways one). Outdoors the clicks (ddraw.dll's picking) use the same view.
     // 7.75: the game view over the whole window (no enhancer, RTX): MM6's view's height fills the window's height (the
     //  same view up and down as MM6's), its horizon at the same height in it, the centre in the middle of the window
-    const bool fullNow = C == &ctxMain && g_fullView && f > 1;   // (7.77: the regular Direct3D 9 mode too)
+    const bool fullNow = (C == &ctxMain || regPass) && g_fullView && f > 1;   // (7.77: the regular Direct3D 9 mode too; 8.61: RTX mode's regular picture the same view)
     if (fullNow) {
         int bx1 = Rd<int32_t>(0x9DE398), by1 = Rd<int32_t>(0x9DE39C), bx2 = Rd<int32_t>(0x9DE3A0), by2 = Rd<int32_t>(0x9DE3A4);
         if (!(bx1 >= 0 && bx2 > bx1 + 50 && bx2 < 640 && by1 >= 0 && by2 > by1 + 50 && by2 < 480)) { bx1 = 8; by1 = 8; bx2 = 468; by2 = 351; }
-        float fe = extL + extR, ft = extT, fb = extB;
+        static float mainFw = 0; if (C == &ctxMain) mainFw = (float)fw;
+        float ek = (C == &ctxMain || mainFw <= 0) ? 1.0f : fw / mainFw;   // (8.61: the regular picture is drawn smaller - its sides too)
+        float xL = extL * ek, xR = extR * ek, xT = extT * ek, xB = extB * ek;
+        float fe = xL + xR, ft = xT, fb = xB;
         float Wt = (float)fw + fe, Ht = (float)fh + ft + fb, bh = (by2 - by1 + 1) * S;
         float hv = (cy - by1 * S) / bh; if (hv < 0.1f || hv > 0.9f) hv = 0.5f;
-        f = f * Ht / bh; cx = Wt * 0.5f - extL; cy = -ft + hv * Ht;
+        f = f * Ht / bh; cx = Wt * 0.5f - xL; cy = -ft + hv * Ht;
+        // 8.61: the field of view (the Enhancer's 02_FOV): the focal length shortened - a wider view round the same centre.
+        //  The clicks follow by themselves: the picking is drawn with this very camera (g_fullV / g_fullP)
+        { static const float k[4] = {1.0f, 1.2f, 1.4f, 1.65f}; int fv = std::max(0, std::min(3, DxIni("FieldOfView", 0))); f /= k[fv]; }
         static DWORD said = 0;
-        if (GetTickCount() - said > 30000) { said = GetTickCount(); Diag("RTX camera (whole window): focal %.0f, centre %.0f,%.0f of %.0fx%.0f (MM6's view %d,%d-%d,%d; horizon %.0f%% down), width x%.3f for square pixels", f, cx + extL, cy + ft, Wt, Ht, bx1, by1, bx2, by2, hv * 100, g_fullXFix); }
+        if (GetTickCount() - said > 30000) { said = GetTickCount(); Diag("RTX camera (whole window): focal %.0f, centre %.0f,%.0f of %.0fx%.0f (MM6's view %d,%d-%d,%d; horizon %.0f%% down), width x%.3f for square pixels", f, cx + xL, cy + ft, Wt, Ht, bx1, by1, bx2, by2, hv * 100, g_fullXFix); }
     }
     float vPitch = truePersp ? pitch : 0.0f;
     if (!Gfx_Ready() && f > 1 && (where == 2 || g_cfg.dx9Output == 2)) {   // (7.74: RTX indoors the picking too - MM6's indoor drawing is skipped there now)
@@ -8339,7 +8345,8 @@ static bool DrawImpl(IDirect3DDevice9* d, int vx, int vy, int vw, int vh, int fw
         }
     }
     wl::Mat P = wl::ProjMatrix(f, cx + eL, cy + eT, (float)fw + eL + eR, (float)fh + eT + eB, 16.0f, 320000.0f);   // (7.05: far 90000 -> 320000: the far water and the sea to the horizon)
-    if (fullNow) { P.m[0][0] *= g_fullXFix; g_fullV = V; g_fullP = P; g_fullAt = GetTickCount(); g_fullEye[0] = ex; g_fullEye[1] = ey; g_fullEye[2] = ez; g_fullEye[3] = yaw; }
+    if (fullNow) P.m[0][0] *= g_fullXFix;
+    if (fullNow && C == &ctxMain) { g_fullV = V; g_fullP = P; g_fullAt = GetTickCount(); g_fullEye[0] = ex; g_fullEye[1] = ey; g_fullEye[2] = ez; g_fullEye[3] = yaw; }
     wl::Mat I = {{{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {0, 0, 0, 1}}};
     lastV = V; lastP = P; lastYaw = yaw; lastEx = ex; lastEy = ey;
     if (C == &ctxMain) { SetFrustum(V, P); g_animYaw = yaw; g_animX = ex; g_animY = ey; }   // (7.38; 7.40)
