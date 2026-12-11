@@ -1,4 +1,4 @@
-MM6 DX9 v8.77 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v8.78 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -5380,3 +5380,12 @@ BUILDING FROM SOURCE
     src/forward.cpp    pass-through of ddraw.dll's internal exports
     lua/MM6DX9Bridge.lua  MMExtension script for the Graphics tab
     launcher/       launch.exe (embeds bin/ddraw.dll and the bridge script)
+==== v8.78 - settings pages: one Enhancer list, new look ====
+- The "World & effects" tab (was "Enhancer") now lists MM6 DX9's own working versions of the
+  Graphics Enhancer's features whenever the Enhancer is switched off ([General] Enhancer=0),
+  even with its files still in the folder. Before, it showed the Enhancer's old settings, which
+  did nothing with it off, and hid the working ones. One list now; the old one is gone.
+- The settings page has the new look of the new game screen: the title painting softened and
+  darkened behind, dark glass panels with a thin gold line, cream and gold lettering, changed
+  values in warm orange. [Display] ModernSettings=0 in MM6_DX9.ini brings back the marble.
+

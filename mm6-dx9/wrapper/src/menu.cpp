@@ -25,7 +25,7 @@ static int TabAt(int pos) {
 }
 static int TabPos(int t) { for (int i = 0; i < TabCountN(); i++) if (TabAt(i) == t) return i; return 0; }
 static const char* TabName(int t) {
-    switch (t) { case TAB_PAD: return "Controller"; case TAB_COMBO: return "Combos"; case TAB_KEYS: return "Keyboard"; case TAB_GFX: return (marble || GeAbsent()) ? "Enhancer" : "Graphics"; }
+    switch (t) { case TAB_PAD: return "Controller"; case TAB_COMBO: return "Combos"; case TAB_KEYS: return "Keyboard"; case TAB_GFX: return (marble || GeAbsent() || GeOff()) ? "World & effects" : "Graphics"; }
     return marble ? "MM6 DX9" : g_companion ? "Options" : "Display";
 }
 
@@ -143,7 +143,9 @@ static const EnhRow enhRows[] = {
     {"NightLook", "Night", 4, {"MM6's original", "Dark", "Medium", "Bright"}, {0, 1, 2, 3}, 2, true, "How dark the night is in MM6's own (regular) picture. RTX Remix has its own night."},
 };
 static const int ENH_N = sizeof(enhRows) / sizeof(enhRows[0]);
-static bool EnhTab() { return GeAbsent(); }
+// 8.78: also with the Enhancer's files there but switched off ([General] Enhancer=0, MM6 DX9 draws the world): its own
+//  settings did nothing then - MM6 DX9's versions of its features are listed instead (one list, the working one)
+static bool EnhTab() { return GeAbsent() || GeOff(); }
 static int EnhIndex(const EnhRow& r) { int v = DxIni(r.key, r.def); for (int i = 0; i < r.n; i++) if (r.vals[i] == v) return i; return -1; }
 static std::string EnhValue(const EnhRow& r) { int i = EnhIndex(r); return i >= 0 ? r.names[i] : std::to_string(DxIni(r.key, r.def)); }
 static std::string EnhChange(const EnhRow& r, int dir) {
@@ -878,6 +880,7 @@ static void GlassPanelEarly(int l, int t, int r, int b) {
         RRect(cx - 5, cy - 5, cx + 5, cy + 5, 0, RGB(214, 176, 96));
     }
 }
+static bool Modern();
 // A controller face button (coloured circle) or a keyboard key cap, then a label. Returns new x.
 static int Prompt(int x, int y, const char* button, const char* label) {
     bool pad = Pad_InUse();
@@ -893,7 +896,7 @@ static int Prompt(int x, int y, const char* button, const char* label) {
         Text(x + w / 2, y + 3, b, fBadge, C_TEXT, DT_CENTER, w);
         x += w + 8;
     }
-    Text(x, y + 2, label, fSmall, marble ? RGB(40, 27, 10) : C_DIM);     // (8.53: dark ink on the marble)
+    Text(x, y + 2, label, fSmall, marble ? (Modern() ? RGB(206, 182, 128) : RGB(40, 27, 10)) : C_DIM);     // (8.53: dark ink on the marble)
     return x + TextW(label, fSmall) + 30;
 }
 
@@ -1296,7 +1299,21 @@ static void MGoldFrame(int l, int t, int r, int b, int w) {      // (in layout u
     MFrame(l + 2 * w + 1, t + 2 * w + 1, r - 2 * w - 1, b - 2 * w - 1, RGB(160, 112, 40), w);
     MFrame(l + 3 * w + 1, t + 3 * w + 1, r - 3 * w - 1, b - 3 * w - 1, RGB(40, 30, 14), 1);
 }
+// 8.78: the settings in the new look (as the new game screen): the title painting softened and darkened behind, dark
+//  glass plates with a gold hairline, cream and gold lettering. [Display] ModernSettings=0: the marble and gold again.
+static bool Modern() { return marble && DxIni("ModernSettings", 1) != 0; }
+static void MPlateModern(int l, int t, int r, int b, float shade, int w) {
+    GdiFlush(); int dl, dt, dr, db; MDev(l, t, r, b, dl, dt, dr, db);
+    float k = shade >= 1.15f ? 0.62f : shade >= 1.03f ? 0.52f : 0.38f; int lift = shade >= 1.15f ? 30 : shade >= 1.03f ? 14 : 0;
+    for (int y = dt; y < db; y++) { uint32_t* row = px + (size_t)y * canvasW; float vy = db > dt ? (float)(y - dt) / (db - dt) : 0; int lf = (int)(lift * (1 - vy));
+        for (int x = dl; x < dr; x++) { uint32_t c = row[x];
+            int R = (int)(((c >> 16) & 255) * k) + 6 + lf, G = (int)(((c >> 8) & 255) * k) + 5 + lf * 85 / 100, B = (int)((c & 255) * k) + 4 + lf * 6 / 10;
+            row[x] = (uint32_t)std::min(255, R) << 16 | (uint32_t)std::min(255, G) << 8 | (uint32_t)std::min(255, B); } }
+    if (w > 0) { MFrame(l, t, r, b, shade >= 1.15f ? RGB(255, 222, 130) : RGB(200, 160, 80), 1);
+                 if (w > 1 && r - l > 16 && b - t > 16) MFrame(l + 4, t + 4, r - 4, b - 4, RGB(90, 72, 40), 1); }
+}
 static void MPlate(int l, int t, int r, int b, float shade, int w = 2) {
+    if (Modern()) { MPlateModern(l, t, r, b, shade, w); return; }
     GdiFlush(); int dl, dt, dr, db; MDev(l, t, r, b, dl, dt, dr, db);
     for (int y = dt; y < db; y++) { uint32_t* row = px + (size_t)y * canvasW; for (int x = dl; x < dr; x++) { uint32_t c = row[x];
         row[x] = (uint32_t)std::min(255, (int)(((c >> 16) & 255) * shade)) << 16 | (uint32_t)std::min(255, (int)(((c >> 8) & 255) * shade)) << 8 | (uint32_t)std::min(255, (int)((c & 255) * shade)); } }
@@ -1304,17 +1321,28 @@ static void MPlate(int l, int t, int r, int b, float shade, int w = 2) {
 }
 static void MGold(const std::string& t, RECT r, HFONT f, bool hot, UINT al = DT_CENTER) {   // gold lettering: dark edge, deep gold, light top
     SelectObject(mdc, f); UINT fl = al | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS;
+    if (Modern()) {   // (8.78: soft dark edge, warm gold - brighter, near cream, when chosen)
+        SetTextColor(mdc, RGB(8, 6, 4)); for (int dy = 0; dy <= 2; dy++) for (int dx = -1; dx <= 1; dx++) { RECT q = r; OffsetRect(&q, dx, dy); DrawTextA(mdc, t.c_str(), -1, &q, fl); }
+        SetTextColor(mdc, hot ? RGB(255, 236, 180) : RGB(226, 186, 104)); DrawTextA(mdc, t.c_str(), -1, &r, fl); return;
+    }
     SetTextColor(mdc, RGB(20, 12, 4));
     for (int dy = -1; dy <= 1; dy++) for (int dx = -1; dx <= 1; dx++) { RECT q = r; OffsetRect(&q, dx + 1, dy + 1); DrawTextA(mdc, t.c_str(), -1, &q, fl); }
     SetTextColor(mdc, hot ? RGB(220, 70, 40) : RGB(176, 124, 34)); DrawTextA(mdc, t.c_str(), -1, &r, fl);
     RECT q = r; OffsetRect(&q, 0, -1); SetTextColor(mdc, hot ? RGB(255, 140, 90) : RGB(255, 222, 120)); DrawTextA(mdc, t.c_str(), -1, &q, fl);
 }
-static void MInk(const std::string& t, RECT r, HFONT f, COLORREF c, UINT al) { SelectObject(mdc, f); SetTextColor(mdc, c); DrawTextA(mdc, t.c_str(), -1, &r, al | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS); }
+static COLORREF ModernInk(COLORREF c) {   // (8.78: the marble's dark inks as light ones on the glass)
+    int lum = (GetRValue(c) * 3 + GetGValue(c) * 6 + GetBValue(c)) / 10; if (lum >= 110) return c;
+    if (GetRValue(c) > GetGValue(c) + 50) return RGB(255, 168, 96);           // (a changed value: warm orange)
+    return lum < 35 ? RGB(236, 226, 200) : RGB(206, 182, 128);                // (labels cream, values soft gold)
+}
+static void MInk(const std::string& t, RECT r, HFONT f, COLORREF c, UINT al) { if (Modern()) c = ModernInk(c); SelectObject(mdc, f); SetTextColor(mdc, c); DrawTextA(mdc, t.c_str(), -1, &r, al | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS); }
 static void DrawSettingsMarble() {
     MarbleFonts();
     ModifyWorldTransform(mdc, NULL, MWT_IDENTITY);
-    if (!WideMenu_Marble(px, canvasW, canvasH)) { RECT dev = {0, 0, canvasW, canvasH}; FillRect(mdc, &dev, (HBRUSH)GetStockObject(GRAY_BRUSH)); }
-    { int w = std::max(2, canvasH / 160);                       // the window's gold frame (device pixels)
+    { bool WideMenu_ModernBg(uint32_t* dst, int W, int H);
+      bool ok = Modern() ? WideMenu_ModernBg(px, canvasW, canvasH) : WideMenu_Marble(px, canvasW, canvasH);
+      if (!ok) { RECT dev = {0, 0, canvasW, canvasH}; FillRect(mdc, &dev, (HBRUSH)GetStockObject(GRAY_BRUSH)); } }
+    if (!Modern()) { int w = std::max(2, canvasH / 160);                       // the window's gold frame (device pixels)
       auto fr = [&](int i, COLORREF c, int ww) { for (int k = 0; k < ww; k++) { HBRUSH br = CreateSolidBrush(c); RECT rc = {i + k, i + k, canvasW - i - k, canvasH - i - k}; FrameRect(mdc, &rc, br); DeleteObject(br); } };
       fr(0, RGB(70, 48, 16), w); fr(w, RGB(196, 150, 60), w); fr(2 * w, RGB(255, 228, 140), std::max(1, w / 2)); fr(2 * w + std::max(1, w / 2), RGB(160, 112, 40), w); fr(3 * w + std::max(1, w / 2), RGB(40, 30, 14), std::max(1, w / 2)); }
     MXform();

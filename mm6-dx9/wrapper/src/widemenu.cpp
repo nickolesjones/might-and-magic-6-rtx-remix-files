@@ -2383,4 +2383,6 @@ const uint32_t* WideMenu_Waiting(int W, int H, const char* text) {
 }
 
 // 8.53: the marble wall for MM6 DX9's settings screen (menu.cpp), the same as these screens'
+// 8.78: the settings' backdrop in the new look - the new game screen's (the title painting, softened and darkened)
+bool WideMenu_ModernBg(uint32_t* dst, int W, int H) { if (!dst || W < 8 || H < 8) return false; if (W != stW || H != stH || stBg.empty()) { auto keep = ttlB; StoryLayout(W, H); ttlB = keep; } if (stBg.size() != (size_t)W * H) return false; memcpy(dst, stBg.data(), (size_t)W * H * 4); return true; }
 bool WideMenu_Marble(uint32_t* dst, int W, int H) { if (!dst || W < 8 || H < 8) return false; MakeBg(W, H); memcpy(dst, bg.data(), (size_t)W * H * 4); return true; }
