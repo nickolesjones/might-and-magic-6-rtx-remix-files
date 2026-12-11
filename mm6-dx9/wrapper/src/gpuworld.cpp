@@ -3889,8 +3889,8 @@ static std::vector<Bill> bills;
 //  [Display] SolidDecorations = 1: bushes, rocks and statues as the thick cut-out shapes made from their pictures
 //  again (they changed shape walking round them and popped from flat to solid as they were made); default 0: flat.
 //  SolidMonsters = 1: monsters as cut-out bodies again (they bent seen from aside); default 0: flat pictures.
-static bool SolidDecor() { return DxIni("SolidDecorations", 0) != 0; }
-static bool SolidMonsters() { return DxIni("SolidMonsters", 0) != 0; }
+static bool SolidDecor() { return DxIni("DecorShapes", 1) != 0; }   // (8.73: on again by default - 8.70 made the town wall, fences and signs flat pictures turning with you: broken pieces)
+static bool SolidMonsters() { return DxIni("MonsterBodies", 1) != 0; }
 // plants: standing still as three crossed pictures (a star seen from above) fixed in the world - from every side the
 //  same plant, nothing turning to face you, nothing bending
 static bool IsPlantName(const std::string& n0) {
@@ -4522,7 +4522,7 @@ static void CollectSprites(float ex, float ey) {
             if (Get<uint16_t>(d + 74) & 0x02) continue;                                       // NoDraw (markers)
             float x = Get<int32_t>(s + 4), y = Get<int32_t>(s + 8), z = Get<int32_t>(s + 12);
             Bill b;
-            if (SftPick(Get<int16_t>(d + 72), t32 + i * 7, (g_cfg.sprites3D || DxIni("StillPlants", 1)) ? 0 : Octant(ex, ey, x, y, Get<int32_t>(s + 0x10)), b)) { b.x = x; b.y = y; b.z = z; b.pid = i << 3 | 5;
+            if (SftPick(Get<int16_t>(d + 72), t32 + i * 7, g_cfg.sprites3D ? 0 : Octant(ex, ey, x, y, Get<int32_t>(s + 0x10)), b)) { b.x = x; b.y = y; b.z = z; b.pid = i << 3 | 5;
                 { char pn[13] = {}; uint32_t pe = mm::SPRITES_LOD + 0x23C + b.si * 0x28; if (b.si >= 0 && Readable((void*)(uintptr_t)pe, 12)) { memcpy(pn, (void*)(uintptr_t)pe, 12);
                     float k = trees::Scale(i, pn, x, y); if (k != 1) { b.w *= k; b.h *= k; } } }   // (8.56: the Enhancer's tree sizes)
                 // 8.60: the Enhancer's fireplace fire (66_FireplaceFire): in the dungeons whose camp fires stand in a fireplace,
@@ -8388,7 +8388,7 @@ static bool DrawImpl(IDirect3DDevice9* d, int vx, int vy, int vw, int vh, int fw
         // 8.70: past about 80 degrees across, a flat picture of the world pulls things out wide towards its sides (they
         //  seemed to stretch and bend as they moved there while turning): the view across is kept within it - on a very
         //  wide window or with a wide field of view the focal length is lengthened to fit. [Display] MaxViewAcross = 60 .. 120
-        { float mx = (float)std::max(60, std::min(120, DxIni("MaxViewAcross", 80))) * 0.5f * 3.14159265f / 180.0f;
+        if (int cap = DxIni("ViewCapAcross", 0)) { float mx = (float)std::max(60, std::min(120, cap)) * 0.5f * 3.14159265f / 180.0f;
           float half = std::max(cx, Wt - cx); float fmin = half / tanf(mx); if (f < fmin) f = fmin; }
         static DWORD said = 0;
         if (GetTickCount() - said > 30000) { said = GetTickCount(); Diag("RTX camera (whole window): focal %.0f, centre %.0f,%.0f of %.0fx%.0f (MM6's view %d,%d-%d,%d; horizon %.0f%% down), width x%.3f for square pixels", f, cx + xL, cy + ft, Wt, Ht, bx1, by1, bx2, by2, hv * 100, g_fullXFix); }

@@ -1277,7 +1277,7 @@ static void SyncIniFiles(const std::string& dir, bool companion) {
         IniSet(dir + "dxwrapper.ini", "Compatibility", "Dd7to9", "1");
         IniSet(dir + "dxwrapper.ini", "ddraw", "DdrawHookSystem32", "1");
         // RTX Remix (Graphics output 2): DxWrapper must take the d3d9.dll next to MM6.exe, never System32's
-        if (GetPrivateProfileIntA("General", "DirectX9Output", 0, ini.c_str()) == 2) IniSet(dir + "dxwrapper.ini", "d3d9", "D3d9HookSystem32", "0");
+        IniSet(dir + "dxwrapper.ini", "d3d9", "D3d9HookSystem32", GetPrivateProfileIntA("General", "DirectX9Output", 0, ini.c_str()) == 2 ? "0" : "1");   // (8.73: back to Windows' own in the regular mode)
         // frame rate: ForceVsyncMode=1 stops DxWrapper's own wait for the display on every flip (its emulation of
         // DirectDraw's DDFLIP_WAIT) - with EnableVSync=0 the frames go out unlocked, with 1 at the refresh rate
         IniSet(dir + "dxwrapper.ini", "d3d9", "ForceVsyncMode", "1");
@@ -1311,6 +1311,17 @@ static void SyncIniFiles(const std::string& dir, bool companion) {
             // RTX Remix's own resolution (DLSS / upscaler, ALT+X) sets how many pixels it really renders.
             int rh = GetPrivateProfileIntA("Display", "RenderHeight", 0, ini.c_str());
             if (rh >= 480 && rh != ph) g_syncLog += "RTX mode: Resolution " + std::to_string(rh) + " lines - RTX Remix draws at the " + (full == 0 ? std::string("window's") : std::string("screen's")) + " size; set its render resolution with ALT+X (DLSS)\r\n";
+            // 8.73: never larger than the monitor (a 7680x1440 picture - three screens wide, from a stored window or
+            //  resolution size - reached DxWrapper; RTX Remix shows its picture 1:1 and the world came out broken)
+            {
+                std::vector<Mon> v = Monitors(); int mon = GetPrivateProfileIntA("Display", "Monitor", 0, ini.c_str());
+                const char* dev = v.empty() ? NULL : v[(mon >= 0 && mon < (int)v.size()) ? mon : 0].dev;
+                DEVMODEA cur = {}; cur.dmSize = sizeof cur;
+                if (EnumDisplaySettingsA(dev, ENUM_CURRENT_SETTINGS, &cur) && cur.dmPelsWidth >= 640 && cur.dmPelsHeight >= 480 && (pw > (int)cur.dmPelsWidth || ph > (int)cur.dmPelsHeight || (full != 0 && pw > 0 && (pw != (int)cur.dmPelsWidth || ph != (int)cur.dmPelsHeight) && GetPrivateProfileIntA("Display", "ResolutionWidth", 0, ini.c_str()) <= 0))) {
+                    g_syncLog += "Direct3D 9 picture " + std::to_string(pw) + " x " + std::to_string(ph) + " does not fit the screen - " + std::to_string(cur.dmPelsWidth) + " x " + std::to_string(cur.dmPelsHeight) + " used\r\n";
+                    pw = cur.dmPelsWidth; ph = cur.dmPelsHeight;
+                }
+            }
             if (pw < 640 || ph < 480) { pw = ph = 0; }
             else g_syncLog += std::string(remix ? "RTX mode" : "Direct3D 9 mode") + ": Direct3D 9 picture " + std::to_string(pw) + " x " + std::to_string(ph) + (full == 0 ? " (window)" : " (full screen)") + "\r\n";
         }

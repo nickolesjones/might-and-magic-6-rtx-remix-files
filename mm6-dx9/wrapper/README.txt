@@ -1,4 +1,4 @@
-MM6 DX9 v8.72 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v8.73 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,16 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+FIXED: BROKEN WALLS AND OBJECTS, RTX REMIX'S PICTURE SIZE (8.73)
+  - 8.70 made decorations (the town wall, fences, signs, rocks, statues) and monsters flat pictures and showed every
+    decoration from one side only: walls fell into loose pieces and things looked wrongly drawn. That is undone -
+    solid shapes and bodies again by default ([Display] DecorShapes, MonsterBodies), each decoration seen from its own
+    side. Only plants stay as fixed crossed pictures (Plants standing still). The 80 degree limit on the view across is
+    off by default ([Display] ViewCapAcross = 80 / 90 / 100 to use it).
+  - launch.exe gave DxWrapper a picture larger than the screen (7680x1440 in the log) from a stored window or
+    resolution size; RTX Remix shows its picture 1:1, so it came out broken. The picture is kept within the monitor
+    now. In the regular mode DxWrapper is set back to Windows' own Direct3D 9.
 
 FIXED: THE CRASH COMING BACK TO THE GAME; TREES STAND IN THE GROUND (8.72)
   - The crash of 8.71's log was in MM6 DX9's own code letting go of a world texture (ReleaseAll) when DxWrapper let go
