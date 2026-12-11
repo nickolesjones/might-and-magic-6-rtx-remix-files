@@ -35,6 +35,7 @@ static const char* TabName(int t) {
 //  start (window and full screen, stretching, its mouse look and Caps Lock, the intro).
 struct GfRow { const char* key; const char* label; bool isKey; int n; const char* names[6]; int vals[6]; int def; const char* help; };
 static const GfRow gfRows[] = {
+    {"@ownpatch", "Patch in use", false, 2, {"GrayFace's", "MM6 DX9's own (testing)"}, {0, 1}, 0, "Which MM6patch.dll the game starts with. MM6 DX9's own is being built to replace GrayFace's (phase 1: loads MMExtension). If the game crashes with it, launch.exe switches back to GrayFace's by itself."},
     {"QuickSavesKey", "Quick save key", true, 0, {}, {}, 116, "The key that saves the game to a quick slot."},
     {"QuickLoadKey", "Quick load key", true, 0, {}, {}, 119, "The key that loads the last quick save."},
     {"QuickSavesCount", "Quick saves kept", false, 5, {"1", "2", "3", "5", "10"}, {1, 2, 3, 5, 10}, 3, "This many of the latest quick saves are kept."},
@@ -58,8 +59,8 @@ static const GfRow gfRows[] = {
 };
 static const int GF_N = sizeof(gfRows) / sizeof(gfRows[0]);
 static std::string Mm6Ini() { return ExeDirPath() + "MM6.ini"; }
-static int GfGet(const GfRow& r) { return GetPrivateProfileIntA("Settings", r.key, r.def, Mm6Ini().c_str()); }
-static void GfSet(const GfRow& r, int v) { WritePrivateProfileStringA("Settings", r.key, std::to_string(v).c_str(), Mm6Ini().c_str()); }
+static int GfGet(const GfRow& r) { if (r.key[0] == '@') return DxIni("OwnPatch", 0) ? 1 : 0; return GetPrivateProfileIntA("Settings", r.key, r.def, Mm6Ini().c_str()); }
+static void GfSet(const GfRow& r, int v) { if (r.key[0] == '@') { WritePrivateProfileStringA("General", "OwnPatch", v ? "1" : "0", (ExeDirPath() + "MM6_DX9.ini").c_str()); return; } WritePrivateProfileStringA("Settings", r.key, std::to_string(v).c_str(), Mm6Ini().c_str()); }
 static std::string GfValue(const GfRow& r) {
     int v = GfGet(r);
     if (r.isKey) return v > 0 ? KeyName(v) : std::string("(none)");
@@ -71,7 +72,7 @@ static std::string GfChange(const GfRow& r, int dir) {
     if (i < 0) i = dir > 0 ? -1 : 0;
     i = ((i + dir) % r.n + r.n) % r.n;
     GfSet(r, r.vals[i]);
-    return std::string(r.label) + ": " + r.names[i] + "  - GrayFace's patch uses it from the next start.";
+    return std::string(r.label) + ": " + r.names[i] + (r.key[0] == '@' ? "  - used from the next start (launch.exe switches the DLL)." : "  - GrayFace's patch uses it from the next start.");
 }
 // ---- Graphics tab: MM6 Graphics Enhancer settings, applied live through MM6DX9Bridge.lua
 struct GfxRow { int id; const char* label; int n; const char* names[5]; const char* help; };

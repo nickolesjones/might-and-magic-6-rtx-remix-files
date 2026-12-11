@@ -1461,12 +1461,31 @@ static FILETIME FileTimeOf(const std::string& f) {
     if (GetFileAttributesExA(f.c_str(), GetFileExInfoStandard, &a)) t = a.ftLastWriteTime;
     return t;
 }
+static void SetOwnPatch(const std::string& dir);
 static void CrashGuard(const std::string& dir, DWORD code, FILETIME logBefore, bool modeSet) {
     FILETIME logAfter = FileTimeOf(dir + "ErrorLog.txt");
     // (4.25: a crash is the game ending with an error code - ErrorLog.txt alone is also written for a script message
     //  while the game keeps running, and that switched the GPU world, and with it RTX, off)
     bool crashed = code >= 0xC0000000 && code != 0xC000013A;
     (void)logAfter;
+    // 8.88: MM6 DX9's own patch (testing) - switched back to GrayFace's by itself when the game crashed with it, or when
+    //  it could not load MMExtension (the bridge runs in it); the next start has GrayFace's patch again
+    {
+        std::string ini = dir + "MM6_DX9.ini";
+        if (GetPrivateProfileIntA("General", "OwnPatch", 0, ini.c_str())) {
+            std::vector<char> pl; std::string why;
+            if (crashed) why = "the game crashed with it";
+            else if (!ReadFile(dir + "MM6_DX9_patch.log", pl)) why = "it did not run (no MM6_DX9_patch.log)";
+            else { std::string t(pl.begin(), pl.end()); if (t.find("MMExtension.dll loaded") == std::string::npos) why = "it could not load MMExtension"; }
+            if (!why.empty()) {
+                WritePrivateProfileStringA("General", "OwnPatch", "0", ini.c_str());
+                FILE* lg = fopen((dir + "MM6_DX9_launch.log").c_str(), "ab");
+                if (lg) { fprintf(lg, "MM6 DX9 Patch: switched back to GrayFace's by itself - %s (MM6_DX9_patch.log; [General] OwnPatch = 0 now)\r\n", why.c_str()); fclose(lg); }
+                SetOwnPatch(dir);
+                if (crashed) return;                                    // (the patch was the newest thing - nothing else switched off)
+            }
+        }
+    }
     if (!crashed) return;
     std::string cfg = dir + "MM6DX9Bridge.cfg", ini = dir + "MM6_DX9.ini", what;
     std::vector<char> c;
