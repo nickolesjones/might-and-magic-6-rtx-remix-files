@@ -599,7 +599,8 @@ static void AdjustDisplay(int row, int dir) {
     case D_ESCMENU: c.escNewMenu = !c.escNewMenu; break;
     case D_CHARNEW: c.charNew = !c.charNew; break;
     case D_HUDNEW: c.hudNew = !c.hudNew; break;
-    case D_DX9: c.dx9Output = c.dx9Output == 2 ? 1 : 2; break;          // Normal (Direct3D 9) or RTX (RTX Remix)
+    case D_DX9: c.dx9Output = c.dx9Output == 2 ? 1 : 2; Cfg_Save();     // Normal (Direct3D 9) or RTX (RTX Remix)
+        Log("Graphics output set to %s - written to MM6_DX9.ini [General] DirectX9Output=%d (used from the next start)", c.dx9Output == 2 ? "RTX (RTX Remix)" : "Normal (Direct3D 9)", c.dx9Output); break;
     case D_RESTART:
         if (RestartPending()) RestartNow();
         else status = "Nothing waits for a new start.";

@@ -998,7 +998,12 @@ static void SyncIniFiles(const std::string& dir, bool companion) {
     // RTX Remix (Graphics output 2) sees only Direct3D 9: the enhancer's OpenGL window would stay invisible to it, so
     // there its frames always go through Direct3D 9 (into DxWrapper's device, the one Remix captures)
     // 4.2: window or full screen, only Direct3D 9 draws (DirectX9Output 1 or 2; an old 0 becomes 1)
+    // 8.76: launch.exe --rtx / --normal sets the graphics output before the start (a shortcut for each mode)
+    { const char* cl = GetCommandLineA();
+      if (companion && strstr(cl, "--rtx")) WritePrivateProfileStringA("General", "DirectX9Output", "2", ini.c_str());
+      else if (companion && strstr(cl, "--normal")) WritePrivateProfileStringA("General", "DirectX9Output", "1", ini.c_str()); }
     int dxo = companion ? GetPrivateProfileIntA("General", "DirectX9Output", 1, ini.c_str()) : 0;
+    g_syncLog += std::string("Graphics output: ") + (dxo == 2 ? "RTX (RTX Remix's d3d9.dll)" : "Normal (Direct3D 9)") + " - MM6_DX9.ini [General] DirectX9Output=" + std::to_string(dxo) + " (" + ini + ")\r\n";
     if (companion && dxo != 2 && dxo != 1) { dxo = 1; WritePrivateProfileStringA("General", "DirectX9Output", "1", ini.c_str()); g_syncLog += "Graphics output: Direct3D 9 (DirectDraw is no longer used)\r\n"; }
     bool remix = dxo == 2;
     // the 3D world on the graphics card (ddraw.dll, Direct3D 9): the enhancer's frames must come through Direct3D 9 too

@@ -1,4 +1,4 @@
-MM6 DX9 v8.75 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v8.76 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,12 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+RTX MODE: STARTING STRAIGHT INTO IT (8.76)
+  - launch.exe --rtx starts in RTX mode (RTX Remix), launch.exe --normal in the regular Direct3D 9 mode - the
+    setting is written before the start. Make a shortcut to launch.exe and add --rtx after its target.
+  - MM6_DX9_launch.log now always says which graphics output the start used and from which MM6_DX9.ini; MM6_DX9.log
+    says what the game read and when the Graphics output setting was changed and written.
 
 FIXED: THINGS DRAWN OVER WHAT IS IN FRONT OF THEM (8.75)
   - DxWrapper's device had no depth buffer, and the 3D world was then drawn with the depth test switched off -

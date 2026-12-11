@@ -187,6 +187,7 @@ void Cfg_Load() {
     else for (int i = 0; i < g_numActions; i++) c.keyPhys[i] = (uint8_t)RdI("KeyboardBindings", g_actions[i].name, c.keyPhys[i]);
     c.pauseInMenus = RdI("General", "PauseInMenus", c.pauseInMenus);
     c.dx9Output = RdI("General", "DirectX9Output", c.dx9Output); if (c.dx9Output < 1 || c.dx9Output > 2) c.dx9Output = 1;   // 4.2: always Direct3D 9
+    { char lb[256]; snprintf(lb, sizeof lb, "Graphics output read from %s: DirectX9Output=%d (%s)", IniPath().c_str(), c.dx9Output, c.dx9Output == 2 ? "RTX" : "Normal"); Log("%s", lb); }   // (8.76)
     c.gpuDraw = RdI("General", "EnhancerGraphicsCard", c.gpuDraw) ? 1 : 0;
     c.hiHz = RdI("Display", "HighestRefreshRate", c.hiHz) ? 1 : 0;
     c.gpuWorld = RdI("General", "GpuWorld", c.gpuWorld) ? 1 : 0;
