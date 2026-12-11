@@ -1002,6 +1002,7 @@ static WNDPROC stretchPrev = nullptr; static HWND stretchWnd = 0;
 static bool LoadInset(RECT& d, RECT& b); static bool LgOnLoad(); static bool RenderRect(RECT& r); static int LgI4(uint32_t a);
 bool GePresent_GfBox(RECT& r); bool GePresent_NoGeFull(); bool GePresent_NoGeBox(RECT& r);
 static LRESULT CALLBACK StretchProc(HWND h, UINT m, WPARAM w, LPARAM l) {
+    { void GePresent_WindowMessage(UINT m, WPARAM w); GePresent_WindowMessage(m, w); }   // (8.72: textures let go of before DxWrapper's device goes)
     if (m == WM_APP + 77) {                                  // (8.28: the cursor hidden / shown on MM6's own thread)
         static bool hidden = false;
         if (w && !hidden) { hidden = true; ShowCursor(FALSE); SetCursor(NULL); }

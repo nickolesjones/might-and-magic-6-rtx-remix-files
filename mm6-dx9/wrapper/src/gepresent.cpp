@@ -542,6 +542,59 @@ static void DropExtras(IDirect3DDevice9* d, bool release) {
     if (blurDev == d) { drop(blurTex); blurTexSer = 0; }
     if (g_rvDev == d) drop(g_rvTex);
 }
+// 8.72: our textures let go of on DxWrapper's device (regular Direct3D 9 output), guarded: should Windows' d3d9.dll fault
+//  on one (MM6_DX9_crash.log: d3d9.dll writing at 0000000F inside ReleaseAll), the rest are forgotten and the game goes
+//  on - DxWrapper makes a new device and everything is made again on it - instead of the game closing.
+static volatile DWORD g_guardTid = 0; static void* g_guardBuf[5]; static void* g_guardSeh = nullptr; static IDirect3DDevice9* g_guardDev = nullptr;
+static LONG CALLBACK GuardVeh(PEXCEPTION_POINTERS e) {
+    if (!g_guardTid || g_guardTid != GetCurrentThreadId() || e->ExceptionRecord->ExceptionCode != EXCEPTION_ACCESS_VIOLATION) return EXCEPTION_CONTINUE_SEARCH;
+    g_guardTid = 0;
+    ((NT_TIB*)NtCurrentTeb())->ExceptionList = (struct _EXCEPTION_REGISTRATION_RECORD*)g_guardSeh;   // (the frames under us are left)
+    __builtin_longjmp(g_guardBuf, 1);
+}
+static void DropAllOurs(IDirect3DDevice9* d) {
+    DropExtras(d, true);
+    if (sharedTex) { IDirect3DTexture9* t = sharedTex; sharedTex = nullptr; shW = shH = 0; t->Release(); }
+    ReleasePrev(); ReleaseSkyTex();
+    GpuWorld_ReleaseFor(d);
+}
+static void __attribute__((noinline)) GuardedDropAll(IDirect3DDevice9* d) {
+    static PVOID veh = nullptr; if (!veh) veh = AddVectoredExceptionHandler(1, GuardVeh);
+    g_guardDev = d; g_guardSeh = (void*)((NT_TIB*)NtCurrentTeb())->ExceptionList;
+    if (__builtin_setjmp(g_guardBuf) == 0) {
+        g_guardTid = GetCurrentThreadId();
+        DropAllOurs(g_guardDev);
+        g_guardTid = 0;
+        return;
+    }
+    g_guardTid = 0;
+    extern bool g_gwForget;
+    IDirect3DDevice9* dd = g_guardDev;
+    Log("Direct3D 9: Windows' d3d9.dll faulted letting go of one of our textures - the rest are forgotten, the game goes on");
+    g_gwForget = true;
+    sharedTex = nullptr; shW = shH = 0; prevTex = nullptr; skyTex = nullptr; skyTW = skyTH = 0;
+    DropExtras(dd, false); GpuWorld_ReleaseFor(dd);
+    g_gwForget = false;
+}
+static int HeldOn(IDirect3DDevice9* d) {
+    bool ours = d && d == sharedDev;
+    return (ours && sharedTex ? 1 : 0) + (ours && prevTex ? 1 : 0) + (ours && skyTex ? 1 : 0) + (ours ? GpuWorld_HeldRefs(d) + ExtraRefs(d) : 0);
+}
+// 8.72: the window's focus / size changing (DxWrapper lets go of its device and makes a new one then, from its window
+//  procedure): in the regular Direct3D 9 output our textures are let go of first, here on the game's own thread with
+//  the device whole - not from inside DxWrapper's last Release of it, where Windows' d3d9.dll crashed
+static volatile UINT g_wndMsg = 0;
+void GePresent_WindowMessage(UINT m, WPARAM w) {
+    g_wndMsg = m;
+    if (remixMode && g_cfg.dx9Output == 2) return;                    // (RTX Remix: forgotten when it lets go, as before)
+    bool change = m == WM_ACTIVATEAPP || (m == WM_ACTIVATE && LOWORD(w) == WA_INACTIVE) || (m == WM_SIZE && w == SIZE_MINIMIZED) || m == WM_DISPLAYCHANGE;
+    if (!change || !sharedDev) return;
+    int held = HeldOn(sharedDev);
+    if (!held) return;
+    Log("Direct3D 9: the window %s - our %d textures let go of now (made again when drawn), before DxWrapper may let go of its device",
+        m == WM_ACTIVATEAPP ? (w ? "comes back" : "goes to the background") : m == WM_ACTIVATE ? "loses focus" : m == WM_SIZE ? "is minimised" : "changes display mode", held);
+    GuardedDropAll(sharedDev);
+}
 static ULONG STDMETHODCALLTYPE Hk_DevRelease(IDirect3DDevice9* d) {
     static int depth = 0;                                 // (only the game thread draws into this device)
     if (depth) return realDevRelease(d);                // our own releases below come back through here: pass on
@@ -576,11 +629,8 @@ static ULONG STDMETHODCALLTYPE Hk_DevRelease(IDirect3DDevice9* d) {
                 depth--;
                 return realDevRelease(d);
             }
-            Log("%s: DxWrapper lets go of its device - our %d textures go first", g_cfg.dx9Output == 2 ? "RTX Remix" : "Direct3D 9", held);
-            DropExtras(d, true);
-            if (sharedTex) { IDirect3DTexture9* t = sharedTex; sharedTex = nullptr; shW = shH = 0; t->Release(); }
-            ReleasePrev(); ReleaseSkyTex();
-            GpuWorld_ReleaseFor(d);
+            Log("%s: DxWrapper lets go of its device (window message 0x%X) - our %d textures go first", g_cfg.dx9Output == 2 ? "RTX Remix" : "Direct3D 9", g_wndMsg, held);
+            GuardedDropAll(d);
         }
         depth--;
     }

@@ -388,7 +388,13 @@ static void GrassReleaseVB(); static void SkyCubeRelease(); static void BedRelea
 bool g_gwForget = false;
 #define GWREL(x) do { if (!g_gwForget) (x)->Release(); } while (0)
 static size_t texBytesMain = 0;                                       // 5.09: what the presenting device's textures hold in the game's memory
+// 8.72: every ReleaseAll empties the texture cache: anything that kept a Tex* of it (the wildlife pictures, the sky's
+//  fade, the RTX sky dome) held freed memory and drew with released textures - Windows' d3d9.dll crashed later on
+//  (MM6_DX9_crash.log: d3d9.dll writing at 0000000F, letting go of the textures). They look at this count now.
+static volatile unsigned g_texGen = 1;
+namespace wild { static void Forget(bool mainCtx); }
 static void ReleaseAll() {
+    g_texGen++; wild::Forget(C == &ctxMain);
     if (C == &ctxMain) texBytesMain = 0;
     GrassReleaseVB(); SkyCubeRelease(); BedReleaseVB();
     std::map<std::string, Tex> old; old.swap(texCache);
@@ -2359,8 +2365,8 @@ static bool RtxWorldSkyOn() { static int on = -1; if (on < 0) on = GetPrivatePro
 static Tex* SkyDomeTex(int id) {
     static int pct = -1; if (pct < 0) pct = std::max(1, std::min(200, (int)GetPrivateProfileIntA("Display", "RtxSkyBrightness", 60, (ExeDirPath() + "MM6_DX9.ini").c_str())));
     char key[24]; snprintf(key, sizeof key, "skyd:%d:%d", id, pct);
-    static Tex* last = nullptr; static IDirect3DDevice9* lastDev = nullptr;
-    if (lastDev != texDev) { last = nullptr; lastDev = texDev; }
+    static Tex* last = nullptr; static IDirect3DDevice9* lastDev = nullptr; static unsigned lastGen = 0;
+    if (lastDev != texDev || lastGen != g_texGen) { last = nullptr; lastDev = texDev; lastGen = g_texGen; }
     auto it = texCache.find(key);
     if (it != texCache.end() && it->second.ok) { last = &it->second; return last; }
     SkyTex(id);                                                           // (makes it, or asks the worker for it)
@@ -2419,8 +2425,8 @@ static void DrawSkyWorld(IDirect3DDevice9* d, float ex, float ey, float ez) {
         d->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_WRAP); d->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
         // 6.11: a new painted sky (the hour, the weather) fades in over the last one in 6 s instead of a sudden change
         // (added on by a strength: SRCALPHA / ONE, the strength in the texture factor's alpha)
-        static Tex* shown = nullptr; static Tex* fading = nullptr; static DWORD fadeAt = 0; static IDirect3DDevice9* fadeDev = nullptr;
-        if (fadeDev != d) { shown = fading = nullptr; fadeDev = d; }
+        static Tex* shown = nullptr; static Tex* fading = nullptr; static DWORD fadeAt = 0; static IDirect3DDevice9* fadeDev = nullptr; static unsigned fadeGen = 0;
+        if (fadeDev != d || fadeGen != g_texGen) { shown = fading = nullptr; fadeDev = d; fadeGen = g_texGen; }
         if (base != shown) { fading = shown; shown = base; fadeAt = GetTickCount(); }
         float f = std::min(1.0f, (GetTickCount() - fadeAt) / 6000.0f);
         if (f >= 1.0f) fading = nullptr;
@@ -4982,7 +4988,19 @@ static void TreeWorld(IDirect3DDevice9* d, const Bill& b) {
     uint32_t h = Hash3D((uint32_t)(int)b.x * 73856093u ^ (uint32_t)(int)b.y * 19349663u);
     float a = (h & 1023) / 1024.0f * 6.2831853f, ca = cosf(a), sa = sinf(a), s = b.h * (0.92f + ((h >> 10) & 15) / 100.0f);
     D3DMATRIX W = {};
-    W._11 = s * ca; W._12 = s * sa; W._21 = -s * sa; W._22 = s * ca; W._33 = s; W._41 = b.x; W._42 = b.y; W._43 = b.z; W._44 = 1;
+    // 8.72: the tree stands in the ground, as the Enhancer's trees (15_TreeProportions: their roots sunk 2 - 5 % of their
+    //  height): on the lowest ground under its trunk, a little into it - on a slope or a bank the big trees stood on
+    //  their spot's height with their root bulb hanging in the air beside it (trunks that seemed to hang from the leaves)
+    float bz = b.z;
+    if (Rd<int32_t>(mm::INDOOR_OR_OUTDOOR) == 2) {
+        float r = s * 0.06f; double g;
+        const float ox[5] = {0, 1, -1, 0, 0}, oy[5] = {0, 0, 0, 1, -1};
+        for (int k = 0; k < 5; k++) if (o3::GroundAt(b.x + ox[k] * r, b.y + oy[k] * r, g) && g < bz) bz = (float)g;
+        bz -= s * 0.04f;
+        static DWORD said = 0; static float most = 0; most = std::max(most, b.z - bz);
+        if (GetTickCount() - said > 30000) { said = GetTickCount(); Diag("GPU world: trees set into the ground under their trunk (up to %.0f below their spot)", most); most = 0; }
+    }
+    W._11 = s * ca; W._12 = s * sa; W._21 = -s * sa; W._22 = s * ca; W._33 = s; W._41 = b.x; W._42 = b.y; W._43 = bz; W._44 = 1;
     // 6.85: trees sway in the wind - the whole tree bends a little from its foot with the wind (a slow lean in the gusts,
     //  a quicker small rock of its own), the gusts running over the land. [Display] TreeSway = 0 ... 200 (percent, 100)
     int swayPct = std::max(0, std::min(200, DxIni("TreeSway", 100)));
@@ -5522,6 +5540,7 @@ namespace wild {
 struct Frame { Tex* t = nullptr; float w = 0, h = 0, ax = 0, ay = 0; };      // in units of the sheet's reference size
 struct Sheet { std::vector<Frame> f; bool tried = false; };
 static Sheet sheets[2][5];                                                   // (per device: RTX Remix's and our own - the regular picture)
+static void Forget(bool mainCtx) { for (Sheet& sh : sheets[mainCtx ? 0 : 1]) { sh.f.clear(); sh.tried = false; } }   // (8.72: their textures are gone)
 #define birdsS (sheets[C == &ctxMain ? 0 : 1][0])
 #define ducksS (sheets[C == &ctxMain ? 0 : 1][1])
 #define dflyS (sheets[C == &ctxMain ? 0 : 1][2])
@@ -6179,7 +6198,7 @@ static void FireLights(IDirect3DDevice9* d, float ex, float ey, float yaw) {
 //  darken its own sunny side). None at night; faint under clouds, in fog or rain. [Display] SunShadows.
 static IDirect3DTexture9* shTex[2] = {}; static IDirect3DDevice9* shDev[2] = {}; static D3DMATRIX shM[2]; static float shK[2] = {}; static bool shOk[2] = {};
 static int ShadowRefs(IDirect3DDevice9* d) { int n = 0; for (int i = 0; i < 2; i++) if (d && shDev[i] == d && shTex[i]) n++; return n; }
-static void ShadowRelease(IDirect3DDevice9* d) { for (int i = 0; i < 2; i++) if (shDev[i] == d) { if (shTex[i]) shTex[i]->Release(); shTex[i] = nullptr; shDev[i] = nullptr; shOk[i] = false; } }
+static void ShadowRelease(IDirect3DDevice9* d) { for (int i = 0; i < 2; i++) if (shDev[i] == d) { if (shTex[i] && !g_gwForget) shTex[i]->Release(); shTex[i] = nullptr; shDev[i] = nullptr; shOk[i] = false; } }
 static std::vector<wl::Vtx> modelTris; static uint32_t modelSig = 0; static size_t o3Count = 0;
 static void BuildModelTris() {
     int nm = Rd<int32_t>(mm::OUTDOOR + 176); uint32_t mp = Rd<uint32_t>(mm::OUTDOOR + 216);
@@ -8904,6 +8923,8 @@ static bool DrawImpl(IDirect3DDevice9* d, int vx, int vy, int vw, int vh, int fw
             if (C == &ctxMain) {
                 struct Batch { uint64_t sig = 0; std::vector<wl::Vtx> v; DynVB vb; uint32_t ver = 0; DWORD seen = 0; };
                 static std::map<Tex*, Batch> batches; static DWORD frameN = 0; frameN++;
+                static unsigned batchGen = 0;                             // (8.72: keyed by textures let go of since: emptied)
+                if (batchGen != g_texGen) { batchGen = g_texGen; for (auto& kv : batches) if (kv.second.vb.vb && kv.second.vb.dev == d) kv.second.vb.vb->Release(); batches.clear(); }
                 size_t i0 = 0;
                 while (i0 < bills.size()) {
                     size_t i1 = i0; Tex* t = bills[i0].t;

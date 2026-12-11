@@ -1,4 +1,4 @@
-MM6 DX9 v8.71 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v8.72 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,17 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+FIXED: THE CRASH COMING BACK TO THE GAME; TREES STAND IN THE GROUND (8.72)
+  - The crash of 8.71's log was in MM6 DX9's own code letting go of a world texture (ReleaseAll) when DxWrapper let go
+    of its device on coming back to the window. The wildlife pictures (birds, ducks, dragonflies, lilies), the sky's
+    fade-in and the 3D decorations' batches kept pointers to textures that had been let go of and drew with them -
+    they are made again now. On a focus change or a display-mode change (regular Direct3D 9 output) MM6 DX9 lets go of
+    its textures itself first, on the game's thread, and they are made again as drawn (from the texture disk cache).
+    Should Windows' d3d9.dll still fault on one, the rest are left and the game goes on (MM6_DX9.log says so).
+  - The big trees (the Enhancer's tree sizes) stood on their spot's height with their root bulb above the ground -
+    trunks seemed to hang from the leaves. Each tree now stands on the lowest ground under its trunk, 4 % of its height
+    into it, as the Enhancer sinks its trees' roots.
 
 FIXED: THE CRASH WHEN SWITCHING / LEAVING THE WINDOW; SELECT / BACK SWITCHES AGAIN IN THE REGULAR MODE (8.71)
   - The regular Direct3D 9 mode crashed in Windows' d3d9.dll (writing at 0000000F) whenever DxWrapper let go of its
