@@ -1,3 +1,4 @@
+#include <functional>
 // launch.exe - starts Might and Magic VI with the Direct3D 9 / controller layer.
 // The layer (ddraw.dll) is embedded in this exe and is installed next to MM6.exe
 // automatically; any other ddraw.dll already there is kept as ddraw.dll.original.
@@ -1558,6 +1559,81 @@ static void FirstRunSetup(const std::string& dir) {
     }
 }
 
+// 8.85: the Graphics Enhancer retired. Everything of it MM6 DX9 still uses is in MM6_DX9_Assets (taken in by
+//  MakeAssetsFolder; every other Data\MM6GraphicsEnhancer-* file kept in MM6_DX9_Assets\Enhancer); then the Enhancer's
+//  scripts and files are moved out of the game into MM6_DX9_Enhancer_Backup (same folders inside) - nothing deleted.
+//  A file is only moved when MM6 DX9's copy of it is there. [General] RemoveEnhancer = 0 keeps the Enhancer;
+//  RestoreEnhancer = 1 puts every backed-up file back (once).
+static void RetireEnhancer(const std::string& dir) {
+    std::string ini = dir + "MM6_DX9.ini", bk = dir + "MM6_DX9_Enhancer_Backup\\", a = dir + "MM6_DX9_Assets\\";
+    auto lower = [](std::string x) { for (auto& c : x) c = (char)tolower((unsigned char)c); return x; };
+    auto mkdirs = [](const std::string& path) { for (size_t i = 3; i < path.size(); i++) if (path[i] == '\\') CreateDirectoryA(path.substr(0, i).c_str(), NULL); };
+    if (GetPrivateProfileIntA("General", "RestoreEnhancer", 0, ini.c_str())) {
+        int n = 0;
+        std::function<void(const std::string&)> back = [&](const std::string& rel) {
+            WIN32_FIND_DATAA fd; HANDLE h = FindFirstFileA((bk + rel + "*").c_str(), &fd); if (h == INVALID_HANDLE_VALUE) return;
+            do { std::string nm = fd.cFileName; if (nm == "." || nm == "..") continue;
+                 if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) { back(rel + nm + "\\"); continue; }
+                 std::string to = dir + rel + nm; mkdirs(to); if (!Exists(to) && MoveFileExA((bk + rel + nm).c_str(), to.c_str(), 0)) n++;
+            } while (FindNextFileA(h, &fd));
+            FindClose(h);
+        };
+        back("");
+        WritePrivateProfileStringA("General", "RestoreEnhancer", "0", ini.c_str());
+        WritePrivateProfileStringA("General", "RemoveEnhancer", "0", ini.c_str());
+        g_syncLog += "Graphics Enhancer: " + std::to_string(n) + " files put back from MM6_DX9_Enhancer_Backup ([General] RestoreEnhancer; RemoveEnhancer = 0 now - Enhancer = 1 switches it on)\r\n";
+        return;
+    }
+    if (!GetPrivateProfileIntA("General", "RemoveEnhancer", 1, ini.c_str())) return;
+    if (GetPrivateProfileIntA("General", "Enhancer", 0, ini.c_str())) return;              // (switched on: it stays)
+    CreateDirectoryA((a + "Enhancer").c_str(), NULL);
+    int moved = 0, kept = 0, held = 0;
+    auto moveOut = [&](const std::string& rel) {                                            // rel: under the game folder
+        std::string from = dir + rel, to = bk + rel;
+        if (!Exists(from)) return;
+        mkdirs(to); if (Exists(to)) DeleteFileA(to.c_str());
+        if (MoveFileExA(from.c_str(), to.c_str(), MOVEFILE_COPY_ALLOWED)) moved++;
+    };
+    auto list = [&](const std::string& pat) { std::vector<std::string> v; WIN32_FIND_DATAA fd; HANDLE h = FindFirstFileA((dir + pat).c_str(), &fd);
+        if (h != INVALID_HANDLE_VALUE) { do if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) v.push_back(fd.cFileName); while (FindNextFileA(h, &fd)); FindClose(h); } return v; };
+    auto keep = [&](const std::string& from, const std::string& to) {                       // MM6 DX9's own copy (a hard link where it can)
+        if (Exists(to)) return true;
+        if (CreateHardLinkA(to.c_str(), from.c_str(), NULL) || CopyFileA(from.c_str(), to.c_str(), TRUE)) { kept++; return true; }
+        return false;
+    };
+    // the Enhancer's data files: every one kept in MM6_DX9_Assets\Enhancer (its programs left out - MM6 DX9 does not run them)
+    for (auto& nm : list("Data\\MM6GraphicsEnhancer*")) {
+        std::string lo = lower(nm), from = dir + "Data\\" + nm;
+        bool program = lo.size() > 4 && lo.compare(lo.size() - 4, 4, ".dll") == 0;
+        bool lod = lo.find(".lod") != std::string::npos;
+        if (!program && !lod && !keep(from, a + "Enhancer\\" + nm)) { held++; continue; }
+        if (lod) { std::string base = nm; if (lo.size() > 7 && lo.compare(lo.size() - 7, 7, ".mm6dx9") == 0) base = nm.substr(0, nm.size() - 7);
+                   if (!keep(from, a + "Textures\\" + base)) { held++; continue; } }
+        moveOut("Data\\" + nm);
+    }
+    // its other files in Data: the HD archives, weather sounds and pictures, its logs
+    for (const char* pat : {"Data\\zz_MM6GraphicsEnhancer*", "Data\\hd.bitmaps.lod*", "Data\\hd.sprites.lod", "Data\\MM6GE_*"}) for (auto& nm : list(pat)) {
+        std::string lo = lower(nm);
+        if (lo.find(".lod") != std::string::npos) { std::string base = nm; if (lo.size() > 7 && lo.compare(lo.size() - 7, 7, ".mm6dx9") == 0) base = nm.substr(0, nm.size() - 7);
+            if (!keep(dir + "Data\\" + nm, a + "Textures\\" + base)) { held++; continue; } }
+        moveOut("Data\\" + nm);
+    }
+    for (const char* pat : {"Data\\rain*.wav", "Data\\heavyrain*.wav", "Data\\thunder*.wav", "Data\\sandstorm*.wav"}) for (auto& nm : list(pat)) {
+        if (!keep(dir + "Data\\" + nm, a + "Sounds\\" + nm)) { held++; continue; }
+        moveOut("Data\\" + nm);
+    }
+    for (const char* nm : {"stormmist.pgm", "sandstorm_overlay.ppm"}) moveOut(std::string("Data\\") + nm);
+    // its scripts: the loader, the title overlay, its menu and every module (the 3D objects' data is in MM6_DX9_Assets\Objects)
+    bool objectsKept = true;
+    for (auto& nm : list("Scripts\\Modules\\MM6GE_36_*3DData.lua")) objectsKept = objectsKept && Exists(a + "Objects\\" + nm);
+    if (objectsKept) {
+        for (const char* f : {"Scripts\\General\\MM6GraphicsEnhancer.lua", "Scripts\\General\\MM6GraphicsEnhancer.lua.off", "Scripts\\General\\MM6GraphicsEnhancerTitleOverlay.lua", "Scripts\\Global\\MM6GraphicsEnhancerMenu.lua"}) moveOut(f);
+        for (auto& nm : list("Scripts\\Modules\\MM6GE_*")) moveOut("Scripts\\Modules\\" + nm);
+    } else held++;
+    WritePrivateProfileStringA("Setup", "EnhancerNotice", "1", ini.c_str());               // (no "not installed" note for it)
+    if (moved || held) g_syncLog += "Graphics Enhancer retired: " + std::to_string(moved) + " of its files moved to MM6_DX9_Enhancer_Backup, " + std::to_string(kept) + " kept for MM6 DX9 in MM6_DX9_Assets" +
+        (held ? ", " + std::to_string(held) + " left where they are (MM6 DX9's copy could not be made)" : "") + " - [General] RestoreEnhancer = 1 puts them back\r\n";
+}
 // 8.46: the folder for assets the player adds (MM6 DX9 brings no sound or picture files of its own): made once, with a
 //  note of what goes where
 static void MakeAssetsFolder(const std::string& dir) {
@@ -1702,6 +1778,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmdIn, int) {
     bool companion = Exists(dir + "MM6patch.dll") && GetPrivateProfileIntA("General", "Mode", 0, (dir + "MM6_DX9.ini").c_str()) != 1;
     SyncIniFiles(dir, companion);
     MakeAssetsFolder(dir);
+    RetireEnhancer(dir);                                               // (8.85)
     bool modeSet = SetGameDisplayMode(dir + "MM6_DX9.ini", companion);
     WriteSyncLog(dir);
     FILETIME logBefore = FileTimeOf(dir + "ErrorLog.txt");

@@ -432,7 +432,7 @@ static Pic pics[2]; static const char* names[2] = {"Title16x9.bin", "Segue16x9.b
 static IDirect3DTexture9* tex = nullptr; static IDirect3DDevice9* texDev = nullptr; static int texFor = -1;
 static bool Load(int i) {
     Pic& P = pics[i]; if (P.tried) return P.ok; P.tried = true;
-    std::string a = ExeDirPath() + "MM6_DX9_Assets\\Menus\\" + names[i], b = ExeDirPath() + "Data\\MM6GraphicsEnhancer-" + names[i];
+    std::string a = ExeDirPath() + "MM6_DX9_Assets\\Menus\\" + names[i], b = GeData(std::string("MM6GraphicsEnhancer-") + names[i]);
     FILE* f = fopen(a.c_str(), "rb"); if (!f) f = fopen(b.c_str(), "rb"); if (!f) return false;
     fseek(f, 0, SEEK_END); long n = ftell(f); fseek(f, 0, SEEK_SET);
     std::vector<uint8_t> d; if (n > 0 && n < (32 << 20)) { d.resize(n); if (fread(d.data(), 1, n, f) != (size_t)n) d.clear(); } fclose(f);

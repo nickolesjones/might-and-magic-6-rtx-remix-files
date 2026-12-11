@@ -109,7 +109,7 @@ static bool LFind(MappedLod& L, const std::string& name, const uint8_t*& r, uint
 static std::string AssetPath(const char* sub, const char* name, const char* geName) {
     std::string a = ExeDirPath() + "MM6_DX9_Assets\\" + sub + "\\" + name;
     if (GetFileAttributesA(a.c_str()) != INVALID_FILE_ATTRIBUTES) return a;
-    return ExeDirPath() + "Data\\" + geName;
+    return GeData(geName);
 }
 static void OpenLod(MappedLod& L, const char* name) {
     if (L.tried) return;

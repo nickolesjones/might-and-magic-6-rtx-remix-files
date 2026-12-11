@@ -43,6 +43,7 @@ std::string Find(const char* name) {
     std::string a = ExeDirPath() + "MM6_DX9_Assets\\Sounds\\" + name, b = ExeDirPath() + "Data\\" + name;
     if (GetFileAttributesA(a.c_str()) != INVALID_FILE_ATTRIBUTES) return a;
     if (GetFileAttributesA(b.c_str()) != INVALID_FILE_ATTRIBUTES) return b;
+    b = GeData(name); if (GetFileAttributesA(b.c_str()) != INVALID_FILE_ATTRIBUTES) return b;   // (8.85)
     return "";
 }
 // ---- 8.55: one mixer. Each waveOut stream used to have its own volume set on it - but since Windows Vista a waveOut

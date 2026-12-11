@@ -1,4 +1,4 @@
-MM6 DX9 v8.84 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v8.85 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -5380,6 +5380,24 @@ BUILDING FROM SOURCE
     src/forward.cpp    pass-through of ddraw.dll's internal exports
     lua/MM6DX9Bridge.lua  MMExtension script for the Graphics tab
     launcher/       launch.exe (embeds bin/ddraw.dll and the bridge script)
+==== v8.85 - the Graphics Enhancer retired ====
+- At the next start launch.exe makes MM6 DX9 stand alone:
+  - Everything of the Enhancer MM6 DX9 uses is in MM6_DX9_Assets: HD textures and sprites
+    (Textures), grass, reeds and wildlife (World), the 3D buildings and objects (Objects),
+    weather and shore sounds (Sounds), HUD and menu pictures (Hud, Menus); every other
+    file of its Data folder in MM6_DX9_Assets\Enhancer. Hard links where the drive allows
+    (no second copy on the disk).
+  - Then the Enhancer's scripts (its loader, menu, title overlay and all MM6GE_ modules),
+    its Data files, HD archives and weather files are moved out of the game into
+    MM6_DX9_Enhancer_Backup (same folders inside). Nothing is deleted. A file is only moved
+    when MM6 DX9's copy of it is there.
+  - MM6_DX9_launch.log says how many files were moved / kept.
+- Its art and models are DharmaCore's work: they stay on your PC only, in MM6 DX9's folder;
+  the MM6 DX9 download does not contain them.
+- [General] RestoreEnhancer=1 in MM6_DX9.ini puts every file back (once);
+  RemoveEnhancer=0 keeps the Enhancer where it is.
+- GrayFace's patch, MMExtension and the separate geometry-fix / limit scripts stay.
+
 ==== v8.84 - snowfall and sand storms without the Enhancer ====
 - Compared every Graphics Enhancer module with MM6 DX9. The one feature still missing
   without it: weather on the snow and desert maps (they had none - MM6 DX9's own weather

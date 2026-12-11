@@ -33,7 +33,7 @@ inline std::vector<uint8_t> ReadAll(const std::string& p) {
 // name: the Enhancer's name without its "MM6GraphicsEnhancer-" (e.g. "Spell-fire001.kic")
 inline bool Load(const std::string& name, Pic& a) {
     std::vector<uint8_t> f = ReadAll(ExeDirPath() + "MM6_DX9_Assets\\Hud\\" + name);
-    if (f.empty()) f = ReadAll(ExeDirPath() + "Data\\MM6GraphicsEnhancer-" + name);
+    if (f.empty()) f = ReadAll(GeData("MM6GraphicsEnhancer-" + name));
     auto u16 = [&](size_t o) -> int { return o + 2 <= f.size() ? f[o] | f[o + 1] << 8 : -1; };
     auto u32 = [&](size_t o) -> long long { return o + 4 <= f.size() ? (long long)(f[o] | f[o + 1] << 8 | f[o + 2] << 16 | (uint32_t)f[o + 3] << 24) : -1; };
     a = Pic();

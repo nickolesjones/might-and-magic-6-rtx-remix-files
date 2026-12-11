@@ -241,6 +241,13 @@ bool GpuWorld_SkyImage(const uint32_t** px, int* w, int* h, unsigned* serial);  
 struct IDirect3DDevice9; struct IDirect3DTexture9;
 bool GpuWorld_DrawSkyScreen(IDirect3DDevice9* d, IDirect3DTexture9* mask, float fx0, float fy0, float fx1, float fy1);   // 6.03
 std::string ExeDirPath();
+// 8.85: a Graphics Enhancer file that was in Data\ - there, else where the launcher keeps it once the Enhancer is retired
+//  (MM6_DX9_Assets\Enhancer\, the same name)
+inline std::string GeData(const std::string& file) {
+    std::string a = ExeDirPath() + "Data\\" + file;
+    if (GetFileAttributesA(a.c_str()) != INVALID_FILE_ATTRIBUTES) return a;
+    return ExeDirPath() + "MM6_DX9_Assets\\Enhancer\\" + file;
+}
 // diag.cpp: MM6_DX9_render.log (always written in companion mode)
 enum { DR_GDI, DR_KEY, DR_WORLD, DIAG_REASONS };
 struct DiagCounters {
