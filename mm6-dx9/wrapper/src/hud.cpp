@@ -23,6 +23,7 @@ bool hIngame = false, hClassic = false; DWORD hLastData = 0;
 std::string hMap;
 struct Dot { int x, y, hostile; };
 std::vector<Dot> hMons;
+struct Hire { int pic = 0; std::string name; }; std::vector<Hire> hHire;   // (8.60: the hirelings)
 
 std::vector<std::string> Split(const std::string& l, char c) {
     std::vector<std::string> v; size_t a = 0;
@@ -37,7 +38,7 @@ bool Load() {
     if (!Gfx_HudData(t, seq)) return false;
     if (seq == hSeq) return false;
     hSeq = seq; hLastData = GetTickCount();
-    hMons.clear();
+    hMons.clear(); hHire.clear();
     for (const std::string& l : Split(t, '\n')) {
         auto v = Split(l, '\t');
         if (v.empty()) continue;
@@ -49,6 +50,7 @@ bool Load() {
             HHero& p = hh[i]; p.ok = true; p.name = S(v, 2); p.cls = I(v, 3); p.hp = I(v, 4); p.fhp = std::max(1, I(v, 5));
             p.sp = I(v, 6); p.fsp = I(v, 7); p.cond = S(v, 8); p.ready = I(v, 9); p.face = I(v, 10); p.expr = I(v, 11); p.exprT = I(v, 12);
         } else if (v[0] == "M") hMons.push_back({I(v, 1), I(v, 2), I(v, 3)});
+        else if (v[0] == "R") hHire.push_back({I(v, 2), S(v, 3)});
     }
     return true;
 }
@@ -190,6 +192,8 @@ double Margin() { return std::max(0.0, (gWu - 640) / 2); }
 const double BAR_T = 416, BAR_B = 480, MAP_W = 172, MAP_H = 172, BTN_W = 120, BTN_H = 24;
 double HeroX(int i) { return Margin() + 62 + i * 128; }        // the portrait's centre
 const double HERO_Y = 449, HERO_R = 21;
+const double HIRE_Y = 446, HIRE_R = 11;                       // (8.60: between the last hero and the gold)
+double HireX(int i) { return Margin() + 562 + i * 25; }
 double mapSpan = 4600;                                         // world units from the minimap's middle to its edge
 double MapCX() { return gWu - 92; } const double MAP_CY = 72, MAP_R = 56;
 
@@ -250,8 +254,11 @@ void DrawBar() {
         if (!f) f = GetPic(emblems[std::max(0, std::min(5, p.cls / 3))]);
         BlitCircle(w, f, HeroX(i), HERO_Y, HERO_R - 2);
     }
+    // 8.60: the hirelings (the Enhancer's 34_Hirelings): their portraits in small gold rings between the heroes and the gold
+    for (size_t i = 0; i < hHire.size() && i < 2; i++) { char b[16]; snprintf(b, sizeof b, "npc%03d", hHire[i].pic); const Pic* f = GetPic(b); if (f) BlitCircle(w, f, HireX((int)i), HIRE_Y, HIRE_R - 1.5); }
     XFORM xf = {(float)(gS / K), 0, 0, (float)(gS / K), (float)(-w.ox * gS), (float)(-w.oy * gS)}; SetWorldTransform(dc, &xf);
     std::vector<uint32_t> keep(w.px, w.px + (size_t)w.w * w.h2);
+    for (size_t i = 0; i < hHire.size() && i < 2; i++) GoldRing(dc, HireX((int)i), HIRE_Y, HIRE_R, 2.5);
     for (int i = 0; i < 4; i++) {
         double cx = HeroX(i); bool s = i == hCur;
         GoldRing(dc, cx, HERO_Y, HERO_R, s ? 5 : 4);
@@ -765,3 +772,6 @@ void Hud_Crosshair(bool on) {
     Opaque(wCross);
     Publish(6, wCross, (W - wCross.w) / 2, (H - wCross.h2) / 2);
 }
+
+// (8.60, gpuworld.cpp) the map's file name as the bridge gives it (lower case)
+std::string Hud_MapName() { std::string n = hMap; for (char& c : n) c = (char)tolower((unsigned char)c); return n; }

@@ -1,4 +1,4 @@
-MM6 DX9 v8.59 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v8.60 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,20 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+HIRELINGS ON THE HUD, THE ENHANCER'S TERRAIN FIXES AND FIREPLACE FIRES (8.60)
+  - The hirelings (the Enhancer's 34_Hirelings): their portraits in small gold rings on the HUD, between the last
+    hero and the gold.
+  - The Enhancer's terrain fixes (49_TerrainFixes), without it: two broken spots of MM6's outdoor height maps are
+    corrected as the map loads - the needle sticking into the sky beside Castle Ironfist, and the tall cone island in
+    New Sorpigal's south-east sea made a low rocky one. The ground, walking and collision alike; only where the map
+    still holds MM6's original heights (a map changed by another mod is left alone).
+  - Fireplace fires (66_FireplaceFire): in the dungeons whose camp fires stand in a fireplace (d02, d03, d07, d10,
+    d17, t7) logs burn on an ash bed instead of the camp fire's ring of stones (the Enhancer's HD pictures), and the
+    fires of d02 and t7 that sat a little below their hearth stand on it. Settings > Enhancer > Fireplace fires.
+  - The Enhancer's book (quests, notes, maps, calendar) was redrawn by MM6 DX9 already (8.22); its field of view is
+    the one piece not taken over: MM6 DX9's clicks on the world follow MM6's own view, and a wider view would have
+    to move them too - left for later.
 
 THE ENHANCER'S HUD EXTRAS ON MM6 DX9'S OWN HUD: SPELLS, THE DAY / NIGHT DIAL, THE INDOOR MINIMAP (8.59)
   - The party's spells as small ivory medallions hanging at the lower left of the minimap's gold ring (the Enhancer's

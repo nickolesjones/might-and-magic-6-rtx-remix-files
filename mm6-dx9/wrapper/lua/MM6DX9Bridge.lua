@@ -762,6 +762,13 @@ local function dumpHud()
 				(pl.RecoveryDelay or 0) <= 0 and 1 or 0, pl.Face or 0, ex, et)
 		end
 	end
+	-- (8.60: the hirelings - their portraits on the HUD)
+	pcall(function()
+		for i = 1, 2 do
+			local h = Party.HiredNPC[i]
+			if h and h.Exist then add("R", i, h.Pic or 0, Party.HiredNPCName and Party.HiredNPCName[i] or h.Name or "") end
+		end
+	end)
 	pcall(function()
 		local px, py = Party.X, Party.Y
 		local n = 0
@@ -2311,3 +2318,31 @@ local function houseFeedMenu() if i4[0x4BCDD8] == 21 then local t = os.clock(); 
 menuFeed = houseFeedMenu
 pcall(hsHook)   -- (8.40: MM6's text drawing caught from the start - Create Party comes before any house)
 function events.BeforeDraw() step(); houseFeedMenu() end
+
+-- 8.60: standing alone - the Enhancer's terrain fixes (49_TerrainFixes): single broken spots of MM6's outdoor height maps,
+--  corrected right after the map loads (the ground, walking and collision alike). Each fix only where every vertex still
+--  holds MM6's original value (a map changed by another mod is left alone). With the Enhancer installed it does this itself.
+do
+	local g = io.open(AppPath .. "Scripts\\General\\MM6GraphicsEnhancer.lua", "r")
+	if g then g:close() else
+		local FIXES = {
+			["outd3.odm"] = {{31, 87, 250, 0}},                -- Castle Ironfist: a needle into the sky beside the castle
+			["oute3.odm"] = {                                 -- New Sorpigal: the cone island in the south-east sea, made a low rocky one
+				{100, 102, 29, 6}, {100, 103, 40, 9}, {100, 104, 29, 6}, {101, 101, 49, 12}, {101, 102, 80, 23}, {101, 103, 90, 27},
+				{101, 104, 80, 23}, {102, 102, 110, 36}, {102, 103, 120, 41}, {102, 104, 110, 36}, {103, 102, 120, 41}, {103, 103, 127, 44},
+				{103, 104, 120, 41}, {103, 105, 90, 27}, {103, 106, 40, 9}, {104, 102, 110, 36}, {104, 103, 120, 41}, {104, 104, 110, 36},
+				{104, 105, 80, 23}, {105, 102, 80, 23}, {105, 103, 90, 27}, {105, 104, 80, 23}, {106, 102, 29, 6}, {106, 103, 40, 9},
+			},
+		}
+		function events.AfterLoadMap()
+			pcall(function()
+				if not (Map.IsOutdoor and Map.IsOutdoor()) then return end
+				local fix = FIXES[string.lower(tostring(Map.Name or ""))]
+				if not fix then return end
+				local hm = Map.HeightMap
+				for _, v in ipairs(fix) do if hm[v[1]][v[2]] ~= v[3] then return end end
+				for _, v in ipairs(fix) do hm[v[1]][v[2]] = v[4] end
+			end)
+		end
+	end
+end

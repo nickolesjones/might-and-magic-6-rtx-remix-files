@@ -129,6 +129,7 @@ static const EnhRow enhRows[] = {
     {"FireLight", "Light around fires", 2, {"Off", "On"}, {0, 1}, 1, true, "A warm flickering glow around campfires, cook fires, braziers and torches, stronger the darker it is, and rising sparks. Regular picture only."},
     {"LensFlare", "Lens flare", 2, {"Off", "On"}, {0, 1}, 1, true, "The sun's flare when it is in view and not hidden. Regular picture only."},
     {"RegularViewScale", "RTX mode's regular picture", 4, {"50 %", "75 %", "100 % (sharpest)", "35 % (fastest)"}, {50, 75, 100, 35}, 75, true, "Select / Back in RTX mode shows the world drawn the regular way on the graphics card: its size against the window (it goes to RTX Remix every frame)."},
+    {"FireplaceFire", "Fireplace fires", 2, {"Camp fires", "Fireplace logs"}, {0, 1}, 1, true, "In the dungeons whose camp fires stand in a fireplace (d02, d03, d07, d10, d17, t7): logs burning on an ash bed instead of the ring of stones."},
     {"Wildlife", "Wildlife", 2, {"Off", "On"}, {0, 1}, 1, true, "Sparrows on the ground and crossing the sky, ducks on ponds and rivers, dragonflies at the reeds, now and then a whale at sea - by day, with their sounds. The water lilies stay."},
     {"NightLook", "Night", 4, {"MM6's original", "Dark", "Medium", "Bright"}, {0, 1, 2, 3}, 2, true, "How dark the night is in MM6's own (regular) picture. RTX Remix has its own night."},
 };

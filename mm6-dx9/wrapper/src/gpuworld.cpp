@@ -4311,6 +4311,7 @@ static int Octant(float ex, float ey, float ox, float oy, int dir) {
     return (((dir - a + 128) % 2048 + 2048) % 2048) >> 8;
 }
 // (8.51) a sprite picture by its name - the Enhancer's flame-only frames (HD sprite archive), else MM6's own archive
+std::string Hud_MapName();
 static Tex* SpriteTexNamed(const std::string& nameIn, int pal) {
     std::string name = wl::Lower(nameIn), key = "s:" + name;
     if (pal > 0 && pal < 1000) key += "#" + std::to_string(pal); else pal = 0;
@@ -4479,6 +4480,16 @@ static void CollectSprites(float ex, float ey) {
             if (SftPick(Get<int16_t>(d + 72), t32 + i * 7, g_cfg.sprites3D ? 0 : Octant(ex, ey, x, y, Get<int32_t>(s + 0x10)), b)) { b.x = x; b.y = y; b.z = z; b.pid = i << 3 | 5;
                 { char pn[13] = {}; uint32_t pe = mm::SPRITES_LOD + 0x23C + b.si * 0x28; if (b.si >= 0 && Readable((void*)(uintptr_t)pe, 12)) { memcpy(pn, (void*)(uintptr_t)pe, 12);
                     float k = trees::Scale(i, pn, x, y); if (k != 1) { b.w *= k; b.h *= k; } } }   // (8.56: the Enhancer's tree sizes)
+                // 8.60: the Enhancer's fireplace fire (66_FireplaceFire): in the dungeons whose camp fires stand in a fireplace,
+                //  logs burning on an ash bed instead of the camp fire's ring of stones (same canvas, same size); the fires
+                //  of d02 and t7 set a little below their hearth stand on it
+                { static std::string fpMap; static bool fp = false; std::string mn = Hud_MapName();
+                  if (mn != fpMap) { fpMap = mn; fp = mn == "d02.blv" || mn == "d03.blv" || mn == "d07.blv" || mn == "d10.blv" || mn == "d17.blv" || mn == "t7.blv"; }
+                  if (fp && DxIni("FireplaceFire", 1)) { char pn2[13] = {}; uint32_t pe2 = mm::SPRITES_LOD + 0x23C + b.si * 0x28;
+                    if (b.si >= 0 && Readable((void*)(uintptr_t)pe2, 12)) { memcpy(pn2, (void*)(uintptr_t)pe2, 12); std::string n2 = wl::Lower(pn2);
+                      if (n2.size() == 8 && n2.compare(0, 6, "cmpfyr") == 0) { char kn[16]; snprintf(kn, sizeof kn, "kamin%s", n2.c_str() + 6); if (Tex* kt = SpriteTexNamed(kn, 0)) b.t = kt;
+                        if (mn == "d02.blv" && (int)x == 15991 && (int)y == -18592) b.z = 760;
+                        if (mn == "t7.blv" && (((int)x == -1536 && (int)y == 2272) || ((int)x == -1024 && (int)y == -4064))) b.z = 8; } } } }
                 if (o3::On()) if (o3::Kind* k = o3::KindOf((const char*)d)) if ((!k->torch || Rd<int32_t>(mm::INDOOR_OR_OUTDOOR) == 1) && o3::Ready(*k)) {     // (8.48: the Enhancer's 3D object instead of the picture)
                     int dir = Get<int32_t>(s + 0x10) & 2047;
                     struct o3::Place pl{i, x, y, k->onWater ? 0.0f : z, k->turn ? ((int)floorf(dir / 512.0f + 0.5f)) & 3 : 0, k};
