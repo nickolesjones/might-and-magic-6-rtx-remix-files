@@ -880,9 +880,34 @@ static bool BlitShared(const void* bits, const BITMAPINFO* bmi, int sx, int sy, 
         d->SetFVF(D3DFVF_XYZRHW | D3DFVF_TEX1);
         d->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE); d->SetRenderState(D3DRS_ALPHATESTENABLE, FALSE);
         d->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA); d->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
+        // 8.56: Select / Back in RTX mode - the regular picture (the world drawn on the graphics card without ray tracing)
+        //  over RTX Remix's whole world box, the interface over it
+        bool GpuWorld_RegularImage(int fw, int fh, const uint32_t** px, int* w, int* h, unsigned* serial);
+        const uint32_t* rpx; int rvw, rvh; unsigned rser; bool regPic = false;
+        if (GpuWorld_RegularImage((int)(x1 - x0 + 1), (int)(y1 - y0 + 1), &rpx, &rvw, &rvh, &rser)) {
+            static IDirect3DTexture9* rvTex = nullptr; static int rtw = 0, rth = 0; static IDirect3DDevice9* rvDev = nullptr;
+            if (rvDev != d || rtw != rvw || rth != rvh) { if (rvTex && rvDev == d) rvTex->Release(); rvTex = nullptr; rvDev = d; rtw = rth = 0;
+                if (SUCCEEDED(d->CreateTexture(rvw, rvh, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &rvTex, NULL))) { rtw = rvw; rth = rvh; } else rvTex = nullptr; }
+            D3DLOCKED_RECT rl;
+            if (rvTex && SUCCEEDED(rvTex->LockRect(0, &rl, NULL, 0))) {
+                for (int yy = 0; yy < rvh; yy++) memcpy((uint8_t*)rl.pBits + (size_t)yy * rl.Pitch, rpx + (size_t)yy * rvw, (size_t)rvw * 4);
+                rvTex->UnlockRect(0);
+                struct RV { float x, y, z, rhw, u, v; };
+                RV qv[4] = {{x0 - 0.5f, y0 - 0.5f, 0.5f, 1, 0, 0}, {x1 + 0.5f, y0 - 0.5f, 0.5f, 1, 1, 0}, {x0 - 0.5f, y1 + 0.5f, 0.5f, 1, 0, 1}, {x1 + 0.5f, y1 + 0.5f, 0.5f, 1, 1, 1}};
+                d->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE);
+                d->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_SELECTARG1); d->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_TEXTURE);
+                d->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_SELECTARG1); d->SetTextureStageState(0, D3DTSS_ALPHAARG1, D3DTA_TEXTURE);
+                d->SetSamplerState(0, D3DSAMP_MINFILTER, D3DTEXF_LINEAR); d->SetSamplerState(0, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR);
+                d->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP); d->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
+                d->SetTexture(0, rvTex); d->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, qv, sizeof(RV));
+                d->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE);
+                d->SetTexture(0, sharedTex); d->SetSamplerState(0, D3DSAMP_MINFILTER, f); d->SetSamplerState(0, D3DSAMP_MAGFILTER, f);
+                regPic = true;
+            }
+        }
         // 5.97: the painted sky first (where nothing stands in front of it, soft at the edges), the interface over it
         const uint32_t* spx; int skw, skh; unsigned sser;
-        if (skyOver && GpuWorld_SkyImage(&spx, &skw, &skh, &sser)) {
+        if (!regPic && skyOver && GpuWorld_SkyImage(&spx, &skw, &skh, &sser)) {
             if (!skyTex || skyTW != skw || skyTH != skh) {
                 ReleaseSkyTex();
                 if (SUCCEEDED(d->CreateTexture(skw, skh, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &skyTex, NULL))) { skyTW = skw; skyTH = skh; skyTSerial = 0; }

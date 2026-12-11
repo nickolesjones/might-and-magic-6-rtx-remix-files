@@ -376,6 +376,7 @@ static Ctx* C = &ctxMain;
 static D3DCOLOR rsClear; static DWORD rsClearAt;
 static int skyPassMode = 0;   // 5.95: 0 normal; 1 the world without its sky (cleared to pure magenta); 2 the sky alone
 static bool drawLit = false;                                          // RTX Remix's lights (the presenting device only)
+static bool regPass = false;                                          // (8.56: drawing the regular picture of RTX mode on our own device)
 
 // Everything is taken out of the lists first and only then released: each Release of a texture releases a device
 // reference, which comes back through the device's (hooked) Release - the lists must already be empty then (4.3: a
@@ -4338,6 +4339,72 @@ static bool FlameFrame(o3::Kind& k, Bill& b, int sft) {
     if (k.torch) b.z += std::max(0.0f, fullH - t->uh * sc);           // (the flame: the top of the torch picture - 74 above its foot)
     return true;
 }
+// ---- 8.56: the Enhancer's tree proportions (15_TreeProportions): its HD trees at their real size - each kind up to its
+//  own maximum (1.6 - 4 times MM6's size), every tree 80 - 100 % of that by its place (the same tree always the same
+//  size); next to houses and other structures MM6's size (a big tree would grow into them), beside a cobblestone road
+//  only as big as keeps its roots off the road. Only the picture: where you walk does not change. [Display] LargeTrees.
+namespace trees {
+struct Prof { const char* n; float maxF, foot; };
+static const Prof profs[] = {{"tree01", 4.0f, 44}, {"tree02", 2.4f, 44}, {"tree03", 1.6f, 18}, {"tree04", 1.6f, 42}, {"tree05", 2.7f, 32}, {"tree19", 4.0f, 12},
+    {"tree27", 4.0f, 18}, {"tree28", 4.0f, 22}, {"tree17", 4.0f, 26}, {"swptree4", 2.5f, 122}, {"tree07", 2.5f, 32}, {"tree14", 2.5f, 30}, {"tree10", 3.0f, 33},
+    {"tree13", 2.5f, 39}, {"tree15", 2.5f, 23}, {"tree21", 3.5f, 31}, {"tree25", 4.0f, 9}, {"tree18", 4.0f, 9}, {"swptree1", 3.5f, 30}, {"swptree2", 2.5f, 68},
+    {"swptree3", 3.0f, 108}, {"snotre01", 4.0f, 10}, {"snotre03", 4.0f, 10}, {"snotre05", 4.0f, 9}, {"stump5a", 2.0f, 43}};
+static const Prof* Find(const char* pic) { char n[13] = {}; for (int i = 0; i < 12 && pic[i]; i++) n[i] = (char)tolower((unsigned char)pic[i]); for (const Prof& p : profs) if (!strcmp(n, p.n)) return &p; return nullptr; }
+// road segments per tile (relative to the tile's middle), from the tiles' names (drsr / grsr / grrd / drrd + NS, EW, N_E ...)
+static std::vector<std::vector<std::array<float, 4>>> roads; static uint32_t roadSig = 0;
+static void Roads() {
+    uint32_t tm = Rd<uint32_t>(mm::OUTDOOR + 184); int nTiles = Rd<int32_t>(mm::TILEBIN); uint32_t tiles = Rd<uint32_t>(mm::TILEBIN + 4);
+    uint32_t sig = tm ^ (uint32_t)nTiles * 31 ^ tiles; if (sig == roadSig && roads.size() == 16384) return; roadSig = sig; roads.assign(16384, {});
+    if (!Readable((void*)(uintptr_t)tm, 16384) || nTiles <= 0 || !Readable((void*)(uintptr_t)tiles, (size_t)nTiles * 0x1A)) return;
+    int16_t offs[4]; for (int i = 0; i < 4; i++) offs[i] = Rd<int16_t>(mm::OUTDOOR + 162 + 4 * i);
+    const uint8_t* tl = (const uint8_t*)(uintptr_t)tm;
+    for (int i = 0; i < 16384; i++) {
+        int idx = wl::TileIndex(tl[i], offs); if (idx < 0 || idx >= nTiles) continue;
+        char nm[17] = {}; memcpy(nm, (const uint8_t*)(uintptr_t)tiles + idx * 0x1A, 16); std::string n = wl::Lower(nm);
+        if (n.size() < 6) continue; std::string pre = n.substr(0, 4), rest = n.substr(4);
+        if (pre != "drsr" && pre != "grsr" && pre != "grrd" && pre != "drrd") continue;
+        static const std::map<std::string, std::string> con = {{"cros", "NESW"}, {"ns", "NS"}, {"ew", "EW"}, {"n_e", "NE"}, {"n_w", "NW"}, {"s_e", "SE"}, {"s_w", "SW"},
+            {"ns_e", "NSE"}, {"ns_w", "NSW"}, {"ew_n", "EWN"}, {"ew_s", "EWS"}, {"ncap", "S"}, {"ecap", "W"}, {"scap", "N"}, {"wcap", "E"}};
+        auto it = con.find(rest); if (it == con.end()) continue;
+        const std::string& c = it->second; auto& sg = roads[i];
+        auto mid = [](char e, float& x, float& y) { x = e == 'E' ? 256.f : e == 'W' ? -256.f : 0.f; y = e == 'N' ? 256.f : e == 'S' ? -256.f : 0.f; };
+        if (c.size() == 2 && (c[0] == 'N' || c[0] == 'S') && (c[1] == 'E' || c[1] == 'W')) {
+            float sx = c[1] == 'E' ? 1.f : -1.f, sy = c[0] == 'N' ? 1.f : -1.f, lx = 0, ly = 0;
+            for (int k = 0; k <= 6; k++) { float t = k * 3.14159265f / 12, x = sx * 256 - 256 * sx * cosf(t), y = sy * 256 - 256 * sy * sinf(t); if (k) sg.push_back({lx, ly, x, y}); lx = x; ly = y; }
+        } else for (char e : c) { float x, y; mid(e, x, y); sg.push_back({0, 0, x, y}); }
+    }
+}
+static float RoadEdge(float x, float y) {                                  // distance to the nearest road's edge, or 1e9
+    Roads(); int gx = 64 + (int)floorf(x / 512), gy = 63 - (int)floorf(y / 512); float best = 1e9f;
+    for (int ty = gy - 1; ty <= gy + 1; ty++) for (int tx = gx - 1; tx <= gx + 1; tx++) {
+        if (tx < 0 || ty < 0 || tx > 127 || ty > 127) continue;
+        float cx = (tx - 64) * 512.f + 256, cy = (63 - ty) * 512.f + 256;
+        for (auto& s : roads[ty * 128 + tx]) { float ax = s[0], ay = s[1], dx = s[2] - ax, dy = s[3] - ay, l = dx * dx + dy * dy, t = 0, px = x - cx, py = y - cy;
+            if (l > 0) { t = ((px - ax) * dx + (py - ay) * dy) / l; t = t < 0 ? 0 : t > 1 ? 1 : t; }
+            float ex = px - ax - t * dx, ey = py - ay - t * dy; best = std::min(best, sqrtf(ex * ex + ey * ey)); }
+    }
+    return best >= 1e9f ? 1e9f : best - 135;
+}
+static bool NearStructure(float x, float y) {
+    int nm = Rd<int32_t>(mm::OUTDOOR + 176); uint32_t mp = Rd<uint32_t>(mm::OUTDOOR + 216);
+    if (nm <= 0 || nm > 2000 || !Readable((void*)(uintptr_t)mp, (size_t)nm * 0xBC)) return false;
+    for (int i = 0; i < nm; i++) { const uint8_t* b = (const uint8_t*)(uintptr_t)mp + (size_t)i * 0xBC;
+        if (x > Get<int32_t>(b + 0x7C) - 269 && x < Get<int32_t>(b + 0x88) + 269 && y > Get<int32_t>(b + 0x80) - 269 && y < Get<int32_t>(b + 0x8C) + 269) return true; }
+    return false;
+}
+static std::map<int, float> memo; static uint32_t memoSig = 0;
+static float Scale(int si, const char* pic, float x, float y) {
+    if (!DxIni("LargeTrees", 1) || Rd<int32_t>(mm::INDOOR_OR_OUTDOOR) != 2) return 1;
+    const Prof* p = Find(pic); if (!p) return 1;
+    uint32_t sig = Rd<uint32_t>(mm::OUTDOOR + 216) ^ Rd<uint32_t>(mm::OUTDOOR + 184); if (sig != memoSig) { memoSig = sig; memo.clear(); }
+    auto it = memo.find(si); if (it != memo.end()) return it->second;
+    uint32_t h = (uint32_t)(int)x * 73856093u ^ (uint32_t)(int)y * 19349663u; h ^= h >> 13; h *= 0x5bd1e995u; h ^= h >> 15;
+    float f = p->maxF * (0.8f + 0.2f * ((h % 11) / 10.0f));
+    if (NearStructure(x, y)) f = 1;
+    else { float e = RoadEdge(x, y); if (e < 1e8f) f = std::min(f, std::max(1.0f, e / p->foot)); }
+    memo[si] = f; return f;
+}
+}  // namespace trees
 static void CollectSprites(float ex, float ey) {
     bills.clear(); o3::places.clear();
     int t32 = (int)(GetTickCount() * 32ull / 1000);
@@ -4406,6 +4473,8 @@ static void CollectSprites(float ex, float ey) {
             float x = Get<int32_t>(s + 4), y = Get<int32_t>(s + 8), z = Get<int32_t>(s + 12);
             Bill b;
             if (SftPick(Get<int16_t>(d + 72), t32 + i * 7, g_cfg.sprites3D ? 0 : Octant(ex, ey, x, y, Get<int32_t>(s + 0x10)), b)) { b.x = x; b.y = y; b.z = z; b.pid = i << 3 | 5;
+                { char pn[13] = {}; uint32_t pe = mm::SPRITES_LOD + 0x23C + b.si * 0x28; if (b.si >= 0 && Readable((void*)(uintptr_t)pe, 12)) { memcpy(pn, (void*)(uintptr_t)pe, 12);
+                    float k = trees::Scale(i, pn, x, y); if (k != 1) { b.w *= k; b.h *= k; } } }   // (8.56: the Enhancer's tree sizes)
                 if (o3::On()) if (o3::Kind* k = o3::KindOf((const char*)d)) if ((!k->torch || Rd<int32_t>(mm::INDOOR_OR_OUTDOOR) == 1) && o3::Ready(*k)) {     // (8.48: the Enhancer's 3D object instead of the picture)
                     int dir = Get<int32_t>(s + 0x10) & 2047;
                     struct o3::Place pl{i, x, y, k->onWater ? 0.0f : z, k->turn ? ((int)floorf(dir / 512.0f + 0.5f)) & 3 : 0, k};
@@ -4449,6 +4518,8 @@ static std::vector<uint16_t> keyBak; static uint16_t* keyBakBuf = nullptr; stati
 // 5.74: switched live with the controller's Select (GpuWorld_Toggle) - only when the game started with it on (what it
 // needs is set up at the start); off shows the enhancer's own picture of the world
 static int gwStartDx9 = -1, gwStartGw = -1; static volatile int gwLive = 1;
+static volatile int regView = 0;          // 8.56: RTX mode - Select / Back shows the world drawn the regular way on the graphics card
+bool GpuWorld_RegularView() { return regView != 0 && g_cfg.dx9Output == 2; }
 bool GpuWorld_Enabled() {
     if (gwStartDx9 < 0) { gwStartDx9 = g_cfg.dx9Output; gwStartGw = g_cfg.gpuWorld ? 1 : 0; }
     return g_companion && gwStartDx9 != 0 && gwStartGw != 0 && gwLive != 0;
@@ -4458,6 +4529,11 @@ int GpuWorld_Toggle() {
     GpuWorld_Enabled();
     if (!g_companion || gwStartDx9 == 0 || gwStartGw == 0) return -1;
     if (gwStartDx9 == 1) { Diag("GPU world: Select / Back pressed - the regular mode is always drawn by the graphics card (8.55), nothing to switch"); return 1; }
+    if (gwStartDx9 == 2) {                    // (8.56: RTX <-> the regular picture, both drawn by the graphics card - MM6 no longer draws it by hand)
+        regView = regView ? 0 : 1;
+        Diag("GPU world: Select / Back - %s", regView ? "the regular picture (the 3D world drawn without ray tracing on the graphics card)" : "RTX Remix's picture");
+        return 1;
+    }
     // (7.79 had kept it on without the Graphics Enhancer - 7.86: back as it was, Select / Back switches between the RTX
     //  world and MM6's own (regular) picture again: off, MM6 draws its world itself and its picking is its own)
     gwLive = gwLive ? 0 : 1;
@@ -5380,7 +5456,12 @@ static void DrawReeds(IDirect3DDevice9* d, float ex, float ey) {
 namespace wild {
 struct Frame { Tex* t = nullptr; float w = 0, h = 0, ax = 0, ay = 0; };      // in units of the sheet's reference size
 struct Sheet { std::vector<Frame> f; bool tried = false; };
-static Sheet birdsS, ducksS, dflyS, whaleS, lilyS;
+static Sheet sheets[2][5];                                                   // (per device: RTX Remix's and our own - the regular picture)
+#define birdsS (sheets[C == &ctxMain ? 0 : 1][0])
+#define ducksS (sheets[C == &ctxMain ? 0 : 1][1])
+#define dflyS (sheets[C == &ctxMain ? 0 : 1][2])
+#define whaleS (sheets[C == &ctxMain ? 0 : 1][3])
+#define lilyS (sheets[C == &ctxMain ? 0 : 1][4])
 static bool LoadSheet(Sheet& s, const char* name, const char* magic) {
     if (s.tried) return !s.f.empty(); s.tried = true;
     std::string ge = std::string("MM6GraphicsEnhancer-") + name + ".bin", own = std::string(name) + ".bin";
@@ -5393,7 +5474,7 @@ static bool LoadSheet(Sheet& s, const char* name, const char* magic) {
         if (w <= 0 || h <= 0 || o + (size_t)w * h * 4 > f.size()) break;
         wl::Image im; im.w = w; im.h = h; im.px.resize((size_t)w * h); const uint8_t* src = f.data() + o;
         for (size_t k = 0; k < im.px.size(); k++) { uint8_t a = src[k * 4 + 3]; im.px[k] = (uint32_t)(a >= 72 ? 255 : 0) << 24 | src[k * 4] << 16 | src[k * 4 + 1] << 8 | src[k * 4 + 2]; }
-        char key[32]; snprintf(key, sizeof key, "wild:%s:%d", name, i);
+        char key[32]; snprintf(key, sizeof key, "wild:%s:%d", name, i);   // (each device its own copy)
         Frame fr; fr.t = Upload(key, im); fr.w = w / ref; fr.h = h / ref; fr.ax = ax / ref; fr.ay = ay / ref;
         if (!fr.t || !fr.t->ok) fr.t = nullptr;
         s.f.push_back(fr);
@@ -5625,7 +5706,159 @@ static void Draw(IDirect3DDevice9* d, float ex, float ey, float ez, float yaw) {
     d->SetRenderState(D3DRS_ALPHATESTENABLE, at); d->SetRenderState(D3DRS_ALPHABLENDENABLE, ab); d->SetRenderState(D3DRS_CULLMODE, cm); d->SetRenderState(D3DRS_LIGHTING, lt); d->SetRenderState(D3DRS_ALPHAREF, ar);
     static DWORD said = 0; if (GetTickCount() - said > 20000) { said = GetTickCount(); Diag("Wildlife: %s - %d sparrow groups, whale %s", on ? "on" : "off ([Display] Wildlife=0)", (int)groups.size(), whale.on ? "breaching" : "away"); }
 }
+#undef birdsS
+#undef ducksS
+#undef dflyS
+#undef whaleS
+#undef lilyS
 }  // namespace wild
+
+// ================================================================ 8.56: the regular picture's effects (the Enhancer's
+//  45_AmbientParticles and 44_LensFlare, rebuilt for the graphics card): dust and pollen drifting in the air by day,
+//  brighter towards the sun; fireflies in small groups over the land at night, glowing up and fading in their own
+//  rhythm; the sun's lens flare when it is in view and not hidden (an occlusion query). Drawn in the regular mode and
+//  in RTX mode's regular picture (Select / Back) - RTX Remix makes its own light. [Display] AmbientParticles,
+//  LensFlare = 0 turn them off.
+namespace fx {
+static Tex* Dot() {                                                       // a soft round glow, premultiplied
+    auto it = texCache.find("fx:dot"); if (it != texCache.end()) return it->second.ok ? &it->second : nullptr;
+    wl::Image im; im.w = im.h = 32; im.px.resize(32 * 32);
+    for (int y = 0; y < 32; y++) for (int x = 0; x < 32; x++) { float dx = (x + 0.5f - 16) / 16, dy = (y + 0.5f - 16) / 16, r = sqrtf(dx * dx + dy * dy);
+        float v = r >= 1 ? 0 : powf(1 - r, 2.2f); int c = (int)(v * 255); im.px[y * 32 + x] = (uint32_t)c << 24 | c << 16 | c << 8 | c; }
+    Tex* t = Upload("fx:dot", im); return t && t->ok ? t : nullptr;
+}
+static void SunDir(float& sx, float& sy, float& sz) {                    // (as the painted sky's sun)
+    int64_t gt = Rd<int64_t>(0x908D08); float hour = (float)((gt / 256) % (24 * 60)) / 60.0f;
+    float a = (hour - 6.0f) / 12.0f * 3.14159265f; sx = cosf(a); sy = -0.35f * sinf(a); sz = sinf(a);
+    float l = sqrtf(sx * sx + sy * sy + sz * sz); sx /= l; sy /= l; sz /= l;
+}
+static uint32_t H(uint32_t x) { x ^= x >> 16; x *= 0x7feb352dU; x ^= x >> 15; x *= 0x846ca68bU; x ^= x >> 16; return x; }
+static float Hf(uint32_t x) { return (H(x) & 0xFFFFFF) / 16777216.0f; }
+static void States(IDirect3DDevice9* d, DWORD* save) {
+    d->GetRenderState(D3DRS_ALPHABLENDENABLE, &save[0]); d->GetRenderState(D3DRS_SRCBLEND, &save[1]); d->GetRenderState(D3DRS_DESTBLEND, &save[2]); d->GetRenderState(D3DRS_ZWRITEENABLE, &save[3]);
+    d->GetRenderState(D3DRS_LIGHTING, &save[4]); d->GetRenderState(D3DRS_ALPHATESTENABLE, &save[5]); d->GetRenderState(D3DRS_CULLMODE, &save[6]); d->GetRenderState(D3DRS_FOGENABLE, &save[7]);
+    d->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE); d->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_ONE); d->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_ONE);
+    d->SetRenderState(D3DRS_ZWRITEENABLE, FALSE); d->SetRenderState(D3DRS_LIGHTING, FALSE); d->SetRenderState(D3DRS_ALPHATESTENABLE, FALSE); d->SetRenderState(D3DRS_CULLMODE, D3DCULL_NONE); d->SetRenderState(D3DRS_FOGENABLE, FALSE);
+    d->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_MODULATE); d->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_TEXTURE); d->SetTextureStageState(0, D3DTSS_COLORARG2, D3DTA_TFACTOR);
+    d->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_SELECTARG1); d->SetTextureStageState(0, D3DTSS_ALPHAARG1, D3DTA_TEXTURE);
+    d->SetTextureStageState(0, D3DTSS_TEXTURETRANSFORMFLAGS, D3DTTFF_DISABLE);
+    d->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP); d->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
+}
+static void Restore(IDirect3DDevice9* d, const DWORD* save) {
+    d->SetRenderState(D3DRS_ALPHABLENDENABLE, save[0]); d->SetRenderState(D3DRS_SRCBLEND, save[1]); d->SetRenderState(D3DRS_DESTBLEND, save[2]); d->SetRenderState(D3DRS_ZWRITEENABLE, save[3]);
+    d->SetRenderState(D3DRS_LIGHTING, save[4]); d->SetRenderState(D3DRS_ALPHATESTENABLE, save[5]); d->SetRenderState(D3DRS_CULLMODE, save[6]); d->SetRenderState(D3DRS_FOGENABLE, save[7]);
+    d->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_SELECTARG1); d->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_TEXTURE);
+    d->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_WRAP); d->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_WRAP);
+}
+static void Ambient(IDirect3DDevice9* d, float ex, float ey, float ez, float yaw) {
+    if (!DxIni("AmbientParticles", 1)) return;
+    Tex* dot = Dot(); if (!dot) return;
+    float sx, sy, sz; SunDir(sx, sy, sz);
+    float rain = wx::cur.rain, cloud = wx::cur.cloud; if (rain > 0.1f) return;
+    float tsec = (float)((double)(GetTickCount() % 3600000) / 1000.0);
+    float day = std::max(0.0f, std::min(1.0f, (sz - 0.02f) / 0.15f)) * (1 - 0.7f * cloud), night = std::max(0.0f, std::min(1.0f, (-sz - 0.03f) / 0.12f));
+    float rx = sinf(yaw), ry = -cosf(yaw), fx = cosf(yaw), fy = sinf(yaw);
+    std::vector<wl::Vtx> lv[8];
+    auto quad = [&](int b, float x, float y, float z, float s) {
+        wl::Vtx a(x - rx * s, y - ry * s, z + s, 0, 0), c(x + rx * s, y + ry * s, z + s, 1, 0), e(x + rx * s, y + ry * s, z - s, 1, 1), g(x - rx * s, y - ry * s, z - s, 0, 1);
+        for (wl::Vtx* t : {&a, &c, &e, &g}) { t->nx = -fx; t->ny = -fy; t->nz = 0; }
+        auto& o = lv[b]; o.push_back(a); o.push_back(c); o.push_back(e); o.push_back(a); o.push_back(e); o.push_back(g);
+    };
+    // dust and pollen: a box around the eye that wraps (they stay put in the world), drifting with the wind
+    if (day > 0.02f) {
+        const float B = 2600; float toSun = std::max(0.0f, fx * sx + fy * sy);
+        for (int i = 0; i < 420; i++) {
+            float px = Hf(i * 3 + 1) * B + tsec * (9 + 6 * Hf(i * 7)), py = Hf(i * 3 + 2) * B + tsec * (4 + 4 * Hf(i * 11));
+            px = ex + fmodf(fmodf(px - ex, B) + B, B) - B / 2; py = ey + fmodf(fmodf(py - ey, B) + B, B) - B / 2;
+            double g; if (!o3::GroundAt(px, py, g)) continue;
+            float z = (float)g + 25 + Hf(i * 3 + 3) * 320 + sinf(tsec * 0.7f + i) * 12;
+            float dx = px - ex, dy = py - ey, dist = sqrtf(dx * dx + dy * dy); if (dist < 60) continue;
+            float k = day * (0.25f + 0.75f * toSun) * std::min(1.0f, (B / 2 - dist) / 400.0f); if (k <= 0.02f) continue;
+            quad(std::min(7, (int)(k * 8)), px, py, z, 1.6f + Hf(i * 5) * 1.6f);
+        }
+    }
+    // fireflies: small groups at fixed spots over the land, near the ground, each glowing up in its own rhythm
+    const uint8_t* kd = ShoreKinds();
+    if (night > 0.02f && kd) {
+        int cx = (int)floorf(ex / 512) + 64, cy = 63 - (int)floorf(ey / 512);
+        for (int ty = std::max(0, cy - 10); ty <= std::min(127, cy + 10); ty++) for (int tx = std::max(0, cx - 10); tx <= std::min(127, cx + 10); tx++) {
+            uint32_t h = H(tx * 7919 + ty * 104729 + 3); if ((h & 255) > 16 || kd[ty * 128 + tx] != 0) continue;
+            float gx = (tx - 64 + 0.5f) * 512, gy = (63 - ty + 0.5f) * 512; int n = 4 + (int)(h >> 8) % 6;
+            for (int j = 0; j < n; j++) {
+                uint32_t q = H(h + j * 31);
+                float ph = Hf(q) * 6.28f, sp = 0.15f + Hf(q + 1) * 0.25f;
+                float x = gx + (Hf(q + 2) - 0.5f) * 420 + sinf(tsec * sp + ph) * 60, y = gy + (Hf(q + 3) - 0.5f) * 420 + cosf(tsec * sp * 1.3f + ph) * 60;
+                double g; if (!o3::GroundAt(x, y, g)) continue;
+                float z = (float)g + 30 + Hf(q + 4) * 110 + sinf(tsec * 0.9f + ph) * 15;
+                float pulse = sinf(tsec * (0.6f + Hf(q + 5) * 0.5f) + ph); pulse = pulse > 0.3f ? powf((pulse - 0.3f) / 0.7f, 1.5f) : 0;
+                float k = night * pulse; if (k < 0.05f) continue;
+                quad(std::min(7, (int)(k * 8)) | 0, x, y, z, 4.5f);
+            }
+        }
+    }
+    bool any = false; for (auto& v : lv) if (!v.empty()) any = true;
+    if (!any) return;
+    DWORD sv[8]; States(d, sv); d->SetTexture(0, dot->t);
+    d->SetFVF(D3DFVF_XYZ | D3DFVF_NORMAL | D3DFVF_TEX1);
+    D3DMATRIX I = {}; I._11 = I._22 = I._33 = I._44 = 1; d->SetTransform(D3DTS_WORLD, &I);
+    // (the colour by the time: warm motes by day, yellow-green glow by night)
+    for (int b = 0; b < 8; b++) if (!lv[b].empty()) {
+        float k = (b + 0.5f) / 8;
+        int r = night > day ? (int)(150 * k) : (int)(120 * k), g = night > day ? (int)(255 * k) : (int)(110 * k), bl = night > day ? (int)(60 * k) : (int)(90 * k);
+        d->SetRenderState(D3DRS_TEXTUREFACTOR, D3DCOLOR_ARGB(255, r, g, bl)); DrawTris(d, lv[b]);
+    }
+    Restore(d, sv);
+}
+// the sun's lens flare - ghosts along the line from the sun through the middle of the picture
+static void Flare(IDirect3DDevice9* d, const wl::Mat& V, const wl::Mat& P, float ex, float ey, float ez) {
+    if (!DxIni("LensFlare", 1)) return;
+    float sx, sy, sz; SunDir(sx, sy, sz); if (sz < 0.04f) return;
+    float cloud = wx::cur.cloud; if (cloud > 0.75f || wx::cur.rain > 0.1f) return;
+    D3DVIEWPORT9 vp; if (FAILED(d->GetViewport(&vp)) || vp.Width < 64) return;
+    float px, py, dep; const float R = 30000;
+    if (!wl::Project(V, P, (float)vp.Width, (float)vp.Height, ex + sx * R, ey + sy * R, ez + sz * R, px, py, dep)) return;
+    if (px < -vp.Width * 0.2f || px > vp.Width * 1.2f || py < -vp.Height * 0.2f || py > vp.Height * 1.2f) return;
+    Tex* dot = Dot(); if (!dot) return;
+    // is the sun hidden? an occlusion query on a little patch of the sky where it is (the last finished one counts)
+    static IDirect3DQuery9* q[2] = {}; static IDirect3DDevice9* qd[2] = {}; static float vis[2] = {1, 1}; static bool busy[2] = {};
+    int ci = C == &ctxMain ? 0 : 1;
+    if (qd[ci] != d) { if (q[ci] && qd[ci]) q[ci]->Release(); q[ci] = nullptr; qd[ci] = d; busy[ci] = false; d->CreateQuery(D3DQUERYTYPE_OCCLUSION, &q[ci]); }
+    const float ps = std::max(3.0f, vp.Height / 220.0f);                   // (the patch: about 7 pixels across)
+    struct SV { float x, y, z, rhw, u, v; };
+    auto patch = [&](SV* o) { float X = vp.X + px, Y = vp.Y + py; o[0] = {X - ps, Y - ps, 0.9999f, 1, 0, 0}; o[1] = {X + ps, Y - ps, 0.9999f, 1, 1, 0}; o[2] = {X - ps, Y + ps, 0.9999f, 1, 0, 1}; o[3] = {X + ps, Y + ps, 0.9999f, 1, 1, 1}; };
+    if (q[ci]) {
+        DWORD n = 0;
+        if (busy[ci] && q[ci]->GetData(&n, sizeof n, 0) == S_OK) { busy[ci] = false; float want = 4 * ps * ps; float v = std::min(1.0f, n / std::max(1.0f, want)); vis[ci] += (v - vis[ci]) * 0.5f; }
+        if (!busy[ci]) {
+            DWORD cw, zw, ze; d->GetRenderState(D3DRS_COLORWRITEENABLE, &cw); d->GetRenderState(D3DRS_ZWRITEENABLE, &zw); d->GetRenderState(D3DRS_ZENABLE, &ze);
+            d->SetRenderState(D3DRS_COLORWRITEENABLE, 0); d->SetRenderState(D3DRS_ZWRITEENABLE, FALSE); d->SetRenderState(D3DRS_ZENABLE, D3DZB_TRUE);
+            SV o[4]; patch(o); d->SetFVF(D3DFVF_XYZRHW | D3DFVF_TEX1); d->SetTexture(0, NULL);
+            q[ci]->Issue(D3DISSUE_BEGIN); d->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, o, sizeof(SV)); q[ci]->Issue(D3DISSUE_END); busy[ci] = true;
+            d->SetRenderState(D3DRS_COLORWRITEENABLE, cw); d->SetRenderState(D3DRS_ZWRITEENABLE, zw); d->SetRenderState(D3DRS_ZENABLE, ze);
+        }
+    }
+    float k = vis[ci] * (1 - cloud) * std::min(1.0f, (sz - 0.04f) / 0.1f);
+    float cxs = vp.Width * 0.5f, cys = vp.Height * 0.5f, dx = cxs - px, dy = cys - py;
+    float edge = 1 - std::min(1.0f, sqrtf(dx * dx + dy * dy) / (vp.Height * 0.9f)); k *= 0.4f + 0.6f * edge;
+    if (k < 0.02f) return;
+    DWORD sv[8]; States(d, sv);
+    DWORD ze; d->GetRenderState(D3DRS_ZENABLE, &ze); d->SetRenderState(D3DRS_ZENABLE, D3DZB_FALSE);
+    d->SetFVF(D3DFVF_XYZRHW | D3DFVF_TEX1); d->SetTexture(0, dot->t);
+    struct G { float t, size; int r, g, b; };
+    static const G gh[] = {{0.0f, 0.22f, 255, 240, 200}, {0.0f, 0.07f, 255, 255, 255}, {0.35f, 0.05f, 120, 160, 255}, {0.6f, 0.09f, 90, 255, 140}, {0.85f, 0.03f, 255, 200, 120},
+                           {1.15f, 0.06f, 255, 120, 90}, {1.4f, 0.12f, 120, 120, 255}, {1.7f, 0.04f, 200, 255, 200}};
+    for (const G& g : gh) {
+        float X = vp.X + px + dx * g.t, Y = vp.Y + py + dy * g.t, s = g.size * vp.Height * (g.t == 0 ? 1.0f : 0.7f);
+        float a = k * (g.t == 0 ? 0.55f : 0.22f);
+        d->SetRenderState(D3DRS_TEXTUREFACTOR, D3DCOLOR_ARGB(255, (int)(g.r * a), (int)(g.g * a), (int)(g.b * a)));
+        SV o[4] = {{X - s, Y - s, 0.0f, 1, 0, 0}, {X + s, Y - s, 0.0f, 1, 1, 0}, {X - s, Y + s, 0.0f, 1, 0, 1}, {X + s, Y + s, 0.0f, 1, 1, 1}};
+        d->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, o, sizeof(SV));
+    }
+    d->SetRenderState(D3DRS_ZENABLE, ze); d->SetFVF(D3DFVF_XYZ | D3DFVF_NORMAL | D3DFVF_TEX1);
+    Restore(d, sv);
+}
+}  // namespace fx
+
 // (8.54, sound.cpp) the nearest duck group and resting sparrows (distance, the way to them), and take-offs since last asked
 bool Gfx_Wildlife(float& duckD, float& duckX, float& duckY, float& birdD, float& birdX, float& birdY, int& takeoffs) {
     duckD = wild::nearDuck; duckX = wild::nearDuckX; duckY = wild::nearDuckY; birdD = wild::nearBird; birdX = wild::nearBirdX; birdY = wild::nearBirdY;
@@ -8166,7 +8399,8 @@ static bool DrawImpl(IDirect3DDevice9* d, int vx, int vy, int vw, int vh, int fw
     if (where == 2 && !shotPass) DrawGrass(d, ex, ey, yaw);
     perf::Lap(perf::S_GRASS);
     if (where == 2 && skyPassMode != 1 && !shotPass) DrawReeds(d, ex, ey);
-    if (where == 2 && skyPassMode != 1 && !shotPass && C == &ctxMain) wild::Draw(d, ex, ey, ez, yaw);   // (8.54)
+    if (where == 2 && skyPassMode != 1 && !shotPass && (C == &ctxMain || regPass)) wild::Draw(d, ex, ey, ez, yaw);   // (8.54)
+    if (where == 2 && skyPassMode != 1 && !shotPass && ((C == &ctxMain && !drawLit) || regPass)) { fx::Ambient(d, ex, ey, ez, yaw); fx::Flare(d, V, P, ex, ey, ez); }   // (8.56: the regular picture's effects)
     perf::Lap(perf::S_REEDS);           // (6.55)                          // (6.02: in the sky check too - the sky was laid over grass)
     if (where == 2 && !shotPass) DrawClouds3D(d, ex, ey, ez);                       // (5.98: RTX - the clouds as 3D shapes)
     if (where == 2 && RtxWorldSkyOn()) DrawSkyWorld(d, ex, ey, ez);   // (5.94 / 6.05: the sky as a dome in the world, behind everything)
@@ -8698,6 +8932,38 @@ bool GpuWorld_SkyImage(const uint32_t** px, int* w, int* h, unsigned* serial) {
     // (6.01: a frame the sky could not be made for keeps the last one for a moment - no blue flash)
     if (rsImg.empty() || (!rsOk && GetTickCount() - rsMadeAt > 500)) return false;
     *px = rsImg.data(); *w = rsW; *h = rsH; *serial = rsSerial; return true;
+}
+// 8.56: RTX mode, Select / Back - the regular picture: the 3D world drawn on our own Direct3D 9 device the way the
+//  regular (Direct3D 9) mode draws it - no ray tracing, its own shading, sky, water and night - read back and laid over
+//  RTX Remix's picture under the interface (gepresent.cpp). [Display] RegularViewScale = percent of the window
+//  (default 75; 100 = full size, sharpest, slowest - the picture goes to RTX Remix every frame).
+static std::vector<uint32_t> rvImg; static int rvW = 0, rvH = 0; static unsigned rvSerial = 0;
+bool GpuWorld_RegularImage(int fw, int fh, const uint32_t** px, int* w, int* h, unsigned* serial) {
+    using namespace hdw;
+    if (!GpuWorld_RegularView() || !GpuWorld_Enabled()) return false;
+    int where = Rd<int32_t>(mm::INDOOR_OR_OUTDOOR); if (where != 1 && where != 2) return false;
+    if (fw < 64 || fh < 48 || fw > 8192 || fh > 4096) return false;
+    static int fails = 0; static IDirect3DSurface9 *rt = nullptr, *dsS = nullptr, *sys = nullptr; static int tw = 0, th = 0;
+    if (fails > 5 || !Init()) { fails++; return false; }
+    int pct = std::max(25, std::min(100, DxIni("RegularViewScale", 75)));
+    int mw = std::max(64, fw * pct / 100), mh = std::max(48, fh * pct / 100);
+    if (!RsTarget(rt, dsS, sys, tw, th, mw, mh)) { fails++; return false; }
+    if (dev->TestCooperativeLevel() != D3D_OK) return false;
+    DWORD t0 = GetTickCount();
+    Ctx* oldC = C; bool oldLit = drawLit; C = &ctxHD; drawLit = false;
+    dev->SetRenderTarget(0, rt); dev->SetDepthStencilSurface(dsS);
+    regPass = true; bool ok = DrawImpl(dev, 0, 0, mw, mh, mw, mh); regPass = false;
+    D3DLOCKED_RECT lr;
+    if (ok && SUCCEEDED(dev->GetRenderTargetData(rt, sys)) && SUCCEEDED(sys->LockRect(&lr, NULL, D3DLOCK_READONLY))) {
+        rvImg.resize((size_t)mw * mh);
+        for (int y = 0; y < mh; y++) { const uint32_t* src = (const uint32_t*)((const uint8_t*)lr.pBits + (size_t)y * lr.Pitch); uint32_t* o = &rvImg[(size_t)y * mw]; for (int x = 0; x < mw; x++) o[x] = src[x] | 0xFF000000u; }
+        sys->UnlockRect();
+    } else ok = false;
+    C = oldC; drawLit = oldLit;
+    if (!ok) { static DWORD n = 0; if (GetTickCount() - n > 10000) { n = GetTickCount(); Diag("Regular picture (RTX mode): our own device did not draw the world"); } return false; }
+    rvW = mw; rvH = mh; rvSerial++;
+    static DWORD said = 0; if (GetTickCount() - said > 15000) { said = GetTickCount(); Diag("Regular picture (RTX mode): the world drawn on the graphics card at %dx%d in %lu ms ([Display] RegularViewScale=%d)", mw, mh, (unsigned long)(GetTickCount() - t0), pct); }
+    *px = rvImg.data(); *w = rvW; *h = rvH; *serial = rvSerial; return true;
 }
 // RTX mode: the menus' world picture (640x400) drawn on the private device
 static void ShotPrivate() {

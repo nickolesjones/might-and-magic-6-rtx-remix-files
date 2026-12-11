@@ -1,4 +1,4 @@
-MM6 DX9 v8.55 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v8.56 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,27 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+THE REGULAR PICTURE ON THE GRAPHICS CARD IN RTX MODE TOO; ITS EFFECTS; THE ENHANCER'S TREES (8.56)
+  - Select / Back in RTX mode used to switch to MM6's own picture of the world, drawn by hand on the processor in
+    pieces. Now it switches to the regular picture drawn by the graphics card: the same 3D world (buildings, 3D
+    objects, real trees, grass, reeds, water, sky, wildlife) drawn on MM6 DX9's own Direct3D 9 device the way the
+    regular mode draws it - no ray tracing - and laid over RTX Remix's picture under the interface. Clicks, the
+    crosshair and the right-click information work as in RTX mode. Press it again for RTX Remix's picture.
+    Settings > Enhancer > RTX mode's regular picture sets its size against the window (75 % by default; the picture
+    goes to RTX Remix every frame, so 100 % is the sharpest and the slowest).
+  - The Enhancer's regular-mode effects, rebuilt for the graphics card (the regular mode and RTX mode's regular
+    picture; RTX Remix makes its own light):
+      * dust and pollen drifting in the air by day, glinting brighter when you look towards the sun
+      * fireflies at night: small groups over the land, wandering near the ground, glowing up and fading
+      * the sun's lens flare when it is in view and not hidden behind a hill, a house or a tree
+    Settings > Enhancer: "Dust, pollen and fireflies" and "Lens flare" switch them.
+  - The Enhancer's trees: its tree proportions (15_TreeProportions) - each kind of tree up to its own real size
+    (1.6 to 4 times MM6's), every tree 80-100 % of that by where it stands (always the same), MM6's size within 269
+    units of a house or other structure, and beside a cobblestone road only as big as keeps its roots off the road.
+    In both modes, on the real 3D trees too. Only the picture: walking and collisions are MM6's. Settings > Enhancer >
+    Tree sizes (or [Display] LargeTrees = 0) for MM6's sizes.
+  - Wildlife now also shows in the regular picture.
 
 THE SOUNDS FIXED; THE REGULAR MODE ALWAYS ON THE GRAPHICS CARD (8.55)
   - The sounds of 8.46 - 8.54 (rain, thunder, surf, streams, ducks, birds) were badly broken: since Windows Vista a

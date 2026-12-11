@@ -118,6 +118,10 @@ static const EnhRow enhRows[] = {
     {"OwnWeather", "Weather", 2, {"Always fair", "Changing"}, {0, 1}, 1, false, "Rain, storms with lightning, clouds and fair days - the Enhancer's kind of weather."},
     {"WeatherSound", "Weather sound", 2, {"Off", "On"}, {0, 1}, 1, true, "Rain you can hear, heavier in a storm, and thunder after the lightning."},
     {"ShoreSound", "Shore sound", 2, {"Off", "On"}, {0, 1}, 1, true, "The surf near the sea and the sound of streams near flowing water."},
+    {"LargeTrees", "Tree sizes", 2, {"MM6's", "The Enhancer's (large)"}, {0, 1}, 1, true, "The Enhancer's tree proportions: each kind of tree up to its real size (1.6 - 4 times MM6's), every tree a little different, MM6's size next to houses and kept off the roads."},
+    {"AmbientParticles", "Dust, pollen and fireflies", 2, {"Off", "On"}, {0, 1}, 1, true, "Motes drifting in the air by day (brighter towards the sun) and fireflies over the land at night. Regular picture only - RTX Remix makes its own light."},
+    {"LensFlare", "Lens flare", 2, {"Off", "On"}, {0, 1}, 1, true, "The sun's flare when it is in view and not hidden. Regular picture only."},
+    {"RegularViewScale", "RTX mode's regular picture", 4, {"50 %", "75 %", "100 % (sharpest)", "35 % (fastest)"}, {50, 75, 100, 35}, 75, true, "Select / Back in RTX mode shows the world drawn the regular way on the graphics card: its size against the window (it goes to RTX Remix every frame)."},
     {"Wildlife", "Wildlife", 2, {"Off", "On"}, {0, 1}, 1, true, "Sparrows on the ground and crossing the sky, ducks on ponds and rivers, dragonflies at the reeds, now and then a whale at sea - by day, with their sounds. The water lilies stay."},
     {"NightLook", "Night", 4, {"MM6's original", "Dark", "Medium", "Bright"}, {0, 1, 2, 3}, 2, true, "How dark the night is in MM6's own (regular) picture. RTX Remix has its own night."},
 };
