@@ -1,4 +1,4 @@
-MM6 DX9 v8.83 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v8.84 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -5380,6 +5380,16 @@ BUILDING FROM SOURCE
     src/forward.cpp    pass-through of ddraw.dll's internal exports
     lua/MM6DX9Bridge.lua  MMExtension script for the Graphics tab
     launcher/       launch.exe (embeds bin/ddraw.dll and the bridge script)
+==== v8.84 - snowfall and sand storms without the Enhancer ====
+- Compared every Graphics Enhancer module with MM6 DX9. The one feature still missing
+  without it: weather on the snow and desert maps (they had none - MM6 DX9's own weather
+  only made rain, and only on the other maps).
+- Snow maps: snow days (about 45 % of days), building up, falling, easing off, now and then
+  a blizzard with thick white haze. Desert maps: sand storms (about 30 % of days) - blowing
+  sand, the air turning sandy brown, the sky clear above. Same day's course as the rain;
+  saved with the game; [Display] OwnWeather=0 turns all weather off.
+- No rain sound or rain rings on the water in snow or sand.
+
 ==== v8.83 - every menu in the marble look, the missing settings added ====
 - World & effects tab now also has:
   - RTX Remix's effects (RTX mode only): volumetric light, fog / mist, bloom, water waves,

@@ -184,6 +184,7 @@ extern "C" int WINAPI MM6DX9_WxSoundTick() {
     rain.Load("rain.wav"); heavy.Load("heavyrain.wav"); inside.Load("rain_indoor.wav"); LoadThunder();
     float c = 0, r = 0, s = 0; int mode = 0; bool roof = false, flash = false;
     if (!Gfx_Weather(c, r, s, mode, roof, flash)) { c = r = s = 0; flash = false; }
+    if (mode >= 5) { r = 0; s = 0; }                                    // (8.84: snow and sand storms - no rain heard)
     // heard in the game only (MM6's main menu silent); MM6's own sound volume (0..9)
     bool inGame = I4(0x5F811C) == -1;
     int sv = IsBadReadPtr((void*)0x6107E3, 1) ? 9 : *(volatile uint8_t*)0x6107E3;

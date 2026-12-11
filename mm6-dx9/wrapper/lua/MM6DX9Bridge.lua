@@ -849,15 +849,24 @@ local function wxLevels(p, t)
 	end
 	return cloud, rain, storm
 end
-local function wxRainAllowed()
+local function wxGroup()
 	local ok, g = pcall(function() return Map.Tilesets[0].Group end)
-	g = ok and tonumber(g) or 0
-	return g ~= 1 and g ~= 2                                    -- (MM6's tile groups: 1 snow, 2 sand)
+	return ok and tonumber(g) or 0                              -- (MM6's tile groups: 1 snow, 2 sand)
+end
+local function wxRainAllowed() local g = wxGroup(); return g ~= 1 and g ~= 2 end
+-- 8.84: the snow and desert maps get their own weather too (the Enhancer's snowfall and sand storms - before, without
+-- it, they had none): snow days on the snow maps (45 %), now and then a blizzard; sand storms in the desert (30 %).
+-- The same day's arc as the rain; no lightning. Mode for ddraw.dll: 5 snow, 6 snowstorm, 7 sand.
+local function wxKindFor(roll)
+	local g = wxGroup()
+	if g == 1 then return roll < 45 and "snow" or "normal" end
+	if g == 2 then return roll < 30 and "sand" or "normal" end
+	return roll < 60 and "rain" or "normal"
 end
 local function wxOwn()
-	if not ownWx.on then return 0, 0, 0, 0 end
+	if not ownWx.on then return 0, 0, 0, 0, 0 end
 	local okO, outdoor = pcall(function() return Map.IsOutdoor and Map:IsOutdoor() end)
-	if not (okO and outdoor) then ownWx.d = nil; return 0, 0, 0, 0 end
+	if not (okO and outdoor) then ownWx.d = nil; return 0, 0, 0, 0, 0 end
 	local okM, mapName = pcall(function() return tostring(Map.Name or ""):lower() end)
 	local day = math.floor((tonumber(Game.Time) or 0) / ((const and tonumber(const.Day)) or 368640))
 	local v = type(vars) == "table" and vars or nil
@@ -872,14 +881,15 @@ local function wxOwn()
 		elseif d.prevRain and d.prevMap == mapName then d.kind = "normal"
 		else
 			local roll = math.random(0, 99)
-			d.kind = (wxRainAllowed() and roll < 60) and "rain" or "normal"
+			d.kind = wxKindFor(roll)
 			d.seed, d.t = math.random(1, 2147483646), 0
 		end
-		if d.kind == "rain" then d.p = wxProfile(d.seed) end
+		if d.kind == "rain" or d.kind == "snow" or d.kind == "sand" then d.p = wxProfile(d.seed) end
 		ownWx.d = d
 		if v then v.MM6DX9Weather = {map = d.map, day = d.day, kind = d.kind, seed = d.seed, t = d.t} end
 	end
-	if d.kind ~= "rain" or not d.p then return 0, 0, 0, 0 end
+	local wet = d.kind == "rain" or d.kind == "snow" or d.kind == "sand"
+	if not wet or not d.p then return 0, 0, 0, 0, 0 end
 	local now = os.clock()
 	local dt = d.last and (now - d.last) or 0; d.last = now
 	if dt < 0 or dt > 2 then dt = 0 end
@@ -887,9 +897,11 @@ local function wxOwn()
 	if d.gt and gt - d.gt > ((const and tonumber(const.Hour)) or 15360) * 2 then d.t = d.p.total end   -- (rested / travelled: it moved on)
 	d.gt = gt
 	if i4[0x4BCDD8] == 0 then d.t = d.t + dt end
-	if d.t >= d.p.total then d.kind = "normal"; if v then v.MM6DX9Weather = {map = d.map, day = d.day, kind = "normal"} end; return 0, 0, 0, 0 end
-	if v and (not d.saveT or d.t - d.saveT >= 2) then d.saveT = d.t; v.MM6DX9Weather = {map = d.map, day = d.day, kind = "rain", seed = d.seed, t = d.t} end
+	if d.t >= d.p.total then d.kind = "normal"; if v then v.MM6DX9Weather = {map = d.map, day = d.day, kind = "normal"} end; return 0, 0, 0, 0, 0 end
+	if v and (not d.saveT or d.t - d.saveT >= 2) then d.saveT = d.t; v.MM6DX9Weather = {map = d.map, day = d.day, kind = d.kind, seed = d.seed, t = d.t} end
 	local c, r, st = wxLevels(d.p, d.t)
+	if d.kind == "snow" then return c * 0.8, r, st, 0, st > 0.5 and 6 or 5 end      -- (8.84: snowfall, a blizzard at its height)
+	if d.kind == "sand" then return c * 0.25, r, st, 0, 7 end                        -- (8.84: a sand storm - a clear sky above the dust)
 	-- lightning in a storm: a flash now and then (a second one right after it sometimes)
 	local flash = 0
 	if st > 0.55 then
@@ -898,7 +910,7 @@ local function wxOwn()
 		if ms >= d.nextFlash then d.flashTo = ms + 110 + math.random(0, 90); d.nextFlash = ms + (math.random(0, 3) == 0 and 260 or 3000 + math.random(0, 8000)) end
 		if d.flashTo and ms < d.flashTo then flash = 1 end
 	else d.nextFlash = nil end
-	return c, r, st, flash
+	return c, r, st, flash, 0
 end
 local function weatherDump(p)
 	local ge = rawget(_G, "MM6GraphicsEnhancerBridgeV67")
@@ -913,7 +925,7 @@ local function weatherDump(p)
 		roof = lc.rainUnderRoof == true and 1 or 0
 		flash = (tonumber(lc.lightningPhase) or 0) > 0 and 1 or 0
 	end
-	if type(lc) ~= "table" then local okW, a, b, d2, f2 = pcall(wxOwn); if okW then c, r, s, flash = a or 0, b or 0, d2 or 0, f2 or 0 end end   -- (8.44)
+	if type(lc) ~= "table" then local okW, a, b, d2, f2, m2 = pcall(wxOwn); if okW then c, r, s, flash, mode = a or 0, b or 0, d2 or 0, f2 or 0, m2 or 0 end end   -- (8.44; 8.84: and the snow / sand mode)
 	local function k(v) v = math.floor(v * 1000 + 0.5); if v < 0 then v = 0 elseif v > 1000 then v = 1000 end; return v end
 	i4[p + 3244] = k(c); i4[p + 3248] = k(r); i4[p + 3252] = k(s)
 	i4[p + 3256] = mode; i4[p + 3260] = roof; i4[p + 3264] = flash

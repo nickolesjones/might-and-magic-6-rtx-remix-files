@@ -6387,7 +6387,7 @@ static void Splashes(IDirect3DDevice9* d, float ex, float ey, float yaw) {
     const uint8_t* kd = ShoreKinds(); if (!kd) return;
     DWORD now = GetTickCount(); float dt = splLast ? std::min(0.1f, (now - splLast) / 1000.0f) : 0; splLast = now;
     {                                                                     // (moved on by the time passed - twice in a frame is no faster)
-        float rain = wx::cur.rain;
+        float rain = (wx::Snow() || wx::Sand()) ? 0.0f : wx::cur.rain;   // (8.84: no rain rings in snow or sand)
         if (rain > 0.05f && dt > 0) {
             float want = rain * 260 * dt * 10;
             for (int i = 0; i < (int)want + ((Hf(now) < want - (int)want) ? 1 : 0) && rings.size() < 400; i++) {
@@ -8756,9 +8756,10 @@ static bool DrawImpl(IDirect3DDevice9* d, int vx, int vy, int vw, int vh, int fw
             for (int i = 0; i < 8; i++) d->LightEnable(i, FALSE);
             d->SetRenderState(D3DRS_LIGHTING, TRUE); d->SetRenderState(D3DRS_AMBIENT, D3DCOLOR_XRGB(g, g, std::min(255, g + 6)));
         }
-        float dens = 0.04f + 0.25f * c + 0.55f * wx::cur.rain + 0.8f * wx::cur.storm;
-        if (wx::Snow()) dens += 0.5f + 0.9f * wx::cur.storm;
-        if (wx::Sand()) dens += 1.8f;
+        float dens = 0.04f + 0.25f * c + ((wx::Snow() || wx::Sand()) ? 0.0f : 0.55f * wx::cur.rain + 0.8f * wx::cur.storm);
+        { float a = std::min(1.0f, wx::cur.rain * 1.6f);                  // (8.84: as thick as the snow / sand is - MM6 DX9's own weather grows and eases)
+          if (wx::Snow()) dens += (0.5f + 0.9f * wx::cur.storm) * a;
+          if (wx::Sand()) dens += 1.8f * a; }
         float fend = 70000.0f / (1.0f + 5.0f * dens), fstart = fend * (wx::Sand() ? 0.02f : 0.12f);
         int64_t gt = Rd<int64_t>(0x908D08); int hr = (int)((gt / 256 / 60) % 24);
         const sky::Pal& pp = sky::pals[hr < 5 || hr >= 21 ? 0 : hr < 8 ? 1 : hr < 18 ? 2 : 3];
