@@ -673,6 +673,38 @@ static void DrawHudOverlay(IDirect3DDevice9* d, int bbW, int bbH) {
         d->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, q, sizeof(V));
     }
 }
+// 8.68: a picture of MM6's own shown at 4:3 (the credits, the films, a loading picture...): beside it, the same picture
+//  enlarged over the whole window, soft and darker - so every window shape is filled by the picture itself, not bars.
+//  Made here from each such frame at 48 x 36 (averaged, softened twice), laid in by the sides' drawing below.
+static const int BLW = 48, BLH = 36;
+static uint32_t blurPx[BLW * BLH]; static volatile unsigned blurSer = 0;
+static void BlurNote(const void* bits, const BITMAPINFO* bmi, int sx, int sy, int sw, int sh, size_t pitch) {
+    const BITMAPINFOHEADER& h = bmi->bmiHeader; int H = abs(h.biHeight), bpp = h.biBitCount / 8;
+    if ((bpp != 2 && bpp != 4) || sw < 64 || sh < 48) return;
+    static float acc[BLW * BLH * 3], tmp[BLW * BLH * 3];
+    for (int cy = 0; cy < BLH; cy++) for (int cx = 0; cx < BLW; cx++) {
+        float r = 0, g = 0, b = 0; int n = 0;
+        for (int j = 0; j < 4; j++) for (int i = 0; i < 4; i++) {
+            int x = sx + (int)((cx + (i + 0.5f) / 4) * sw / BLW), y = sy + (int)((cy + (j + 0.5f) / 4) * sh / BLH);
+            int mem = h.biHeight > 0 ? H - 1 - y : y; const uint8_t* row = (const uint8_t*)bits + (size_t)mem * pitch;
+            if (bpp == 2) { uint16_t v = ((const uint16_t*)row)[x]; r += ((v >> 11) & 31) * 8.226f; g += ((v >> 5) & 63) * 4.048f; b += (v & 31) * 8.226f; }
+            else { uint32_t v = ((const uint32_t*)row)[x]; r += (v >> 16) & 255; g += (v >> 8) & 255; b += v & 255; }
+            n++;
+        }
+        float* a = &acc[(cy * BLW + cx) * 3]; a[0] = r / n; a[1] = g / n; a[2] = b / n;
+    }
+    for (int pass = 0; pass < 2; pass++) {
+        for (int y = 0; y < BLH; y++) for (int x = 0; x < BLW; x++) for (int c = 0; c < 3; c++) {
+            float t = 0; int n = 0;
+            for (int dy = -1; dy <= 1; dy++) for (int dx = -1; dx <= 1; dx++) { int X = std::max(0, std::min(BLW - 1, x + dx)), Y = std::max(0, std::min(BLH - 1, y + dy)); t += acc[(Y * BLW + X) * 3 + c]; n++; }
+            tmp[(y * BLW + x) * 3 + c] = t / n;
+        }
+        memcpy(acc, tmp, sizeof acc);
+    }
+    for (int k = 0; k < BLW * BLH; k++) blurPx[k] = 0xFF000000u | (uint32_t)std::min(255.0f, acc[k * 3]) << 16 | (uint32_t)std::min(255.0f, acc[k * 3 + 1]) << 8 | (uint32_t)std::min(255.0f, acc[k * 3 + 2]);
+    blurSer++;
+}
+static IDirect3DTexture9* blurTex = nullptr; static IDirect3DDevice9* blurDev = nullptr; static unsigned blurTexSer = 0;
 static bool BlitShared(const void* bits, const BITMAPINFO* bmi, int sx, int sy, int sw, int sh, int dx, int dy, int dw, int dh, HWND wnd) {
     struct OwnG { bool was; OwnG() : was(inOwnDraw) { inOwnDraw = true; } ~OwnG() { inOwnDraw = was; } } ownG;
     Hud_WindowMode(true);
@@ -726,6 +758,7 @@ static bool BlitShared(const void* bits, const BITMAPINFO* bmi, int sx, int sy, 
         if (MemOk(MAIN_MENU_CODE, 4) && *(const int32_t*)(uintptr_t)MAIN_MENU_CODE == -1 && g_cfg.rtxMenuWorld) menuKey = true;
     }
     if (keyed) fmt = D3DFMT_A8R8G8B8;
+    if (!keyed && !wideOpaqueNow) BlurNote(bits, bmi, sx, sy, sw, sh, pitch);   // (8.68)
     // 4.79: the kind of picture (game view with the world / a menu over the world / a picture alone) or MM6's screen
     // changed: the last frame stays as prevTex and fades out over the new ones
     {
@@ -892,6 +925,25 @@ static bool BlitShared(const void* bits, const BITMAPINFO* bmi, int sx, int sy, 
         d->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_MODULATE); d->SetTextureStageState(0, D3DTSS_COLORARG2, D3DTA_TFACTOR);
         d->SetSamplerState(0, D3DSAMP_MINFILTER, D3DTEXF_LINEAR); d->SetSamplerState(0, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR);
         int sideW = (int)(x0 + 0.5f);
+        // 8.68: on MM6's main menu side (the films, the credits, loading pictures - MainMenuCode not -1) and for the
+        //  films: the picture itself, enlarged to cover the window, soft and darker, under the sharp 4:3 one.
+        //  [Display] BlurredSides = 0: the made sides as before
+        bool blurFill = (movieFrame || (MemOk(0x5F811C, 4) && *(volatile int32_t*)0x5F811C != -1)) && blurSer && DxIni("BlurredSides", 1);
+        if (blurFill) {
+            if (!blurTex || blurDev != d) { blurTex = nullptr; blurDev = d; if (FAILED(d->CreateTexture(BLW, BLH, 1, 0, D3DFMT_X8R8G8B8, D3DPOOL_MANAGED, &blurTex, NULL))) blurTex = nullptr; blurTexSer = 0; }
+            if (blurTex && blurTexSer != blurSer) { D3DLOCKED_RECT lr; if (SUCCEEDED(blurTex->LockRect(0, &lr, NULL, 0))) { for (int y = 0; y < BLH; y++) memcpy((uint8_t*)lr.pBits + (size_t)y * lr.Pitch, &blurPx[y * BLW], BLW * 4); blurTex->UnlockRect(0); blurTexSer = blurSer; } }
+            if (!blurTex) blurFill = false;
+        }
+        if (blurFill) {
+            float W2 = (float)bd.Width, H2 = (float)bd.Height, pw = x1 - x0, ph = y1 - y0;
+            float sc = std::max(W2 / std::max(1.0f, pw), H2 / std::max(1.0f, ph));       // (cover: the window filled, the rest cut)
+            float uw = 1.0f / sc * (W2 / std::max(1.0f, pw)), vh = 1.0f / sc * (H2 / std::max(1.0f, ph));
+            float u0 = 0.5f - uw * 0.5f, v0 = 0.5f - vh * 0.5f;
+            d->SetTexture(0, blurTex); d->SetRenderState(D3DRS_TEXTUREFACTOR, D3DCOLOR_ARGB(255, 120, 116, 112));
+            VO qb[4] = {{-0.5f, -0.5f, 0.5f, u0, v0}, {bw, -0.5f, 0.5f, u0 + uw, v0}, {-0.5f, bh, 0.5f, u0, v0 + vh}, {bw, bh, 0.5f, u0 + uw, v0 + vh}};
+            d->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, qb, sizeof(VO));
+            d->SetTexture(0, sharedTex);
+        } else {
         if (MenuSidesMode() == 3 && x0 > 2) MakeArt(d, sideW, (int)bd.Height);
         if (MenuSidesMode() == 3 && x0 > 2 && artTex) {
             d->SetTexture(0, artTex);
@@ -922,6 +974,7 @@ static bool BlitShared(const void* bits, const BITMAPINFO* bmi, int sx, int sy, 
             d->SetRenderState(D3DRS_TEXTUREFACTOR, D3DCOLOR_ARGB(255, 70, 70, 70));
             d->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, qb, sizeof(VO));
         }
+        }   // (8.68: the made sides)
         // 8.64: MM6's title / new game screen - the Enhancer's painted sides over the made ones (the middle is MM6's screen)
         if (x0 > 2 && DxIni("PaintedMenuSides", 1)) { int wi = wide169::Which(); if (wi >= 0) if (IDirect3DTexture9* wt = wide169::Tex(d, wi)) {
             float k = (y1 - y0) / 1080.0f, xc = (x0 + x1) * 0.5f, l = xc - 960 * k, r = xc + 960 * k;

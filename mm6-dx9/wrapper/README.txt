@@ -1,4 +1,4 @@
-MM6 DX9 v8.67 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v8.68 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,18 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+FILMS AND CREDITS FILL THE WINDOW; PEASANTS NO LONGER A SWORD; A STEADIER HUD (8.68)
+  - MM6's films (the intro, the 3DO logo, the ending), its credits and loading pictures - the last of its own 4:3
+    pictures - now fill any window shape: beside the sharp picture, the same picture enlarged over the whole window,
+    soft and darker, moving with it (in a film every frame). No bars, nothing stretched or cut from the picture
+    itself. [Display] BlurredSides = 0: the made marble sides as before.
+  - Right after a map loads, MM6 has not yet put every monster's picture in place for the first second: the GPU world
+    took the picture its number still pointed at, and the peasants came as a sword (render log: "drawn as 3LSWORD").
+    Each frame's picture is now checked against the frame's own picture name and taken by name when MM6 has not got
+    to it yet.
+  - The HUD is kept up through a slow moment of the game (up to 4 s without new data, was 2 s) instead of dropping out
+    for a moment.
 
 FIXED: THE WHOLE GAME AT 4:3 (8.67)
   - Settings > MM6 DX9 > Aspect ratio had been set to 4:3: launch.exe then switched the display to a 4:3 mode

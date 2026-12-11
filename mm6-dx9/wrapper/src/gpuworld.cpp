@@ -4214,6 +4214,7 @@ void PlanMapModels(uint32_t models, int nm) {
 }
 }
 // the SFT frame of a group at a time (1/32 s), and its picture for a view direction (octant 0 = facing the eye)
+static Tex* SpriteTexNamed(const std::string& nameIn, int pal);
 static bool SftPick(int group, int t32, int octant, Bill& b) {
     int nFrames = Rd<int32_t>(mm::SFT); uint32_t frames = Rd<uint32_t>(mm::SFT + 0xC);
     if (group <= 0 || group >= nFrames || !Readable((void*)(uintptr_t)frames, (size_t)nFrames * 56)) return false;
@@ -4238,6 +4239,20 @@ static bool SftPick(int group, int t32, int octant, Bill& b) {
     if (i >= 0 && i < (int)dsftScale.size()) { char sn[13] = {}; memcpy(sn, it + 12, 12); fileFrame = wl::Lower(sn) == dsftSprite[i]; }
     int pal = fileFrame && dsftPal[i] > 0 ? dsftPal[i] : Get<int16_t>(it + 48);      // (the frame's palette, PaletteId @48)
     b.t = SpriteTex(si, pal); b.si = si;
+    // 8.68: right after a map loads MM6 has not yet put each frame's picture in place - its number still points at
+    //  another picture (the peasants were drawn as a sword for the first second). The picture's name must begin with
+    //  the frame's picture name; when it does not, the picture is taken by that name
+    if (b.t) { char fn[13] = {}; memcpy(fn, it + 12, 12); std::string fnm = wl::Lower(fn);
+        std::string tn = wl::Lower(b.t->name); size_t hp = tn.find('#'); if (hp != std::string::npos) tn = tn.substr(0, hp);
+        if (fnm.size() >= 3 && !tn.empty() && tn.compare(0, fnm.size(), fnm) != 0) {
+            int o = octant & 7, dg = o <= 4 ? o : 8 - o;
+            Tex* nt = (bits & 0x10) ? SpriteTexNamed(fnm, pal) : SpriteTexNamed(fnm + (char)('0' + dg), pal);
+            if (!nt && !(bits & 0x10)) nt = SpriteTexNamed(fnm, pal);
+            static int said = 0; if (said < 3) { said++; Diag("GPU world: frame %s pointed at picture %s (not loaded yet by MM6) - %s", fnm.c_str(), tn.c_str(), nt ? "taken by its name" : "left out until MM6 has it"); }
+            if (!nt) return false;
+            b.t = nt;
+        }
+    }
     if (!b.t) return false;
     float sc = Get<int32_t>(it + 40) / 65536.0f;
     if (sc <= 0.01f || sc > 20) sc = 1;

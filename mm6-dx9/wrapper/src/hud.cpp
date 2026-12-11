@@ -740,7 +740,7 @@ void Hud_Tick() {
     static double lastSpan = 0;
     bool changed = Load() || lastSpan != mapSpan;
     lastSpan = mapSpan;
-    g_shown = (!GePresent_NoGe() || GePresent_NoGeFull()) && Gfx_Alive() && hIngame && now - hLastData < 2000 && Gfx_Screen() == 0;
+    g_shown = (!GePresent_NoGe() || GePresent_NoGeFull()) && Gfx_Alive() && hIngame && now - hLastData < 4000 && Gfx_Screen() == 0;   // (8.68: 4 s - a slow moment of the game no longer drops the HUD)
     { static DWORD lastD = 0;                                 // 4.89: why the HUD is (not) drawn, in the render log
       if (now - lastD > 10000) { lastD = now; Diag("Own HUD: %s (bridge %s, in game %d, data %lu ms old, screen %d, frame %dx%d, %s HUD under it)", g_shown ? "drawn" : "not drawn",
           Gfx_Alive() ? "ready" : "not ready", (int)hIngame, hLastData ? (unsigned long)(now - hLastData) : 0ul, Gfx_Screen(), (int)frameW, (int)frameH, hClassic ? "MM6's original" : "the enhancer's New"); } }
