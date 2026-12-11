@@ -9,8 +9,9 @@ mkdir -p bin
 $CXX -O2 -msse2 -mfpmath=sse -std=c++17 -shared -static -static-libgcc -static-libstdc++ -Wall -Wno-misleading-indentation -Wno-delete-non-virtual-dtor \
   -o bin/ddraw.dll src/main.cpp src/ddraw.cpp src/render.cpp src/pad.cpp src/menu.cpp src/config.cpp src/companion.cpp src/forward.cpp src/display.cpp src/gepresent.cpp src/gpuworld.cpp src/hud.cpp src/regworld.cpp src/widemenu.cpp src/diag.cpp src/crash.cpp src/night.cpp src/sound.cpp src/ddraw.def \
   -ldxguid -luuid -lgdi32 -lmsimg32 -luser32 -lshell32 -lwinmm -lz -s
+$CXX -O2 -std=c++17 -shared -static -static-libgcc -static-libstdc++ -Wall -o bin/MM6patch.dll patch/mm6dx9patch.cpp -s
 (cd launcher && $WINDRES launch.rc -O coff -o ../bin/launch.res)
 $CXX -O2 -std=c++17 -mwindows -static -static-libgcc -static-libstdc++ -Wall \
   -o bin/launch.exe launcher/launch.cpp bin/launch.res -lshell32 -lurlmon -lwininet -s
 rm -f bin/launch.res
-echo "built bin/ddraw.dll and bin/launch.exe"
+echo "built bin/ddraw.dll, bin/MM6patch.dll and bin/launch.exe"

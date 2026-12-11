@@ -1,4 +1,4 @@
-MM6 DX9 v8.86 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v8.87 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -5380,6 +5380,21 @@ BUILDING FROM SOURCE
     src/forward.cpp    pass-through of ddraw.dll's internal exports
     lua/MM6DX9Bridge.lua  MMExtension script for the Graphics tab
     launcher/       launch.exe (embeds bin/ddraw.dll and the bridge script)
+==== v8.87 - MM6 DX9's own patch, phase 1 (replacing GrayFace's MM6patch.dll) ====
+- MM6 DX9 Patch: MM6 DX9's own MM6patch.dll, written from scratch (none of GrayFace's
+  code). Off by default - [General] OwnPatch=1 in MM6_DX9.ini switches to it: launch.exe
+  puts GrayFace's aside as MM6patch.dll.grayface and installs MM6 DX9's. OwnPatch=0 puts
+  GrayFace's back. Nothing is lost either way.
+- Phase 1 does: loading ExeMods (MMExtension, which MM6 DX9's bridge script runs in), and
+  DxWrapper's borderless full screen in place of GrayFace's window. MM6_DX9_patch.log says
+  what it did.
+- Still GrayFace-only (coming in the next phases): quick save / quick load keys and several
+  quick saves, double speed, autorun, inventory and character screen keys, always strafe,
+  mouse wheel flying, extra LOD archives (Data\*.lod, e.g. GrayFace's own map fixes), MP3
+  music, turn-based speed, and the game-rule and bug fixes.
+- Phase 1 is for testing: switch it on, play a little, send MM6_DX9_patch.log,
+  MM6_DX9_render.log and MM6_DX9_launch.log, then switch back to GrayFace's for playing.
+
 ==== v8.86 - GrayFace's patch settings in the settings ====
 - New "Game" tab in the marble settings (after World & effects): GrayFace's patch's own
   options from MM6.ini, changed there instead of by hand:

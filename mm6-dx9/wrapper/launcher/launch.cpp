@@ -1282,6 +1282,11 @@ static void SyncIniFiles(const std::string& dir, bool companion) {
     if (Exists(dir + "dxwrapper.ini")) {
         IniSet(dir + "dxwrapper.ini", "Compatibility", "Dd7to9", "1");
         IniSet(dir + "dxwrapper.ini", "ddraw", "DdrawHookSystem32", "1");
+        {   // (8.87: MM6 DX9's own patch makes no window of its own - DxWrapper's borderless full screen then)
+            bool ownP = GetPrivateProfileIntA("General", "OwnPatch", 0, ini.c_str()) != 0;
+            IniSet(dir + "dxwrapper.ini", "Dd7to9", "EnableWindowMode", ownP ? "1" : "0");
+            IniSet(dir + "dxwrapper.ini", "Dd7to9", "FullscreenWindowMode", ownP ? "1" : "0");
+        }
         // RTX Remix (Graphics output 2): DxWrapper must take the d3d9.dll next to MM6.exe, never System32's
         IniSet(dir + "dxwrapper.ini", "d3d9", "D3d9HookSystem32", GetPrivateProfileIntA("General", "DirectX9Output", 0, ini.c_str()) == 2 ? "0" : "1");   // (8.73: back to Windows' own in the regular mode)
         // frame rate: ForceVsyncMode=1 stops DxWrapper's own wait for the display on every flip (its emulation of
@@ -1559,6 +1564,25 @@ static void FirstRunSetup(const std::string& dir) {
     }
 }
 
+// 8.87: MM6 DX9's own MM6patch.dll (patch\mm6dx9patch.cpp, written from scratch) instead of GrayFace's - [General]
+//  OwnPatch = 1. GrayFace's is kept as MM6patch.dll.grayface and put back with OwnPatch = 0 (the default).
+static bool IsOwnPatch(const std::string& f) {
+    std::vector<char> b; if (!ReadFile(f, b)) return false;
+    static const char m[] = "MM6DX9-OWNPATCH";
+    return std::search(b.begin(), b.end(), m, m + sizeof m - 1) != b.end();
+}
+static void SetOwnPatch(const std::string& dir) {
+    std::string ini = dir + "MM6_DX9.ini", p = dir + "MM6patch.dll", gf = p + ".grayface", err;
+    bool own = GetPrivateProfileIntA("General", "OwnPatch", 0, ini.c_str()) != 0;
+    if (own) {
+        if (Exists(p) && !IsOwnPatch(p)) { if (Exists(gf)) DeleteFileA(gf.c_str()); if (!MoveFileExA(p.c_str(), gf.c_str(), 0)) { g_syncLog += "MM6 DX9 Patch: GrayFace's MM6patch.dll could not be put aside - kept\r\n"; return; } }
+        if (WriteResource(106, p, err) == 0) g_syncLog += "MM6 DX9 Patch: MM6 DX9's own MM6patch.dll in use (GrayFace's kept as MM6patch.dll.grayface; [General] OwnPatch = 0 puts it back)\r\n";
+        else g_syncLog += "MM6 DX9 Patch: could not be written - " + err + "\r\n";
+    } else if (Exists(gf) && (!Exists(p) || IsOwnPatch(p))) {
+        DeleteFileA(p.c_str());
+        if (MoveFileExA(gf.c_str(), p.c_str(), 0)) g_syncLog += "MM6 DX9 Patch: GrayFace's MM6patch.dll back ([General] OwnPatch = 0)\r\n";
+    }
+}
 // 8.85: the Graphics Enhancer retired. Everything of it MM6 DX9 still uses is in MM6_DX9_Assets (taken in by
 //  MakeAssetsFolder; every other Data\MM6GraphicsEnhancer-* file kept in MM6_DX9_Assets\Enhancer); then the Enhancer's
 //  scripts and files are moved out of the game into MM6_DX9_Enhancer_Backup (same folders inside) - nothing deleted.
@@ -1778,7 +1802,8 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmdIn, int) {
     bool companion = Exists(dir + "MM6patch.dll") && GetPrivateProfileIntA("General", "Mode", 0, (dir + "MM6_DX9.ini").c_str()) != 1;
     SyncIniFiles(dir, companion);
     MakeAssetsFolder(dir);
-    RetireEnhancer(dir);                                               // (8.85)
+    RetireEnhancer(dir);
+    SetOwnPatch(dir);                                                  // (8.87)                                               // (8.85)
     bool modeSet = SetGameDisplayMode(dir + "MM6_DX9.ini", companion);
     WriteSyncLog(dir);
     FILETIME logBefore = FileTimeOf(dir + "ErrorLog.txt");
