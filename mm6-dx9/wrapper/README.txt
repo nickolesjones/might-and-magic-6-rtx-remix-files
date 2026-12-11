@@ -1,4 +1,4 @@
-MM6 DX9 v8.65 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v8.66 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,18 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+THE TITLE SCREEN DRAWN FOR THE WINDOW - ANY RESOLUTION, ANY SHAPE (8.66)
+  - MM6's title screen is no longer MM6's 640x480 picture enlarged (8.64 / 8.65 only put something beside it, and in
+    RTX mode it was simply stretched). It is drawn anew for the window, at its own resolution and shape, like the
+    game menu, Load / Save, Create Party and the houses: the Enhancer's 16:9 painting behind it, as tall as the
+    window, the dragon, logo and riders where MM6 has them; past 16:9 (21:9, 32:9) its painted sides drawn out
+    smoothly to the window's edge, narrower (16:10, 4:3) cut round the middle, narrower than 4:3 marble above and
+    below. NEW, LOAD, CREDITS and EXIT are new polished ovals drawn at the window's resolution - sharp at any size -
+    over the painted ones, each clicking MM6's own button (its keys and the controller work as before).
+  - MM6's new game screen (Create Party / Quick Start) the same way, when it shows.
+  - Without the Enhancer's paintings: MM6's own title picture in the middle, its edges carried on outwards, the
+    same new buttons. [Display] WideTitle = 0: MM6's own title screen.
 
 THE TITLE SCREEN'S PAINTED SIDES AT ANY WINDOW SHAPE (8.65)
   - The Enhancer's 16:9 paintings beside MM6's title and new game screens (8.64) now fit any window shape. Up to

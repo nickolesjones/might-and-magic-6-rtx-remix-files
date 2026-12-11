@@ -131,7 +131,57 @@ void GoldText(const std::string& s, RECT r, HFONT f, bool hot, int u) {
 }
 bool Mm6Queue(int action, int param); bool Mm6ButtonByAction(int action, int param, RECT& r); int Mm6CountButtons(int action); bool Mm6FreeSpot(int& x, int& y); int Mm6RightButtons(std::vector<RECT>& out);
 namespace {
-int Screen() { int s = RdI4(0x4BCDD8); return s; }
+// =============================== 8.66: MM6's title screen and its new game screen drawn anew at the window's size
+// Any resolution and any shape: the picture is made for the window - not MM6's 640x480 screen enlarged with something
+// beside it. Behind: the Enhancer's 16:9 painting of the screen when it was imported (MM6_DX9_Assets\Menus), as tall
+// as the window, its painted sides reaching the window's edge (drawn out smoothly past 16:9, cut past 4:3 narrower);
+// without it MM6's own screen in the middle and its edges carried on outwards. The buttons are new, drawn at the
+// window's resolution (sharp at any size) over the painted ones, each handing the click to MM6's own button.
+// Title: MainMenuCode 0. The new game screen is told by its picture (the painting's file ends with MM6's 640x480
+// screen it was painted from; a few hundred points are compared with MM6's screen).
+namespace ttl {
+struct Art { std::vector<uint32_t> px; std::vector<uint16_t> ref; bool ok = false, tried = false; };
+Art art[2];
+const char* names[2] = {"Title16x9.bin", "Segue16x9.bin"};
+bool Load(int i) {
+    Art& A = art[i]; if (A.tried) return A.ok; A.tried = true;
+    std::string a = ExeDirPath() + "MM6_DX9_Assets\\Menus\\" + names[i], b = ExeDirPath() + "Data\\MM6GraphicsEnhancer-" + names[i];
+    FILE* f = fopen(a.c_str(), "rb"); if (!f) f = fopen(b.c_str(), "rb"); if (!f) return false;
+    fseek(f, 0, SEEK_END); long n = ftell(f); fseek(f, 0, SEEK_SET);
+    std::vector<uint8_t> d; if (n > 0 && n < (32 << 20)) { d.resize(n); if (fread(d.data(), 1, n, f) != (size_t)n) d.clear(); } fclose(f);
+    const size_t PX = 1920u * 1080u * 4u, REF = 640u * 480u * 2u;
+    if (d.size() < 16 + PX + REF || memcmp(d.data(), "MM6TTL", 6) || *(uint32_t*)&d[8] != 1920 || *(uint32_t*)&d[12] != 1080) return false;
+    size_t off = d.size() - REF - PX; if (off < 16) return false;
+    A.px.resize(1920u * 1080u); for (size_t k = 0; k < A.px.size(); k++) { const uint8_t* q = &d[off + k * 4]; A.px[k] = 0xFF000000u | (uint32_t)q[2] << 16 | (uint32_t)q[1] << 8 | q[0]; }
+    A.ref.resize(640 * 480); memcpy(A.ref.data(), &d[d.size() - REF], REF);
+    A.ok = true; Diag("Title screens: the Enhancer's painting %s", names[i]); return true;
+}
+// MM6's 640x480 screen buffer (nullptr: not readable)
+const uint16_t* Mm6Screen(int& pitch) {
+    const uint32_t SCR = 0x971068; if (IsBadReadPtr((void*)(uintptr_t)SCR, 0x40028)) return nullptr;
+    int mw = *(int32_t*)(SCR + 4), mh = *(int32_t*)(SCR + 8), mp = *(int32_t*)(SCR + 0xC); uint32_t mbuf = *(uint32_t*)(SCR + 0x40024);
+    if (mp >= 1280) mp /= 2;
+    if (mw != 640 || mh != 480 || mp < 640 || mp > 4096 || !mbuf || IsBadReadPtr((void*)(uintptr_t)mbuf, (size_t)mp * 2 * 480)) return nullptr;
+    pitch = mp; return (const uint16_t*)(uintptr_t)mbuf;
+}
+// -1 none, 0 title, 1 new game screen (checked 5 times a second)
+int Kind() {
+    static DWORD at = 0; static int was = -1;
+    DWORD now = GetTickCount(); if (now - at < 200) return was; at = now;
+    int mmc = RdI4(0x5F811C), raw = RdI4(0x4BCDD8);
+    int k = -1;
+    if (mmc != -1 && mmc != INT32_MIN && raw != 11 && raw != 12 && raw != 21 && raw != 2 && raw != 104) {
+        if (mmc == 0) k = 0;
+        else if (Load(1)) { int mp; if (const uint16_t* scr = Mm6Screen(mp)) { int good = 0, tot = 0;
+            for (int y = 12; y < 480; y += 24) for (int x = 10; x < 640; x += 20) { uint16_t a = scr[(size_t)y * mp + x], b = art[1].ref[(size_t)y * 640 + x]; tot++;
+                if (abs((a >> 11) - (b >> 11)) <= 2 && abs(((a >> 5) & 63) - ((b >> 5) & 63)) <= 4 && abs((a & 31) - (b & 31)) <= 2) good++; }
+            if (good * 100 >= tot * 70) k = 1; } }
+    }
+    if (k != was) Diag("Title screens: %s", k == 0 ? "MM6's title screen - drawn for the window" : k == 1 ? "MM6's new game screen - drawn for the window" : "left");
+    was = k; return k;
+}
+}
+int Screen() { int s = RdI4(0x4BCDD8); static int on = -1; if (on < 0) on = Ini("WideMenus", 1) && Ini("WideTitle", 1) ? 1 : 0; if (on) { int t = ttl::Kind(); if (t >= 0) return 900 + t; } return s; }
 
 // =============================== the game menu (screen 1)
 void LayoutGM(int W, int H) {
@@ -169,6 +219,129 @@ void DrawGM(int W, int H) {
     for (int i = 0; i < 6; i++) { const RECT& r = gm[i].r; Plate(r.left, r.top, r.right, r.bottom, i == hot ? 1.12f : 0.94f, uu); GoldText(gm[i].label, r, fb, i == hot, uu); }
     { const RECT& r = gmSet; Plate(r.left, r.top, r.right, r.bottom, hot == 6 ? 1.12f : 0.94f, uu); GoldText("Settings", r, fb, hot == 6, uu); }
     DeleteObject(fb);
+}
+
+// =============================== 8.66: the title screen and the new game screen, drawn for the window (see ttl above)
+struct TtlBtn { RECT src; RECT r; const char* label; bool oval; };      // src: MM6's button (640x480), r: the new one
+std::vector<TtlBtn> ttlB; std::vector<uint32_t> ttlBg; int ttlW = 0, ttlH = 0, ttlKind = -1; uint64_t ttlSrcKey = 0;
+double ttlCoreL = 0, ttlOy = 0, ttlSc = 1, ttlK640 = 1, ttlSrcCoreL = 0;   // window x of the 4:3 core's left; top; scale; source px per 640 px; core's left in the source
+int HoverTT() { POINT p = {hoverX, hoverY}; for (size_t i = 0; i < ttlB.size(); i++) if (PtInRect(&ttlB[i].r, p)) return (int)i; return -1; }
+static uint32_t Lerp4(uint32_t a, uint32_t b, uint32_t c, uint32_t d, float fx, float fy) {
+    uint32_t o = 0xFF000000u;
+    for (int sh = 0; sh < 24; sh += 8) {
+        float v = ((a >> sh) & 255) * (1 - fx) * (1 - fy) + ((b >> sh) & 255) * fx * (1 - fy) + ((c >> sh) & 255) * (1 - fx) * fy + ((d >> sh) & 255) * fx * fy;
+        o |= (uint32_t)std::min(255, (int)(v + 0.5f)) << sh;
+    }
+    return o;
+}
+// the background for the window: src (sw x sh) with its 4:3 core [cl, cr) - as tall as the window, the core in the middle
+void TtlCompose(int W, int H, const uint32_t* src, int sw, int sh, int cl, int cr) {
+    ttlBg.assign((size_t)W * H, 0xFF101010u);
+    double coreW = cr - cl, sc = (double)H / sh;
+    if (coreW * sc > W) sc = W / coreW;                      // (narrower than 4:3: the core as wide as the window)
+    double oy = (H - sh * sc) * 0.5, cL = (W - coreW * sc) * 0.5, cR = cL + coreW * sc;
+    ttlCoreL = cL; ttlOy = oy; ttlSc = sc; ttlSrcCoreL = cl; ttlK640 = coreW / 640.0;
+    // where each window column comes from in the picture (-1: nothing there)
+    std::vector<float> ux(W); std::vector<float> lv(W, 1.0f);
+    double sideW = cL, bandL = cl * sc, bandR = (sw - cr) * sc;
+    auto curve = [](double g) { double lo = 1e-4, hi = 1e7; for (int it = 0; it < 80; it++) { double m = sqrt(lo * hi); if (m / log(1 + m) < g) lo = m; else hi = m; } return sqrt(lo * hi); };
+    double cA = sideW > bandL + 0.5 && cl > 0 ? curve(sideW / bandL) : 0, cB = sideW > bandR + 0.5 && sw - cr > 0 ? curve(sideW / bandR) : 0;
+    for (int X = 0; X < W; X++) {
+        double x = X + 0.5;
+        if (x >= cL && x < cR) { ux[X] = (float)(cl + (x - cL) / sc); continue; }
+        if (x < cL) {
+            double d = cL - x;                                  // (out from the core's edge)
+            if (cl > 0 && cA == 0) ux[X] = (float)(cl - d / sc);                                   // (the painting as it is)
+            else if (cl > 0) { double t = d / sideW; ux[X] = (float)(cl - cl * log(1 + cA * t) / log(1 + cA)); }   // (drawn out to the edge)
+            else { double q = d / sc; int band = (int)(q / 48); double w = fmod(q, 48.0); ux[X] = (float)(band % 2 == 0 ? w : 48 - w); lv[X] = (float)std::max(0.45, 0.92 - 0.12 * band); }   // (no painting: MM6's edge mirrored, darker outwards)
+        } else {
+            double d = x - cR;
+            if (sw - cr > 0 && cB == 0) ux[X] = (float)(cr + d / sc);
+            else if (sw - cr > 0) { double t = d / sideW; ux[X] = (float)(cr + (sw - cr) * log(1 + cB * t) / log(1 + cB)); }
+            else { double q = d / sc; int band = (int)(q / 48); double w = fmod(q, 48.0); ux[X] = (float)(sw - 1 - (band % 2 == 0 ? w : 48 - w)); lv[X] = (float)std::max(0.45, 0.92 - 0.12 * band); }
+        }
+    }
+    for (int Y = 0; Y < H; Y++) {
+        double vy = (Y + 0.5 - oy) / sc - 0.5; if (vy < -0.5 || vy > sh - 0.5) continue;
+        int y0 = std::max(0, std::min(sh - 1, (int)floor(vy))), y1 = std::min(sh - 1, y0 + 1); float fy = (float)std::max(0.0, std::min(1.0, vy - floor(vy)));
+        uint32_t* o = &ttlBg[(size_t)Y * W]; const uint32_t* r0 = src + (size_t)y0 * sw; const uint32_t* r1 = src + (size_t)y1 * sw;
+        for (int X = 0; X < W; X++) {
+            float u = std::max(0.0f, std::min((float)sw - 1.001f, ux[X] - 0.5f)); int x0 = (int)u, x1 = std::min(sw - 1, x0 + 1); float fx = u - x0;
+            uint32_t c = Lerp4(r0[x0], r0[x1], r1[x0], r1[x1], fx, fy);
+            if (lv[X] < 1) { float k = lv[X]; c = 0xFF000000u | (uint32_t)(((c >> 16) & 255) * k) << 16 | (uint32_t)(((c >> 8) & 255) * k) << 8 | (uint32_t)((c & 255) * k); }
+            o[X] = c;
+        }
+    }
+    if (oy > 0.5) { MakeBg(W, H); for (int Y = 0; Y < H; Y++) if (Y + 0.5 < oy || Y + 0.5 > oy + sh * sc) memcpy(&ttlBg[(size_t)Y * W], &bg[(size_t)Y * W], (size_t)W * 4); }   // (taller than the picture: marble above and below)
+}
+RECT TtlRect(RECT s, int grow) {                             // MM6's 640x480 rectangle -> the window (a little larger)
+    double k = ttlK640 * ttlSc;
+    return RECT{(LONG)lround(ttlCoreL + (s.left - grow) * k), (LONG)lround(ttlOy + (s.top - grow) * k), (LONG)lround(ttlCoreL + (s.right + grow) * k), (LONG)lround(ttlOy + (s.bottom + grow) * k)};
+}
+// a title button: a polished oval of steel with a crimson glow, a gold rim - drawn at the window's resolution
+void TtlOval(RECT r, bool hot) {
+    GdiFlush();
+    double cx = (r.left + r.right) * 0.5, cy = (r.top + r.bottom) * 0.5, a = (r.right - r.left) * 0.5, b = (r.bottom - r.top) * 0.5;
+    for (int Y = std::max(0, (int)r.top - 2); Y < std::min(bmH, (int)r.bottom + 2); Y++)
+        for (int X = std::max(0, (int)r.left - 2); X < std::min(bmW, (int)r.right + 2); X++) {
+            double nx = (X + 0.5 - cx) / a, ny = (Y + 0.5 - cy) / b, e = sqrt(nx * nx + ny * ny);
+            double cov = std::max(0.0, std::min(1.0, (1 - e) * b + 0.5)); if (cov <= 0) continue;
+            // the shadow under it, the steel, the crimson glow in the middle, the light from the upper left, the gold rim
+            double glow = exp(-(nx * nx * 2.6 + ny * ny * 3.2)) * (hot ? 1.0 : 0.82);
+            double hl = std::max(0.0, 1 - ((nx + 0.48) * (nx + 0.48) * 3.5 + (ny + 0.42) * (ny + 0.42) * 7)) * 0.75;
+            double sh = 1 - 0.38 * std::max(0.0, ny) - 0.12 * std::max(0.0, nx);
+            double R = 100 + 105 * glow, G = 116 - 88 * glow, B = 132 - 104 * glow;
+            R += (238 - R) * hl; G += (232 - G) * hl; B += (224 - B) * hl;
+            R *= sh; G *= sh; B *= sh;
+            double rim = std::max(0.0, std::min(1.0, (e - (1 - 3.2 / b)) * b / 2.2));
+            double gl = 0.55 + 0.45 * std::max(0.0, -ny);
+            R += (222 * gl - R) * rim; G += (170 * gl - G) * rim; B += (70 * gl - B) * rim;
+            if (hot) { R *= 1.12; G *= 1.08; B *= 1.05; }
+            uint32_t& d = bits[(size_t)Y * bmW + X];
+            int dr = (d >> 16) & 255, dg = (d >> 8) & 255, db = d & 255;
+            int oR = (int)(R * cov + dr * (1 - cov)), oG = (int)(G * cov + dg * (1 - cov)), oB = (int)(B * cov + db * (1 - cov));
+            d = (uint32_t)std::min(255, std::max(0, oR)) << 16 | (uint32_t)std::min(255, std::max(0, oG)) << 8 | (uint32_t)std::min(255, std::max(0, oB));
+        }
+}
+void DrawTT(int W, int H, int kind, const uint16_t* fr) {
+    // the background, made once per window size (or per MM6 picture without the painting)
+    bool painted = ttl::Load(kind);
+    uint64_t sk = painted ? 1 : 0;
+    std::vector<uint32_t> live;
+    if (!painted) {
+        int mp = 640; const uint16_t* scr = fr; if (!scr) scr = ttl::Mm6Screen(mp);
+        if (scr) { live.resize(640 * 480); sk = 1469598103934665603ull;
+            for (int y = 0; y < 480; y++) for (int x = 0; x < 640; x++) { uint16_t v = scr[(size_t)y * mp + x]; live[(size_t)y * 640 + x] = 0xFF000000u | (uint32_t)((v >> 11) * 255 / 31) << 16 | (uint32_t)(((v >> 5) & 63) * 255 / 63) << 8 | (uint32_t)((v & 31) * 255 / 31);
+                if ((x & 7) == 0 && (y & 7) == 0) sk = (sk ^ v) * 1099511628211ull; }
+            // (MM6's own buttons are covered by the new ones - leave them out of the key: hovering changes them)
+        }
+    }
+    if (W != ttlW || H != ttlH || kind != ttlKind || sk != ttlSrcKey || ttlBg.empty()) {
+        if (painted) TtlCompose(W, H, ttl::art[kind].px.data(), 1920, 1080, 240, 1680);
+        else if (!live.empty()) TtlCompose(W, H, live.data(), 640, 480, 0, 640);
+        else { MakeBg(W, H); ttlBg = bg; }
+        ttlW = W; ttlH = H; ttlKind = kind; ttlSrcKey = sk;
+        ttlB.clear();
+        if (kind == 0) { const char* L[4] = {"NEW", "LOAD", "CREDITS", "EXIT"}; int ys[4] = {9, 72, 135, 197};
+            for (int i = 0; i < 4; i++) { TtlBtn b; b.src = RECT{484, ys[i], 614, ys[i] + 42}; b.r = TtlRect(b.src, 3); b.label = L[i]; b.oval = true; ttlB.push_back(b); } }
+        else { TtlBtn b; b.src = RECT{72, 432, 292, 474}; b.r = TtlRect(b.src, 2); b.label = "Create Party"; b.oval = false; ttlB.push_back(b);
+            b.src = RECT{349, 432, 567, 474}; b.r = TtlRect(b.src, 2); b.label = "Quick Start"; ttlB.push_back(b); }
+    }
+    memcpy(bits, ttlBg.data(), (size_t)W * H * 4);
+    int hot = HoverTT();
+    for (size_t i = 0; i < ttlB.size(); i++) {
+        const TtlBtn& b = ttlB[i]; RECT r = b.r; int h = r.bottom - r.top, uu = std::max(1, h / 40);
+        if (b.oval) {
+            TtlOval(r, (int)i == hot);
+            HFONT f = MakeFont("Times New Roman", (int)(h * 0.56), true);
+            RECT tr = r; OffsetRect(&tr, 0, -h / 40); GoldText(b.label, tr, f, (int)i == hot, uu); DeleteObject(f);
+        } else {
+            GdiFlush(); MakeBg(W, H);
+            for (int y = std::max(0, (int)r.top); y < std::min(H, (int)r.bottom); y++) memcpy(&bits[(size_t)y * W + std::max(0, (int)r.left)], &bg[(size_t)y * W + std::max(0, (int)r.left)], (size_t)std::max(0, (int)std::min((LONG)W, r.right) - std::max(0, (int)r.left)) * 4);
+            Plate(r.left, r.top, r.right, r.bottom, (int)i == hot ? 1.16f : 1.02f, uu);
+            HFONT f = MakeFont(LabelFace(), (int)(h * 0.62), true); GoldText(b.label, r, f, (int)i == hot, uu); DeleteObject(f);
+        }
+    }
 }
 
 // =============================== 8.34: Options (MM6 screen 2) and the party's quick reference (104)
@@ -1844,7 +2017,7 @@ void WideMenu_NoteGame(const uint16_t* f, int w, int h) {
     gameSnapLit = lit > 20; gameSnapAt = now;
 }
 
-static bool Wanted(int s) { return s == 1 || s == 2 || s == 21 || s == 104 || s == 11 || s == 12 || SplitScreen(s) || HouseScreen(s); }
+static bool Wanted(int s) { return s == 900 || s == 901 || s == 1 || s == 2 || s == 21 || s == 104 || s == 11 || s == 12 || SplitScreen(s) || HouseScreen(s); }
 // 8.17: MM6 shows the game view for a frame or two between a house's pages and when it opens one (its screen 0 while
 //  the house is still up): the last redrawn picture stays for up to 0.25 s instead of the world flashing through
 bool WideMenu_Hold() {
@@ -1950,6 +2123,17 @@ const uint32_t* WideMenu_Frame(int W, int H, const uint16_t* fr) {
         shownAt = GetTickCount(); shownScreen = s; lastKey = ~0ull;
         return bits;
     }
+    if (s == 900 || s == 901) {                              // (8.66: the title / new game screen for the window)
+        uint64_t key = (uint64_t)(HoverTT() + 2) | (uint64_t)W << 8 | (uint64_t)H << 24 | (uint64_t)s << 40;
+        if (key != lastKey || s != shownScreen || W != lastW || H != lastH || (!ttl::Load(s - 900) && fr)) {
+            DrawTT(W, H, s - 900, fr);
+            GdiFlush(); for (size_t i = 0, n = (size_t)W * H; i < n; i++) bits[i] |= 0xFF000000u;
+            lastKey = key; lastW = W; lastH = H;
+            static int said[2] = {}; if (!said[s - 900]) { said[s - 900] = 1; Diag("Wide menus: MM6's %s drawn for the window (%dx%d)%s", s == 900 ? "title screen" : "new game screen", W, H, ttl::Load(s - 900) ? " - the Enhancer's painting behind, new buttons" : " - MM6's own picture carried to the edges, new buttons"); }
+        }
+        shownAt = GetTickCount(); shownScreen = s;
+        return bits;
+    }
     bool resized = W != lastW || H != lastH || s != shownScreen;
     if (resized) { LayoutGM(W, H); LayoutLS(W, H); lastW = W; lastH = H; lastKey = ~0ull; if (s != shownScreen) { lsTop = 0; lsLastSel = -1; } }
     uint64_t key;
@@ -1979,6 +2163,10 @@ bool WideMenu_Map(POINT c, double& mx, double& my) {
     InterlockedExchange(&hoverX, c.x); InterlockedExchange(&hoverY, c.y);
     int fx, fy; Mm6FreeSpot(fx, fy);
     mx = fx; my = fy;
+    if (shownScreen == 900 || shownScreen == 901) {      // (8.66: a new button - MM6's own under it; elsewhere a spot with none)
+        int i = HoverTT(); if (i >= 0) { mx = (ttlB[i].src.left + ttlB[i].src.right) / 2; my = (ttlB[i].src.top + ttlB[i].src.bottom) / 2; } else { mx = 320; my = 300; }
+        return true;
+    }
     if (shownScreen == 1) { for (int i = 0; i < 6; i++) if (PtInRect(&gm[i].r, c)) { mx = gm[i].mx; my = gm[i].my; } return true; }   // (Settings: the title spot - no MM6 button)
     if (shownScreen == 2 && kcShown) {                    // (8.43: the keyboard page - MM6's own spot, scaled back)
         double k = kcK > 0 ? kcK : 1; mx = (c.x - kcBox.left + 0.5) / k; my = (c.y - kcBox.top + 0.5) / k;
@@ -2029,7 +2217,7 @@ bool WideMenu_Click(POINT c, bool down) {
     if (WideMenu_Active() && HouseScreen(shownScreen) && hsD.screen == shownScreen && !hsD.party.empty()) { bool h = false; for (auto& r : hsCards) if (PtInRect(&r, c)) h = true; if (h) { if (down) HouseCardClick(c); return true; } }
     if (WideMenu_Active() && shownScreen == 21) { if (down) CpClicked(c); return false; }   // (8.41: remember the statistic chosen; MM6 gets the click)
     if (WideMenu_Active() && shownScreen == 104) { if (PtInRect(&qrBack, c)) { if (down) Pad_TapKey(BC_RAWKEY | VK_ESCAPE); } return true; }   // (8.34)
-    if (!WideMenu_Active() || shownScreen == 1 || shownScreen == 2 || shownScreen == 21 || SplitScreen(shownScreen)) return false;
+    if (!WideMenu_Active() || shownScreen == 1 || shownScreen == 2 || shownScreen == 21 || shownScreen >= 900 || SplitScreen(shownScreen)) return false;
     if (shownScreen == 12) {                               // (8.34: deleting a saved game, on this screen)
         std::string an;
         if (SaveDel_Asking(an)) { if (down) { if (PtInRect(&lsAskYes, c)) SaveDel_Answer(true); else if (PtInRect(&lsAskNo, c)) SaveDel_Answer(false); } return true; }
@@ -2051,7 +2239,7 @@ bool WideMenu_Wheel(int delta) {
         if (hsSpeech.bottom > hsSpeech.top) { POINT p = {hoverX, hoverY}; if (PtInRect(&hsSpeech, p) || true) { InterlockedExchangeAdd(&hsSpeechScroll, delta > 0 ? -(LONG)(60 * bmH / 960) : (LONG)(60 * bmH / 960)); return true; } }
         return false;
     }
-    if (!WideMenu_Active() || shownScreen == 1 || shownScreen == 2 || shownScreen == 21 || shownScreen == 104 || SplitScreen(shownScreen)) return false;
+    if (!WideMenu_Active() || shownScreen == 1 || shownScreen == 2 || shownScreen == 21 || shownScreen == 104 || shownScreen >= 900 || SplitScreen(shownScreen)) return false;
     lsTop = std::max(0, std::min(std::max(0, LsCount() - lsRows), lsTop - (delta > 0 ? 3 : -3)));
     return true;
 }
