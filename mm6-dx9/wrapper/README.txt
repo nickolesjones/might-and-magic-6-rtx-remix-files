@@ -1,4 +1,4 @@
-MM6 DX9 v8.82 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v8.83 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -5380,6 +5380,20 @@ BUILDING FROM SOURCE
     src/forward.cpp    pass-through of ddraw.dll's internal exports
     lua/MM6DX9Bridge.lua  MMExtension script for the Graphics tab
     launcher/       launch.exe (embeds bin/ddraw.dll and the bridge script)
+==== v8.83 - every menu in the marble look, the missing settings added ====
+- World & effects tab now also has:
+  - RTX Remix's effects (RTX mode only): volumetric light, fog / mist, bloom, water waves,
+    reflections, motion blur (rtx.conf - from the next start, or live in ALT+X).
+  - In-game statistics (Off / Compact / Full) and the Performance log - before only in the
+    Enhancer's old game menu.
+- Combined: "Decorations as solid shapes" is now also the old "3D decorations" switch, and
+  "Monsters and items as solid bodies" the old "3D creatures & items" - one setting each.
+- F11 / the controller's menu button and the pause menu's Settings tile open the marble
+  settings (filling the window, the game paused) - not the old plain page.
+- The F10 pause menu is redrawn in the marble look: marble, gold-framed tiles, gold
+  lettering; same tiles, keys and places.
+- The old graphics screen is retired: opening it brings up the World & effects tab.
+
 ==== v8.82 - settings that do nothing taken out ====
 - MM6 DX9 tab: "Enhancer HD world" is gone with the Enhancer off (it only drew the
   Enhancer's Full HD world, which isn't there then). "Aspect ratio" was already hidden.

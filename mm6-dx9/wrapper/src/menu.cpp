@@ -12,6 +12,7 @@ enum { TAB_PAD, TAB_KEYS, TAB_DISPLAY, TAB_GFX, TAB_COMBO };
 // 8.53: opened from the game menu's Settings button - the same settings, in that menu's marble and gold, drawn into the
 //  game's own picture at the window's shape; MM6 DX9's own settings first, then the Enhancer's
 static bool marble = false;
+static bool marbleOv = false;   // (8.83: the marble settings in the window over the game - opened with the game paused: F11, the pause menu, the controller)
 static bool GeOff() { return GetPrivateProfileIntA("General", "Enhancer", 0, (ExeDirPath() + "MM6_DX9.ini").c_str()) == 0; }
 static bool GeAbsent() { static int a = -1; if (a < 0) a = GetFileAttributesA((ExeDirPath() + "Scripts\\General\\MM6GraphicsEnhancer.lua").c_str()) == INVALID_FILE_ATTRIBUTES ? 1 : 0; return a == 1; }
 // visual order: companion mode has a Graphics tab for the MM6 Graphics Enhancer
@@ -135,11 +136,21 @@ static const EnhRow enhRows[] = {
     {"FireplaceFire", "Fireplace fires", 2, {"Camp fires", "Fireplace logs"}, {0, 1}, 1, true, "In the dungeons whose camp fires stand in a fireplace (d02, d03, d07, d10, d17, t7): logs burning on an ash bed instead of the ring of stones."},
     {"PaintedMenuSides", "Title screen's painted sides", 2, {"Off", "On"}, {0, 1}, 1, true, "Beside MM6's title screen and its new game screen, the Enhancer's paintings carried on to the window's sides (when its pictures were imported)."},
     {"StillPlants", "Plants standing still", 2, {"Off", "On"}, {0, 1}, 1, true, "Bushes, flowers, cacti and mushrooms as three crossed pictures fixed in the world: from every side the same plant, nothing turning to face you or bending."},
-    {"DecorShapes", "Decorations as solid shapes", 2, {"Off (flat)", "On"}, {0, 1}, 1, true, "On: rocks, statues and bushes as thick shapes cut from their pictures - they change shape as you walk round them. Off: flat and still."},
-    {"MonsterBodies", "Monsters as solid bodies", 2, {"Off (flat)", "On"}, {0, 1}, 1, true, "On: monsters and peasants as thick bodies cut from their pictures - they bend seen from the side. Off: flat pictures, as MM6 drew them."},
+    {"DecorShapes", "Decorations as solid shapes", 2, {"Off (flat)", "On"}, {0, 1}, 1, true, "On: rocks, statues and bushes as thick shapes cut from their pictures - they change shape as you walk round them. Off: flat and still. (One setting with the old \"3D decorations\".)"},
+    {"MonsterBodies", "Monsters and items as solid bodies", 2, {"Off (flat)", "On"}, {0, 1}, 1, true, "On: monsters, peasants and items lying about as thick bodies cut from their pictures. Off: flat pictures, as MM6 drew them. (One setting with the old \"3D creatures & items\".)"},
     {"ViewCapAcross", "Widest view across", 4, {"Off", "80 degrees", "90 degrees", "100 degrees"}, {0, 80, 90, 100}, 0, true, "The world is not drawn wider than this across: the wider, the more things stretch towards the screen's sides when you turn."},
     {"SpriteFeet", "Decorations on their foot", 2, {"Off", "On"}, {0, 1}, 1, true, "Bushes, rocks, statues and signs stand on their foot instead of their picture's middle, so they no longer circle their spot as you walk round them."},
     {"Wildlife", "Wildlife", 2, {"Off", "On"}, {0, 1}, 1, true, "Sparrows on the ground and crossing the sky, ducks on ponds and rivers, dragonflies at the reeds, now and then a whale at sea - by day, with their sounds. The water lilies stay."},
+    // (8.83: RTX Remix's own effects - RTX mode only; rtx.conf, used from the next start or live in ALT+X)
+    {"@rtx0", "RTX: volumetric light (god rays)", 2, {"Off", "On"}, {0, 1}, 0, false, ""},
+    {"@rtx1", "RTX: fog / morning mist", 2, {"Off", "On"}, {0, 1}, 1, false, ""},
+    {"@rtx2", "RTX: bloom (lens glow)", 2, {"Off", "On"}, {0, 1}, 1, false, ""},
+    {"@rtx3", "RTX: water waves", 2, {"Off", "On"}, {0, 1}, 1, false, ""},
+    {"@rtx4", "RTX: reflections", 2, {"Off", "On"}, {0, 1}, 1, false, ""},
+    {"@rtx5", "RTX: motion blur", 2, {"Off", "On"}, {0, 1}, 1, false, ""},
+    // (8.83: from the Enhancer's old game menu)
+    {"@stats", "In-game statistics", 3, {"Off", "Compact", "Full"}, {0, 1, 2}, 0, true, "A plate under the menu button: frames a second and frame time (Compact); Full adds the worst frame, mode and size, what the 3D world draws, memory, map, position, time and monsters near."},
+    {"@perf", "Performance log", 2, {"Off", "On"}, {0, 1}, 0, true, "Every 10 s while you play: MM6_DX9_perf.log in the game folder - where each frame's time goes. For finding what makes it slow."},
     {"NightLook", "Night", 4, {"MM6's original", "Dark", "Medium", "Bright"}, {0, 1, 2, 3}, 2, true, "How dark the night is in MM6's own (regular) picture. RTX Remix has its own night."},
 };
 static const int ENH_ALL = sizeof(enhRows) / sizeof(enhRows[0]);
@@ -147,7 +158,7 @@ static const int ENH_ALL = sizeof(enhRows) / sizeof(enhRows[0]);
 static std::vector<int> enhVis;
 static bool EnhUsed(const EnhRow& r) {
     bool rtx = g_cfg.dx9Output == 2;
-    if (!rtx && (!strcmp(r.key, "RegularViewScale") || !strcmp(r.key, "RegularViewSkipRtx"))) return false;
+    if (!rtx && (!strcmp(r.key, "RegularViewScale") || !strcmp(r.key, "RegularViewSkipRtx") || !strncmp(r.key, "@rtx", 4))) return false;
     return true;
 }
 static int EnhCount() { enhVis.clear(); for (int i = 0; i < ENH_ALL; i++) if (EnhUsed(enhRows[i])) enhVis.push_back(i); return (int)enhVis.size(); }
@@ -156,12 +167,31 @@ static const EnhRow& EnhAt(int i) { if (enhVis.empty()) EnhCount(); return enhRo
 // 8.78: also with the Enhancer's files there but switched off ([General] Enhancer=0, MM6 DX9 draws the world): its own
 //  settings did nothing then - MM6 DX9's versions of its features are listed instead (one list, the working one)
 static bool EnhTab() { return GeAbsent() || GeOff(); }
-static int EnhIndex(const EnhRow& r) { int v = DxIni(r.key, r.def); for (int i = 0; i < r.n; i++) if (r.vals[i] == v) return i; return -1; }
-static std::string EnhValue(const EnhRow& r) { int i = EnhIndex(r); return i >= 0 ? r.names[i] : std::to_string(DxIni(r.key, r.def)); }
+static int EnhGet(const EnhRow& r) {
+    if (!strncmp(r.key, "@rtx", 4)) { int k = r.key[4] - '0'; return RtxConfGet(rtxRows[k].key, rtxRows[k].def) ? 1 : 0; }
+    if (!strcmp(r.key, "@stats")) return Stats_Mode();
+    if (!strcmp(r.key, "@perf")) return PerfLog_Get() ? 1 : 0;
+    if (!strcmp(r.key, "DecorShapes")) return (g_cfg.sprites3D && DxIni(r.key, r.def)) ? 1 : 0;
+    if (!strcmp(r.key, "MonsterBodies")) return (g_cfg.sprites3D && g_cfg.sprites3DAll && DxIni(r.key, r.def)) ? 1 : 0;
+    return DxIni(r.key, r.def);
+}
+static int EnhDef(const EnhRow& r) { if (!strncmp(r.key, "@rtx", 4)) return rtxRows[r.key[4] - '0'].def ? 1 : 0; return r.def; }
+static const char* EnhHelp(const EnhRow& r) { if (!strncmp(r.key, "@rtx", 4)) return rtxRows[r.key[4] - '0'].help; return r.help; }
+static int EnhIndex(const EnhRow& r) { int v = EnhGet(r); for (int i = 0; i < r.n; i++) if (r.vals[i] == v) return i; return -1; }
+static std::string EnhValue(const EnhRow& r) { int i = EnhIndex(r); return i >= 0 ? r.names[i] : std::to_string(EnhGet(r)); }
 static std::string EnhChange(const EnhRow& r, int dir) {
     int i = EnhIndex(r); if (i < 0) i = dir > 0 ? -1 : 0;
     i = ((i + dir) % r.n + r.n) % r.n;
-    DxIni_Set(r.key, r.vals[i]);
+    int v = r.vals[i];
+    if (!strncmp(r.key, "@rtx", 4)) { const RtxRow& q = rtxRows[r.key[4] - '0'];
+        if (!RtxConfSet(q.key, v != 0)) return "rtx.conf could not be written (folder rights?).";
+        return std::string(r.label) + ": " + r.names[i] + "  - RTX Remix uses it from the next start (or change it live in ALT+X)."; }
+    if (!strcmp(r.key, "@stats")) { while (Stats_Mode() != v) Stats_Step(+1); return std::string(r.label) + ": " + r.names[i]; }
+    if (!strcmp(r.key, "@perf")) { if ((PerfLog_Get() ? 1 : 0) != v) PerfLog_Toggle(); return std::string(r.label) + ": " + r.names[i]; }
+    // (8.83: the old 3D decorations / creatures switches go with these)
+    if (!strcmp(r.key, "DecorShapes") && v) g_cfg.sprites3D = 1;
+    if (!strcmp(r.key, "MonsterBodies")) { g_cfg.sprites3DAll = v ? 1 : 0; if (v) g_cfg.sprites3D = 1; }
+    DxIni_Set(r.key, v);
     return std::string(r.label) + ": " + r.names[i] + (r.live ? "  - used at once." : "  - used from the next start.");
 }
 // what the tab lists: ids >= 0 = gfxRows (the enhancer's), -1 - k = rtxRows[k]
@@ -217,8 +247,10 @@ static const COLORREF C_ACCENT = RGB(232, 196, 110), C_ACCENT_DARK = RGB(26, 20,
 
 static int g_lw = MENU_W;   // 7.99: the character screen's layout width (units at 960 high) follows the window
 bool Menu_IsOpen() { return screen != SCR_NONE; }
-bool Menu_IsChar() { return screen == SCR_CHAR || (screen == SCR_SETTINGS && marble); }   // (8.53: drawn into the picture like it)
+bool Menu_IsChar() { return screen == SCR_CHAR || (screen == SCR_SETTINGS && marble && !marbleOv); }   // (8.53: drawn into the picture like it)
 bool Menu_IsWideSettings() { return screen == SCR_SETTINGS && marble; }
+bool Menu_MarbleOverlay() { return screen == SCR_SETTINGS && marble && marbleOv; }
+int Menu_LayoutW();
 static int LX() { return (screen == SCR_CHAR || (screen == SCR_SETTINGS && marble)) ? g_lw : (int)MENU_W; }
 // 8.81: the marble settings fit the window's whole width (as the game menu does): the panels stretch across, not a
 //  1280-wide layout in the middle with empty marble each side
@@ -314,12 +346,13 @@ static void RevertResolution(const char* why) {
     status = why;
 }
 
-void Menu_Open() { settingsFromPause = false; marble = false; OpenScreen(SCR_SETTINGS); }
+// 8.83: F11 / the controller's menu button: the marble settings (in the window over the game, the game paused)
+void Menu_Open() { settingsFromPause = false; marble = g_companion; marbleOv = g_companion; tab = TAB_DISPLAY; sel = 0; scroll = 0; OpenScreen(SCR_SETTINGS); }
 // 8.80: the settings from the game menu are drawn into MM6's own picture (as the character screen) - so MM6 must go on
 //  drawing: no pause (the pause made MM6 stop drawing - the picture froze with the settings never shown; the game menu
 //  has the game stopped already). Back to the game menu when closed.
 void Menu_OpenWideSettings() {
-    settingsFromPause = false; marble = true; tab = TAB_DISPLAY; sel = 0; scroll = 0;
+    settingsFromPause = false; marble = true; marbleOv = false; tab = TAB_DISPLAY; sel = 0; scroll = 0;
     g_menuNoPause = true; OpenScreen(SCR_SETTINGS); g_menuNoPause = false;
     Diag("Settings opened from the game menu (drawn into the game's picture, %s)", EnhTab() ? "World & effects: MM6 DX9's own" : "World & effects: the Enhancer's");
 }
@@ -330,7 +363,7 @@ void Menu_Close() {
     if (screen == SCR_CHAR) CharClosing();
     if (screen == SCR_SETTINGS) ApplyLive();
     RevertResolution("Resolution restored.");
-    screen = SCR_NONE; listening = false; marble = false;
+    screen = SCR_NONE; listening = false; marble = false; marbleOv = false;
     Cfg_RebuildKeymap();
     Cfg_Save();
     if (g_companion) { Companion_OnMenuClose(); return; }
@@ -344,7 +377,7 @@ void Menu_Toggle() { if (Menu_IsOpen()) Menu_Close(); else Menu_Open(); }
 static void SettingsBack() {
     if (listening) { listening = false; status = "Cancelled."; Changed(); return; }
     ApplyLive();
-    if (settingsFromPause) { RevertResolution("Resolution restored."); Cfg_RebuildKeymap(); Cfg_Save(); screen = settingsFromGame ? SCR_GAME : SCR_PAUSE; Changed(); }
+    if (settingsFromPause) { RevertResolution("Resolution restored."); Cfg_RebuildKeymap(); Cfg_Save(); screen = settingsFromGame ? SCR_GAME : SCR_PAUSE; marble = false; marbleOv = false; Changed(); }
     else Menu_Close();
 }
 
@@ -431,7 +464,7 @@ static RECT TileRect(int i) {
 static void PauseActivate(int i) {
     const PauseItem& it = Items()[i];
     if (it.vk == PV_RESUME) { Menu_Close(); return; }
-    if (it.vk == PV_SETTINGS) { settingsFromPause = true; settingsFromGame = false; screen = SCR_SETTINGS; sel = 0; scroll = 0; status.clear(); if (!g_companion) R_ListModes(modes); SnapRestart(); Changed(); return; }
+    if (it.vk == PV_SETTINGS) { settingsFromPause = true; settingsFromGame = false; marble = g_companion; marbleOv = g_companion; tab = TAB_DISPLAY; screen = SCR_SETTINGS; sel = 0; scroll = 0; status.clear(); if (!g_companion) R_ListModes(modes); SnapRestart(); Changed(); return; }
     int code = ItemCode(it);
     Menu_Close();
     if (code) Pad_TapKey(code);      // delivered to the game as soon as it resumes
@@ -839,6 +872,7 @@ void Menu_SetCanvas(int w, int h, bool premultiplied, bool backdrop) {
     if (premultiplied != canvasPremul || backdrop != canvasBackdrop) { canvasPremul = premultiplied; canvasBackdrop = backdrop; redraw = true; }
 }
 void Menu_CanvasSize(int& w, int& h) { w = canvasW; h = canvasH; }
+int Menu_LayoutW() { return LX(); }
 void Menu_SetLayoutWidth(int lw) { lw = std::max((int)MENU_W, std::min(4 * (int)MENU_W, lw)); if (lw != g_lw) { g_lw = lw; if (mbmp) { if (mdc && origBmp) SelectObject(mdc, origBmp); DeleteObject(mbmp); mbmp = 0; px = nullptr; } redraw = true; } }
 
 static void InitGdi() {
@@ -943,7 +977,9 @@ static void ApplyAlpha(int l, int t, int r, int b, uint32_t inside, uint32_t out
 }
 
 // ------------------------------------------------------------------ pause screen
+static void DrawPauseMarble();
 static void DrawPause() {
+    if (g_companion) { DrawPauseMarble(); return; }   // (8.83: the pause menu in the marble look)
     { RECT dev = {0, 0, canvasW, canvasH}; ModifyWorldTransform(mdc, NULL, MWT_IDENTITY); FillRect(mdc, &dev, (HBRUSH)GetStockObject(BLACK_BRUSH));
       XFORM xf = {(float)canvasW / LX(), 0, 0, (float)canvasH / MENU_H, 0, 0}; SetWorldTransform(mdc, &xf); }
     RECT t0 = TileRect(0);
@@ -1164,7 +1200,7 @@ static void RowStrings(int i, bool s, std::string& label, std::string& val, bool
             }
             custom = true;
         }
-        else if (tab == TAB_GFX && EnhTab()) { const EnhRow& r = EnhAt(i); label = r.label; val = EnhValue(r); cyc = true; changed = DxIni(r.key, r.def) != r.def; }
+        else if (tab == TAB_GFX && EnhTab()) { const EnhRow& r = EnhAt(i); label = r.label; val = EnhValue(r); cyc = true; changed = EnhGet(r) != EnhDef(r); }
         else if (tab == TAB_GFX && i < (int)gfxVis.size() && gfxVis[i] < 0) {
             const RtxRow& q = rtxRows[-1 - gfxVis[i]]; label = std::string("RTX: ") + q.label; cyc = true;
             val = RtxConfGet(q.key, q.def) ? "On" : "Off";
@@ -1204,7 +1240,7 @@ static std::string FooterInfo() {
     if (info.empty() && tab == TAB_DISPLAY) info = DisplayHelp(DRow(sel));
     if (info.empty() && tab == TAB_PAD) info = "Each button can do two things at once: action 1 + action 2. Switch between them with A / Enter.";
     if (info.empty() && tab == TAB_COMBO) info = "Hold the first button, press the second. The held button still does its own action when tapped alone.";
-    if (info.empty() && tab == TAB_GFX && EnhTab()) { if (sel >= 0 && sel < ENH_N) info = std::string(EnhAt(sel).help) + (EnhAt(sel).live ? "" : "  (Used from the next start.)"); }
+    if (info.empty() && tab == TAB_GFX && EnhTab()) { if (sel >= 0 && sel < ENH_N) info = std::string(EnhHelp(EnhAt(sel))) + (EnhAt(sel).live ? "" : "  (Used from the next start.)"); }
     if (info.empty() && tab == TAB_GFX && !EnhTab()) {
         if (!Gfx_Ready()) info = Gfx_Diagnosis();
         else if (sel < (int)gfxVis.size()) info = gfxVis[sel] < 0 ? rtxRows[-1 - gfxVis[sel]].help : gfxRows[gfxVis[sel]].help;
@@ -1428,6 +1464,49 @@ static void DrawSettingsMarble() {
     for (size_t k = 0, e = (size_t)canvasW * canvasH; k < e; k++) px[k] |= 0xFF000000u;   // (solid: it is the whole screen)
 }
 
+// 8.83: the pause menu (F10) in the marble look of the settings and the game menu: marble, gold-framed plates, gold
+//  lettering; the same tiles, keys and places as before (so the mouse and controller work as they did)
+static void DrawPauseMarble() {
+    bool was = marble; marble = true;
+    MarbleFonts();
+    ModifyWorldTransform(mdc, NULL, MWT_IDENTITY);
+    if (!WideMenu_Marble(px, canvasW, canvasH)) { RECT dev = {0, 0, canvasW, canvasH}; FillRect(mdc, &dev, (HBRUSH)GetStockObject(GRAY_BRUSH)); }
+    { int w = std::max(2, canvasH / 160);
+      auto fr = [&](int i, COLORREF c, int ww) { for (int k = 0; k < ww; k++) { HBRUSH br = CreateSolidBrush(c); RECT rc = {i + k, i + k, canvasW - i - k, canvasH - i - k}; FrameRect(mdc, &rc, br); DeleteObject(br); } };
+      fr(0, RGB(70, 48, 16), w); fr(w, RGB(196, 150, 60), w); fr(2 * w, RGB(255, 228, 140), std::max(1, w / 2)); fr(2 * w + std::max(1, w / 2), RGB(160, 112, 40), w); }
+    MXform();
+    RECT t0 = TileRect(0), tl = TileRect(P_COLS - 1);
+    MPlate(t0.left + 160, 70, tl.right - 160, 178, 1.08f, 3);
+    { RECT r = {t0.left + 160, 72, tl.right - 160, 150}; MGold("Paused", r, mfTitle, false); }
+    { RECT r = {t0.left + 160, 142, tl.right - 160, 176}; MInk(Pad_InUse() ? "Controller" : (Pad_Connected() ? "Keyboard & mouse (controller connected)" : "Keyboard & mouse"), r, mfSmall, RGB(66, 46, 18), DT_CENTER); }
+    for (int i = 0; i < PAUSE_N; i++) {
+        const PauseItem& it = Items()[i];
+        RECT r = TileRect(i); bool sl = i == pauseSel;
+        if (sl) { r.left -= 6; r.top -= 6; r.right += 6; r.bottom += 6; }
+        MPlate(r.left, r.top, r.right, r.bottom, sl ? 1.2f : 0.94f, sl ? 3 : 2);
+        MXform();
+        Circle(r.left + 46, r.top + 50, 26, sl ? it.color : RGB(120, 92, 44));
+        char g[2] = {it.glyph, 0};
+        Text(r.left + 46, r.top + 25, g, fGlyph, sl ? RGB(20, 16, 10) : RGB(250, 232, 180), DT_CENTER, 60);
+        std::string k = ItemKeyName(it);
+        if (!k.empty()) { int kw = std::max(30, TextW(k, fBadge) + 16); RECT kr = {r.right - 18 - kw, r.top + 18, r.right - 18, r.top + 44}; MInk(k, kr, mfSmall, RGB(66, 46, 18), DT_RIGHT); }
+        RECT tr = {r.left + 20, r.bottom - 80, r.right - 10, r.bottom - 46}, sr = {r.left + 20, r.bottom - 46, r.right - 10, r.bottom - 14};
+        if (sl) MGold(it.title, tr, mfTab, true, DT_LEFT); else MInk(it.title, tr, mfTab, RGB(40, 27, 10), DT_LEFT);
+        MInk(it.sub, sr, mfSmall, RGB(66, 46, 18), DT_LEFT);
+    }
+    int y = TileRect(PAUSE_N - 1).bottom + 30;
+    MPlate(t0.left, y - 10, tl.right, y + 46, 0.95f, 2);
+    MXform();
+    int x = t0.left + 20; bool pad = Pad_InUse();
+    x = Prompt(x, y + 2, pad ? "A" : "Enter", "Select");
+    x = Prompt(x, y + 2, pad ? "B" : "Esc", "Resume");
+    x = Prompt(x, y + 2, pad ? "D-pad" : "Arrows", "Move");
+    { RECT r = {x + 10, y, tl.right - 20, y + 34}; MInk("The game is paused while this menu is open", r, mfSmall, RGB(66, 46, 18), DT_RIGHT); }
+    GdiFlush();
+    for (size_t k = 0, e = (size_t)canvasW * canvasH; k < e; k++) px[k] |= 0xFF000000u;
+    marble = was;
+}
+
 // ================================================================== 4.48: MM6 DX9's own game menu and graphics settings
 // An overlay of MM6 DX9's own (its design, not the Graphics Enhancer's artwork): drawn into this menu's picture and shown
 // in the layered window over the game, so it is there in RTX Remix as in Normal mode; mouse, keyboard and controller.
@@ -1480,7 +1559,11 @@ static const char* GeNotUsed(int id) {
 
 // 5.63: MM6 DX9's own game menu (the blue one) is never opened - the Graphics Enhancer's game menu is the only one
 void Menu_OpenGame() { gmSel = 0; gmConfirm = -1; }
-void Menu_OpenGraphics() { geFromGame = false; geCat = 0; geSel = 0; OpenScreen(SCR_GE); }
+// 8.83: the old graphics screen retired - everything on it is on the settings' World & effects tab
+void Menu_OpenGraphics() {
+    if (g_companion) { settingsFromPause = false; marble = true; marbleOv = true; tab = TAB_GFX; sel = 0; scroll = 0; OpenScreen(SCR_SETTINGS); return; }
+    geFromGame = false; geCat = 0; geSel = 0; OpenScreen(SCR_GE);
+}
 
 // 5.55: opened over MM6's own game menu (the enhancer did not draw its own - ddraw.dll's replaces it): MM6's menu is
 // already open, so its buttons are pressed directly; leaving this one closes MM6's too (companion.cpp)

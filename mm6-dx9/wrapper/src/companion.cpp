@@ -211,9 +211,10 @@ static int ovW = 0, ovH = 0;
 static RECT ovPlaced = {}, dimPlaced = {};
 static bool ovNeedsCompose = true;
 
+bool Menu_MarbleOverlay(); int Menu_LayoutW();
 static void OvToCanvas(LPARAM l, int& x, int& y) {
     int cx = (short)LOWORD(l), cy = (short)HIWORD(l);
-    x = (int)((int64_t)cx * MENU_W / std::max(1, ovW));
+    x = (int)((int64_t)cx * (Menu_MarbleOverlay() ? Menu_LayoutW() : (int)MENU_W) / std::max(1, ovW));   // (8.83: the marble settings: as wide as the window)
     y = (int)((int64_t)cy * MENU_H / std::max(1, ovH));
 }
 
@@ -306,6 +307,7 @@ static void OvUpdate() {
     // the menu keeps its 4:3 shape, centred over the game
     double s = std::min((double)cw / MENU_W, (double)ch / MENU_H);
     int mw = (int)(MENU_W * s), mh = (int)(MENU_H * s);
+    if (Menu_MarbleOverlay()) { mw = cw; mh = ch; Menu_SetLayoutWidth((int)((int64_t)MENU_H * cw / std::max(1, ch))); }   // (8.83: the marble settings fill the window, as from the game menu)
     RECT mr = {tl.x + (cw - mw) / 2, tl.y + (ch - mh) / 2, tl.x + (cw - mw) / 2 + mw, tl.y + (ch - mh) / 2 + mh};
     RECT dr = {tl.x, tl.y, tl.x + cw, tl.y + ch};
 
