@@ -156,13 +156,13 @@ bool Load(int i) {
     A.ref.resize(640 * 480); memcpy(A.ref.data(), &d[d.size() - REF], REF);
     A.ok = true; Diag("Title screens: the Enhancer's painting %s", names[i]); return true;
 }
-// MM6's 640x480 screen buffer (nullptr: not readable)
+// MM6's 640x480 screen as it is shown (8.69: the buffer the frame is read from, 0x9B108C / pitch 0x971074 - 0x971068's
+//  could still hold the title screen while the new game screen was up)
 const uint16_t* Mm6Screen(int& pitch) {
-    const uint32_t SCR = 0x971068; if (IsBadReadPtr((void*)(uintptr_t)SCR, 0x40028)) return nullptr;
-    int mw = *(int32_t*)(SCR + 4), mh = *(int32_t*)(SCR + 8), mp = *(int32_t*)(SCR + 0xC); uint32_t mbuf = *(uint32_t*)(SCR + 0x40024);
-    if (mp >= 1280) mp /= 2;
-    if (mw != 640 || mh != 480 || mp < 640 || mp > 4096 || !mbuf || IsBadReadPtr((void*)(uintptr_t)mbuf, (size_t)mp * 2 * 480)) return nullptr;
-    pitch = mp; return (const uint16_t*)(uintptr_t)mbuf;
+    if (IsBadReadPtr((void*)(uintptr_t)0x9B108C, 4) || IsBadReadPtr((void*)(uintptr_t)0x971074, 4)) return nullptr;
+    uint32_t buf = *(volatile uint32_t*)0x9B108C; int pt = *(volatile int32_t*)0x971074;
+    if (!buf || pt < 640 || pt > 4096 || IsBadReadPtr((void*)(uintptr_t)buf, (size_t)pt * 2 * 480)) return nullptr;
+    pitch = pt; return (const uint16_t*)(uintptr_t)buf;
 }
 // -1 none, 0 title, 1 new game screen (checked 5 times a second)
 int Kind() {
@@ -173,7 +173,10 @@ int Kind() {
     if (mmc != -1 && mmc != INT32_MIN && raw != 11 && raw != 12 && raw != 21 && raw != 2 && raw != 104) {
         if (mmc == 0) k = 0;
         else if (Load(1)) { int mp; if (const uint16_t* scr = Mm6Screen(mp)) { int good = 0, tot = 0;
-            for (int y = 12; y < 480; y += 24) for (int x = 10; x < 640; x += 20) { uint16_t a = scr[(size_t)y * mp + x], b = art[1].ref[(size_t)y * 640 + x]; tot++;
+            for (int y = 4; y < 480; y += 8) for (int x = 4; x < 640; x += 8) {
+                if (!(y < 90 || x < 80 || x > 560)) continue;       // (8.69: only the frame round it - the logo banner and the marble: the middle scrolls MM6's story)
+                if (y >= 428 && ((x >= 70 && x <= 294) || (x >= 347 && x <= 569))) continue;   // (and not the buttons' words)
+                uint16_t a = scr[(size_t)y * mp + x], b = art[1].ref[(size_t)y * 640 + x]; tot++;
                 if (abs((a >> 11) - (b >> 11)) <= 2 && abs(((a >> 5) & 63) - ((b >> 5) & 63)) <= 4 && abs((a & 31) - (b & 31)) <= 2) good++; }
             if (good * 100 >= tot * 70) k = 1; } }
     }
@@ -303,7 +306,111 @@ void TtlOval(RECT r, bool hot) {
             d = (uint32_t)std::min(255, std::max(0, oR)) << 16 | (uint32_t)std::min(255, std::max(0, oG)) << 8 | (uint32_t)std::min(255, std::max(0, oB));
         }
 }
+// 8.69: MM6's new game screen (its story, Create Party / Quick Start) built anew, in a modern way: the title painting
+//  over the whole window, softened and darkened like a film's backdrop; the game's name on a plate at the top; MM6's
+//  own story (icons.lod intro.STR) in a dark glass panel with a gold hairline, in a clear book face at the window's
+//  resolution, scrolling slowly up and fading at the panel's edges (the mouse wheel scrolls it too); the two buttons
+//  as glass plates with a gold edge that glow under the mouse - each clicks MM6's own.
+std::vector<uint32_t> stBg; int stW = 0, stH = 0;
+std::vector<uint8_t> stText; int stTW = 0, stTH = 0;      // the story, white on black (its brightness = its ink)
+DWORD stT0 = 0; volatile LONG stWheel = 0; RECT stPanel = {};
+double StoryScroll() {
+    double u = stH / 480.0, sp = 9.0 * u;                    // (pixels a second)
+    double t = (GetTickCount() - stT0) / 1000.0 - 2.0; if (t < 0) t = 0;
+    double mx = std::max(0.0, (double)stTH - (stPanel.bottom - stPanel.top) * 0.55);
+    return std::max(0.0, std::min(mx, t * sp + stWheel));
+}
+void StoryLayout(int W, int H) {
+    double u = H / 480.0;
+    // the backdrop: the title painting covering the window, softened (worked out small, smoothed, enlarged) and darkened
+    stBg.assign((size_t)W * H, 0xFF0C0A08u);
+    if (ttl::Load(0)) {
+        const int SW = 1920, SH = 1080, LW = 240, LH = 135; static std::vector<float> sm; sm.assign(LW * LH * 3, 0);
+        const uint32_t* P = ttl::art[0].px.data();
+        for (int y = 0; y < LH; y++) for (int x = 0; x < LW; x++) { float r = 0, g = 0, b = 0;
+            for (int j = 0; j < 8; j++) for (int i = 0; i < 8; i++) { uint32_t c = P[(size_t)(y * 8 + j) * SW + x * 8 + i]; r += (c >> 16) & 255; g += (c >> 8) & 255; b += c & 255; }
+            float* o = &sm[(y * LW + x) * 3]; o[0] = r / 64; o[1] = g / 64; o[2] = b / 64; }
+        std::vector<float> t2(sm.size());
+        for (int pass = 0; pass < 3; pass++) { for (int y = 0; y < LH; y++) for (int x = 0; x < LW; x++) for (int c = 0; c < 3; c++) { float a = 0; int n = 0;
+                for (int dy = -2; dy <= 2; dy++) for (int dx = -2; dx <= 2; dx++) { int X = std::max(0, std::min(LW - 1, x + dx)), Y = std::max(0, std::min(LH - 1, y + dy)); a += sm[(Y * LW + X) * 3 + c]; n++; }
+                t2[(y * LW + x) * 3 + c] = a / n; } sm.swap(t2); }
+        double sc = std::max((double)W / LW, (double)H / LH), ox = (W - LW * sc) / 2, oy = (H - LH * sc) / 2;
+        for (int Y = 0; Y < H; Y++) { double fy = (Y + 0.5 - oy) / sc - 0.5; int y0 = std::max(0, std::min(LH - 1, (int)floor(fy))), y1 = std::min(LH - 1, y0 + 1); double ay = std::max(0.0, std::min(1.0, fy - floor(fy)));
+            for (int X = 0; X < W; X++) { double fx = (X + 0.5 - ox) / sc - 0.5; int x0 = std::max(0, std::min(LW - 1, (int)floor(fx))), x1 = std::min(LW - 1, x0 + 1); double ax = std::max(0.0, std::min(1.0, fx - floor(fx)));
+                double nx = (X - W * 0.5) / (W * 0.5), ny = (Y - H * 0.5) / (H * 0.5), vig = 0.42 * (1 - 0.35 * (nx * nx + ny * ny) * 0.5);   // (darker towards the corners)
+                uint32_t o = 0xFF000000u;
+                for (int c = 0; c < 3; c++) { double v = sm[(y0 * LW + x0) * 3 + c] * (1 - ax) * (1 - ay) + sm[(y0 * LW + x1) * 3 + c] * ax * (1 - ay) + sm[(y1 * LW + x0) * 3 + c] * (1 - ax) * ay + sm[(y1 * LW + x1) * 3 + c] * ax * ay;
+                    o |= (uint32_t)std::min(255.0, v * vig) << (16 - 8 * c); }
+                stBg[(size_t)Y * W + X] = o; } }
+    } else { MakeBg(W, H); for (size_t i = 0; i < stBg.size(); i++) { uint32_t c = bg[i]; stBg[i] = 0xFF000000u | (((c >> 16) & 255) * 45 / 100) << 16 | (((c >> 8) & 255) * 45 / 100) << 8 | ((c & 255) * 45 / 100); } }
+    // the panel and the buttons
+    int pw = (int)std::min(W - 60 * u, 470 * u), pl = W / 2 - pw / 2;
+    stPanel = RECT{pl, (int)(112 * u), pl + pw, (int)(402 * u)};
+    ttlB.clear();
+    int bw = (int)std::min(W * 0.4, 205 * u), gap = (int)(24 * u), bt = (int)(420 * u), bb = (int)(458 * u);
+    TtlBtn b; b.oval = false;
+    b.src = RECT{72, 432, 292, 474}; b.r = RECT{W / 2 - gap / 2 - bw, bt, W / 2 - gap / 2, bb}; b.label = "Create Party"; ttlB.push_back(b);
+    b.src = RECT{349, 432, 567, 474}; b.r = RECT{W / 2 + gap / 2, bt, W / 2 + gap / 2 + bw, bb}; b.label = "Quick Start"; ttlB.push_back(b);
+    // the story, set once for the panel's width
+    std::string raw; GpuWorld_IconFile("intro.STR", raw);
+    std::string txt; for (unsigned char c : raw) { if (c == 0x92 || c == 0x91) txt += '\''; else if (c == 0x93 || c == 0x94) txt += '"'; else if (c == 0x96 || c == 0x97) txt += "-"; else if (c >= 32 && c < 127) txt += (char)c; else if (c == '\n' || c == '\r' || c == '\t') txt += ' '; }
+    std::vector<std::string> paras; { std::string cur; int sp = 0; for (char c : txt) { if (c == ' ') { sp++; continue; } if (sp >= 3 && !cur.empty()) { paras.push_back(cur); cur.clear(); } else if (sp && !cur.empty()) cur += ' '; sp = 0; cur += c; } if (!cur.empty()) paras.push_back(cur); }
+    for (auto& q : paras) { size_t k; while ((k = q.find("--")) != std::string::npos) q.replace(k, 2, " - "); }
+    if (paras.empty()) paras.push_back("Might and Magic VI");
+    int iw = pw - (int)(56 * u); stTW = iw;
+    HDC tdc = CreateCompatibleDC(NULL); HFONT f = MakeFont(HasFont("Palatino Linotype") ? "Palatino Linotype" : "Georgia", (int)(17 * u), false); SelectObject(tdc, f);
+    std::vector<int> hs; int tot = (int)(150 * u);               // (a lead-in: the story starts low in the panel)
+    for (auto& q : paras) { RECT r = {0, 0, iw, 0}; DrawTextA(tdc, q.c_str(), -1, &r, DT_CALCRECT | DT_WORDBREAK | DT_CENTER | DT_NOPREFIX); hs.push_back(r.bottom); tot += r.bottom + (int)(16 * u); }
+    tot += (int)(60 * u); stTH = tot;
+    BITMAPINFO bi = {}; bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER); bi.bmiHeader.biWidth = iw; bi.bmiHeader.biHeight = -tot; bi.bmiHeader.biPlanes = 1; bi.bmiHeader.biBitCount = 32;
+    uint32_t* tp = nullptr; HBITMAP tb = CreateDIBSection(NULL, &bi, DIB_RGB_COLORS, (void**)&tp, NULL, 0);
+    stText.assign((size_t)iw * tot, 0);
+    if (tb && tp) { HGDIOBJ ob = SelectObject(tdc, tb); memset(tp, 0, (size_t)iw * tot * 4); SetBkMode(tdc, TRANSPARENT); SetTextColor(tdc, RGB(255, 255, 255));
+        int y = (int)(150 * u); for (size_t i = 0; i < paras.size(); i++) { RECT r = {0, y, iw, y + hs[i] + 4}; DrawTextA(tdc, paras[i].c_str(), -1, &r, DT_WORDBREAK | DT_CENTER | DT_NOPREFIX); y += hs[i] + (int)(16 * u); }
+        GdiFlush(); for (size_t i = 0; i < stText.size(); i++) { uint32_t c = tp[i]; stText[i] = (uint8_t)std::max({(c >> 16) & 255, (c >> 8) & 255, c & 255}); }
+        SelectObject(tdc, ob); DeleteObject(tb); }
+    DeleteObject(f); DeleteDC(tdc);
+    stW = W; stH = H;
+}
+void DrawStory(int W, int H) {
+    if (W != stW || H != stH || stBg.empty()) StoryLayout(W, H);
+    double u = H / 480.0; int uu = std::max(1, (int)lround(u));
+    memcpy(bits, stBg.data(), (size_t)W * H * 4);
+    TitlePlate(W, u, uu, "Might and Magic VI", "THE MANDATE OF HEAVEN", (int)(18 * u), (int)(96 * u));
+    GdiFlush();
+    // the glass panel: darker, a soft edge, a gold hairline and a fainter inner line
+    const RECT& P = stPanel;
+    for (int y = std::max(0, (int)P.top); y < std::min(H, (int)P.bottom); y++) for (int x = std::max(0, (int)P.left); x < std::min(W, (int)P.right); x++) {
+        uint32_t& c = bits[(size_t)y * W + x]; c = (((c >> 16) & 255) * 40 / 100) << 16 | (((c >> 8) & 255) * 40 / 100) << 8 | ((c & 255) * 40 / 100) | 0x00060504u; }
+    Frame(P.left, P.top, P.right, P.bottom, RGB(200, 160, 80), std::max(1, uu / 2 + 1));
+    Frame(P.left + 4 * uu, P.top + 4 * uu, P.right - 4 * uu, P.bottom - 4 * uu, RGB(90, 72, 40), 1);
+    GdiFlush();
+    // the story, scrolling: cream ink with a soft dark edge, fading out at the top and the bottom of the panel
+    int il = P.left + (P.right - P.left - stTW) / 2, it = P.top + (int)(10 * u), ib = P.bottom - (int)(10 * u), vh = ib - it;
+    int sc = (int)StoryScroll(), fade = (int)(34 * u);
+    for (int y = 0; y < vh; y++) {
+        int sy = y + sc; if (sy < 0 || sy >= stTH) continue;
+        double fa = std::min(1.0, std::min((double)y / fade, (double)(vh - 1 - y) / fade)); if (fa <= 0) continue;
+        uint32_t* row = &bits[(size_t)(it + y) * W]; const uint8_t* tr = &stText[(size_t)sy * stTW];
+        for (int x = 0; x < stTW; x++) { int a = tr[x]; if (!a) continue; double k = a / 255.0 * fa; uint32_t& c = row[il + x];
+            int R = (int)(((c >> 16) & 255) * (1 - k) + 240 * k), G = (int)(((c >> 8) & 255) * (1 - k) + 228 * k), B = (int)((c & 255) * (1 - k) + 200 * k);
+            c = (uint32_t)R << 16 | (uint32_t)G << 8 | (uint32_t)B; }
+    }
+    // the buttons: glass plates with a gold edge, a glow under the mouse
+    int hot = HoverTT();
+    for (size_t i = 0; i < ttlB.size(); i++) {
+        const RECT& r = ttlB[i].r; bool h = (int)i == hot;
+        for (int y = std::max(0, (int)r.top); y < std::min(H, (int)r.bottom); y++) { double vy = (double)(y - r.top) / std::max(1L, r.bottom - r.top);
+            for (int x = std::max(0, (int)r.left); x < std::min(W, (int)r.right); x++) { uint32_t& c = bits[(size_t)y * W + x];
+                double k = h ? 0.62 : 0.42, lift = (h ? 34 : 18) * (1 - vy);
+                int R = (int)(((c >> 16) & 255) * k + lift + (h ? 26 : 8)), G = (int)(((c >> 8) & 255) * k + lift * 0.85 + (h ? 18 : 6)), B = (int)((c & 255) * k + lift * 0.6 + (h ? 6 : 4));
+                c = (uint32_t)std::min(255, R) << 16 | (uint32_t)std::min(255, G) << 8 | (uint32_t)std::min(255, B); } }
+        Frame(r.left, r.top, r.right, r.bottom, h ? RGB(255, 222, 130) : RGB(196, 150, 64), std::max(1, uu / 2 + 1));
+        HFONT f = MakeFont("Georgia", (int)((r.bottom - r.top) * 0.46), true); GoldText(ttlB[i].label, r, f, h, uu); DeleteObject(f);
+    }
+}
 void DrawTT(int W, int H, int kind, const uint16_t* fr) {
+    if (kind == 1) { if (ttlKind != 1) { stT0 = GetTickCount(); InterlockedExchange(&stWheel, 0); } ttlKind = 1; DrawStory(W, H); return; }
     // the background, made once per window size (or per MM6 picture without the painting)
     bool painted = ttl::Load(kind);
     uint64_t sk = painted ? 1 : 0;
@@ -2124,7 +2231,7 @@ const uint32_t* WideMenu_Frame(int W, int H, const uint16_t* fr) {
         return bits;
     }
     if (s == 900 || s == 901) {                              // (8.66: the title / new game screen for the window)
-        uint64_t key = (uint64_t)(HoverTT() + 2) | (uint64_t)W << 8 | (uint64_t)H << 24 | (uint64_t)s << 40;
+        uint64_t key = (uint64_t)(HoverTT() + 2) | (uint64_t)W << 8 | (uint64_t)H << 24 | (uint64_t)s << 40 | (s == 901 && stH ? (uint64_t)(int)StoryScroll() << 44 : 0);
         if (key != lastKey || s != shownScreen || W != lastW || H != lastH || (!ttl::Load(s - 900) && fr)) {
             DrawTT(W, H, s - 900, fr);
             GdiFlush(); for (size_t i = 0, n = (size_t)W * H; i < n; i++) bits[i] |= 0xFF000000u;
@@ -2234,6 +2341,7 @@ bool WideMenu_Click(POINT c, bool down) {
     return false;
 }
 bool WideMenu_Wheel(int delta) {
+    if (WideMenu_Active() && shownScreen == 901) { InterlockedExchangeAdd(&stWheel, delta > 0 ? -(LONG)(40 * bmH / 480) : (LONG)(40 * bmH / 480)); return true; }   // (8.69: the story scrolls)
     if (WideMenu_Active() && HouseScreen(shownScreen)) {   // (8.25: the person's words scroll)
         if (OwnInfoList()) { POINT p = {hoverX, hoverY}; if (PtInRect(&hsContent, p)) { InterlockedExchangeAdd(&hsListScroll, delta > 0 ? -(LONG)(80 * bmH / 960) : (LONG)(80 * bmH / 960)); return true; } }
         if (hsSpeech.bottom > hsSpeech.top) { POINT p = {hoverX, hoverY}; if (PtInRect(&hsSpeech, p) || true) { InterlockedExchangeAdd(&hsSpeechScroll, delta > 0 ? -(LONG)(60 * bmH / 960) : (LONG)(60 * bmH / 960)); return true; } }

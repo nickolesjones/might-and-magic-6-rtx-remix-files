@@ -1,4 +1,4 @@
-MM6 DX9 v8.68 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v8.69 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,15 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+THE NEW GAME STORY SCREEN REBUILT (8.69)
+  - MM6's new game screen (its story and Create Party / Quick Start) is built anew for the window, any size and
+    shape: the title painting over the whole window, softened and darkened as a backdrop; the game's name on a gold
+    plate; MM6's own story (from icons.lod) in a dark glass panel with a gold hairline, set in a clear book face at
+    the window's resolution, scrolling slowly up and fading at the panel's edges (the mouse wheel scrolls it too);
+    Create Party and Quick Start as glass plates with a gold edge that glow under the mouse, each clicking MM6's own.
+  - Fixed: that screen was not recognised (it was looked for in the wrong buffer, which still held the title), so it
+    stayed MM6's 4:3 picture with the title's painted sides beside it.
 
 FILMS AND CREDITS FILL THE WINDOW; PEASANTS NO LONGER A SWORD; A STEADIER HUD (8.68)
   - MM6's films (the intro, the 3DO logo, the ending), its credits and loading pictures - the last of its own 4:3
