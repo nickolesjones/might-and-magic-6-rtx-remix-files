@@ -263,6 +263,86 @@ void DrawBar() {
     // what GDI drew now is opaque, the rest as it was
     for (size_t k = 0, n = keep.size(); k < n; k++) { uint32_t c = w.px[k] & 0xFFFFFF; if (c != (keep[k] & 0xFFFFFF)) w.px[k] = c ? (c | 0xFF000000u) : keep[k]; else w.px[k] = keep[k]; }
 }
+
+// ---- 8.59: indoors the minimap shows the walls MM6 has mapped (its automap outlines), each by its height against the
+//  party's (the Enhancer's 60_AutomapLevels): the own floor in gold-white, drawn last; floors above in warm colours,
+//  below in cool ones, fainter the farther away they are
+void IndoorMap(HW& w, HDC dc, double cx, double cy, double R, double ku) {
+    const uint32_t B = 0x5F7AA8;
+    auto rd = [](uint32_t a) { return IsBadReadPtr((void*)(uintptr_t)a, 4) ? 0u : *(volatile uint32_t*)(uintptr_t)a; };
+    uint32_t op = rd(B + 680), vp = rd(B + 628); int nv = (int)rd(B + 624);
+    if (!op || !vp || nv <= 0 || nv > 200000 || IsBadReadPtr((void*)(uintptr_t)op, 4)) return;
+    int n = *(const int32_t*)(uintptr_t)op; if (n <= 0 || n > 7000 || IsBadReadPtr((void*)(uintptr_t)(op + 4), (size_t)n * 12) || IsBadReadPtr((void*)(uintptr_t)vp, (size_t)nv * 6)) return;
+    const uint8_t* o = (const uint8_t*)(uintptr_t)(op + 4); const int16_t* V = (const int16_t*)(uintptr_t)vp;
+    int pz = IsBadReadPtr((void*)0x908CA0, 4) ? 0 : *(volatile int32_t*)0x908CA0;
+    // (clipped to the round map)
+    int dl = (int)((cx - R - w.ox) * gS), dt = (int)((cy - R - w.oy) * gS), dr = (int)((cx + R - w.ox) * gS), db = (int)((cy + R - w.oy) * gS);
+    HRGN rg = CreateEllipticRgn(dl, dt, dr, db); SelectClipRgn(dc, rg);
+    for (int pass = 0; pass < 2; pass++)
+        for (int i = 0; i < n; i++) {
+            const uint8_t* e = o + (size_t)i * 12;
+            if (!(*(const uint16_t*)(e + 10) & 1)) continue;                  // (not seen yet)
+            int a = *(const int16_t*)e, b = *(const int16_t*)(e + 2); if (a < 0 || b < 0 || a >= nv || b >= nv) continue;
+            int z = *(const int16_t*)(e + 8), dz = z - pz; bool own = abs(dz) < 200;
+            if ((pass == 1) != own) continue;
+            double x0 = (V[a * 3] - hX) / ku, y0 = -(V[a * 3 + 1] - hY) / ku, x1 = (V[b * 3] - hX) / ku, y1 = -(V[b * 3 + 1] - hY) / ku;
+            if (std::min(x0 * x0 + y0 * y0, x1 * x1 + y1 * y1) > (R + 30) * (R + 30)) continue;
+            COLORREF c; double wdt = 1.1;
+            if (own) { c = RGB(250, 236, 190); wdt = 1.4; }
+            else { double f = std::max(0.25, 1.0 - (abs(dz) - 200) / 1600.0); int lv = (int)(255 * f);
+                c = dz > 0 ? RGB(lv, lv * 120 / 255, lv * 60 / 255) : RGB(lv * 70 / 255, lv * 150 / 255, lv); }
+            Line(dc, cx + x0, cy + y0, cx + x1, cy + y1, c, wdt);
+        }
+    SelectClipRgn(dc, NULL); DeleteObject(rg);
+}
+// ---- 8.59: the party's spells as small ivory medallions hanging at the lower left of the minimap's ring (the Enhancer's
+//  62_PartyBuffs): a gold band round each one runs down with the time left; the mouse over one names it and its time
+struct Buff { std::string name, glyph; COLORREF col; int64_t left; double frac; };
+std::vector<Buff> buffs; int buffHot = -1;
+std::map<std::string, int64_t> buffFull;                    // (the longest time seen left: what the band runs down from)
+bool ReadBuffs() {
+    auto rd8 = [](uint32_t a) -> int64_t { return IsBadReadPtr((void*)(uintptr_t)a, 8) ? 0 : *(volatile int64_t*)(uintptr_t)a; };
+    int64_t now = rd8(0x908D08); if (!now) return false;
+    struct Def { int idx; const char* name; const char* g; COLORREF c; };
+    static const Def party[] = {{0, "Fire Resistance", "Fi", RGB(220, 90, 40)}, {1, "Cold Resistance", "Co", RGB(90, 160, 230)}, {2, "Electricity Resistance", "El", RGB(200, 180, 50)},
+        {3, "Magic Resistance", "Ma", RGB(170, 90, 200)}, {4, "Poison Resistance", "Po", RGB(80, 170, 70)}, {5, "Feather Fall", "Fe", RGB(160, 160, 160)},
+        {6, "Water Walk", "Wa", RGB(60, 130, 210)}, {7, "Fly", "Fl", RGB(120, 190, 230)}, {8, "Guardian Angel", "An", RGB(230, 210, 120)},
+        {10, "Wizard Eye", "Ey", RGB(120, 120, 220)}, {11, "Torch Light", "To", RGB(240, 160, 60)}};
+    static const Def hero[] = {{0, "Bless", "Bl", RGB(230, 200, 90)}, {1, "Heroism", "He", RGB(220, 120, 60)}, {2, "Haste", "Ha", RGB(90, 200, 120)},
+        {3, "Shield", "Sh", RGB(120, 150, 200)}, {4, "Stoneskin", "St", RGB(150, 130, 110)}};
+    std::vector<Buff> nb;
+    auto add = [&](const Def& d, int64_t exp) { if (exp <= now) return; int64_t left = exp - now; for (auto& b : nb) if (b.name == d.name) { b.left = std::max(b.left, left); return; } nb.push_back({d.name, d.g, d.c, left, 1}); };
+    for (const Def& d : party) add(d, rd8(0x908E34 + d.idx * 0x10));
+    for (int p = 0; p < 4; p++) for (const Def& d : hero) add(d, rd8(0x908F34 + p * 0x161C + 0x1268 + d.idx * 0x10));
+    for (auto& b : nb) { int64_t& f = buffFull[b.name]; if (b.left > f) f = b.left; b.frac = f > 0 ? (double)b.left / f : 1; }
+    for (auto it = buffFull.begin(); it != buffFull.end();) { bool on = false; for (auto& b : nb) if (b.name == it->first) on = true; if (!on) it = buffFull.erase(it); else ++it; }
+    bool ch = nb.size() != buffs.size();
+    for (size_t i = 0; !ch && i < nb.size(); i++) ch = nb[i].name != buffs[i].name || (int)(nb[i].frac * 40) != (int)(buffs[i].frac * 40) || nb[i].left / 256 != buffs[i].left / 256;
+    buffs.swap(nb); return ch;
+}
+void BuffPos(int i, double& x, double& y) { double a = (125 + i * 19) * 3.14159265 / 180; x = MapCX() + cos(a) * (MAP_R + 13); y = MAP_CY + sin(a) * (MAP_R + 13); }
+std::string LeftText(int64_t t) { int64_t mins = t / 256; char b[48]; if (mins >= 60) snprintf(b, sizeof b, "%d h %02d min", (int)(mins / 60), (int)(mins % 60)); else snprintf(b, sizeof b, "%d min", (int)std::max<int64_t>(1, mins)); return b; }
+HW wBuff;
+void DrawBuffs() {
+    HW& w = wBuff; Begin(w); HDC dc = w.dc;
+    for (size_t i = 0; i < buffs.size() && i < 8; i++) {
+        double x, y; BuffPos((int)i, x, y); const Buff& b = buffs[i];
+        Circ(dc, x, y, 8.4, RGB(30, 24, 16));
+        // the gold band: the time left, clockwise from the top
+        int segs = std::max(1, (int)(b.frac * 36));
+        for (int k = 0; k < segs; k++) { double a0 = -1.5707963 + k * 6.2831853 / 36, a1 = a0 + 6.2831853 / 36; Line(dc, x + cos(a0) * 7.6, y + sin(a0) * 7.6, x + cos(a1) * 7.6, y + sin(a1) * 7.6, RGB(240, 200, 90), 1.6); }
+        Circ(dc, x, y, 6.2, RGB(238, 230, 206), (int)i == buffHot ? RGB(255, 240, 180) : GOLD_DK, 0.8);
+        Circ(dc, x, y, 4.4, CLR_INVALID, b.col, 1.0);
+        Txt(dc, x - 6, y - 4.2, 12, b.glyph, 5.6, true, RGB(60, 40, 20), DT_CENTER);
+    }
+    if (buffHot >= 0 && buffHot < (int)buffs.size()) {
+        double x, y; BuffPos(buffHot, x, y); const Buff& b = buffs[buffHot];
+        std::string t = b.name + "  -  " + LeftText(b.left);
+        double tw = std::max(70.0, t.size() * 4.3 + 10), l = x - tw - 12, tp = y - 7;
+        RR(dc, l, tp, l + tw, tp + 14, 4, DARK, GOLD, 1); Txt(dc, l + 5, tp + 2.5, tw - 8, t, 7, false, TXT);
+    }
+    Opaque(w);
+}
 void DrawMap() {
     HW& w = wMap; Begin(w); HDC dc = w.dc;
     double cx = MapCX(), cy = MAP_CY, R = MAP_R;
@@ -288,6 +368,7 @@ void DrawMap() {
     std::vector<uint32_t> keep(w.px, w.px + (size_t)w.w * w.h2);
     XFORM xf = {(float)(gS / K), 0, 0, (float)(gS / K), (float)(-w.ox * gS), (float)(-w.oy * gS)}; SetWorldTransform(dc, &xf);
     double ku = mapSpan / R;
+    if (!hOutdoor) IndoorMap(w, dc, cx, cy, R, ku);                          // (8.59: the Enhancer's 60_AutomapLevels)
     for (const Dot& d : hMons) {
         double dx = (d.x - hX) / ku, dy = -(d.y - hY) / ku;
         if (dx * dx + dy * dy > (R - 3) * (R - 3)) continue;
@@ -320,6 +401,18 @@ void DrawMap() {
     for (int hN = 1; hN <= 12; hN++) {
         double ha = hN * 3.14159265 / 6 - 1.5707963;
         Txt(dc, ccx + cos(ha) * (cr - 8) - 5, ccy + sin(ha) * (cr - 8) - 5, 10, std::to_string(hN), 6, false, RGB(70, 50, 30), DT_CENTER);
+    }
+    {   // 8.59: the day / night window (the Enhancer's 68_ClockDial): a half round with a gold rim between the 12 and the knob,
+        //  the sun (05:00 - 21:00, highest at noon) or the moon crossing a sky coloured by the hour
+        double wr = cr * 0.42, wy = ccy - 2.5, hr = hHour + hMin / 60.0;
+        COLORREF sky = hr < 4.5 || hr >= 21.5 ? RGB(18, 24, 60) : hr < 6 ? RGB(200, 120, 90) : hr < 8 ? RGB(150, 190, 230) : hr < 18 ? RGB(110, 170, 235) : hr < 20 ? RGB(230, 140, 80) : RGB(90, 60, 110);
+        { POINT pts[26]; for (int q = 0; q <= 24; q++) { double a = 3.14159265 + q * 3.14159265 / 24; pts[q] = {(int)((ccx + cos(a) * wr) * K), (int)((wy + sin(a) * wr) * K)}; } pts[25] = pts[0];
+          HBRUSH br = CreateSolidBrush(sky); HPEN pn = CreatePen(PS_SOLID, (int)(1.2 * K), GOLD); HGDIOBJ ob = SelectObject(dc, br), opn = SelectObject(dc, pn);
+          Polygon(dc, pts, 25); SelectObject(dc, ob); SelectObject(dc, opn); DeleteObject(br); DeleteObject(pn); }
+        bool sun = hr >= 5 && hr < 21; double f = sun ? (hr - 5) / 16 : (hr >= 21 ? (hr - 21) : (hr + 3)) / 8;
+        double a = 3.14159265 + f * 3.14159265, bx = ccx + cos(a) * wr * 0.66, by = wy + sin(a) * wr * 0.66;
+        if (sun) Circ(dc, bx, by, 2.6, RGB(255, 214, 80), RGB(230, 150, 40), 0.6);
+        else { Circ(dc, bx, by, 2.4, RGB(235, 235, 215)); Circ(dc, bx + 1.1, by - 0.6, 2.0, sky); for (int q = 0; q < 4; q++) Circ(dc, ccx - wr * 0.6 + q * wr * 0.4, wy - wr * (0.3 + 0.25 * (q & 1)), 0.45, RGB(240, 240, 255)); }
     }
     double mA = hMin / 60.0 * 6.2831853 - 1.5707963, hA = ((hHour % 12) + hMin / 60.0) / 12.0 * 6.2831853 - 1.5707963;
     Line(dc, ccx, ccy, ccx + cos(hA) * (cr * 0.45), ccy + sin(hA) * (cr * 0.45), RGB(40, 30, 20), 2.2);
@@ -380,7 +473,7 @@ std::string ReadStatus() {
 // ---- the layer the frame gets (frame pixels), swapped in under a lock
 struct Layer { std::vector<uint32_t> px; int x = 0, y = 0, w = 0, h = 0, ver = 0; };
 CRITICAL_SECTION lcs; bool lcsInit = false;
-Layer layers[7]; int layerW = 0, layerH = 0;
+Layer layers[8]; int layerW = 0, layerH = 0;
 volatile bool g_shown = false;
 volatile int frameW = 0, frameH = 0;                     // the keyed frames' size (from Hud_MaskRow)
 void Publish(int idx, const HW& w, int x, int y) {
@@ -467,7 +560,7 @@ static volatile bool g_winMode = false;
 void Hud_WindowMode(bool on) { g_winMode = on; }
 // 4.98: a layer for the window overlay (copied when its version changed); false when there is nothing to draw
 bool Hud_Layer(int i, std::vector<uint32_t>& px, int& x, int& y, int& w, int& h, int& ver, int& refW, int& refH) {
-    if (!lcsInit || i < 0 || i > 6 || !HudInFrame()) return false;
+    if (!lcsInit || i < 0 || i > 7 || !HudInFrame()) return false;
     EnterCriticalSection(&lcs);
     const Layer& L = layers[i];
     bool ok = !L.px.empty() && layerW > 0;
@@ -537,6 +630,7 @@ bool Hud_Mouse(HWND h, UINT m, LPARAM l) {
     int act = 0, arg = 0;
     if (v >= BAR_T - 6 && u >= m0 - 4 && u <= m0 + 644) {
         for (int i = 0; i < 4; i++) if (in(m0 + 62 + i * 128, HERO_Y, HERO_R + 3) || (u > m0 + 62 + i * 128 + HERO_R && u < m0 + 62 + i * 128 + HERO_R + 80 && v > HERO_Y - 17 && v < HERO_Y + 17)) { act = 1; arg = i; }
+    } else if ([&]() { for (size_t i = 0; i < buffs.size() && i < 8; i++) { double sg = gWu; gWu = wu; double x, y; BuffPos((int)i, x, y); gWu = sg; if (in(x, y, 9)) return true; } return false; }()) { act = -1;   // (8.59: a spell medallion - only its name)
     } else if (v < MAP_H + 4 && u >= wu - MAP_W - 4) {
         double kx = wu - 18;
         if (in(kx, 52, 11)) act = 3; else if (in(kx, 78, 11)) act = 4;
@@ -613,6 +707,22 @@ void Hud_Tick() {
         }
         if (hot != panelHot) { panelHot = hot; changed = true; }
         std::string st = ReadStatus(); if (st != statusText) { statusText = st; changed = true; }
+    }
+    {   // 8.59: the spell medallions (layer 7) and the one under the mouse
+        bool bc = ReadBuffs();
+        int hot = -1; POINT cp; RECT rc;
+        if (g_hwnd && GetCursorPos(&cp) && ScreenToClient(g_hwnd, &cp) && GetClientRect(g_hwnd, &rc) && rc.bottom > 0) {
+            double s1 = rc.bottom / 480.0, u = cp.x / s1, v = cp.y / s1; double sgW = gWu; gWu = rc.right / s1;
+            for (size_t i = 0; i < buffs.size() && i < 8; i++) { double x, y; BuffPos((int)i, x, y); if ((u - x) * (u - x) + (v - y) * (v - y) < 81) hot = (int)i; }
+            gWu = sgW;
+        }
+        if (hot != buffHot) { buffHot = hot; bc = true; }
+        if (bc || geo) {
+            double s0 = H / 480.0; gS = s0; gWu = W / s0;
+            if (buffs.empty()) { EnterCriticalSection(&lcs); layers[7].px.clear(); layers[7].ver++; LeaveCriticalSection(&lcs); }
+            else { wBuff.ox = gWu - MAP_W - 190; wBuff.oy = 0;
+                   if (Surface(wBuff, (int)((MAP_W + 190) * s0 + 1), (int)((MAP_H + 34) * s0 + 1))) { DrawBuffs(); Publish(7, wBuff, (int)(wBuff.ox * s0), (int)(wBuff.oy * s0)); } }
+        }
     }
     if (!changed && !geo && pad == lastPad) return;
     lastPad = pad;

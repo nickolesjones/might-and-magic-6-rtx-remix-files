@@ -1,4 +1,4 @@
-MM6 DX9 v8.58 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v8.59 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,19 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+THE ENHANCER'S HUD EXTRAS ON MM6 DX9'S OWN HUD: SPELLS, THE DAY / NIGHT DIAL, THE INDOOR MINIMAP (8.59)
+  - The party's spells as small ivory medallions hanging at the lower left of the minimap's gold ring (the Enhancer's
+    62_PartyBuffs): the party's (resistances, Feather Fall, Water Walk, Fly, Guardian Angel, Wizard Eye, Torch Light)
+    and the heroes' (Bless, Heroism, Haste, Shield, Stoneskin - once each, however many heroes have it). A gold band
+    round each one runs down with the time left; with the mouse over one its name and time left show beside it.
+  - The clock has a day / night window (68_ClockDial): a half round with a gold rim between the 12 and the knob,
+    the sun crossing it from 05:00 to 21:00 (highest at noon), the moon and a few stars at night, the sky coloured
+    by the hour.
+  - Indoors the minimap now shows the dungeon (60_AutomapLevels): the walls MM6 has mapped, each by its height
+    against yours - your own floor in gold-white on top, floors above in warm colours, below in cool ones, fainter
+    the farther away. Outdoors it is the area map as before.
+  - All drawn in code in the HUD's own look (nothing of the Enhancer's artwork is used).
 
 SUN SHADOWS AND SPLASHES ON THE WATER (8.58)
   - Sun shadows in the regular picture (the Enhancer's experimental 46_ModelShadows, rebuilt for the graphics card):
