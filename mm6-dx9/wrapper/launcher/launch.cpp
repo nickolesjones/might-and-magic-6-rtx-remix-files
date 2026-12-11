@@ -1461,6 +1461,7 @@ static FILETIME FileTimeOf(const std::string& f) {
     if (GetFileAttributesExA(f.c_str(), GetFileExInfoStandard, &a)) t = a.ftLastWriteTime;
     return t;
 }
+static bool g_ownPatchRun = false;   // (8.89: this start runs with MM6 DX9's own patch - only then is it judged afterwards)
 static void SetOwnPatch(const std::string& dir);
 static void CrashGuard(const std::string& dir, DWORD code, FILETIME logBefore, bool modeSet) {
     FILETIME logAfter = FileTimeOf(dir + "ErrorLog.txt");
@@ -1472,7 +1473,7 @@ static void CrashGuard(const std::string& dir, DWORD code, FILETIME logBefore, b
     //  it could not load MMExtension (the bridge runs in it); the next start has GrayFace's patch again
     {
         std::string ini = dir + "MM6_DX9.ini";
-        if (GetPrivateProfileIntA("General", "OwnPatch", 0, ini.c_str())) {
+        if (g_ownPatchRun && GetPrivateProfileIntA("General", "OwnPatch", 0, ini.c_str())) {   // (8.89: only a start that ran with it - switched on in the settings during a game, it is used from the next)
             std::vector<char> pl; std::string why;
             if (crashed) why = "the game crashed with it";
             else if (!ReadFile(dir + "MM6_DX9_patch.log", pl)) why = "it did not run (no MM6_DX9_patch.log)";
@@ -1595,7 +1596,7 @@ static void SetOwnPatch(const std::string& dir) {
     bool own = GetPrivateProfileIntA("General", "OwnPatch", 0, ini.c_str()) != 0;
     if (own) {
         if (Exists(p) && !IsOwnPatch(p)) { if (Exists(gf)) DeleteFileA(gf.c_str()); if (!MoveFileExA(p.c_str(), gf.c_str(), 0)) { g_syncLog += "MM6 DX9 Patch: GrayFace's MM6patch.dll could not be put aside - kept\r\n"; return; } }
-        if (WriteResource(106, p, err) == 0) g_syncLog += "MM6 DX9 Patch: MM6 DX9's own MM6patch.dll in use (GrayFace's kept as MM6patch.dll.grayface; [General] OwnPatch = 0 puts it back)\r\n";
+        if (WriteResource(106, p, err) == 0 && (g_ownPatchRun = IsOwnPatch(p), true)) g_syncLog += "MM6 DX9 Patch: MM6 DX9's own MM6patch.dll in use (GrayFace's kept as MM6patch.dll.grayface; [General] OwnPatch = 0 puts it back)\r\n";
         else g_syncLog += "MM6 DX9 Patch: could not be written - " + err + "\r\n";
     } else if (Exists(gf) && (!Exists(p) || IsOwnPatch(p))) {
         DeleteFileA(p.c_str());
