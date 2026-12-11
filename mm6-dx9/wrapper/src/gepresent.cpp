@@ -926,8 +926,31 @@ static bool BlitShared(const void* bits, const BITMAPINFO* bmi, int sx, int sy, 
         if (x0 > 2 && DxIni("PaintedMenuSides", 1)) { int wi = wide169::Which(); if (wi >= 0) if (IDirect3DTexture9* wt = wide169::Tex(d, wi)) {
             float k = (y1 - y0) / 1080.0f, xc = (x0 + x1) * 0.5f, l = xc - 960 * k, r = xc + 960 * k;
             d->SetTexture(0, wt); d->SetRenderState(D3DRS_TEXTUREFACTOR, D3DCOLOR_ARGB(255, 255, 255, 255));
-            VO qw[4] = {{l, y0, 0.5f, 0, 0}, {r, y0, 0.5f, 1, 0}, {l, y1, 0.5f, 0, 1}, {r, y1, 0.5f, 1, 1}};
-            d->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, qw, sizeof(VO));
+            // 8.65: any window shape. Up to 16:9 (16:10, 5:4...) the painting as it is, cut at the window's edge round MM6's
+            //  screen in the middle. Wider (21:9, 32:9...) each side's painted band (its 240 columns beside MM6's screen)
+            //  reaches the window's edge: next to MM6's screen at its own scale, drawn out more and more towards the edge
+            //  (a smooth curve, no seams, nothing mirrored or repeated).
+            float sw2 = x0, g = sw2 / (240 * k);
+            if (g <= 1.001f) {
+                VO qw[4] = {{l, y0, 0.5f, 0, 0}, {r, y0, 0.5f, 1, 0}, {l, y1, 0.5f, 0, 1}, {r, y1, 0.5f, 1, 1}};
+                d->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, qw, sizeof(VO));
+            } else {
+                // src(t) = 240 ln(1 + c t) / ln(1 + c): at MM6's edge one column per column (its slope there is g), always
+                //  rising, drawn out more towards the window's edge; c found by halving
+                const int N = 32; float c = 1;
+                { float lo = 1e-4f, hi = 1e7f; for (int it = 0; it < 80; it++) { float m = sqrtf(lo * hi); if (m / logf(1 + m) < g) lo = m; else hi = m; } c = sqrtf(lo * hi); }
+                auto src = [&](float t) { return 240.0f * logf(1 + c * t) / logf(1 + c); };   // (columns out from MM6's edge)
+                for (int side = 0; side < 2; side++)
+                    for (int n = 0; n < N; n++) {
+                        float t0 = (float)n / N, t1 = (float)(n + 1) / N;
+                        float sA = side == 0 ? x0 - t0 * sw2 : x1 + t0 * sw2, sB = side == 0 ? x0 - t1 * sw2 : x1 + t1 * sw2;
+                        float uA = side == 0 ? (240 - src(t0)) / 1920.0f : (1680 + src(t0)) / 1920.0f, uB = side == 0 ? (240 - src(t1)) / 1920.0f : (1680 + src(t1)) / 1920.0f;
+                        float xa = std::min(sA, sB), xb = std::max(sA, sB), ua = sA < sB ? uA : uB, ub = sA < sB ? uB : uA;
+                        VO qs[4] = {{xa, y0, 0.5f, ua, 0}, {xb, y0, 0.5f, ub, 0}, {xa, y1, 0.5f, ua, 1}, {xb, y1, 0.5f, ub, 1}};
+                        d->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, qs, sizeof(VO));
+                    }
+            }
+            d->SetRenderState(D3DRS_TEXTUREFACTOR, D3DCOLOR_ARGB(255, 255, 255, 255));
             d->SetTexture(0, sharedTex);
         } }
         d->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_SELECTARG1);

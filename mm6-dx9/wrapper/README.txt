@@ -1,4 +1,4 @@
-MM6 DX9 v8.64 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v8.65 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,12 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+THE TITLE SCREEN'S PAINTED SIDES AT ANY WINDOW SHAPE (8.65)
+  - The Enhancer's 16:9 paintings beside MM6's title and new game screens (8.64) now fit any window shape. Up to
+    16:9 (16:10, 5:4...) the painting is shown as it is, cut at the window's edge round MM6's screen in the middle.
+    Wider (21:9, 32:9...) each side's painted part reaches the window's edge: next to MM6's screen at its own scale,
+    drawn out smoothly towards the edge - no seam, nothing mirrored or repeated.
 
 THE ENHANCER'S PAINTED SPELL BOOK, HUD BUTTONS AND TITLE SCREEN SIDES (8.64)
   - The spell book (MM6 DX9's own, 8.26) shows the Enhancer's redrawn spell pictures (all 99) on its cards, and its
