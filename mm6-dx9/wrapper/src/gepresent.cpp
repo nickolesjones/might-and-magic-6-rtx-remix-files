@@ -649,6 +649,7 @@ static void FixPP(HWND w, D3DPRESENT_PARAMETERS* pp) {
     HMONITOR mon = hw ? MonitorFromWindow(hw, MONITOR_DEFAULTTONEAREST) : MonitorFromPoint(POINT{0, 0}, MONITOR_DEFAULTTOPRIMARY);
     MONITORINFO mi = {sizeof mi}; if (!mon || !GetMonitorInfoA(mon, &mi)) return;
     int mw = mi.rcMonitor.right - mi.rcMonitor.left, mh = mi.rcMonitor.bottom - mi.rcMonitor.top;
+    if (!DxIni("FitPictureToMonitor", 0)) return;                    // (8.75: off - 8.74 squeezed the HUD into a third of the screen)
     if (mw < 640 || mh < 480 || ((int)pp->BackBufferWidth <= mw && (int)pp->BackBufferHeight <= mh)) return;
     Log("Direct3D 9: DxWrapper asked for a %ux%u picture (the whole desktop) - made %dx%d, the monitor the game is on", pp->BackBufferWidth, pp->BackBufferHeight, mw, mh);
     g_bbKX = (float)mw / pp->BackBufferWidth; g_bbKY = (float)mh / pp->BackBufferHeight;

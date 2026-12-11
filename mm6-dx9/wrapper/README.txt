@@ -1,4 +1,4 @@
-MM6 DX9 v8.74 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v8.75 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,14 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+FIXED: THINGS DRAWN OVER WHAT IS IN FRONT OF THEM (8.75)
+  - DxWrapper's device had no depth buffer, and the 3D world was then drawn with the depth test switched off -
+    everything in the order it was drawn: the town wall over the houses in front of it, the castle over the trees,
+    the sun shadows darkening people and benches standing in front. The world now makes its own depth buffer when the
+    device has none (render log: "DxWrapper's device has no depth buffer - the world's own made").
+  - 8.74's picture resizing (it squeezed the HUD into a third of the screen) is off ([Display] FitPictureToMonitor=1
+    turns it on).
 
 FIXED: THE PICTURE ON SEVERAL MONITORS, RTX REMIX, THE ALT-TAB CRASH (8.74)
   - With more than one monitor DxWrapper made its picture the size of the whole Windows desktop (three 2560x1440

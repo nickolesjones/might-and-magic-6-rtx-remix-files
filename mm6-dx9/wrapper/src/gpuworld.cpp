@@ -473,9 +473,11 @@ void GpuWorld_PasteShot(int32_t buf, int32_t w, int32_t h, int32_t pitch) {
 }
 int BedVBRefs(IDirect3DDevice9* d);
 namespace fx { static void ShadowRelease(IDirect3DDevice9* d); static int ShadowRefs(IDirect3DDevice9* d); }
-int GpuWorld_HeldRefs(IDirect3DDevice9* d) { return (d == ctxMain.m_texDev ? ctxMain.m_texRefs + (ctxMain.m_outVB ? 1 : 0) + (ctxMain.m_inVB ? 1 : 0) : 0) + ShotRefs(d) + (d ? BedVBRefs(d) : 0) + fx::ShadowRefs(d); }
+static IDirect3DSurface9* ownDS = nullptr; static IDirect3DDevice9* ownDSDev = nullptr; static UINT ownDSW = 0, ownDSH = 0;   // (8.75: the world's own depth buffer)
+int GpuWorld_HeldRefs(IDirect3DDevice9* d) { return (ownDS && ownDSDev == d ? 1 : 0) + (d == ctxMain.m_texDev ? ctxMain.m_texRefs + (ctxMain.m_outVB ? 1 : 0) + (ctxMain.m_inVB ? 1 : 0) : 0) + ShotRefs(d) + (d ? BedVBRefs(d) : 0) + fx::ShadowRefs(d); }
 static void SkyCubeReleaseFor(IDirect3DDevice9* d);
 void GpuWorld_ReleaseFor(IDirect3DDevice9* d) {
+    if (ownDS && ownDSDev == d) { IDirect3DSurface9* x = ownDS; ownDS = nullptr; ownDSDev = nullptr; if (!g_gwForget) { d->SetDepthStencilSurface(NULL); x->Release(); } }
     SkyCubeReleaseFor(d); fx::ShadowRelease(d);
     if (d == shotDev) GpuWorld_ReleaseShot();
     if (d == ctxMain.m_texDev) { Ctx* o = C; C = &ctxMain; texDev = nullptr; ReleaseAll(); C = o; }
@@ -8481,6 +8483,24 @@ static bool DrawImpl(IDirect3DDevice9* d, int vx, int vy, int vw, int vh, int fw
     IDirect3DSurface9* ds = nullptr;
     bool haveZ = SUCCEEDED(d->GetDepthStencilSurface(&ds)) && ds;
     if (ds) ds->Release();
+    // 8.75: DxWrapper's device without a depth buffer (render log: the town wall drawn over the houses in front of it,
+    //  the castle over the trees, the sun shadows laid over people and benches - everything in the order it was drawn).
+    //  The world was drawn with the depth test off then; it gets its own depth buffer, the render target's size.
+    if (!haveZ && C == &ctxMain) {
+        IDirect3DSurface9* rt = nullptr; D3DSURFACE_DESC rd = {};
+        if (SUCCEEDED(d->GetRenderTarget(0, &rt)) && rt) { rt->GetDesc(&rd); rt->Release(); }
+        if (rd.Width && rd.Height) {
+            if (ownDS && (ownDSDev != d || ownDSW < rd.Width || ownDSH < rd.Height)) { if (ownDSDev == d) ownDS->Release(); ownDS = nullptr; }
+            if (!ownDS) {
+                if (FAILED(d->CreateDepthStencilSurface(rd.Width, rd.Height, D3DFMT_D24S8, D3DMULTISAMPLE_NONE, 0, TRUE, &ownDS, NULL))
+                    && FAILED(d->CreateDepthStencilSurface(rd.Width, rd.Height, D3DFMT_D16, D3DMULTISAMPLE_NONE, 0, TRUE, &ownDS, NULL))) ownDS = nullptr;
+                ownDSDev = d; ownDSW = rd.Width; ownDSH = rd.Height;
+                Diag(ownDS ? "GPU world: DxWrapper's device has no depth buffer - the world's own made (%ux%u): things in front are drawn in front again"
+                           : "PROBLEM: DxWrapper's device has no depth buffer and none could be made (%ux%u) - things are drawn in the order they come", rd.Width, rd.Height);
+            }
+            if (ownDS && SUCCEEDED(d->SetDepthStencilSurface(ownDS))) haveZ = true;
+        }
+    }
     D3DRECT rc = {vx, vy, vx + vw, vy + vh};
     // (4.93: outdoors the clear colour is the sky's own colour at the horizon, by time of day and clouds - RTX Remix shows
     //  it wherever no sky was drawn)
