@@ -671,6 +671,27 @@ void Gfx_SkipNote();
 //  MM6's own 3D view (the whole window's world is laid into that box for MM6's picking, gpuworld.cpp): what is under the
 //  cursor on screen is what MM6 finds under its mouse; MM6's hidden old buttons are never hit.
 bool GePresent_NoGeFull();
+// 8.92: MM6 DX9's own patch in place of GrayFace's (patch\mm6dx9patch.cpp): GrayFace's patch handed MM6 its mouse as
+//  MM6's own 640x480 points (window messages and GetCursorPos); without it MM6 got the window's / screen's points -
+//  every click fell outside its 640x480 screen. Now MM6 DX9 hands MM6 its 640x480 points itself while its own patch runs.
+static bool OwnPatch() {
+    static int own = -1;
+    if (own < 0) { HMODULE m = GetModuleHandleA("MM6patch.dll"); own = (m && GetProcAddress(m, "MM6DX9_OwnPatch")) ? 1 : 0; }
+    return own == 1;
+}
+bool GePresent_GfBox(RECT& r);
+static void Mm6Box(HWND h, RECT& B) {                      // (where MM6's 640x480 is shown in the window - GrayFace's 4:3 box)
+    if (GePresent_GfBox(B) && B.right > B.left && B.bottom > B.top) return;
+    RECT cr; GetClientRect(h, &cr); int bw = std::min(cr.right, cr.bottom * 4 / 3), bh = bw * 3 / 4;
+    if (bw <= 0 || bh <= 0) { B = RECT{0, 0, 640, 480}; return; }
+    B = RECT{(cr.right - bw) / 2, (cr.bottom - bh) / 2, (cr.right - bw) / 2 + bw, (cr.bottom - bh) / 2 + bh};
+}
+static POINT ClientToMm6(HWND h, POINT c) {
+    RECT B; Mm6Box(h, B);
+    POINT q = {(LONG)((c.x - B.left) * 640LL / std::max(1L, B.right - B.left)), (LONG)((c.y - B.top) * 480LL / std::max(1L, B.bottom - B.top))};
+    q.x = std::max(0L, std::min(639L, q.x)); q.y = std::max(0L, std::min(479L, q.y));
+    return q;
+}
 typedef BOOL (WINAPI* S2C_t)(HWND, LPPOINT);
 static S2C_t prevS2C = nullptr; static volatile LONG s2cMoved = 0;
 static bool RenderRect(RECT& r);
@@ -699,6 +720,7 @@ static BOOL WINAPI Hk_S2C(HWND h, LPPOINT p) {
     //  for it (the picture over the whole window, GrayFace's 4:3 box on menus / character pages / houses), the point
     //  is moved to the same spot of GrayFace's box - so a click lands on what is drawn under the cursor
     RECT B; double mx, my;
+    if (OwnPatch()) return prevS2C ? prevS2C(h, p) : ::ScreenToClient(h, p);   // (8.92: the point is MM6's already - Hk_GCP)
     if (p && h) {
         POINT c = *p; ::ScreenToClient(h, &c);
         if (WantMM6(h, c, mx, my, B)) {
@@ -718,6 +740,15 @@ typedef BOOL (WINAPI* GCP_t)(LPPOINT);
 static GCP_t prevGCP = nullptr; static volatile LONG gcpMoved = 0;
 static BOOL WINAPI Hk_GCP(LPPOINT p) {
     BOOL r = prevGCP ? prevGCP(p) : ::GetCursorPos(p);
+    if (OwnPatch() && r && p && g_hwnd) {                    // (8.92: MM6's 640x480 point, as GrayFace's patch gave it)
+        POINT c = *p; ::ScreenToClient(g_hwnd, &c);
+        RECT B; double mx, my; POINT q;
+        if (WantMM6(g_hwnd, c, mx, my, B)) q = POINT{(LONG)mx, (LONG)my}; else q = ClientToMm6(g_hwnd, c);
+        bool windowed = !IsBadReadPtr((void*)0x9B10B4, 4) && *(volatile int32_t*)0x9B10B4 != 0;
+        if (windowed) { POINT sc = q; ::ClientToScreen(g_hwnd, &sc); *p = sc; } else *p = q;   // (in a window MM6 calls ScreenToClient itself)
+        static bool said = false; if (!said) { said = true; Diag("MM6 DX9 Patch: MM6's mouse given as its 640x480 point (window %ld,%ld -> %ld,%ld)%s", c.x, c.y, q.x, q.y, windowed ? " - MM6 in a window" : ""); }
+        return r;
+    }
     POINT raw;
     if (r && p && g_hwnd && ::GetCursorPos(&raw) && (raw.x != p->x || raw.y != p->y)) {
         POINT c = raw; ::ScreenToClient(g_hwnd, &c);
@@ -1011,6 +1042,12 @@ bool Gfx_Weather(float& cloud, float& rain, float& storm, int& mode, bool& roof,
 static WNDPROC stretchPrev = nullptr;
 static bool LoadInset(RECT& d, RECT& b); static bool LgOnLoad(); static bool RenderRect(RECT& r); static int LgI4(uint32_t a);
 bool GePresent_GfBox(RECT& r); bool GePresent_NoGeFull(); bool GePresent_NoGeBox(RECT& r);
+static LRESULT PassOn(HWND h, UINT m, WPARAM w, LPARAM l) {   // (8.92: with MM6 DX9's own patch the mouse messages carry MM6's 640x480 points)
+    if (OwnPatch() && m >= WM_MOUSEMOVE && m <= WM_MBUTTONDBLCLK && m != WM_MOUSEWHEEL) {
+        POINT c = {(short)LOWORD(l), (short)HIWORD(l)}; POINT q = ClientToMm6(h, c); l = MAKELPARAM((WORD)q.x, (WORD)q.y);
+    }
+    return stretchPrev ? CallWindowProcA(stretchPrev, h, m, w, l) : DefWindowProcA(h, m, w, l);
+}
 static LRESULT CALLBACK StretchProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     if (m == WM_ACTIVATEAPP && l == MENU_PAUSE_TAG) {          // (8.79: the menu's pause - MM6's own window procedure only)
         WNDPROC own = (WNDPROC)GetClassLongPtrA(h, GCLP_WNDPROC);
@@ -1065,7 +1102,7 @@ static LRESULT CALLBACK StretchProc(HWND h, UINT m, WPARAM w, LPARAM l) {
                 s2cOutX = qx; s2cOutY = qy; s2cOutAt = GetTickCount();
                 l = MAKELPARAM((WORD)(short)qx, (WORD)(short)qy);
                 static int said = 0; if (m == WM_LBUTTONDOWN && said < 20) { said++; Diag("Wide menus: click at %ld,%ld of the window -> MM6's %d,%d (its point %ld,%ld)", c.x, c.y, (int)mx, (int)my, qx, qy); }
-                return stretchPrev ? CallWindowProcA(stretchPrev, h, m, w, l) : DefWindowProcA(h, m, w, l);
+                return PassOn(h, m, w, l);
             }
         }
     }
@@ -1099,7 +1136,7 @@ static LRESULT CALLBACK StretchProc(HWND h, UINT m, WPARAM w, LPARAM l) {
             int nx = b.left + (int)((x - d.left) * (long long)(b.right - b.left) / std::max(1L, d.right - d.left));
             int ny = b.top + (int)((y - d.top) * (long long)(b.bottom - b.top) / std::max(1L, d.bottom - d.top));
             nx = std::max(b.left, std::min(b.right - 1, (LONG)nx)); ny = std::max(b.top, std::min(b.bottom - 1, (LONG)ny));
-            return CallWindowProcA(stretchPrev, h, m, w, MAKELPARAM(nx, ny));
+            return PassOn(h, m, w, MAKELPARAM(nx, ny));
         }
     }
     if (g_cfg.stretch && m >= WM_MOUSEMOVE && m <= WM_MBUTTONDBLCLK && m != WM_MOUSEWHEEL) {
@@ -1113,7 +1150,7 @@ static LRESULT CALLBACK StretchProc(HWND h, UINT m, WPARAM w, LPARAM l) {
             l = MAKELPARAM(nx, ny);
         }
     }
-    return CallWindowProcA(stretchPrev, h, m, w, l);
+    return PassOn(h, m, w, l);
 }
 static void StretchHook() {
     if (!g_hwnd || g_hwnd == stretchWnd || !IsWindow(g_hwnd)) return;

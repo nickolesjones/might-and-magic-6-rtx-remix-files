@@ -1,4 +1,4 @@
-MM6 DX9 v8.91 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v8.92 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -5380,6 +5380,12 @@ BUILDING FROM SOURCE
     src/forward.cpp    pass-through of ddraw.dll's internal exports
     lua/MM6DX9Bridge.lua  MMExtension script for the Graphics tab
     launcher/       launch.exe (embeds bin/ddraw.dll and the bridge script)
+==== v8.92 - MM6 DX9's own patch: the mouse works in MM6's menus ====
+- GrayFace's patch handed MM6 its mouse as MM6's own 640x480 points; without it MM6 got the
+  screen's points (2560x1440) and every click fell outside its screen - the title menu could
+  not be clicked. MM6 DX9 now hands MM6 its 640x480 points itself (window messages and
+  GetCursorPos) while its own patch runs. With GrayFace's patch nothing changes.
+
 ==== v8.91 - MM6 DX9's own patch: no more "Please insert disk 2" ====
 - MM6 itself checks for its second CD at start unless mm6.ini [Settings] use_cd = 0 (GrayFace's
   patch skipped the check). With MM6 DX9's own patch launch.exe sets use_cd = 0 when

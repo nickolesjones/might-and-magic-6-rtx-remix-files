@@ -32,6 +32,8 @@ static void Log(const char* fmt, ...) {
     va_list a; va_start(a, fmt); vfprintf(f, fmt, a); va_end(a); fputs("\r\n", f); fclose(f);
 }
 
+extern "C" __declspec(dllexport) int MM6DX9_OwnPatch() { return 1; }   // (8.92: ddraw.dll tells this patch from GrayFace's)
+
 extern "C" void __cdecl MM6DX9_LoadMods() {
     static bool done = false; if (done) return; done = true;
     std::string d = Dir() + "ExeMods\\";
