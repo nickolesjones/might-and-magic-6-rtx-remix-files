@@ -5720,6 +5720,7 @@ static void Draw(IDirect3DDevice9* d, float ex, float ey, float ez, float yaw) {
 //  in RTX mode's regular picture (Select / Back) - RTX Remix makes its own light. [Display] AmbientParticles,
 //  LensFlare = 0 turn them off.
 namespace fx {
+static Tex* RaysTex();
 static Tex* Dot() {                                                       // a soft round glow, premultiplied
     auto it = texCache.find("fx:dot"); if (it != texCache.end()) return it->second.ok ? &it->second : nullptr;
     wl::Image im; im.w = im.h = 32; im.px.resize(32 * 32);
@@ -5854,7 +5855,257 @@ static void Flare(IDirect3DDevice9* d, const wl::Mat& V, const wl::Mat& P, float
         SV o[4] = {{X - s, Y - s, 0.0f, 1, 0, 0}, {X + s, Y - s, 0.0f, 1, 1, 0}, {X - s, Y + s, 0.0f, 1, 0, 1}, {X + s, Y + s, 0.0f, 1, 1, 1}};
         d->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, o, sizeof(SV));
     }
+    // (8.57) light shafts (43_GodRays): streaks from the sun, strongest while it is partly hidden - through trees, past a roof's edge
+    if (DxIni("GodRays", 1)) if (Tex* rays = RaysTex()) {
+        float part = vis[ci] < 0.97f && vis[ci] > 0.03f ? 1.0f : 0.45f;
+        float a = (1 - cloud) * std::min(1.0f, (sz - 0.04f) / 0.1f) * part * (0.35f + 0.65f * edge) * 0.5f * std::max(0.25f, vis[ci] + 0.3f);
+        if (a > 0.02f) {
+            float rot = (float)((double)(GetTickCount() % 600000) / 1000.0) * 0.02f, s = vp.Height * 0.75f, c = cosf(rot) * s, sn = sinf(rot) * s, X = vp.X + px, Y = vp.Y + py;
+            d->SetTexture(0, rays->t); d->SetRenderState(D3DRS_TEXTUREFACTOR, D3DCOLOR_ARGB(255, (int)(255 * a), (int)(236 * a), (int)(190 * a)));
+            SV o[4] = {{X - c + sn, Y - sn - c, 0, 1, 0, 0}, {X + c + sn, Y + sn - c, 0, 1, 1, 0}, {X - c - sn, Y - sn + c, 0, 1, 0, 1}, {X + c - sn, Y + sn + c, 0, 1, 1, 1}};
+            d->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, o, sizeof(SV));
+        }
+    }
     d->SetRenderState(D3DRS_ZENABLE, ze); d->SetFVF(D3DFVF_XYZ | D3DFVF_NORMAL | D3DFVF_TEX1);
+    Restore(d, sv);
+}
+// ---- 8.57: the rest of the Enhancer's regular-mode effects - cloud shadows (42), light shafts (43), ambient occlusion
+//  (53), morning mist (67) and the light around fires (15c) - for the regular picture
+static float Fbm2(float x, float y, int seed) {                           // tileable value noise, period 1
+    auto h = [&](int ix, int iy, int o) { ix &= o - 1; iy &= o - 1; return Hf((uint32_t)(ix * 92821 + iy * 68917 + seed * 1013 + o * 7)); };
+    float t = 0, a = 0.5f, n = 0;
+    for (int o = 4; o <= 64; o *= 2) { float fx = x * o, fy = y * o; int ix = (int)floorf(fx), iy = (int)floorf(fy); float tx = fx - ix, ty = fy - iy; tx = tx * tx * (3 - 2 * tx); ty = ty * ty * (3 - 2 * ty);
+        float v = (h(ix, iy, o) * (1 - tx) + h(ix + 1, iy, o) * tx) * (1 - ty) + (h(ix, iy + 1, o) * (1 - tx) + h(ix + 1, iy + 1, o) * tx) * ty; t += v * a; n += a; a *= 0.5f; }
+    return t / n;
+}
+static Tex* GenTex(const char* key, int w, int h, const std::function<uint32_t(int, int)>& f) {
+    auto it = texCache.find(key); if (it != texCache.end()) return it->second.ok ? &it->second : nullptr;
+    wl::Image im; im.w = w; im.h = h; im.px.resize((size_t)w * h); for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) im.px[(size_t)y * w + x] = f(x, y);
+    Tex* t = Upload(key, im); return t && t->ok ? t : nullptr;
+}
+static Tex* CloudShadowTex() {    // white where the sun shines, grey under a cloud (soft edges), tiling
+    return GenTex("fx:cloudsh", 256, 256, [](int x, int y) { float v = Fbm2(x / 256.0f, y / 256.0f, 5); float s = std::max(0.0f, std::min(1.0f, (v - 0.47f) / 0.12f));
+        int c = (int)(255 * (1 - 0.42f * s)); return 0xFF000000u | c << 16 | c << 8 | c; });
+}
+static Tex* MistTex() {           // loose soft wisps: white, the alpha is the mist
+    return GenTex("fx:mist", 128, 128, [](int x, int y) { float dx = (x + 0.5f) / 64 - 1, dy = (y + 0.5f) / 64 - 1, r = sqrtf(dx * dx + dy * dy);
+        float v = Fbm2(x / 128.0f, y / 128.0f, 9) * 1.6f - 0.35f; float a = std::max(0.0f, std::min(1.0f, v)) * std::max(0.0f, 1 - r * r);
+        return (uint32_t)(a * 255) << 24 | 0xF2F4F8u; });
+}
+static Tex* AoTex() {             // dark at the bottom (v = 1), white at the top
+    return GenTex("fx:ao", 8, 64, [](int, int y) { float v = (y + 0.5f) / 64; float d = powf(v, 2.2f); int c = (int)(255 * (1 - 0.55f * d)); return 0xFF000000u | c << 16 | c << 8 | c; });
+}
+static Tex* RaysTex() {           // light shafts from the middle: streaks fading outwards, premultiplied
+    return GenTex("fx:rays", 128, 128, [](int x, int y) { float dx = (x + 0.5f) / 64 - 1, dy = (y + 0.5f) / 64 - 1, r = sqrtf(dx * dx + dy * dy), a = atan2f(dy, dx);
+        float s = 0.5f + 0.5f * sinf(a * 7 + 1.3f) * sinf(a * 11 + 0.4f) + 0.25f * sinf(a * 23); s = std::max(0.0f, s);
+        float v = std::max(0.0f, 1 - r) ; v = v * v * s * 0.9f + std::max(0.0f, 1 - r * 2.5f) * 0.3f; int c = (int)(std::min(1.0f, v) * 255); return (uint32_t)c << 24 | c << 16 | c << 8 | c; });
+}
+static bool RegularStates(IDirect3DDevice9* d, DWORD* sv) { States(d, sv); d->SetFVF(D3DFVF_XYZ | D3DFVF_NORMAL | D3DFVF_TEX1); D3DMATRIX I = {}; I._11 = I._22 = I._33 = I._44 = 1; d->SetTransform(D3DTS_WORLD, &I); return true; }
+
+// cloud shadows: the outdoor map's ground and buildings drawn again, multiplied by a drifting cloud picture laid
+//  over the world from above (its coordinates made from each point's place: camera space back to the world)
+static void CloudShadows(IDirect3DDevice9* d, const wl::Mat& V, float ex, float ey, float ez, const std::function<void(bool (*)(int))>& drawRanges) {
+    if (!DxIni("CloudShadows", 1)) return;
+    float sx, sy, sz; SunDir(sx, sy, sz); if (sz < 0.05f) return;
+    float c = wx::cur.cloud; float k = std::min(1.0f, c * 2.5f) * (1 - std::max(0.0f, (c - 0.75f) * 4)) * (1 - std::min(1.0f, wx::cur.rain * 4)) * std::min(1.0f, (sz - 0.05f) / 0.15f);
+    if (k < 0.03f) return;
+    Tex* t = CloudShadowTex(); if (!t) return;
+    // camera -> world: the view's rotation turned back, the eye added
+    D3DMATRIX inv = {}; for (int i = 0; i < 3; i++) for (int j = 0; j < 3; j++) (&inv._11)[i * 4 + j] = V.m[j][i];
+    inv._41 = ex; inv._42 = ey; inv._43 = ez; inv._44 = 1;
+    const float S = 9000;                                                    // (one cloud picture: 9000 units across)
+    float tsec = (float)((double)(GetTickCount() % 7200000) / 1000.0);
+    // (the shadow lies a little off where the sun stands: shifted by the sun's slant, clouds ~2500 up)
+    float shx = -sx / std::max(0.2f, sz) * 2500, shy = -sy / std::max(0.2f, sz) * 2500;
+    D3DMATRIX sc = {}; sc._11 = 1 / S; sc._22 = 1 / S; sc._41 = (tsec * 70 + shx) / S; sc._42 = (tsec * 35 + shy) / S; sc._44 = 1;
+    D3DMATRIX m = {}; for (int i = 0; i < 4; i++) for (int j = 0; j < 4; j++) { float s2 = 0; for (int q = 0; q < 4; q++) s2 += (&inv._11)[i * 4 + q] * (&sc._11)[q * 4 + j]; (&m._11)[i * 4 + j] = s2; }
+    DWORD ab, sb, db, zw, fog, at, lt; d->GetRenderState(D3DRS_ALPHABLENDENABLE, &ab); d->GetRenderState(D3DRS_SRCBLEND, &sb); d->GetRenderState(D3DRS_DESTBLEND, &db); d->GetRenderState(D3DRS_ZWRITEENABLE, &zw);
+    d->GetRenderState(D3DRS_FOGENABLE, &fog); d->GetRenderState(D3DRS_ALPHATESTENABLE, &at); d->GetRenderState(D3DRS_LIGHTING, &lt);
+    d->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE); d->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_ZERO); d->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_SRCCOLOR);
+    d->SetRenderState(D3DRS_ZWRITEENABLE, FALSE); d->SetRenderState(D3DRS_FOGENABLE, FALSE); d->SetRenderState(D3DRS_ALPHATESTENABLE, FALSE); d->SetRenderState(D3DRS_LIGHTING, FALSE);
+    d->SetTexture(0, t->t); d->SetTransform(D3DTS_TEXTURE0, &m);
+    d->SetTextureStageState(0, D3DTSS_TEXCOORDINDEX, D3DTSS_TCI_CAMERASPACEPOSITION); d->SetTextureStageState(0, D3DTSS_TEXTURETRANSFORMFLAGS, D3DTTFF_COUNT2);
+    d->SetRenderState(D3DRS_TEXTUREFACTOR, D3DCOLOR_ARGB((int)(k * 255), 255, 255, 255));
+    d->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_BLENDFACTORALPHA); d->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_TEXTURE); d->SetTextureStageState(0, D3DTSS_COLORARG2, D3DTA_TFACTOR);
+    d->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_WRAP); d->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_WRAP);
+    drawRanges(nullptr);
+    d->SetTextureStageState(0, D3DTSS_TEXCOORDINDEX, 0); d->SetTextureStageState(0, D3DTSS_TEXTURETRANSFORMFLAGS, D3DTTFF_DISABLE);
+    d->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_MODULATE); d->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_TEXTURE); d->SetTextureStageState(0, D3DTSS_COLORARG2, D3DTA_DIFFUSE);
+    d->SetRenderState(D3DRS_ALPHABLENDENABLE, ab); d->SetRenderState(D3DRS_SRCBLEND, sb); d->SetRenderState(D3DRS_DESTBLEND, db); d->SetRenderState(D3DRS_ZWRITEENABLE, zw);
+    d->SetRenderState(D3DRS_FOGENABLE, fog); d->SetRenderState(D3DRS_ALPHATESTENABLE, at); d->SetRenderState(D3DRS_LIGHTING, lt);
+}
+
+// ambient occlusion: darker wall feet (a soft dark band up each wall from the ground), the ground darker along the
+//  walls and under the trees - multiplied in. The bands are made once per map from the buildings' walls.
+static std::vector<wl::Vtx> aoWall, aoGround; static uint32_t aoSig = 0;
+static void BuildAo() {
+    int nm = Rd<int32_t>(mm::OUTDOOR + 176); uint32_t mp = Rd<uint32_t>(mm::OUTDOOR + 216);
+    uint32_t sig = mp ^ (uint32_t)nm * 2654435761u ^ (uint32_t)o3::hiddenFacets.size(); if (sig == aoSig) return; aoSig = sig; aoWall.clear(); aoGround.clear();
+    if (nm <= 0 || nm > 2000 || !Readable((void*)(uintptr_t)mp, (size_t)nm * 0xBC)) return;
+    for (int mi = 0; mi < nm; mi++) {
+        const uint8_t* b = (const uint8_t*)(uintptr_t)mp + (size_t)mi * 0xBC;
+        int nv = Get<int32_t>(b + 0x44), nf = Get<int32_t>(b + 0x4C); uint32_t vp = Get<uint32_t>(b + 0x48), fp = Get<uint32_t>(b + 0x54);
+        if (nv <= 0 || nf <= 0 || nv > 10000 || nf > 10000 || !Readable((void*)(uintptr_t)vp, (size_t)nv * 12) || !Readable((void*)(uintptr_t)fp, (size_t)nf * 0x134)) continue;
+        const int32_t* Vv = (const int32_t*)(uintptr_t)vp;
+        for (int fi = 0; fi < nf; fi++) {
+            const uint8_t* f = (const uint8_t*)(uintptr_t)fp + (size_t)fi * 0x134;
+            if (o3::hiddenFacets.count((uint64_t)mi << 16 | (uint32_t)fi) || (Get<uint32_t>(f + 0x1C) & 0x2001)) continue;   // (left out; invisible / portal)
+            float nx = Get<int32_t>(f) / 65536.0f, ny = Get<int32_t>(f + 4) / 65536.0f, nz = Get<int32_t>(f + 8) / 65536.0f;
+            if (fabsf(nz) > 0.25f) continue;
+            int n = f[0x12E]; if (n < 3 || n > 20) continue;
+            int zmin = INT32_MAX; for (int k = 0; k < n; k++) { int vi = Get<int16_t>(f + 0x20 + 2 * k); if (vi >= 0 && vi < nv) zmin = std::min(zmin, (int)Vv[vi * 3 + 2]); }
+            for (int k = 0; k < n; k++) {
+                int a = Get<int16_t>(f + 0x20 + 2 * k), c = Get<int16_t>(f + 0x20 + 2 * ((k + 1) % n)); if (a < 0 || c < 0 || a >= nv || c >= nv) continue;
+                if (Vv[a * 3 + 2] > zmin + 2 || Vv[c * 3 + 2] > zmin + 2) continue;   // (the wall's bottom edge)
+                float ax = (float)Vv[a * 3], ay = (float)Vv[a * 3 + 1], cx = (float)Vv[c * 3], cy = (float)Vv[c * 3 + 1], z = (float)zmin;
+                double g; if (!o3::GroundAt((ax + cx) / 2, (ay + cy) / 2, g) || z - g > 40 || g - z > 120) continue;   // (only walls standing on the ground)
+                float ox = nx * 1.5f, oy = ny * 1.5f, H = 110, G = 90;
+                wl::Vtx w0(ax + ox, ay + oy, z + H, 0, 0), w1(cx + ox, cy + oy, z + H, 1, 0), w2(cx + ox, cy + oy, z - 30, 1, 1), w3(ax + ox, ay + oy, z - 30, 0, 1);
+                for (wl::Vtx* t : {&w0, &w1, &w2, &w3}) { t->nx = nx; t->ny = ny; t->nz = 0; }
+                aoWall.push_back(w0); aoWall.push_back(w1); aoWall.push_back(w2); aoWall.push_back(w0); aoWall.push_back(w2); aoWall.push_back(w3);
+                double ga, gc, ga2, gc2; o3::GroundAt(ax, ay, ga); o3::GroundAt(cx, cy, gc); o3::GroundAt(ax + nx * G, ay + ny * G, ga2); o3::GroundAt(cx + nx * G, cy + ny * G, gc2);
+                wl::Vtx g0(ax + ox, ay + oy, (float)ga + 2, 0, 1), g1(cx + ox, cy + oy, (float)gc + 2, 1, 1), g2(cx + nx * G, cy + ny * G, (float)gc2 + 2, 1, 0), g3(ax + nx * G, ay + ny * G, (float)ga2 + 2, 0, 0);
+                for (wl::Vtx* t : {&g0, &g1, &g2, &g3}) { t->nx = 0; t->ny = 0; t->nz = 1; }
+                aoGround.push_back(g0); aoGround.push_back(g1); aoGround.push_back(g2); aoGround.push_back(g0); aoGround.push_back(g2); aoGround.push_back(g3);
+            }
+        }
+    }
+    Diag("Regular picture: ambient occlusion - %u wall feet", (unsigned)(aoWall.size() / 6));
+}
+static void Occlusion(IDirect3DDevice9* d, float ex, float ey) {
+    if (!DxIni("AmbientOcclusion", 1)) return;
+    BuildAo(); Tex* t = AoTex(); Tex* dot = Dot(); if (!t) return;
+    DWORD sv[8]; RegularStates(d, sv);
+    d->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_ZERO); d->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_SRCCOLOR);
+    d->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_SELECTARG1);
+    d->SetRenderState(D3DRS_DEPTHBIAS, 0); d->SetRenderState(D3DRS_SLOPESCALEDEPTHBIAS, 0);
+    d->SetTexture(0, t->t);
+    if (!aoWall.empty()) DrawTris(d, aoWall);
+    if (!aoGround.empty()) DrawTris(d, aoGround);
+    // under the trees: a soft dark round patch (the dot picture, inverted by the blend: dark where it is bright)
+    if (dot) {
+        std::vector<wl::Vtx> v;
+        for (const Bill& b : bills) {
+            if ((b.pid & 7) != 5 || !IsTree(b) || fabsf(b.x - ex) > 7000 || fabsf(b.y - ey) > 7000) continue;
+            float r = std::max(60.0f, b.w * 0.35f), z = b.z + 3;
+            wl::Vtx q[4] = {wl::Vtx(b.x - r, b.y - r, z, 0, 0), wl::Vtx(b.x + r, b.y - r, z, 1, 0), wl::Vtx(b.x + r, b.y + r, z, 1, 1), wl::Vtx(b.x - r, b.y + r, z, 0, 1)};
+            for (auto& p : q) { p.nx = 0; p.ny = 0; p.nz = 1; }
+            v.push_back(q[0]); v.push_back(q[1]); v.push_back(q[2]); v.push_back(q[0]); v.push_back(q[2]); v.push_back(q[3]);
+        }
+        if (!v.empty()) {
+            d->SetTexture(0, dot->t);
+            d->SetRenderState(D3DRS_TEXTUREFACTOR, D3DCOLOR_ARGB(255, 95, 95, 95));    // (the patch up to 37 % darker)
+            d->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_MODULATE); d->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_TEXTURE); d->SetTextureStageState(0, D3DTSS_COLORARG2, D3DTA_TFACTOR);
+            // result = dest * (1 - src): bright middle -> darker
+            d->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_ZERO); d->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_INVSRCCOLOR);
+            DrawTris(d, v);
+        }
+    }
+    Restore(d, sv);
+}
+
+// morning mist: loose banks of mist lying over lakes, ponds, bays and along the beaches at dawn (05:00 - 09:00),
+//  thickest about 06:30; not in rain or a storm
+struct MistBank { float x, y, z, size, rot; };
+static std::vector<MistBank> banks; static uint32_t mistSig = 0;
+static void Mist(IDirect3DDevice9* d, float ex, float ey, float ez) {
+    if (!DxIni("MorningMist", 1)) return;
+    int64_t gt = Rd<int64_t>(0x908D08); float hour = (float)((gt / 256) % (24 * 60)) / 60.0f;
+    float k = hour < 5 || hour > 9 ? 0 : hour < 6.5f ? (hour - 5) / 1.5f : 1 - (hour - 6.5f) / 2.5f;
+    k *= 1 - std::min(1.0f, wx::cur.rain * 3 + wx::cur.storm * 3); if (k < 0.02f) return;
+    const uint8_t* kd = ShoreKinds(); if (!kd) return;
+    uint32_t sig = Rd<uint32_t>(mm::OUTDOOR + 184) ^ (kd[333] << 4);
+    if (sig != mistSig) {
+        mistSig = sig; banks.clear();
+        for (int ty = 0; ty < 128; ty++) for (int tx = 0; tx < 128; tx++) {
+            int kk = kd[ty * 128 + tx]; if (kk == 0) continue;
+            bool bank = false; for (int dy = -1; dy <= 1; dy++) for (int dx = -1; dx <= 1; dx++) { int x = tx + dx, y = ty + dy; if (x >= 0 && y >= 0 && x < 128 && y < 128 && kd[y * 128 + x] == 0) bank = true; }
+            uint32_t h = H(tx * 4421 + ty * 977 + 17); if (!bank || (h & 255) > (kk == 1 ? 50u : 110u)) continue;
+            float x = (tx - 64 + 0.5f) * 512, y = (63 - ty + 0.5f) * 512;
+            uint32_t hm = Rd<uint32_t>(mm::OUTDOOR + 180); float z = 0; if (Readable((void*)(uintptr_t)hm, 16384)) z = ((const uint8_t*)(uintptr_t)hm)[ty * 128 + tx] * 32.0f;
+            banks.push_back({x, y, z, 900 + Hf(h) * 900, Hf(h + 1) * 6.28f});
+        }
+    }
+    Tex* t = MistTex(); if (!t || banks.empty()) return;
+    float tsec = (float)((double)(GetTickCount() % 3600000) / 1000.0);
+    std::vector<wl::Vtx> v[4];
+    for (const MistBank& b : banks) {
+        float dx = b.x - ex, dy = b.y - ey, dist = sqrtf(dx * dx + dy * dy); if (dist > 14000) continue;
+        for (int L = 0; L < 3; L++) {
+            float s = b.size * (1 - L * 0.15f), a = b.rot + L * 1.1f + tsec * 0.006f * (L + 1), c = cosf(a), sn = sinf(a), z = b.z + 18 + L * 32;
+            float ox = sinf(tsec * 0.03f + L + b.rot) * 120, oy = cosf(tsec * 0.025f + L * 2 + b.rot) * 120;
+            wl::Vtx q[4]; float px[4] = {-1, 1, 1, -1}, py[4] = {-1, -1, 1, 1};
+            for (int i = 0; i < 4; i++) { q[i] = wl::Vtx(b.x + ox + (px[i] * c - py[i] * sn) * s, b.y + oy + (px[i] * sn + py[i] * c) * s, z, (px[i] + 1) / 2, (py[i] + 1) / 2); q[i].nx = 0; q[i].ny = 0; q[i].nz = 1; }
+            int bucket = std::min(3, (int)((1 - std::min(1.0f, dist / 14000)) * 4));
+            auto& o = v[bucket]; o.push_back(q[0]); o.push_back(q[1]); o.push_back(q[2]); o.push_back(q[0]); o.push_back(q[2]); o.push_back(q[3]);
+        }
+    }
+    DWORD sv[8]; RegularStates(d, sv);
+    d->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA); d->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
+    d->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_SELECTARG1);
+    d->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_MODULATE); d->SetTextureStageState(0, D3DTSS_ALPHAARG1, D3DTA_TEXTURE); d->SetTextureStageState(0, D3DTSS_ALPHAARG2, D3DTA_TFACTOR);
+    d->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP); d->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
+    d->SetTexture(0, t->t);
+    for (int bkt = 0; bkt < 4; bkt++) if (!v[bkt].empty()) { float a = k * 0.55f * (0.55f + 0.15f * bkt); d->SetRenderState(D3DRS_TEXTUREFACTOR, D3DCOLOR_ARGB((int)(a * 255), 255, 255, 255)); DrawTris(d, v[bkt]); }
+    d->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_SELECTARG1);
+    Restore(d, sv);
+}
+
+// the light around fires: campfires, cook fires, braziers, torches - a warm glow on the ground around them and a halo,
+//  stronger the darker it is, and now and then a few sparks rising (the decorations' names, as 15c reads them)
+static void FireLights(IDirect3DDevice9* d, float ex, float ey, float yaw) {
+    if (!DxIni("FireLight", 1)) return;
+    Tex* dot = Dot(); if (!dot) return;
+    float sx, sy, sz; SunDir(sx, sy, sz);
+    float dark = std::max(0.0f, std::min(1.0f, (0.25f - sz) / 0.35f)); dark = std::max(dark, std::min(1.0f, wx::cur.storm * 0.6f + wx::cur.rain * 0.3f) * 0.5f);
+    if (dark < 0.03f) return;
+    int ns = Rd<int32_t>(mm::SPRITES_N), nd = Rd<int32_t>(mm::DECLIST); uint32_t dl = Rd<uint32_t>(mm::DECLIST + 4);
+    if (ns <= 0 || ns > 3000 || nd <= 0 || !Readable((void*)(uintptr_t)mm::SPRITES, (size_t)ns * 0x1C) || !Readable((void*)(uintptr_t)dl, (size_t)nd * 80)) return;
+    static std::vector<float> rad; static std::vector<float> lift; static uint32_t decSig = 0;
+    if (decSig != dl ^ (uint32_t)nd) {
+        decSig = dl ^ (uint32_t)nd; rad.assign(nd, 0); lift.assign(nd, 0);
+        static const char* yes[] = {"campfire", "bonfire", "firepit", "cookfire", "fire", "flame", "torch", "brazier", "hearth", "cauldron", "forge", "oven"};
+        for (int i = 0; i < nd; i++) {
+            char n[33] = {}; memcpy(n, (const uint8_t*)(uintptr_t)dl + (size_t)i * 80, 32); std::string s = wl::Lower(n);
+            if (s.find("brazieroff") != std::string::npos || s.find("brzier00") != std::string::npos || s.find("torchnf") != std::string::npos) continue;
+            for (const char* y : yes) if (s.find(y) != std::string::npos) {
+                float r = 390, l = 30;
+                if (s.find("campfire") != std::string::npos || s.find("cookfire") != std::string::npos) { r = 440; l = 28; }
+                else if (s.find("brazier") != std::string::npos) { r = 360; l = 34; } else if (s.find("torch") != std::string::npos) { r = 285; l = 46; }
+                rad[i] = r; lift[i] = l; break;
+            }
+        }
+    }
+    float rx = sinf(yaw), ry = -cosf(yaw), fxv = cosf(yaw), fyv = sinf(yaw), tsec = (float)((double)(GetTickCount() % 3600000) / 1000.0);
+    std::vector<wl::Vtx> ground, halo, sparks;
+    for (int i = 0; i < ns; i++) {
+        const uint8_t* s = (const uint8_t*)(uintptr_t)mm::SPRITES + (size_t)i * 0x1C;
+        int id = Get<int16_t>(s); if (id <= 0 || id >= nd || rad[id] <= 0 || (Get<uint16_t>(s + 2) & 0x20)) continue;
+        float x = (float)Get<int32_t>(s + 4), y = (float)Get<int32_t>(s + 8), z = (float)Get<int32_t>(s + 12);
+        if (fabsf(x - ex) > 9000 || fabsf(y - ey) > 9000) continue;
+        float flick = 0.88f + 0.12f * sinf(tsec * 9.3f + i * 1.7f) * sinf(tsec * 5.1f + i);
+        float R = rad[id] * 2 * flick; double g; float gz = o3::GroundAt(x, y, g) ? (float)g : z;
+        wl::Vtx q[4] = {wl::Vtx(x - R, y - R, gz + 3, 0, 0), wl::Vtx(x + R, y - R, gz + 3, 1, 0), wl::Vtx(x + R, y + R, gz + 3, 1, 1), wl::Vtx(x - R, y + R, gz + 3, 0, 1)};
+        for (auto& p : q) { p.nx = 0; p.ny = 0; p.nz = 1; }
+        ground.push_back(q[0]); ground.push_back(q[1]); ground.push_back(q[2]); ground.push_back(q[0]); ground.push_back(q[2]); ground.push_back(q[3]);
+        float hz = z + lift[id] + 30, hs = rad[id] * 0.35f * flick;
+        wl::Vtx h[4] = {wl::Vtx(x - rx * hs, y - ry * hs, hz + hs, 0, 0), wl::Vtx(x + rx * hs, y + ry * hs, hz + hs, 1, 0), wl::Vtx(x + rx * hs, y + ry * hs, hz - hs, 1, 1), wl::Vtx(x - rx * hs, y - ry * hs, hz - hs, 0, 1)};
+        for (auto& p : h) { p.nx = -fxv; p.ny = -fyv; p.nz = 0; }
+        halo.push_back(h[0]); halo.push_back(h[1]); halo.push_back(h[2]); halo.push_back(h[0]); halo.push_back(h[2]); halo.push_back(h[3]);
+        // sparks: a few rising now and then, drifting a little to the side, fading out
+        if (fabsf(x - ex) < 3000 && fabsf(y - ey) < 3000) for (int k = 0; k < 3; k++) {
+            float per = 2.2f + Hf(i * 7 + k) * 2.5f, t = fmodf(tsec + Hf(i * 13 + k) * per, per) / 1.4f; if (t > 1) continue;
+            float px = x + sinf(t * 3 + k + i) * 18 + (Hf(i + k * 3) - 0.5f) * 30, py = y + cosf(t * 2.5f + k) * 18, pz = z + lift[id] + 20 + t * 160, ps = 2.2f * (1 - t);
+            wl::Vtx sp[4] = {wl::Vtx(px - rx * ps, py - ry * ps, pz + ps, 0, 0), wl::Vtx(px + rx * ps, py + ry * ps, pz + ps, 1, 0), wl::Vtx(px + rx * ps, py + ry * ps, pz - ps, 1, 1), wl::Vtx(px - rx * ps, py - ry * ps, pz - ps, 0, 1)};
+            for (auto& p : sp) { p.nx = -fxv; p.ny = -fyv; p.nz = 0; }
+            sparks.push_back(sp[0]); sparks.push_back(sp[1]); sparks.push_back(sp[2]); sparks.push_back(sp[0]); sparks.push_back(sp[2]); sparks.push_back(sp[3]);
+        }
+    }
+    if (ground.empty()) return;
+    DWORD sv[8]; RegularStates(d, sv); d->SetTexture(0, dot->t);
+    d->SetRenderState(D3DRS_TEXTUREFACTOR, D3DCOLOR_ARGB(255, (int)(120 * dark), (int)(66 * dark), (int)(26 * dark))); DrawTris(d, ground);
+    d->SetRenderState(D3DRS_TEXTUREFACTOR, D3DCOLOR_ARGB(255, (int)(150 * dark), (int)(90 * dark), (int)(40 * dark))); DrawTris(d, halo);
+    if (!sparks.empty()) { d->SetRenderState(D3DRS_TEXTUREFACTOR, D3DCOLOR_ARGB(255, 255, (int)(170 * std::max(0.4f, dark)), 70)); DrawTris(d, sparks); }
     Restore(d, sv);
 }
 }  // namespace fx
@@ -8252,6 +8503,14 @@ static bool DrawImpl(IDirect3DDevice9* d, int vx, int vy, int vw, int vh, int fw
                     d->SetTexture(1, NULL);
                 }
             }
+            if (skyPassMode != 1 && !shotPass && ((C == &ctxMain && !drawLit) || regPass))   // (8.57: cloud shadows on the ground and the buildings)
+                fx::CloudShadows(d, V, ex, ey, ez, [&](bool (*)(int)) {
+                    for (auto& r : outRanges) {
+                        if ((r.first >> 20) != 0 || r.first == waterTexId) continue;
+                        Tex* t = BitmapTex(r.first & ((1 << 20) - 1)); if (!t || t->cut) continue;
+                        for (UINT k = 0; k < r.second.second; k += 3 * 20000) PerfDP(d, D3DPT_TRIANGLELIST, r.second.first + k, std::min<UINT>(20000, (r.second.second - k) / 3));
+                    }
+                });
             d->SetStreamSource(0, NULL, 0, 0);
             perf::Lap(perf::S_TERRAIN);
             DrawWater(d, ex, ey, V);
@@ -8400,7 +8659,7 @@ static bool DrawImpl(IDirect3DDevice9* d, int vx, int vy, int vw, int vh, int fw
     perf::Lap(perf::S_GRASS);
     if (where == 2 && skyPassMode != 1 && !shotPass) DrawReeds(d, ex, ey);
     if (where == 2 && skyPassMode != 1 && !shotPass && (C == &ctxMain || regPass)) wild::Draw(d, ex, ey, ez, yaw);   // (8.54)
-    if (where == 2 && skyPassMode != 1 && !shotPass && ((C == &ctxMain && !drawLit) || regPass)) { fx::Ambient(d, ex, ey, ez, yaw); fx::Flare(d, V, P, ex, ey, ez); }   // (8.56: the regular picture's effects)
+    if (where == 2 && skyPassMode != 1 && !shotPass && ((C == &ctxMain && !drawLit) || regPass)) { fx::Occlusion(d, ex, ey); fx::FireLights(d, ex, ey, yaw); fx::Mist(d, ex, ey, ez); fx::Ambient(d, ex, ey, ez, yaw); fx::Flare(d, V, P, ex, ey, ez); }   // (8.56 / 8.57: the regular picture's effects)
     perf::Lap(perf::S_REEDS);           // (6.55)                          // (6.02: in the sky check too - the sky was laid over grass)
     if (where == 2 && !shotPass) DrawClouds3D(d, ex, ey, ez);                       // (5.98: RTX - the clouds as 3D shapes)
     if (where == 2 && RtxWorldSkyOn()) DrawSkyWorld(d, ex, ey, ez);   // (5.94 / 6.05: the sky as a dome in the world, behind everything)

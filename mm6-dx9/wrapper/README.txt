@@ -1,4 +1,4 @@
-MM6 DX9 v8.56 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v8.57 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,24 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+THE REST OF THE ENHANCER'S REGULAR-MODE EFFECTS, ON THE GRAPHICS CARD (8.57)
+  - The regular picture (the regular mode, and RTX mode's Select / Back picture) now also has the rest of the
+    Graphics Enhancer's look, rebuilt for the graphics card:
+      * cloud shadows: the shadows of the drifting clouds moving over the land and the buildings on partly cloudy
+        days, offset by the sun's slant (none under a full overcast, in rain, or at night)
+      * light shafts: streaks of sunlight from the sun, strongest when it shines through trees or past a roof's
+        edge (the lens flare's occlusion check tells how much of it is hidden)
+      * ambient occlusion: a soft dark band up the foot of every wall standing on the ground, the ground darker
+        along the walls, and a soft shadow under each tree
+      * morning mist: loose banks of mist lying in layers over lakes, ponds, bays and along the beaches at dawn
+        (05:00 - 09:00, thickest about 06:30), slowly turning and drifting; not in rain or a storm
+      * light around fires: a warm, flickering glow on the ground around campfires, cook fires, braziers and
+        torches and a halo at the flame, stronger the darker it is, and now and then a few sparks rising
+  - Each one has its switch in Settings > Enhancer. RTX Remix makes its own light, shadows and fog - in RTX Remix's
+    picture these stay off.
+  - Of the Enhancer's look, still not rebuilt: the sun shadows of buildings and trees (its experimental 46), splashes
+    where things hit the water (13), and the deer (their pictures are not in the game's Data folder).
 
 THE REGULAR PICTURE ON THE GRAPHICS CARD IN RTX MODE TOO; ITS EFFECTS; THE ENHANCER'S TREES (8.56)
   - Select / Back in RTX mode used to switch to MM6's own picture of the world, drawn by hand on the processor in
