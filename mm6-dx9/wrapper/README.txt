@@ -1,4 +1,4 @@
-MM6 DX9 v8.89 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v8.90 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -5380,6 +5380,15 @@ BUILDING FROM SOURCE
     src/forward.cpp    pass-through of ddraw.dll's internal exports
     lua/MM6DX9Bridge.lua  MMExtension script for the Graphics tab
     launcher/       launch.exe (embeds bin/ddraw.dll and the bridge script)
+==== v8.90 - MM6 DX9's own patch switched on by itself for its first test ====
+- The next start uses MM6 DX9's own MM6patch.dll without any setting (once; GrayFace's
+  kept as MM6patch.dll.grayface). If that start crashes or MMExtension does not load,
+  launch.exe puts GrayFace's back by itself. The Game tab's "Patch in use" switches
+  either way afterwards.
+- MM6_DX9_launch.log now always says which patch the start used.
+- While it is in use GrayFace's keys (F11 quick save, F2, F3...) are not there yet -
+  save with the game's Save menu.
+
 ==== v8.89 - fix: MM6 DX9's own patch was switched back before it ever ran ====
 - Switched on in the settings during a game, it was judged when that game ended (which
   still ran with GrayFace's patch): "it did not run" - and switched back. Now only a game
