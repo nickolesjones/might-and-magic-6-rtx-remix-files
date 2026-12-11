@@ -141,6 +141,7 @@ void Cfg_Load() {
     c.winW = RdI("Display", "WindowWidth", 0); c.winH = RdI("Display", "WindowHeight", 0);
     if (c.winW < 640 || c.winH < 480) c.winW = c.winH = 0;
     c.aspect = RdI("Display", "AspectRatio", 0); if (c.aspect < 0 || c.aspect > 5) c.aspect = 0;
+    if (RdI("General", "Enhancer", 0) == 0 || GetFileAttributesA((ExeDirPath() + "Scripts\\General\\MM6GraphicsEnhancer.lua").c_str()) == INVALID_FILE_ATTRIBUTES) c.aspect = 0;   // (8.67: only for the Enhancer's world)
     c.stretch = RdI("Display", "Stretch", 0) ? 1 : 0;
     c.hudStyle = RdI("Display", "HudStyle", 1) ? 1 : 0;
     c.smoothMenus = RdI("Display", "SmoothMenus", 1) ? 1 : 0;

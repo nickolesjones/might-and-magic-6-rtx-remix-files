@@ -12,6 +12,7 @@ enum { TAB_PAD, TAB_KEYS, TAB_DISPLAY, TAB_GFX, TAB_COMBO };
 // 8.53: opened from the game menu's Settings button - the same settings, in that menu's marble and gold, drawn into the
 //  game's own picture at the window's shape; MM6 DX9's own settings first, then the Enhancer's
 static bool marble = false;
+static bool GeOff() { return GetPrivateProfileIntA("General", "Enhancer", 0, (ExeDirPath() + "MM6_DX9.ini").c_str()) == 0; }
 static bool GeAbsent() { static int a = -1; if (a < 0) a = GetFileAttributesA((ExeDirPath() + "Scripts\\General\\MM6GraphicsEnhancer.lua").c_str()) == INVALID_FILE_ATTRIBUTES ? 1 : 0; return a == 1; }
 // visual order: companion mode has a Graphics tab for the MM6 Graphics Enhancer
 static int TabCountN() { return g_companion ? 5 : 4; }
@@ -166,7 +167,8 @@ enum { D_MODE, D_MONITOR, D_RES, D_WINSIZE, D_WASPECT, D_STRETCH, D_SCALE, D_ASP
 static std::vector<int> dRows;
 static void BuildDisplayRows() {
     dRows.clear();
-    if (g_companion) { int r[] = {D_DX9, D_MODE, D_MONITOR, D_RES, D_WASPECT, D_HIHZ, D_VSYNC, D_GPUWORLD, D_HDGPU, D_RESTART, D_PAD, D_SPEED, D_DEADZONE, D_SNAPDPAD, D_SNAPMAG, D_PAUSEOPT, D_INTRO, D_RESET, D_CLOSE}; dRows.assign(r, r + 19); }
+    if (g_companion) { int r[] = {D_DX9, D_MODE, D_MONITOR, D_RES, D_WASPECT, D_HIHZ, D_VSYNC, D_GPUWORLD, D_HDGPU, D_RESTART, D_PAD, D_SPEED, D_DEADZONE, D_SNAPDPAD, D_SNAPMAG, D_PAUSEOPT, D_INTRO, D_RESET, D_CLOSE}; dRows.assign(r, r + 19);
+        if (GeAbsent() || GeOff()) dRows.erase(std::remove(dRows.begin(), dRows.end(), (int)D_WASPECT), dRows.end()); }   // (8.67: a fixed aspect ratio is only for the Enhancer's world - without it the game is always the screen's shape)
     else { int r[] = {D_MODE, D_MONITOR, D_RES, D_SCALE, D_ASPECT, D_FILTER, D_CURSOR, D_VSYNC, D_PAD, D_SPEED, D_DEADZONE, D_REMAP, D_INTRO, D_RESET, D_CLOSE}; dRows.assign(r, r + 15); }
 }
 static int DRow(int i) { if (dRows.empty()) BuildDisplayRows(); return i >= 0 && i < (int)dRows.size() ? dRows[i] : D_CLOSE; }
@@ -2370,7 +2372,7 @@ std::string Menu_SettingsList() {
     };
     const Config& c = g_cfg;
     head("display", "MM6 DX9");
-    for (int d : {D_DX9, D_MODE, D_MONITOR, D_RES, D_WASPECT, D_HIHZ, D_VSYNC, D_GPUWORLD, D_HDGPU, D_RESTART})
+    for (int d : {D_DX9, D_MODE, D_MONITOR, D_RES, D_WASPECT, D_HIHZ, D_VSYNC, D_GPUWORLD, D_HDGPU, D_RESTART}) if (d != D_WASPECT || !(GeAbsent() || GeOff()))
         row("display", d, DisplayLabel(d), DisplayValue(d), DisplayHelp(d));
     if (c.dx9Output == 2 && c.gpuWorld) {
         head("effects", "RTX Remix (from the next start)");

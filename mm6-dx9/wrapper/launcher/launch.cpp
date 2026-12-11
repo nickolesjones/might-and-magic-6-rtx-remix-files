@@ -889,6 +889,27 @@ static double ScreenRatio(const std::string& ini, std::string& note) {
     if (rw < 640 || rh < 480) { rw = cur.dmPelsWidth; rh = cur.dmPelsHeight; }
     double scr = rh > 0 ? (double)rw / rh : 16.0 / 9;
     int asp = GetPrivateProfileIntA("Display", "AspectRatio", 0, ini.c_str());
+    // 8.67: a fixed aspect ratio is only for the Graphics Enhancer's world (GrayFace's patch draws it at that shape).
+    //  Without the Enhancer MM6 DX9 draws everything - the world, the HUD, every redrawn screen - at the screen's own
+    //  resolution and shape; a fixed one only switched the display to a mode of that shape (4:3 picked 1920x1440 on a
+    //  2560x1440 screen: the whole game at 4:3). Not used then: the setting is cleared, and the display mode it chose.
+    std::string gdir = ini.substr(0, ini.find_last_of("\\/") + 1);
+    bool geOn = GetPrivateProfileIntA("General", "Enhancer", 0, ini.c_str()) != 0 && GetFileAttributesA((gdir + "Scripts\\General\\MM6GraphicsEnhancer.lua").c_str()) != INVALID_FILE_ATTRIBUTES;
+    if (asp >= 1 && asp <= 5 && !geOn) {
+        static const char* nm[6] = {"", "4:3", "16:10", "16:9", "21:9", "32:9"};
+        note += std::string("Aspect ratio ") + nm[asp] + " cleared: without the Graphics Enhancer the game is drawn at the screen's own shape and resolution\r\n";
+        IniSet(ini, "Display", "AspectRatio", "0");
+        IniSet(ini, "Display", "ResolutionWidth", "0"); IniSet(ini, "Display", "ResolutionHeight", "0"); IniSet(ini, "Display", "RefreshRate", "0");
+        rw = cur.dmPelsWidth; rh = cur.dmPelsHeight; return rh > 0 ? (double)rw / rh : 16.0 / 9;
+    }
+    if (!geOn) {   // (8.67: a display mode of another shape than the screen's - left from such a choice - back to the screen's own)
+        int dw = cur.dmPelsWidth, dh = cur.dmPelsHeight, sw0 = GetPrivateProfileIntA("Display", "ResolutionWidth", 0, ini.c_str()), sh0 = GetPrivateProfileIntA("Display", "ResolutionHeight", 0, ini.c_str());
+        if (sw0 >= 640 && sh0 >= 480 && dh > 0 && fabs((double)sw0 / sh0 - (double)dw / dh) > 0.02) {
+            note += "Resolution " + std::to_string(sw0) + " x " + std::to_string(sh0) + " is not the screen's shape (" + std::to_string(dw) + " x " + std::to_string(dh) + "): the screen's own used\r\n";
+            IniSet(ini, "Display", "ResolutionWidth", "0"); IniSet(ini, "Display", "ResolutionHeight", "0"); IniSet(ini, "Display", "RefreshRate", "0");
+            return dh > 0 ? (double)dw / dh : 16.0 / 9;
+        }
+    }
     if (asp < 1 || asp > 5) return scr;
     double want = fixedR[asp];
     if (fabs(scr - want) < 0.02) return want;

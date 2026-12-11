@@ -1,4 +1,4 @@
-MM6 DX9 v8.66 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v8.67 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,14 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+FIXED: THE WHOLE GAME AT 4:3 (8.67)
+  - Settings > MM6 DX9 > Aspect ratio had been set to 4:3: launch.exe then switched the display to a 4:3 mode
+    (1920x1440 on a 2560x1440 screen) and everything - the world, the HUD, every screen - came out 4:3. That setting
+    only ever served the Graphics Enhancer's world; without the Enhancer MM6 DX9 draws everything at the screen's
+    own resolution and shape. So without the Enhancer it is now cleared on start (and the display mode it picked,
+    and any resolution of another shape than the screen's), and the row is no longer in the settings to be changed
+    by accident.
 
 THE TITLE SCREEN DRAWN FOR THE WINDOW - ANY RESOLUTION, ANY SHAPE (8.66)
   - MM6's title screen is no longer MM6's 640x480 picture enlarged (8.64 / 8.65 only put something beside it, and in
