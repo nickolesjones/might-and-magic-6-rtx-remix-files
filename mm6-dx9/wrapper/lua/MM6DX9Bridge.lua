@@ -2311,13 +2311,26 @@ do
 		end
 	end
 end
-function events.Tick() step(); pcall(houseFeed); if nightTickF then pcall(nightTickF) end; if wxSoundF then pcall(wxSoundF) end end
+-- 8.62: the bridge's step protected - an error in it would raise MMExtension's error box over the game (and stop the HUD's
+--  feed); it is written to MM6_DX9_LuaErrors.txt instead (once in 30 s) and the game goes on
+local stepErrAt = 0
+local function safeStep()
+	local ok, e = pcall(step)
+	if not ok then
+		local t = os.time()
+		if t - stepErrAt >= 30 then
+			stepErrAt = t
+			pcall(function() local f = io.open(AppPath .. "MM6_DX9_LuaErrors.txt", "a"); if f then f:write(os.date("%Y-%m-%d %H:%M:%S") .. " bridge step: " .. tostring(e) .. "\n"); f:close() end end)
+		end
+	end
+end
+function events.Tick() safeStep(); pcall(houseFeed); if nightTickF then pcall(nightTickF) end; if wxSoundF then pcall(wxSoundF) end end
 -- (8.39: Create Party is before the game - its frames come through BeforeDraw too)
 local hfAt = 0
 local function houseFeedMenu() if i4[0x4BCDD8] == 21 then local t = os.clock(); if t - hfAt > 0.1 then hfAt = t; Shared(); pcall(houseFeed) end end end
 menuFeed = houseFeedMenu
 pcall(hsHook)   -- (8.40: MM6's text drawing caught from the start - Create Party comes before any house)
-function events.BeforeDraw() step(); houseFeedMenu() end
+function events.BeforeDraw() safeStep(); pcall(houseFeedMenu) end
 
 -- 8.60: standing alone - the Enhancer's terrain fixes (49_TerrainFixes): single broken spots of MM6's outdoor height maps,
 --  corrected right after the map loads (the ground, walking and collision alike). Each fix only where every vertex still

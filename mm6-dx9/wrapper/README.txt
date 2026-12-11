@@ -1,4 +1,4 @@
-MM6 DX9 v8.61 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v8.62 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,22 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+THE ENHANCER'S PAINTED BUFF MEDALLIONS AND CLOCK WINDOW; RTX REMIX RESTS BEHIND THE REGULAR PICTURE (8.62)
+  - The party's spells on the HUD (8.59) now use the Enhancer's own painted medallions (fire, cold, electricity,
+    magic and poison resistance, feather fall, water walk, fly, guardian angel, wizard eye) with the gold time band
+    on their rims, and its small painted pins for the heroes' spells (bless, heroism, haste, shield, stoneskin) and
+    torch light. The clock's day / night window is the Enhancer's painted one (a picture for every 15 game minutes).
+    The launcher copies these pictures from the Enhancer's Data folder into MM6_DX9_Assets\Hud once, on your
+    machine; without them the HUD keeps its own drawn ones.
+  - RTX mode: while Select / Back shows the regular picture, RTX Remix is no longer given the world to trace
+    underneath it (it was hidden anyway) - the graphics card only draws the regular picture. Back to RTX Remix's
+    picture, the world returns from the next frame. Settings > Enhancer > RTX Remix under the regular picture;
+    [Display] RegularViewSkipRtx = 1 (paused) / 0 (still traced).
+  - An error in MM6 DX9's own script (MM6DX9Bridge.lua) no longer stops the game with MMExtension's error box: it is
+    written to MM6_DX9_LuaErrors.txt in the game folder and the game goes on.
+  - The Enhancer's deer: it never shipped them (its own deer are switched off and it has no deer pictures), so
+    there are none to bring over.
 
 THE FIELD OF VIEW; RTX MODE'S REGULAR PICTURE IN THE SAME VIEW (8.61)
   - The field of view (the Enhancer's 02_FOV), without it: Settings > Enhancer > Field of view - Original, Wide (x1.2

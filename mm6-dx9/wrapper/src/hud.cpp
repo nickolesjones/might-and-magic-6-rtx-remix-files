@@ -12,6 +12,7 @@
 #include "common.h"
 #include <algorithm>
 #include <map>
+#include <set>
 #include <cmath>
 #include <psapi.h>
 
@@ -140,6 +141,70 @@ const Pic* GetPic(const std::string& n) {
     Pic& p = pics[n];
     p.ok = GpuWorld_IconPixels(n, p.px, p.w, p.h);
     return p.ok ? &p : nullptr;
+}
+// 8.62: the Enhancer's own HUD pictures (the launcher copies them into MM6_DX9_Assets\Hud on your machine): "GEOV1" =
+//  u16 width, height, 4 spare bytes, u32 runs, u32 pixels, then per run u16 y, x, length and RGB565 pixels; "GEDL1" =
+//  u16 width, height, frames and one RGB565 picture per frame (0 = see-through). Kept as ARGB, alpha = covered.
+struct Art { std::vector<uint32_t> px; int w = 0, h = 0, frames = 1; };
+static uint32_t C565(uint16_t v) { int r = (v >> 11) & 31, g = (v >> 5) & 63, b = v & 31; uint32_t c = (uint32_t)(r * 255 / 31) << 16 | (uint32_t)(g * 255 / 63) << 8 | (uint32_t)(b * 255 / 31); return 0xFF000000u | (c ? c : 0x010101u); }
+static std::vector<uint8_t> ReadFileAll(const std::string& p) {
+    std::vector<uint8_t> f; if (FILE* fp = fopen(p.c_str(), "rb")) { fseek(fp, 0, SEEK_END); long n = ftell(fp); fseek(fp, 0, SEEK_SET);
+        if (n > 0 && n < (16 << 20)) { f.resize(n); if (fread(f.data(), 1, n, fp) != (size_t)n) f.clear(); } fclose(fp); }
+    return f;
+}
+const Art* GeArt(const std::string& name) {
+    static std::map<std::string, Art> arts; static std::set<std::string> missing;
+    auto it = arts.find(name); if (it != arts.end()) return &it->second;
+    if (missing.count(name)) return nullptr;
+    std::vector<uint8_t> f = ReadFileAll(ExeDirPath() + "MM6_DX9_Assets\\Hud\\" + name);
+    if (f.empty()) f = ReadFileAll(ExeDirPath() + "Data\\MM6GraphicsEnhancer-" + name);
+    auto u16 = [&](size_t o) -> int { return o + 2 <= f.size() ? f[o] | f[o + 1] << 8 : -1; };
+    auto u32 = [&](size_t o) -> long long { return o + 4 <= f.size() ? (long long)(f[o] | f[o + 1] << 8 | f[o + 2] << 16 | (uint32_t)f[o + 3] << 24) : -1; };
+    Art a; bool ok = false;
+    if (f.size() > 21 && !memcmp(f.data(), "GEOV1", 5)) {
+        a.w = u16(5); a.h = u16(7); long long runs = u32(13);
+        if (a.w > 0 && a.h > 0 && a.w <= 2048 && a.h <= 2048 && runs >= 0 && runs < 100000) {
+            a.px.assign((size_t)a.w * a.h, 0); size_t p = 21; ok = true;
+            for (long long r = 0; r < runs && ok; r++) {
+                int y = u16(p), x = u16(p + 2), n = u16(p + 4); p += 6;
+                if (y < 0 || x < 0 || n < 0 || p + (size_t)n * 2 > f.size()) { ok = false; break; }
+                for (int k = 0; k < n; k++) if (y < a.h && x + k < a.w) a.px[(size_t)y * a.w + x + k] = C565((uint16_t)u16(p + k * 2));
+                p += (size_t)n * 2;
+            }
+        }
+    } else if (f.size() > 11 && !memcmp(f.data(), "GEDL1", 5)) {
+        a.w = u16(5); a.h = u16(7); a.frames = u16(9);
+        if (a.w > 0 && a.h > 0 && a.frames > 0 && 11 + (size_t)a.w * a.h * 2 * a.frames <= f.size()) {
+            a.px.resize((size_t)a.w * a.h * a.frames);
+            for (size_t k = 0; k < a.px.size(); k++) { uint16_t v = (uint16_t)u16(11 + k * 2); a.px[k] = v ? C565(v) : 0; }
+            ok = true;
+        }
+    }
+    if (!ok) { missing.insert(name); return nullptr; }
+    Diag("HUD: the Enhancer's %s (%dx%d%s)", name.c_str(), a.w, a.h, a.frames > 1 ? ", frames" : "");
+    return &(arts[name] = std::move(a));
+}
+// one frame of a picture over a surface: (l, t) and the size in units, smoothly scaled, mixed by how much it covers
+void BlitArt(HW& w, const Art* a, double l, double t, double uw, double uh, int frame = 0) {
+    if (!a) return;
+    frame = std::max(0, std::min(a->frames - 1, frame));
+    const uint32_t* src = a->px.data() + (size_t)frame * a->w * a->h;
+    int X0 = (int)floor((l - w.ox) * gS), Y0 = (int)floor((t - w.oy) * gS), X1 = (int)ceil((l + uw - w.ox) * gS), Y1 = (int)ceil((t + uh - w.oy) * gS);
+    double kx = a->w / (uw * gS), ky = a->h / (uh * gS);
+    for (int Y = std::max(0, Y0); Y < std::min(w.h2, Y1); Y++)
+        for (int X = std::max(0, X0); X < std::min(w.w, X1); X++) {
+            double acc[4] = {0, 0, 0, 0};
+            for (int s = 0; s < 4; s++) {                                       // (4 samples: soft edges at any size)
+                double sx = ((X + 0.25 + 0.5 * (s & 1)) - (l - w.ox) * gS) * kx, sy = ((Y + 0.25 + 0.5 * (s >> 1)) - (t - w.oy) * gS) * ky;
+                int ix = (int)sx, iy = (int)sy; if (sx < 0 || sy < 0 || ix >= a->w || iy >= a->h) continue;
+                uint32_t c = src[(size_t)iy * a->w + ix]; if (!(c >> 24)) continue;
+                acc[0] += (c >> 16) & 255; acc[1] += (c >> 8) & 255; acc[2] += c & 255; acc[3] += 1;
+            }
+            if (acc[3] <= 0) continue;
+            uint32_t& d = w.px[(size_t)Y * w.w + X]; double cov = acc[3] / 4;
+            int r = (int)(acc[0] / acc[3] * cov + ((d >> 16) & 255) * (1 - cov)), g = (int)(acc[1] / acc[3] * cov + ((d >> 8) & 255) * (1 - cov)), b = (int)(acc[2] / acc[3] * cov + (d & 255) * (1 - cov));
+            uint32_t o = (uint32_t)r << 16 | (uint32_t)g << 8 | (uint32_t)b; d = 0xFF000000u | (o ? o : 0x010101u);
+        }
 }
 // a picture into a circle (the face in its ring), filling it
 // 4.88: MM6's face icons are 59x79 portraits in a grey oval frame. 4.87 laid the icon's whole width over the circle:
@@ -304,21 +369,21 @@ void IndoorMap(HW& w, HDC dc, double cx, double cy, double R, double ku) {
 }
 // ---- 8.59: the party's spells as small ivory medallions hanging at the lower left of the minimap's ring (the Enhancer's
 //  62_PartyBuffs): a gold band round each one runs down with the time left; the mouse over one names it and its time
-struct Buff { std::string name, glyph; COLORREF col; int64_t left; double frac; };
+struct Buff { std::string name, glyph; COLORREF col; int64_t left; double frac; std::string kind; };
 std::vector<Buff> buffs; int buffHot = -1;
 std::map<std::string, int64_t> buffFull;                    // (the longest time seen left: what the band runs down from)
 bool ReadBuffs() {
     auto rd8 = [](uint32_t a) -> int64_t { return IsBadReadPtr((void*)(uintptr_t)a, 8) ? 0 : *(volatile int64_t*)(uintptr_t)a; };
     int64_t now = rd8(0x908D08); if (!now) return false;
-    struct Def { int idx; const char* name; const char* g; COLORREF c; };
-    static const Def party[] = {{0, "Fire Resistance", "Fi", RGB(220, 90, 40)}, {1, "Cold Resistance", "Co", RGB(90, 160, 230)}, {2, "Electricity Resistance", "El", RGB(200, 180, 50)},
-        {3, "Magic Resistance", "Ma", RGB(170, 90, 200)}, {4, "Poison Resistance", "Po", RGB(80, 170, 70)}, {5, "Feather Fall", "Fe", RGB(160, 160, 160)},
-        {6, "Water Walk", "Wa", RGB(60, 130, 210)}, {7, "Fly", "Fl", RGB(120, 190, 230)}, {8, "Guardian Angel", "An", RGB(230, 210, 120)},
-        {10, "Wizard Eye", "Ey", RGB(120, 120, 220)}, {11, "Torch Light", "To", RGB(240, 160, 60)}};
-    static const Def hero[] = {{0, "Bless", "Bl", RGB(230, 200, 90)}, {1, "Heroism", "He", RGB(220, 120, 60)}, {2, "Haste", "Ha", RGB(90, 200, 120)},
-        {3, "Shield", "Sh", RGB(120, 150, 200)}, {4, "Stoneskin", "St", RGB(150, 130, 110)}};
+    struct Def { int idx; const char* name; const char* g; COLORREF c; const char* kind; };
+    static const Def party[] = {{0, "Fire Resistance", "Fi", RGB(220, 90, 40), "fire"}, {1, "Cold Resistance", "Co", RGB(90, 160, 230), "cold"}, {2, "Electricity Resistance", "El", RGB(200, 180, 50), "elec"},
+        {3, "Magic Resistance", "Ma", RGB(170, 90, 200), "magic"}, {4, "Poison Resistance", "Po", RGB(80, 170, 70), "poison"}, {5, "Feather Fall", "Fe", RGB(160, 160, 160), "feather"},
+        {6, "Water Walk", "Wa", RGB(60, 130, 210), "water"}, {7, "Fly", "Fl", RGB(120, 190, 230), "fly"}, {8, "Guardian Angel", "An", RGB(230, 210, 120), "angel"},
+        {10, "Wizard Eye", "Ey", RGB(120, 120, 220), "eye"}, {11, "Torch Light", "To", RGB(240, 160, 60), "torch"}};
+    static const Def hero[] = {{0, "Bless", "Bl", RGB(230, 200, 90), "bless"}, {1, "Heroism", "He", RGB(220, 120, 60), "heroism"}, {2, "Haste", "Ha", RGB(90, 200, 120), "haste"},
+        {3, "Shield", "Sh", RGB(120, 150, 200), "shield"}, {4, "Stoneskin", "St", RGB(150, 130, 110), "stoneskin"}};
     std::vector<Buff> nb;
-    auto add = [&](const Def& d, int64_t exp) { if (exp <= now) return; int64_t left = exp - now; for (auto& b : nb) if (b.name == d.name) { b.left = std::max(b.left, left); return; } nb.push_back({d.name, d.g, d.c, left, 1}); };
+    auto add = [&](const Def& d, int64_t exp) { if (exp <= now) return; int64_t left = exp - now; for (auto& b : nb) if (b.name == d.name) { b.left = std::max(b.left, left); return; } nb.push_back({d.name, d.g, d.c, left, 1, d.kind}); };
     for (const Def& d : party) add(d, rd8(0x908E34 + d.idx * 0x10));
     for (int p = 0; p < 4; p++) for (const Def& d : hero) add(d, rd8(0x908F34 + p * 0x161C + 0x1268 + d.idx * 0x10));
     for (auto& b : nb) { int64_t& f = buffFull[b.name]; if (b.left > f) f = b.left; b.frac = f > 0 ? (double)b.left / f : 1; }
@@ -339,9 +404,19 @@ void DrawBuffs() {
         int segs = std::max(1, (int)(b.frac * 36));
         for (int k = 0; k < segs; k++) { double a0 = -1.5707963 + k * 6.2831853 / 36, a1 = a0 + 6.2831853 / 36; Line(dc, x + cos(a0) * 7.6, y + sin(a0) * 7.6, x + cos(a1) * 7.6, y + sin(a1) * 7.6, RGB(240, 200, 90), 1.6); }
         Circ(dc, x, y, 6.2, RGB(238, 230, 206), (int)i == buffHot ? RGB(255, 240, 180) : GOLD_DK, 0.8);
+        // 8.62: the Enhancer's painted medallion (Buff-<kind>-1) or its small pin picture (HudBG3-Pin-<kind>) when imported
+        const Art* big = GeArt("Buff-" + b.kind + "-1.r565");
+        const Art* pin = big ? nullptr : GeArt("HudBG3-Pin-" + std::string(b.kind == "eye" ? "wizardeye" : b.kind) + ".r565");
+        if (big || pin) { GdiFlush(); if (big) BlitArt(w, big, x - 7.9, y - 7.9, 15.8, 15.8); else BlitArt(w, pin, x - 5, y - 5, 10, 10);
+            if (big) {                                                      // (the time band on the painted rim, as the Enhancer draws it)
+                for (int k = 0; k < 36; k++) { double a0 = -1.5707963 + k * 6.2831853 / 36, a1 = a0 + 6.2831853 / 36; Line(dc, x + cos(a0) * 6.9, y + sin(a0) * 6.9, x + cos(a1) * 6.9, y + sin(a1) * 6.9, k < segs ? RGB(250, 212, 96) : RGB(70, 52, 26), 1.5); }
+            }
+            if ((int)i == buffHot) Circ(dc, x, y, 8.1, CLR_INVALID, RGB(255, 240, 180), 0.9);
+            continue; }
         Circ(dc, x, y, 4.4, CLR_INVALID, b.col, 1.0);
         Txt(dc, x - 6, y - 4.2, 12, b.glyph, 5.6, true, RGB(60, 40, 20), DT_CENTER);
     }
+    GdiFlush();
     if (buffHot >= 0 && buffHot < (int)buffs.size()) {
         double x, y; BuffPos(buffHot, x, y); const Buff& b = buffs[buffHot];
         std::string t = b.name + "  -  " + LeftText(b.left);
@@ -412,6 +487,11 @@ void DrawMap() {
     {   // 8.59: the day / night window (the Enhancer's 68_ClockDial): a half round with a gold rim between the 12 and the knob,
         //  the sun (05:00 - 21:00, highest at noon) or the moon crossing a sky coloured by the hour
         double wr = cr * 0.42, wy = ccy - 2.5, hr = hHour + hMin / 60.0;
+        if (const Art* dial = GeArt("ClockDial.bin")) {                     // (8.62: the Enhancer's painted window, one per 15 minutes)
+            double k = cr / 27.0; GdiFlush();
+            BlitArt(w, dial, ccx - 10 * k, ccy - 14 * k, dial->w * k, dial->h * k, ((hHour % 24) * 60 + hMin) / 15 % dial->frames);
+            goto handsAfterWindow;
+        }
         COLORREF sky = hr < 4.5 || hr >= 21.5 ? RGB(18, 24, 60) : hr < 6 ? RGB(200, 120, 90) : hr < 8 ? RGB(150, 190, 230) : hr < 18 ? RGB(110, 170, 235) : hr < 20 ? RGB(230, 140, 80) : RGB(90, 60, 110);
         { POINT pts[26]; for (int q = 0; q <= 24; q++) { double a = 3.14159265 + q * 3.14159265 / 24; pts[q] = {(int)((ccx + cos(a) * wr) * K), (int)((wy + sin(a) * wr) * K)}; } pts[25] = pts[0];
           HBRUSH br = CreateSolidBrush(sky); HPEN pn = CreatePen(PS_SOLID, (int)(1.2 * K), GOLD); HGDIOBJ ob = SelectObject(dc, br), opn = SelectObject(dc, pn);
@@ -421,6 +501,7 @@ void DrawMap() {
         if (sun) Circ(dc, bx, by, 2.6, RGB(255, 214, 80), RGB(230, 150, 40), 0.6);
         else { Circ(dc, bx, by, 2.4, RGB(235, 235, 215)); Circ(dc, bx + 1.1, by - 0.6, 2.0, sky); for (int q = 0; q < 4; q++) Circ(dc, ccx - wr * 0.6 + q * wr * 0.4, wy - wr * (0.3 + 0.25 * (q & 1)), 0.45, RGB(240, 240, 255)); }
     }
+handsAfterWindow:
     double mA = hMin / 60.0 * 6.2831853 - 1.5707963, hA = ((hHour % 12) + hMin / 60.0) / 12.0 * 6.2831853 - 1.5707963;
     Line(dc, ccx, ccy, ccx + cos(hA) * (cr * 0.45), ccy + sin(hA) * (cr * 0.45), RGB(40, 30, 20), 2.2);
     Line(dc, ccx, ccy, ccx + cos(mA) * (cr * 0.7), ccy + sin(mA) * (cr * 0.7), RGB(40, 30, 20), 1.4);

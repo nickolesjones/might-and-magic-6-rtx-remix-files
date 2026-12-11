@@ -1531,7 +1531,7 @@ static void MakeAssetsFolder(const std::string& dir) {
     //  once, only when MM6 DX9's folder does not have it yet; a hard link where the drive allows it (no second copy on
     //  the disk), else a copy. The Enhancer's own files stay where they are.
     {
-        const char* subs[] = {"\\Textures", "\\World", "\\Objects"};
+        const char* subs[] = {"\\Textures", "\\World", "\\Objects", "\\Sounds", "\\Hud"};
         for (const char* sb : subs) CreateDirectoryA((a + sb).c_str(), NULL);
         int n = 0;
         auto take = [&](const std::string& from, const std::string& to) {
@@ -1566,6 +1566,10 @@ static void MakeAssetsFolder(const std::string& dir) {
         for (const char* nm : {"Birds", "Ducks", "Dragonfly", "Lily", "Whale"}) take(data + "MM6GraphicsEnhancer-" + nm + ".bin", a + "\\World\\" + nm + ".bin");   // (8.54: the wildlife)
         take(data + "MM6GraphicsEnhancer-Ducks.wav", a + "\\Sounds\\ducks.wav"); take(data + "MM6GraphicsEnhancer-BirdChirp2.wav", a + "\\Sounds\\birdchirp.wav");
         take(data + "MM6GraphicsEnhancer-BirdFlutter.wav", a + "\\Sounds\\birdflutter.wav");
+        // (8.62: the HUD's painted pictures: buff medallions, buff pins, the clock's day / night window)
+        for (const char* k : {"angel", "cold", "elec", "eye", "feather", "fire", "fly", "magic", "poison", "water"}) take(data + "MM6GraphicsEnhancer-Buff-" + k + "-1.r565", a + "\\Hud\\Buff-" + k + "-1.r565");
+        for (const char* k : {"angel", "bless", "cold", "elec", "feather", "fire", "fly", "haste", "heroism", "magic", "poison", "shield", "stoneskin", "torch", "water", "wizardeye"}) take(data + "MM6GraphicsEnhancer-HudBG3-Pin-" + k + ".r565", a + "\\Hud\\HudBG3-Pin-" + k + ".r565");
+        take(data + "MM6GraphicsEnhancer-ClockDial.bin", a + "\\Hud\\ClockDial.bin");
         if (n) { FILE* lg = fopen((dir + "MM6_DX9_launch.log").c_str(), "ab"); if (lg) { fprintf(lg, "Assets: %d of the Graphics Enhancer's look files taken into MM6_DX9_Assets\r\n", n); fclose(lg); } }
     }
     FILE* f = fopen(note.c_str(), "wb"); if (!f) return;   // (8.47: rewritten each start - always the current list)
@@ -1580,6 +1584,7 @@ static void MakeAssetsFolder(const std::string& dir) {
           "Sounds\\river.wav         a stream, heard near flowing water (it loops)\r\n"
           "Sounds\\ducks.wav, birdchirp.wav, birdflutter.wav   the ducks, resting sparrows, sparrows taking off\r\n"
           "World\\Birds.bin, Ducks.bin, Dragonfly.bin, Lily.bin, Whale.bin   the wildlife's pictures\r\n"
+          "Hud\\Buff-*.r565, HudBG3-Pin-*.r565, ClockDial.bin   the HUD's buff medallions and clock window\r\n"
           "Textures\\*.bitmaps.lod     HD textures (the 3D world / RTX Remix)\r\n"
           "Textures\\hd.sprites.lod    HD sprites, with Textures\\HDSprites.tsv (name, scale)\r\n"
           "Textures\\TextureToggle.tsv texture name aliases\r\n"

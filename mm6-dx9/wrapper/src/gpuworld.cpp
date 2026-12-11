@@ -4533,6 +4533,7 @@ static std::vector<uint16_t> keyBak; static uint16_t* keyBakBuf = nullptr; stati
 // 5.74: switched live with the controller's Select (GpuWorld_Toggle) - only when the game started with it on (what it
 // needs is set up at the start); off shows the enhancer's own picture of the world
 static int gwStartDx9 = -1, gwStartGw = -1; static volatile int gwLive = 1;
+static volatile DWORD rvAt = 0;           // 8.62: when the regular picture was last made (RTX mode, Select / Back)
 static volatile int regView = 0;          // 8.56: RTX mode - Select / Back shows the world drawn the regular way on the graphics card
 bool GpuWorld_RegularView() { return regView != 0 && g_cfg.dx9Output == 2; }
 bool GpuWorld_Enabled() {
@@ -8351,6 +8352,13 @@ static bool DrawImpl(IDirect3DDevice9* d, int vx, int vy, int vw, int vh, int fw
     lastV = V; lastP = P; lastYaw = yaw; lastEx = ex; lastEy = ey;
     if (C == &ctxMain) { SetFrustum(V, P); g_animYaw = yaw; g_animX = ex; g_animY = ey; }   // (7.38; 7.40)
     if (C == &ctxMain && drawLit) { rxV = V; rxP = P; rxVX = vx; rxVY = vy; rxVW = vw; rxVH = vh; rxAt = GetTickCount(); }   // (6.03: the RTX sky drawn to match)
+    // 8.62: RTX mode with the regular picture up (Select / Back): it covers the whole world, so RTX Remix is not given the
+    //  world to trace underneath it - only the camera (above: the mouse still picks through it). Back to RTX Remix's
+    //  picture, the world is given again from the next frame. [Display] RegularViewSkipRtx=0 keeps giving it.
+    if (C == &ctxMain && drawLit && GpuWorld_RegularView() && GetTickCount() - rvAt < 400 && DxIni("RegularViewSkipRtx", 1)) {
+        static DWORD said = 0; if (GetTickCount() - said > 30000) { said = GetTickCount(); Diag("Regular picture (RTX mode): RTX Remix is not given the world under it (faster)"); }
+        return true;
+    }
 
     // geometry
     static wl::Geo inGeo;
@@ -9441,7 +9449,7 @@ bool GpuWorld_RegularImage(int fw, int fh, const uint32_t** px, int* w, int* h, 
     } else ok = false;
     C = oldC; drawLit = oldLit;
     if (!ok) { static DWORD n = 0; if (GetTickCount() - n > 10000) { n = GetTickCount(); Diag("Regular picture (RTX mode): our own device did not draw the world"); } return false; }
-    rvW = mw; rvH = mh; rvSerial++;
+    rvW = mw; rvH = mh; rvSerial++; rvAt = GetTickCount();
     static DWORD said = 0; if (GetTickCount() - said > 15000) { said = GetTickCount(); Diag("Regular picture (RTX mode): the world drawn on the graphics card at %dx%d in %lu ms ([Display] RegularViewScale=%d)", mw, mh, (unsigned long)(GetTickCount() - t0), pct); }
     *px = rvImg.data(); *w = rvW; *h = rvH; *serial = rvSerial; return true;
 }
