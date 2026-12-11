@@ -1,4 +1,4 @@
-MM6 DX9 v8.81 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v8.82 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -5380,6 +5380,14 @@ BUILDING FROM SOURCE
     src/forward.cpp    pass-through of ddraw.dll's internal exports
     lua/MM6DX9Bridge.lua  MMExtension script for the Graphics tab
     launcher/       launch.exe (embeds bin/ddraw.dll and the bridge script)
+==== v8.82 - settings that do nothing taken out ====
+- MM6 DX9 tab: "Enhancer HD world" is gone with the Enhancer off (it only drew the
+  Enhancer's Full HD world, which isn't there then). "Aspect ratio" was already hidden.
+- World & effects tab: "RTX mode's regular picture" and "RTX Remix under the regular
+  picture" only show in RTX mode - in Normal mode they did nothing.
+- "HD textures": just Off / On ("Automatic (on)" was the same as On).
+- The Enhancer's old settings list is no longer shown with it off (8.78).
+
 ==== v8.81 - settings in the marble look again ====
 - The settings page is back to the marble wall with gold frames and dark lettering (as
   before 8.78). Everything else from 8.78-8.80 stays: the one "World & effects" list, and

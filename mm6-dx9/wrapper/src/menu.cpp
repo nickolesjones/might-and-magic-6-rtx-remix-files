@@ -110,7 +110,7 @@ static bool RtxConfSet(const char* key, bool on) {
 //  MM6_DX9.ini); live ones are used at once, the others from the next start
 struct EnhRow { const char* key; const char* label; int n; const char* names[5]; int vals[5]; int def; bool live; const char* help; };
 static const EnhRow enhRows[] = {
-    {"HDTextures", "HD textures", 3, {"Automatic (on)", "Off", "On"}, {-1, 0, 1, 0, 0}, -1, false, "The Enhancer's high-resolution textures and sprites (MM6_DX9_Assets\\Textures) in the 3D world."},
+    {"HDTextures", "HD textures", 2, {"Off", "On"}, {0, 1}, 1, false, "The Enhancer's high-resolution textures and sprites (MM6_DX9_Assets\\Textures) in the 3D world."},
     {"FieldOfView", "Field of view", 4, {"Original", "Wide", "Very wide", "Extreme"}, {0, 1, 2, 3}, 0, true, "How wide you see (MM6's view x1.2 / x1.4 / x1.65 across), in RTX Remix's picture and the regular one alike. Clicks on the world land on what is drawn under the cursor."},
     {"Objects3D", "3D objects and buildings", 2, {"Off", "On"}, {0, 1}, 1, true, "Ships, barrels, the fountain, New Sorpigal's rebuilt buildings, bridges, docks, wells, signs, wall torches and the cook fire in 3D."},
     {"GrassRange", "Grass distance", 4, {"Near", "Normal", "Far", "Very far"}, {1500, 2200, 3500, 6000}, 2200, true, "How far the 3D grass reaches around you. Further costs more frames."},
@@ -142,7 +142,17 @@ static const EnhRow enhRows[] = {
     {"Wildlife", "Wildlife", 2, {"Off", "On"}, {0, 1}, 1, true, "Sparrows on the ground and crossing the sky, ducks on ponds and rivers, dragonflies at the reeds, now and then a whale at sea - by day, with their sounds. The water lilies stay."},
     {"NightLook", "Night", 4, {"MM6's original", "Dark", "Medium", "Bright"}, {0, 1, 2, 3}, 2, true, "How dark the night is in MM6's own (regular) picture. RTX Remix has its own night."},
 };
-static const int ENH_N = sizeof(enhRows) / sizeof(enhRows[0]);
+static const int ENH_ALL = sizeof(enhRows) / sizeof(enhRows[0]);
+// 8.82: only the rows that do something on this setup - the RTX picture's rows only in RTX mode
+static std::vector<int> enhVis;
+static bool EnhUsed(const EnhRow& r) {
+    bool rtx = g_cfg.dx9Output == 2;
+    if (!rtx && (!strcmp(r.key, "RegularViewScale") || !strcmp(r.key, "RegularViewSkipRtx"))) return false;
+    return true;
+}
+static int EnhCount() { enhVis.clear(); for (int i = 0; i < ENH_ALL; i++) if (EnhUsed(enhRows[i])) enhVis.push_back(i); return (int)enhVis.size(); }
+static const EnhRow& EnhAt(int i) { if (enhVis.empty()) EnhCount(); return enhRows[enhVis[std::max(0, std::min((int)enhVis.size() - 1, i))]]; }
+#define ENH_N EnhCount()
 // 8.78: also with the Enhancer's files there but switched off ([General] Enhancer=0, MM6 DX9 draws the world): its own
 //  settings did nothing then - MM6 DX9's versions of its features are listed instead (one list, the working one)
 static bool EnhTab() { return GeAbsent() || GeOff(); }
@@ -174,7 +184,8 @@ static std::vector<int> dRows;
 static void BuildDisplayRows() {
     dRows.clear();
     if (g_companion) { int r[] = {D_DX9, D_MODE, D_MONITOR, D_RES, D_WASPECT, D_HIHZ, D_VSYNC, D_GPUWORLD, D_HDGPU, D_RESTART, D_PAD, D_SPEED, D_DEADZONE, D_SNAPDPAD, D_SNAPMAG, D_PAUSEOPT, D_INTRO, D_RESET, D_CLOSE}; dRows.assign(r, r + 19);
-        if (GeAbsent() || GeOff()) dRows.erase(std::remove(dRows.begin(), dRows.end(), (int)D_WASPECT), dRows.end()); }   // (8.67: a fixed aspect ratio is only for the Enhancer's world - without it the game is always the screen's shape)
+        if (GeAbsent() || GeOff()) {   // (8.67: a fixed aspect ratio is only for the Enhancer's world; 8.82: its Full HD world too - not drawn with it off)
+            for (int gone : {(int)D_WASPECT, (int)D_HDGPU}) dRows.erase(std::remove(dRows.begin(), dRows.end(), gone), dRows.end()); } }   // (8.67: a fixed aspect ratio is only for the Enhancer's world - without it the game is always the screen's shape)
     else { int r[] = {D_MODE, D_MONITOR, D_RES, D_SCALE, D_ASPECT, D_FILTER, D_CURSOR, D_VSYNC, D_PAD, D_SPEED, D_DEADZONE, D_REMAP, D_INTRO, D_RESET, D_CLOSE}; dRows.assign(r, r + 15); }
 }
 static int DRow(int i) { if (dRows.empty()) BuildDisplayRows(); return i >= 0 && i < (int)dRows.size() ? dRows[i] : D_CLOSE; }
@@ -678,7 +689,7 @@ static void Activate(int dir, bool fromAccept) {
         if (fromAccept) { field = (field + 1) % 3; }
         else CycleCombo(sel, dir);
     }
-    else if (tab == TAB_GFX && EnhTab()) { if (sel >= 0 && sel < ENH_N) status = EnhChange(enhRows[sel], dir); }
+    else if (tab == TAB_GFX && EnhTab()) { if (sel >= 0 && sel < ENH_N) status = EnhChange(EnhAt(sel), dir); }
     else if (tab == TAB_GFX && sel < GfxCount() && gfxVis[sel] < 0) {
         const RtxRow& q = rtxRows[-1 - gfxVis[sel]];
         bool v = !RtxConfGet(q.key, q.def);
@@ -1153,7 +1164,7 @@ static void RowStrings(int i, bool s, std::string& label, std::string& val, bool
             }
             custom = true;
         }
-        else if (tab == TAB_GFX && EnhTab()) { const EnhRow& r = enhRows[i]; label = r.label; val = EnhValue(r); cyc = true; changed = DxIni(r.key, r.def) != r.def; }
+        else if (tab == TAB_GFX && EnhTab()) { const EnhRow& r = EnhAt(i); label = r.label; val = EnhValue(r); cyc = true; changed = DxIni(r.key, r.def) != r.def; }
         else if (tab == TAB_GFX && i < (int)gfxVis.size() && gfxVis[i] < 0) {
             const RtxRow& q = rtxRows[-1 - gfxVis[i]]; label = std::string("RTX: ") + q.label; cyc = true;
             val = RtxConfGet(q.key, q.def) ? "On" : "Off";
@@ -1193,7 +1204,7 @@ static std::string FooterInfo() {
     if (info.empty() && tab == TAB_DISPLAY) info = DisplayHelp(DRow(sel));
     if (info.empty() && tab == TAB_PAD) info = "Each button can do two things at once: action 1 + action 2. Switch between them with A / Enter.";
     if (info.empty() && tab == TAB_COMBO) info = "Hold the first button, press the second. The held button still does its own action when tapped alone.";
-    if (info.empty() && tab == TAB_GFX && EnhTab()) { if (sel >= 0 && sel < ENH_N) info = std::string(enhRows[sel].help) + (enhRows[sel].live ? "" : "  (Used from the next start.)"); }
+    if (info.empty() && tab == TAB_GFX && EnhTab()) { if (sel >= 0 && sel < ENH_N) info = std::string(EnhAt(sel).help) + (EnhAt(sel).live ? "" : "  (Used from the next start.)"); }
     if (info.empty() && tab == TAB_GFX && !EnhTab()) {
         if (!Gfx_Ready()) info = Gfx_Diagnosis();
         else if (sel < (int)gfxVis.size()) info = gfxVis[sel] < 0 ? rtxRows[-1 - gfxVis[sel]].help : gfxRows[gfxVis[sel]].help;
