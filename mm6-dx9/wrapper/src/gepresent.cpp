@@ -1,3 +1,4 @@
+#include <vector>
 // Companion mode, "Graphics output" Direct3D 9 / RTX Remix: Direct3D 9 does all the drawing.
 // GrayFace's DirectDraw output already goes through DxWrapper into Direct3D 9 (companion.cpp). The Graphics Enhancer
 // shows its Full HD frames itself, with GDI from MM6GraphicsEnhancer-FullHDNative.dll (StretchDIBits /
@@ -24,6 +25,8 @@ static IDirect3DTexture9* canvas;          // window-sized render target: what t
 static IDirect3DTexture9* upload;          // the last source rectangle
 static int upW, upH; static D3DFORMAT upFmt;
 static HWND devWnd; static int bbW, bbH;
+static float g_bbKX = 1, g_bbKY = 1;                                  // (8.74: DxWrapper's picture made the monitor's size: its own draws scaled)
+static void FixPP(HWND w, D3DPRESENT_PARAMETERS* pp);
 static D3DPRESENT_PARAMETERS pp;
 static DWORD lastFrame;
 
@@ -324,9 +327,31 @@ static void NoteForeignDraw(IDirect3DDevice9* d, const char* what) {
     Diag("DxWrapper draws MM6's frame with %s: FVF 0x%lX%s, vertex shader %s, pixel shader %s", what, (unsigned long)fvf, (fvf & D3DFVF_XYZRHW) ? " (screen space)" : "", vs ? "yes" : "no", ps ? "yes" : "no");
     if (vs) vs->Release(); if (ps) ps->Release();
 }
-static HRESULT STDMETHODCALLTYPE Hk_DPUP(IDirect3DDevice9* d, D3DPRIMITIVETYPE t, UINT n, const void* v, UINT s) { NoteForeignDraw(d, "DrawPrimitiveUP"); return DropForeign(d) ? D3D_OK : realDPUP(d, t, n, v, s); }
+static HRESULT STDMETHODCALLTYPE Hk_DPUP(IDirect3DDevice9* d, D3DPRIMITIVETYPE t, UINT n, const void* v, UINT s) {
+    NoteForeignDraw(d, "DrawPrimitiveUP");
+    if (DropForeign(d)) return D3D_OK;
+    if (d == sharedDev && (g_bbKX != 1 || g_bbKY != 1) && v && s >= 16 && n > 0 && n < 4096) {   // (8.74: DxWrapper's picture made the monitor's size)
+        DWORD fvf = 0; d->GetFVF(&fvf);
+        if ((fvf & D3DFVF_POSITION_MASK) == D3DFVF_XYZRHW) {
+            UINT nv = t == D3DPT_TRIANGLELIST ? n * 3 : t == D3DPT_TRIANGLESTRIP || t == D3DPT_TRIANGLEFAN ? n + 2 : t == D3DPT_LINELIST ? n * 2 : t == D3DPT_LINESTRIP ? n + 1 : n;
+            std::vector<uint8_t> c((const uint8_t*)v, (const uint8_t*)v + (size_t)nv * s);
+            for (UINT i = 0; i < nv; i++) { float* p = (float*)&c[(size_t)i * s]; p[0] = (p[0] + 0.5f) * g_bbKX - 0.5f; p[1] = (p[1] + 0.5f) * g_bbKY - 0.5f; }
+            return realDPUP(d, t, n, c.data(), s);
+        }
+    }
+    return realDPUP(d, t, n, v, s);
+}
 static HRESULT STDMETHODCALLTYPE Hk_DIPUP(IDirect3DDevice9* d, D3DPRIMITIVETYPE t, UINT a, UINT b, UINT c, const void* i, D3DFORMAT f, const void* v, UINT s) { return DropForeign(d) ? D3D_OK : realDIPUP(d, t, a, b, c, i, f, v, s); }
-static HRESULT STDMETHODCALLTYPE Hk_SR(IDirect3DDevice9* d, IDirect3DSurface9* a, const RECT* b, IDirect3DSurface9* c, const RECT* e, D3DTEXTUREFILTERTYPE f) { return DropForeign(d) ? D3D_OK : realSR(d, a, b, c, e, f); }
+static HRESULT STDMETHODCALLTYPE Hk_SR(IDirect3DDevice9* d, IDirect3DSurface9* a, const RECT* b, IDirect3DSurface9* c, const RECT* e, D3DTEXTUREFILTERTYPE f) {
+    if (DropForeign(d)) return D3D_OK;
+    if (d == sharedDev && e && (g_bbKX != 1 || g_bbKY != 1)) {          // (8.74: its rectangle into the back buffer scaled too)
+        D3DSURFACE_DESC sd; if (c && SUCCEEDED(c->GetDesc(&sd)) && (e->right > (LONG)sd.Width || e->bottom > (LONG)sd.Height)) {
+            RECT r = {(LONG)(e->left * g_bbKX), (LONG)(e->top * g_bbKY), (LONG)(e->right * g_bbKX + 0.5f), (LONG)(e->bottom * g_bbKY + 0.5f)};
+            return realSR(d, a, b, c, &r, f);
+        }
+    }
+    return realSR(d, a, b, c, e, f);
+}
 static bool RouteNoGe(HWND w);
 static HRESULT STDMETHODCALLTYPE Hk_Present(IDirect3DDevice9* d, const RECT* a, const RECT* b, HWND w, const RGNDATA* r) {
     if (!ownPresent && RouteNoGe(w)) return D3D_OK;
@@ -510,6 +535,7 @@ static HRESULT STDMETHODCALLTYPE Hk_Reset(IDirect3DDevice9* d, D3DPRESENT_PARAME
     }
     if (d == sharedDev) ReleasePrev();
     if (d == sharedDev) GpuWorld_ReleaseShot();
+    if (d == sharedDev) FixPP(devWnd, pp);
     HRESULT hr = realReset(d, pp);
     if (SUCCEEDED(hr) && d == sharedDev) {
         NoDepthTest(d);
@@ -595,6 +621,39 @@ void GePresent_WindowMessage(UINT m, WPARAM w) {
         m == WM_ACTIVATEAPP ? (w ? "comes back" : "goes to the background") : m == WM_ACTIVATE ? "loses focus" : m == WM_SIZE ? "is minimised" : "changes display mode", held);
     GuardedDropAll(sharedDev);
 }
+// 8.74: Windows' d3d9.dll's own destruction of DxWrapper's device faulted after all our textures had gone
+//  (MM6_DX9_crash.log v8.73, Alt-Tab: inside the device's last Release). Guarded like our textures: should it fault, the
+//  device is left (not destroyed) and the game goes on - DxWrapper makes its new device.
+static ULONG __attribute__((noinline)) GuardedRelease(IDirect3DDevice9* d) {
+    static PVOID veh = nullptr; if (!veh) veh = AddVectoredExceptionHandler(1, GuardVeh);
+    g_guardDev = d; g_guardSeh = (void*)((NT_TIB*)NtCurrentTeb())->ExceptionList;
+    static volatile ULONG res; res = 0;
+    if (__builtin_setjmp(g_guardBuf) == 0) {
+        g_guardTid = GetCurrentThreadId();
+        res = realDevRelease(g_guardDev);
+        g_guardTid = 0;
+        return res;
+    }
+    g_guardTid = 0;
+    Log("Direct3D 9: Windows' d3d9.dll faulted destroying DxWrapper's device - it is left, the game goes on");
+    return 0;
+}
+// 8.74: DxWrapper's back buffer at "native resolution" was the whole Windows desktop - three 2560x1440 monitors made
+//  it 7680x1440 (render log), for a game window on one of them: the picture squeezed into the window, RTX Remix
+//  (which shows its back buffer 1:1) broken, things not where they belong on screen. A windowed back buffer larger
+//  than the monitor the game is on is made that monitor's size; DxWrapper's own screen-space draws are scaled to it.
+static void FixPP(HWND w, D3DPRESENT_PARAMETERS* pp) {
+    g_bbKX = g_bbKY = 1;
+    if (!pp || !pp->Windowed || !pp->BackBufferWidth || !pp->BackBufferHeight) return;
+    HWND hw = pp->hDeviceWindow ? pp->hDeviceWindow : w;
+    HMONITOR mon = hw ? MonitorFromWindow(hw, MONITOR_DEFAULTTONEAREST) : MonitorFromPoint(POINT{0, 0}, MONITOR_DEFAULTTOPRIMARY);
+    MONITORINFO mi = {sizeof mi}; if (!mon || !GetMonitorInfoA(mon, &mi)) return;
+    int mw = mi.rcMonitor.right - mi.rcMonitor.left, mh = mi.rcMonitor.bottom - mi.rcMonitor.top;
+    if (mw < 640 || mh < 480 || ((int)pp->BackBufferWidth <= mw && (int)pp->BackBufferHeight <= mh)) return;
+    Log("Direct3D 9: DxWrapper asked for a %ux%u picture (the whole desktop) - made %dx%d, the monitor the game is on", pp->BackBufferWidth, pp->BackBufferHeight, mw, mh);
+    g_bbKX = (float)mw / pp->BackBufferWidth; g_bbKY = (float)mh / pp->BackBufferHeight;
+    pp->BackBufferWidth = mw; pp->BackBufferHeight = mh;
+}
 static ULONG STDMETHODCALLTYPE Hk_DevRelease(IDirect3DDevice9* d) {
     static int depth = 0;                                 // (only the game thread draws into this device)
     if (depth) return realDevRelease(d);                // our own releases below come back through here: pass on
@@ -634,7 +693,7 @@ static ULONG STDMETHODCALLTYPE Hk_DevRelease(IDirect3DDevice9* d) {
         }
         depth--;
     }
-    ULONG r = realDevRelease(d);
+    ULONG r = (ours && !(remixMode && g_cfg.dx9Output == 2)) ? GuardedRelease(d) : realDevRelease(d);
     if (ours && r == 0) { sharedDev = nullptr; Log("RTX Remix: DxWrapper's device released"); }
     return r;
 }
@@ -642,6 +701,7 @@ volatile bool g_privateDeviceCreate = false;   // the private Full HD device (gp
 static void TakeDevice(IDirect3DDevice9** out, D3DPRESENT_PARAMETERS* pp);
 static HRESULT STDMETHODCALLTYPE Hk_CreateDevice(IDirect3D9* o, UINT a, D3DDEVTYPE t, HWND w, DWORD fl, D3DPRESENT_PARAMETERS* pp, IDirect3DDevice9** out) {
     if (g_privateDeviceCreate) return realCreateDevice(o, a, t, w, fl, pp, out);
+    FixPP(w, pp);
     HRESULT hr = realCreateDevice(o, a, t, w, fl | D3DCREATE_MULTITHREADED, pp, out);
     if (SUCCEEDED(hr)) TakeDevice(out, pp);
     return hr;
@@ -650,12 +710,14 @@ typedef HRESULT (STDMETHODCALLTYPE *CreateDeviceEx_t)(IDirect3D9Ex*, UINT, D3DDE
 static CreateDeviceEx_t realCreateDeviceEx; static CreateDevice_t realCreateDevice2;
 static HRESULT STDMETHODCALLTYPE Hk_CreateDevice2(IDirect3D9* o, UINT a, D3DDEVTYPE t, HWND w, DWORD fl, D3DPRESENT_PARAMETERS* pp, IDirect3DDevice9** out) {
     if (g_privateDeviceCreate) return realCreateDevice2(o, a, t, w, fl, pp, out);
+    FixPP(w, pp);
     HRESULT hr = realCreateDevice2(o, a, t, w, fl | D3DCREATE_MULTITHREADED, pp, out);
     if (SUCCEEDED(hr)) TakeDevice(out, pp);
     return hr;
 }
 static HRESULT STDMETHODCALLTYPE Hk_CreateDeviceEx(IDirect3D9Ex* o, UINT a, D3DDEVTYPE t, HWND w, DWORD fl, D3DPRESENT_PARAMETERS* pp, D3DDISPLAYMODEEX* dm, IDirect3DDevice9Ex** out) {
     if (g_privateDeviceCreate) return realCreateDeviceEx(o, a, t, w, fl, pp, dm, out);
+    FixPP(w, pp);
     HRESULT hr = realCreateDeviceEx(o, a, t, w, fl | D3DCREATE_MULTITHREADED, pp, dm, out);
     if (SUCCEEDED(hr)) TakeDevice((IDirect3DDevice9**)out, pp);
     return hr;

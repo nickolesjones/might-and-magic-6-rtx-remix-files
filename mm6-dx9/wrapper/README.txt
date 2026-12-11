@@ -1,4 +1,4 @@
-MM6 DX9 v8.73 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v8.74 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,15 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+FIXED: THE PICTURE ON SEVERAL MONITORS, RTX REMIX, THE ALT-TAB CRASH (8.74)
+  - With more than one monitor DxWrapper made its picture the size of the whole Windows desktop (three 2560x1440
+    monitors: 7680x1440) for a game window on one of them: the picture was squeezed into the window, things were not
+    where they belong on screen, and RTX Remix (which shows its picture 1:1) came out broken. MM6 DX9 now gives
+    DxWrapper's device the size of the monitor the game is on (MM6_DX9.log: "DxWrapper asked for a ... picture"),
+    and scales DxWrapper's own screen drawing to it.
+  - Alt-Tab: after 8.72 let go of all of MM6 DX9's textures, Windows' d3d9.dll still faulted destroying DxWrapper's
+    device itself. That step is guarded now: the device is left and the game goes on.
 
 FIXED: BROKEN WALLS AND OBJECTS, RTX REMIX'S PICTURE SIZE (8.73)
   - 8.70 made decorations (the town wall, fences, signs, rocks, statues) and monsters flat pictures and showed every
