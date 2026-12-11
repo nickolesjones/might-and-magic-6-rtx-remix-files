@@ -1,4 +1,4 @@
-MM6 DX9 v8.63 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v8.64 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,24 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+THE ENHANCER'S PAINTED SPELL BOOK, HUD BUTTONS AND TITLE SCREEN SIDES (8.64)
+  - The spell book (MM6 DX9's own, 8.26) shows the Enhancer's redrawn spell pictures (all 99) on its cards, and its
+    painted school medallions on the school rows; MM6's own pictures where one is missing.
+  - The HUD: the plates under the minimap (quests, notes, maps, calendar, spell book, rest, quick reference...) carry
+    the Enhancer's painted button pictures beside their names (lit when the mouse is over them), and the map's zoom
+    buttons are its painted magnifiers.
+  - MM6's title screen and its new game screen (Create Party / Quick Start): beside MM6's 4:3 screen the Enhancer's
+    16:9 paintings of them - the dragon's mountains, the stone wall - carried on to the window's sides, instead of
+    the made marble sides. MM6's own screen stays in the middle (its buttons in your game's language). Which screen
+    is up is told from MM6's picture itself. Settings > Enhancer > Title screen's painted sides; [Display]
+    PaintedMenuSides = 1 / 0.
+  - The launcher copies these pictures from the Enhancer's Data folder into MM6_DX9_Assets\Hud and \Menus once,
+    on your machine (hard links where the drive allows: no second copy on the disk).
+  - Already MM6 DX9's own and kept as they are: the Enhancer's character screen, journal (quests, notes, map,
+    calendar), houses, shops, chests, Escape menu, Load / Save and Create Party screens all have MM6 DX9 redraws
+    (7.94 - 8.41) in its marble-and-gold style, so its versions of those are not brought over a second time. Its
+    16:9 Load and Create Party paintings are not used: those screens are MM6 DX9's own layout, not MM6's 4:3 one.
 
 DECORATIONS STAND ON THEIR FOOT; THE SECOND SPARROW CHIRP (8.63)
   - Sprite feet (the Enhancer's 47_SpriteFeet), without it: MM6 stands a decoration on the middle of its picture, so

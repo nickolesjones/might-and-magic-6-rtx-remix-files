@@ -9,6 +9,7 @@
 // working). Anywhere else the mouse is handed to MM6 on a spot of the old screen with no button.
 // [Display] WideMenus = 0: MM6's own screens (at 4:3, 7.91).
 #include "common.h"
+#include "geart.h"
 #include <vector>
 #include <cmath>
 #include <algorithm>
@@ -688,7 +689,7 @@ bool HsRead() {
             static const char* pre[9] = {"FIRE", "AIR", "WTR", "EARTH", "SPRT", "MIND", "BODY", "LITE", "DARK"};
             d.speech.clear(); d.free.clear(); HsText t1; t1.s = d.sbPage >= 0 && d.sbPage < 9 ? std::string(schools[d.sbPage]) + " Magic" : "Spell Book"; d.free.push_back(t1);
             for (int sc = 0; sc < 9; sc++) if (d.sbCount[sc] > 0 || sc == d.sbPage) {
-                HsItem it; it.text = std::string(schools[sc]) + (sc == d.sbPage ? "  (open)" : ""); it.icon = std::string(pre[sc]) + "000"; it.cmd = sc; it.dim = sc == d.sbPage; d.items.push_back(it); }
+                HsItem it; it.text = std::string(schools[sc]) + (sc == d.sbPage ? "  (open)" : ""); it.icon = "ge:Journal-School-" + std::to_string(sc + 1) + ".r565|" + std::string(pre[sc]) + "000"; it.cmd = sc; it.dim = sc == d.sbPage; d.items.push_back(it); }   // (8.64: the Enhancer's school medallion, else MM6's)
             for (auto& rw : d.raw) if (rw.a == 88 && rw.p == 2) { HsItem it; it.text = "Set as Quick Spell"; it.src = rw.r; it.mp = POINT{(rw.r.left + rw.r.right) / 2, (rw.r.top + rw.r.bottom) / 2}; d.items.push_back(it); }
             for (auto& rw : d.raw) if (rw.a == 88 && rw.p == 0) { HsItem it; it.text = "Cast Spell"; it.src = rw.r; it.mp = POINT{(rw.r.left + rw.r.right) / 2, (rw.r.top + rw.r.bottom) / 2}; d.items.push_back(it); }
             for (auto& rw : d.raw) if (rw.a == 113) { HsItem it; it.kind = 2; it.text = "Leave"; it.src = rw.r; it.mp = POINT{(rw.r.left + rw.r.right) / 2, (rw.r.top + rw.r.bottom) / 2}; d.items.push_back(it); break; }
@@ -877,6 +878,10 @@ std::map<std::string, HIcon> hIcons;
 const HIcon* IconPx(const std::string& n) {
     auto it = hIcons.find(n); if (it != hIcons.end()) return it->second.w ? &it->second : nullptr;
     HIcon& ic = hIcons[n];
+    if (n.compare(0, 3, "ge:") == 0) {                     // (8.64: one of the Enhancer's painted pictures, geart.h)
+        geart::Pic a; if (!geart::Load(n.substr(3), a)) { ic.w = ic.h = 0; return nullptr; }
+        ic.w = a.w; ic.h = a.h; ic.px.assign(a.px.begin(), a.px.begin() + (size_t)a.w * a.h); return &ic;
+    }
     if (n.empty() || !GpuWorld_IconPixels(n, ic.px, ic.w, ic.h) || (int)ic.px.size() < ic.w * ic.h) { ic.w = ic.h = 0; return nullptr; }
     return &ic;
 }
@@ -1161,7 +1166,10 @@ void BlitIcon(const HIcon* ic, RECT r) {
     double kk = std::min((double)bw / ic->w, (double)bh / ic->h); int dw = std::max(1, (int)(ic->w * kk)), dh = std::max(1, (int)(ic->h * kk));
     int l = r.left + (bw - dw) / 2, t = r.top + (bh - dh) / 2;
     for (int y = 0; y < dh; y++) { int Y = t + y; if (Y < 0 || Y >= bmH) continue; int sy = std::min(ic->h - 1, (int)((y + 0.5) * ic->h / dh));
-        for (int x = 0; x < dw; x++) { int X = l + x; if (X < 0 || X >= bmW) continue; uint32_t c = ic->px[(size_t)sy * ic->w + std::min(ic->w - 1, (int)((x + 0.5) * ic->w / dw))]; if ((c >> 24) >= 128) bits[(size_t)Y * bmW + X] = c | 0xFF000000u; } }
+        for (int x = 0; x < dw; x++) { int X = l + x; if (X < 0 || X >= bmW) continue; uint32_t c = ic->px[(size_t)sy * ic->w + std::min(ic->w - 1, (int)((x + 0.5) * ic->w / dw))]; uint32_t a = c >> 24;
+            if (a >= 250) bits[(size_t)Y * bmW + X] = c | 0xFF000000u;
+            else if (a >= 8) { uint32_t& d = bits[(size_t)Y * bmW + X]; uint32_t o = 0xFF000000u;   // (8.64: soft edges - the Enhancer's pictures)
+                for (int sh = 0; sh < 24; sh += 8) o |= ((((c >> sh) & 255) * a + ((d >> sh) & 255) * (255 - a)) / 255) << sh; d = o; } } }
 }
 // ---- 8.10: houses, shops and conversations built anew, nothing of MM6's panel or party band left: the scene large,
 // the party as the character screen's cards under it, the column of the place's words, topics and people on the right
@@ -1276,7 +1284,8 @@ void DrawHouseNew(int W, int H, const uint16_t* fr, bool panel = true) {
         HRRect(p.dst.left, p.dst.top, p.dst.right, p.dst.bottom, (int)(18 * k), hot ? H_SEL : H_GLASS2, hot ? H_GOLD : H_EDGE, hot ? std::max(2, k1) : 1);
         RECT r = {p.dst.left + pad, p.dst.top, p.dst.right - pad, p.dst.bottom};
         int pic = p.src.left;
-        if (!p.icon.empty()) if (const HIcon* ic = IconPx(p.icon)) {   // (8.26: a school's emblem on its row)
+        auto IconAlt = [](const std::string& n) -> const HIcon* { size_t b = n.find('|'); if (b == std::string::npos) return IconPx(n); const HIcon* a = IconPx(n.substr(0, b)); return a ? a : IconPx(n.substr(b + 1)); };   // (8.64: "first|else")
+        if (!p.icon.empty()) if (const HIcon* ic = IconAlt(p.icon)) {   // (8.26: a school's emblem on its row)
             int fh = facePx, fw = fh * ic->w / std::max(1, ic->h);
             RECT fr3 = {r.left, (p.dst.top + p.dst.bottom - fh) / 2, r.left + fw, (p.dst.top + p.dst.bottom + fh) / 2};
             HRRect(fr3.left - k1, fr3.top - k1, fr3.right + k1, fr3.bottom + k1, 0, H_GLASS, hot ? H_GOLD : H_GOLD_DIM, k1);
@@ -1421,7 +1430,9 @@ void DrawHouseNew(int W, int H, const uint16_t* fr, bool panel = true) {
                 if (h2 && known) Frame(r.left - 3, r.top - 3, r.right + 3, r.bottom + 3, RGB(150, 104, 40), std::max(2, k1));
                 int nameH = (int)(64 * k);
                 RECT ir = {r.left + (int)(10 * k), r.top + (int)(6 * k), r.right - (int)(10 * k), r.bottom - nameH};
-                if (known) { char nm[16]; snprintf(nm, sizeof nm, "%s%03d", pre[pg], (int)i + 1); items2.push_back({IconPx(nm), ir}); }
+                if (known) { char nm[16]; snprintf(nm, sizeof nm, "%s%03d", pre[pg], (int)i + 1);
+                    std::string ge = std::string("ge:Spell-") + nm + ".kic"; for (size_t q = 9; q < ge.size(); q++) ge[q] = (char)tolower((unsigned char)ge[q]);
+                    const HIcon* sic = IconPx(ge); items2.push_back({sic ? sic : IconPx(nm), ir}); }   // (8.64: the Enhancer's redrawn spell pictures)
                 else ShadowEllipse((ir.left + ir.right) / 2, (ir.top + ir.bottom) / 2, (ir.right - ir.left) / 3, (ir.bottom - ir.top) / 3);
                 if (known) {
                     HText(sp->name, RECT{r.left, r.bottom - nameH, r.right, r.bottom - nameH / 2 + (int)(4 * k)}, fn, h2 ? RGB(120, 50, 10) : RGB(56, 36, 16), DT_CENTER | DT_SINGLELINE | DT_END_ELLIPSIS);

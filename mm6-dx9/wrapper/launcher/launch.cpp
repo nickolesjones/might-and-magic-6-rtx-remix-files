@@ -1531,7 +1531,7 @@ static void MakeAssetsFolder(const std::string& dir) {
     //  once, only when MM6 DX9's folder does not have it yet; a hard link where the drive allows it (no second copy on
     //  the disk), else a copy. The Enhancer's own files stay where they are.
     {
-        const char* subs[] = {"\\Textures", "\\World", "\\Objects", "\\Sounds", "\\Hud"};
+        const char* subs[] = {"\\Textures", "\\World", "\\Objects", "\\Sounds", "\\Hud", "\\Menus"};
         for (const char* sb : subs) CreateDirectoryA((a + sb).c_str(), NULL);
         int n = 0;
         auto take = [&](const std::string& from, const std::string& to) {
@@ -1570,6 +1570,14 @@ static void MakeAssetsFolder(const std::string& dir) {
         for (const char* k : {"angel", "cold", "elec", "eye", "feather", "fire", "fly", "magic", "poison", "water"}) take(data + "MM6GraphicsEnhancer-Buff-" + k + "-1.r565", a + "\\Hud\\Buff-" + k + "-1.r565");
         for (const char* k : {"angel", "bless", "cold", "elec", "feather", "fire", "fly", "haste", "heroism", "magic", "poison", "shield", "stoneskin", "torch", "water", "wizardeye"}) take(data + "MM6GraphicsEnhancer-HudBG3-Pin-" + k + ".r565", a + "\\Hud\\HudBG3-Pin-" + k + ".r565");
         take(data + "MM6GraphicsEnhancer-ClockDial.bin", a + "\\Hud\\ClockDial.bin");
+        for (const char* nm : {"Title16x9.bin", "Segue16x9.bin"}) take(data + "MM6GraphicsEnhancer-" + nm, a + "\\Menus\\" + nm);   // (8.64: the title screens' painted sides)
+        // (8.64: the redrawn spell pictures, the HUD's button pictures and the schools' medallions)
+        for (const char* pat : {"MM6GraphicsEnhancer-Spell-*.kic", "MM6GraphicsEnhancer-Ui-*.kic", "MM6GraphicsEnhancer-Journal-School-*.r565"}) {
+            WIN32_FIND_DATAA fd; HANDLE h = FindFirstFileA((data + pat).c_str(), &fd);
+            if (h == INVALID_HANDLE_VALUE) continue;
+            do { std::string nm = fd.cFileName; if (nm.size() > 20) take(data + nm, a + "\\Hud\\" + nm.substr(20)); } while (FindNextFileA(h, &fd));
+            FindClose(h);
+        }
         if (n) { FILE* lg = fopen((dir + "MM6_DX9_launch.log").c_str(), "ab"); if (lg) { fprintf(lg, "Assets: %d of the Graphics Enhancer's look files taken into MM6_DX9_Assets\r\n", n); fclose(lg); } }
     }
     FILE* f = fopen(note.c_str(), "wb"); if (!f) return;   // (8.47: rewritten each start - always the current list)
@@ -1585,6 +1593,8 @@ static void MakeAssetsFolder(const std::string& dir) {
           "Sounds\\ducks.wav, birdchirp.wav, birdflutter.wav   the ducks, resting sparrows, sparrows taking off\r\n"
           "World\\Birds.bin, Ducks.bin, Dragonfly.bin, Lily.bin, Whale.bin   the wildlife's pictures\r\n"
           "Hud\\Buff-*.r565, HudBG3-Pin-*.r565, ClockDial.bin   the HUD's buff medallions and clock window\r\n"
+          "Hud\\Spell-*.kic, Ui-*.kic, Journal-School-*.r565   the spell book's pictures, the HUD's buttons\r\n"
+          "Menus\\Title16x9.bin, Segue16x9.bin   the painted sides of the title and new game screens\r\n"
           "Textures\\*.bitmaps.lod     HD textures (the 3D world / RTX Remix)\r\n"
           "Textures\\hd.sprites.lod    HD sprites, with Textures\\HDSprites.tsv (name, scale)\r\n"
           "Textures\\TextureToggle.tsv texture name aliases\r\n"

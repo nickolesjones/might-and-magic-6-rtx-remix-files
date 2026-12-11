@@ -394,6 +394,61 @@ static float Marble(float x, float y, int s) {
     return (0.86f + 0.18f * t) * (1 - 0.38f * vein) * (1 - 0.18f * vein2);
 }
 }
+// 8.64: the Enhancer's 16:9 pictures of MM6's title screen and its "new game" screen (Title16x9.bin, Segue16x9.bin):
+//  each is MM6's 640x480 screen painted on to the sides (the 4:3 screen sits in its middle 1440 x 1080). Beside MM6's
+//  own screen the painted sides are shown instead of the made ones. Which screen MM6 shows is told by its picture: each
+//  file ends with the 640x480 screen it was painted from, and a few hundred points of MM6's screen are compared with it
+//  (MM6's buttons may be in another language - most points are the painting around them).
+//  Format "MM6TTL0n": u32 width, height, a few u32 of layout, the BGRX picture, then the 640x480 RGB565 screen.
+namespace wide169 {
+struct Pic { std::vector<uint32_t> px; std::vector<uint16_t> ref; bool ok = false, tried = false; };
+static Pic pics[2]; static const char* names[2] = {"Title16x9.bin", "Segue16x9.bin"};
+static IDirect3DTexture9* tex = nullptr; static IDirect3DDevice9* texDev = nullptr; static int texFor = -1;
+static bool Load(int i) {
+    Pic& P = pics[i]; if (P.tried) return P.ok; P.tried = true;
+    std::string a = ExeDirPath() + "MM6_DX9_Assets\\Menus\\" + names[i], b = ExeDirPath() + "Data\\MM6GraphicsEnhancer-" + names[i];
+    FILE* f = fopen(a.c_str(), "rb"); if (!f) f = fopen(b.c_str(), "rb"); if (!f) return false;
+    fseek(f, 0, SEEK_END); long n = ftell(f); fseek(f, 0, SEEK_SET);
+    std::vector<uint8_t> d; if (n > 0 && n < (32 << 20)) { d.resize(n); if (fread(d.data(), 1, n, f) != (size_t)n) d.clear(); } fclose(f);
+    const size_t PX = 1920u * 1080u * 4u, REF = 640u * 480u * 2u;
+    if (d.size() < 16 + PX + REF || memcmp(d.data(), "MM6TTL", 6) || *(uint32_t*)&d[8] != 1920 || *(uint32_t*)&d[12] != 1080) { Diag("Menus: %s not readable", names[i]); return false; }
+    size_t off = d.size() - REF - PX; if (off < 16) return false;
+    P.px.resize(1920u * 1080u); for (size_t k = 0; k < P.px.size(); k++) { const uint8_t* q = &d[off + k * 4]; P.px[k] = 0xFF000000u | (uint32_t)q[2] << 16 | (uint32_t)q[1] << 8 | q[0]; }
+    P.ref.resize(640 * 480); memcpy(P.ref.data(), &d[d.size() - REF], REF);
+    P.ok = true; Diag("Menus: the Enhancer's 16:9 %s", names[i]); return true;
+}
+// which of the two MM6 shows now (-1: neither); checked 4 times a second, only on MM6's main menu
+static int Which() {
+    static DWORD at = 0; static int was = -1;
+    DWORD now = GetTickCount(); if (now - at < 250) return was; at = now; was = -1;
+    if (!MemOk(0x5F811C, 4) || *(volatile int32_t*)0x5F811C == -1) return -1;
+    const uint32_t SCR = 0x971068; if (!MemOk(SCR, 0x40028)) return -1;
+    int mw = *(int32_t*)(SCR + 4), mh = *(int32_t*)(SCR + 8), mp = *(int32_t*)(SCR + 0xC); uint32_t mbuf = *(uint32_t*)(SCR + 0x40024);
+    if (mp >= 1280) mp /= 2;
+    if (mw != 640 || mh != 480 || mp < 640 || mp > 4096 || !mbuf || !MemOk(mbuf, (size_t)mp * 2 * 480)) return -1;
+    const uint16_t* scr = (const uint16_t*)(uintptr_t)mbuf;
+    for (int i = 0; i < 2; i++) {
+        if (!Load(i)) continue;
+        int good = 0, tot = 0;
+        for (int y = 12; y < 480; y += 24) for (int x = 10; x < 640; x += 20) {
+            uint16_t a = scr[(size_t)y * mp + x], b = pics[i].ref[(size_t)y * 640 + x]; tot++;
+            if (abs((a >> 11) - (b >> 11)) <= 2 && abs(((a >> 5) & 63) - ((b >> 5) & 63)) <= 4 && abs((a & 31) - (b & 31)) <= 2) good++;
+        }
+        if (good * 100 >= tot * 70) { was = i; break; }
+    }
+    static int said = -2; if (was != said) { said = was; if (was >= 0) Diag("Menus: MM6's %s screen - the Enhancer's painted sides beside it", was ? "new game" : "title"); }
+    return was;
+}
+static IDirect3DTexture9* Tex(IDirect3DDevice9* d, int i) {
+    if (tex && texDev == d && texFor == i) return tex;
+    if (tex && texDev == d) tex->Release();
+    tex = nullptr; texDev = d; texFor = -1;
+    if (!Load(i) || FAILED(d->CreateTexture(1920, 1080, 1, 0, D3DFMT_X8R8G8B8, D3DPOOL_MANAGED, &tex, NULL))) { tex = nullptr; return nullptr; }
+    D3DLOCKED_RECT lr; if (FAILED(tex->LockRect(0, &lr, NULL, 0))) { tex->Release(); tex = nullptr; return nullptr; }
+    for (int y = 0; y < 1080; y++) memcpy((uint8_t*)lr.pBits + (size_t)y * lr.Pitch, &pics[i].px[(size_t)y * 1920], 1920 * 4);
+    tex->UnlockRect(0); texFor = i; return tex;
+}
+}
 static void MakeArt(IDirect3DDevice9* d, int W, int H) {
     if (artTex && artW == W && artH == H) return;
     if (artTex) { artTex->Release(); artTex = nullptr; }
@@ -867,6 +922,14 @@ static bool BlitShared(const void* bits, const BITMAPINFO* bmi, int sx, int sy, 
             d->SetRenderState(D3DRS_TEXTUREFACTOR, D3DCOLOR_ARGB(255, 70, 70, 70));
             d->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, qb, sizeof(VO));
         }
+        // 8.64: MM6's title / new game screen - the Enhancer's painted sides over the made ones (the middle is MM6's screen)
+        if (x0 > 2 && DxIni("PaintedMenuSides", 1)) { int wi = wide169::Which(); if (wi >= 0) if (IDirect3DTexture9* wt = wide169::Tex(d, wi)) {
+            float k = (y1 - y0) / 1080.0f, xc = (x0 + x1) * 0.5f, l = xc - 960 * k, r = xc + 960 * k;
+            d->SetTexture(0, wt); d->SetRenderState(D3DRS_TEXTUREFACTOR, D3DCOLOR_ARGB(255, 255, 255, 255));
+            VO qw[4] = {{l, y0, 0.5f, 0, 0}, {r, y0, 0.5f, 1, 0}, {l, y1, 0.5f, 0, 1}, {r, y1, 0.5f, 1, 1}};
+            d->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, qw, sizeof(VO));
+            d->SetTexture(0, sharedTex);
+        } }
         d->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_SELECTARG1);
         d->SetSamplerState(0, D3DSAMP_MINFILTER, f); d->SetSamplerState(0, D3DSAMP_MAGFILTER, f);
     }

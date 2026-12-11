@@ -10,6 +10,7 @@
 // The data comes from the bridge script ten times a second (party, position, time, monsters near the party).
 // MM6_DX9.ini [Display] OwnHud = 0 gives back the enhancer's HUD.
 #include "common.h"
+#include "geart.h"
 #include <algorithm>
 #include <map>
 #include <set>
@@ -142,45 +143,13 @@ const Pic* GetPic(const std::string& n) {
     p.ok = GpuWorld_IconPixels(n, p.px, p.w, p.h);
     return p.ok ? &p : nullptr;
 }
-// 8.62: the Enhancer's own HUD pictures (the launcher copies them into MM6_DX9_Assets\Hud on your machine): "GEOV1" =
-//  u16 width, height, 4 spare bytes, u32 runs, u32 pixels, then per run u16 y, x, length and RGB565 pixels; "GEDL1" =
-//  u16 width, height, frames and one RGB565 picture per frame (0 = see-through). Kept as ARGB, alpha = covered.
-struct Art { std::vector<uint32_t> px; int w = 0, h = 0, frames = 1; };
-static uint32_t C565(uint16_t v) { int r = (v >> 11) & 31, g = (v >> 5) & 63, b = v & 31; uint32_t c = (uint32_t)(r * 255 / 31) << 16 | (uint32_t)(g * 255 / 63) << 8 | (uint32_t)(b * 255 / 31); return 0xFF000000u | (c ? c : 0x010101u); }
-static std::vector<uint8_t> ReadFileAll(const std::string& p) {
-    std::vector<uint8_t> f; if (FILE* fp = fopen(p.c_str(), "rb")) { fseek(fp, 0, SEEK_END); long n = ftell(fp); fseek(fp, 0, SEEK_SET);
-        if (n > 0 && n < (16 << 20)) { f.resize(n); if (fread(f.data(), 1, n, fp) != (size_t)n) f.clear(); } fclose(fp); }
-    return f;
-}
+// 8.62: the Enhancer's own HUD pictures (geart.h; 8.64: the shared reader, KIC1 too)
+typedef geart::Pic Art;
 const Art* GeArt(const std::string& name) {
     static std::map<std::string, Art> arts; static std::set<std::string> missing;
     auto it = arts.find(name); if (it != arts.end()) return &it->second;
     if (missing.count(name)) return nullptr;
-    std::vector<uint8_t> f = ReadFileAll(ExeDirPath() + "MM6_DX9_Assets\\Hud\\" + name);
-    if (f.empty()) f = ReadFileAll(ExeDirPath() + "Data\\MM6GraphicsEnhancer-" + name);
-    auto u16 = [&](size_t o) -> int { return o + 2 <= f.size() ? f[o] | f[o + 1] << 8 : -1; };
-    auto u32 = [&](size_t o) -> long long { return o + 4 <= f.size() ? (long long)(f[o] | f[o + 1] << 8 | f[o + 2] << 16 | (uint32_t)f[o + 3] << 24) : -1; };
-    Art a; bool ok = false;
-    if (f.size() > 21 && !memcmp(f.data(), "GEOV1", 5)) {
-        a.w = u16(5); a.h = u16(7); long long runs = u32(13);
-        if (a.w > 0 && a.h > 0 && a.w <= 2048 && a.h <= 2048 && runs >= 0 && runs < 100000) {
-            a.px.assign((size_t)a.w * a.h, 0); size_t p = 21; ok = true;
-            for (long long r = 0; r < runs && ok; r++) {
-                int y = u16(p), x = u16(p + 2), n = u16(p + 4); p += 6;
-                if (y < 0 || x < 0 || n < 0 || p + (size_t)n * 2 > f.size()) { ok = false; break; }
-                for (int k = 0; k < n; k++) if (y < a.h && x + k < a.w) a.px[(size_t)y * a.w + x + k] = C565((uint16_t)u16(p + k * 2));
-                p += (size_t)n * 2;
-            }
-        }
-    } else if (f.size() > 11 && !memcmp(f.data(), "GEDL1", 5)) {
-        a.w = u16(5); a.h = u16(7); a.frames = u16(9);
-        if (a.w > 0 && a.h > 0 && a.frames > 0 && 11 + (size_t)a.w * a.h * 2 * a.frames <= f.size()) {
-            a.px.resize((size_t)a.w * a.h * a.frames);
-            for (size_t k = 0; k < a.px.size(); k++) { uint16_t v = (uint16_t)u16(11 + k * 2); a.px[k] = v ? C565(v) : 0; }
-            ok = true;
-        }
-    }
-    if (!ok) { missing.insert(name); return nullptr; }
+    Art a; if (!geart::Load(name, a)) { missing.insert(name); return nullptr; }
     Diag("HUD: the Enhancer's %s (%dx%d%s)", name.c_str(), a.w, a.h, a.frames > 1 ? ", frames" : "");
     return &(arts[name] = std::move(a));
 }
@@ -197,8 +166,8 @@ void BlitArt(HW& w, const Art* a, double l, double t, double uw, double uh, int 
             for (int s = 0; s < 4; s++) {                                       // (4 samples: soft edges at any size)
                 double sx = ((X + 0.25 + 0.5 * (s & 1)) - (l - w.ox) * gS) * kx, sy = ((Y + 0.25 + 0.5 * (s >> 1)) - (t - w.oy) * gS) * ky;
                 int ix = (int)sx, iy = (int)sy; if (sx < 0 || sy < 0 || ix >= a->w || iy >= a->h) continue;
-                uint32_t c = src[(size_t)iy * a->w + ix]; if (!(c >> 24)) continue;
-                acc[0] += (c >> 16) & 255; acc[1] += (c >> 8) & 255; acc[2] += c & 255; acc[3] += 1;
+                uint32_t c = src[(size_t)iy * a->w + ix]; double wa = (c >> 24) / 255.0; if (wa <= 0) continue;
+                acc[0] += ((c >> 16) & 255) * wa; acc[1] += ((c >> 8) & 255) * wa; acc[2] += (c & 255) * wa; acc[3] += wa;
             }
             if (acc[3] <= 0) continue;
             uint32_t& d = w.px[(size_t)Y * w.w + X]; double cov = acc[3] / 4;
@@ -473,6 +442,7 @@ void DrawMap() {
     // zoom +/-
     for (int z = 0; z < 2; z++) {
         double zy = 52 + z * 26;
+        if (const Art* zi = GeArt(z ? "Ui-ZoomOut.kic" : "Ui-ZoomIn.kic")) { GdiFlush(); BlitArt(w, zi, kx - 10, zy - 10, 20, 20); continue; }   // (8.64: the Enhancer's magnifiers)
         Circ(dc, kx, zy, 9, PLATE); GoldRing(dc, kx, zy, 9, 2.2);
         Line(dc, kx - 4.5, zy, kx + 4.5, zy, GOLD_HI, 1.6);
         if (!z) Line(dc, kx, zy - 4.5, kx, zy + 4.5, GOLD_HI, 1.6);
@@ -533,7 +503,16 @@ void DrawPanel() {
         double t = PNL_T + i * (PNL_H + PNL_GAP), l = PanelL();
         RR(dc, l, t, l + PNL_W, t + PNL_H, 8, (int)i == panelHot ? RGB(70, 54, 30) : PLATE, GOLD, 1.6);
         RR(dc, l + 1.6, t + 1.6, l + PNL_W - 1.6, t + PNL_H - 1.6, 6, CLR_INVALID, GOLD_DK, 0.6);
-        Txt(dc, l + 4, t + 2.2, PNL_W - 8, panel[i].hint, 10.5, true, (int)i == panelHot ? GOLD_HI : TXT, DT_CENTER);
+        // 8.64: the Enhancer's painted button pictures (Ui-*.kic) beside the names
+        const Art* ic = nullptr; { std::string h = panel[i].hint; for (char& c : h) c = (char)tolower((unsigned char)c); const char* k = nullptr;
+            if (h.find("quest") != std::string::npos) k = "Ch-quest"; else if (h.find("note") != std::string::npos) k = "Ch-notes";
+            else if (h.find("map") != std::string::npos) k = "Ch-map"; else if (h.find("calendar") != std::string::npos || h.find("time") != std::string::npos) k = "Ch-cal";
+            else if (h.find("rest") != std::string::npos) k = "Ch-rest"; else if (h.find("quick ref") != std::string::npos || h.find("help") != std::string::npos) k = "Help";
+            else if (h.find("cast") != std::string::npos || h.find("quick spell") != std::string::npos) k = "SpellQuick"; else if (h.find("attack") != std::string::npos || h.find("shoot") != std::string::npos) k = "SpellAttack";
+            else if (h.find("spell") != std::string::npos || h.find("book") != std::string::npos) k = "Ch-book"; else if (h.find("character") != std::string::npos) k = "Ch-char";
+            if (k) { bool on = (int)i == panelHot && (!strncmp(k, "Ch-", 3)); ic = GeArt(std::string("Ui-") + k + (on ? "-On" : "") + ".kic"); if (!ic && on) ic = GeArt(std::string("Ui-") + k + ".kic"); } }
+        if (ic) { GdiFlush(); double sz = PNL_H - 2, ww = sz * ic->w / std::max(1, ic->h); if (ww > sz) ww = sz; BlitArt(w, ic, l + 4 + (sz - ww) / 2, t + 1, ww, ww * ic->h / std::max(1, ic->w)); }
+        Txt(dc, l + (ic ? 20 : 4), t + 2.2, PNL_W - (ic ? 24 : 8), panel[i].hint, 10.5, true, (int)i == panelHot ? GOLD_HI : TXT, DT_CENTER);
     }
     Opaque(w);
 }
