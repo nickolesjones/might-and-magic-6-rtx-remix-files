@@ -472,6 +472,7 @@ void GpuWorld_PasteShot(int32_t buf, int32_t w, int32_t h, int32_t pitch) {
     ShotLock(false);
 }
 int BedVBRefs(IDirect3DDevice9* d);
+static bool OwCompile(const char* src, const char* prof, std::vector<char>& out);
 namespace fx { static void ShadowRelease(IDirect3DDevice9* d); static int ShadowRefs(IDirect3DDevice9* d); }
 static IDirect3DSurface9* ownDS = nullptr; static IDirect3DDevice9* ownDSDev = nullptr; static UINT ownDSW = 0, ownDSH = 0;   // (8.75: the world's own depth buffer)
 int GpuWorld_HeldRefs(IDirect3DDevice9* d) { return (ownDS && ownDSDev == d ? 1 : 0) + (d == ctxMain.m_texDev ? ctxMain.m_texRefs + (ctxMain.m_outVB ? 1 : 0) + (ctxMain.m_inVB ? 1 : 0) : 0) + ShotRefs(d) + (d ? BedVBRefs(d) : 0) + fx::ShadowRefs(d); }
@@ -6199,8 +6200,48 @@ static void FireLights(IDirect3DDevice9* d, float ex, float ey, float yaw) {
 //  straight down the sunlight over 9000 units around you, then laid on the ground (only the ground: a house does not
 //  darken its own sunny side). None at night; faint under clouds, in fog or rain. [Display] SunShadows.
 static IDirect3DTexture9* shTex[2] = {}; static IDirect3DDevice9* shDev[2] = {}; static D3DMATRIX shM[2]; static float shK[2] = {}; static bool shOk[2] = {};
-static int ShadowRefs(IDirect3DDevice9* d) { int n = 0; for (int i = 0; i < 2; i++) if (d && shDev[i] == d && shTex[i]) n++; return n; }
-static void ShadowRelease(IDirect3DDevice9* d) { for (int i = 0; i < 2; i++) if (shDev[i] == d) { if (shTex[i] && !g_gwForget) shTex[i]->Release(); shTex[i] = nullptr; shDev[i] = nullptr; shOk[i] = false; } }
+// 8.77: depth shadows - the shadow picture holds how far from the sun the nearest thing is (R32F, drawn with a depth
+//  buffer), and the ground is darkened only where something lies between it and the sun, softened over 3 x 3 texels.
+//  8.58 - 8.76 kept only an outline: a building's shadow went on through hills and out the other side (hard dark
+//  shapes on hillsides), and the pictures' blocky outline lay over everything. Falls back to that outline if the card
+//  cannot (no R32F render target or no pixel shaders); [Display] DepthShadows=0 turns it off.
+static IDirect3DSurface9* shDS[2] = {}; static IDirect3DTexture9* shWhite[2] = {}; static IDirect3DPixelShader9 *shPsW[2] = {}, *shPsR[2] = {};
+static bool shDepth[2] = {}; static float shTexel = 1.0f / 2048;
+static int ShadowRefs(IDirect3DDevice9* d) { int n = 0; for (int i = 0; i < 2; i++) if (d && shDev[i] == d) n += (shTex[i] ? 1 : 0) + (shDS[i] ? 1 : 0) + (shWhite[i] ? 1 : 0) + (shPsW[i] ? 1 : 0) + (shPsR[i] ? 1 : 0); return n; }
+static void ShadowRelease(IDirect3DDevice9* d) { for (int i = 0; i < 2; i++) if (shDev[i] == d) {
+    if (!g_gwForget) { if (shTex[i]) shTex[i]->Release(); if (shDS[i]) shDS[i]->Release(); if (shWhite[i]) shWhite[i]->Release(); if (shPsW[i]) shPsW[i]->Release(); if (shPsR[i]) shPsR[i]->Release(); }
+    shTex[i] = nullptr; shDS[i] = nullptr; shWhite[i] = nullptr; shPsW[i] = shPsR[i] = nullptr; shDev[i] = nullptr; shOk[i] = false; shDepth[i] = false; } }
+static const char* SH_PS_WRITE =
+    "sampler s0 : register(s0);\n"
+    "float4 main(float2 uv : TEXCOORD0, float2 dz : TEXCOORD1) : COLOR {\n"
+    "  clip(tex2D(s0, uv).a - 0.5);\n"
+    "  return float4(dz.x, dz.x, dz.x, 1); }\n";
+static const char* SH_PS_READ =
+    "sampler s0 : register(s0);\n"
+    "float4 k : register(c0);\n"                       // x strength, y texel, z bias
+    "float4 main(float3 t : TEXCOORD0) : COLOR {\n"
+    "  float sh = 0;\n"
+    "  for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {\n"
+    "    float d = tex2D(s0, t.xy + float2(x, y) * k.y).r;\n"
+    "    sh += (t.z - k.z > d) ? 1.0 : 0.0; }\n"
+    "  float e = saturate(min(min(t.x, 1 - t.x), min(t.y, 1 - t.y)) * 12);\n"   // (fades out at the picture's edge)
+    "  float v = 1 - k.x * (sh / 9) * e;\n"
+    "  return float4(v, v, v, 1); }\n";
+static bool ShadowDepthSetup(IDirect3DDevice9* d, int ci, int RS) {
+    if (!DxIni("DepthShadows", 1)) return false;
+    static int failed = 0; if (failed > 2) return false;
+    auto fail = [&](const char* why) { failed++; Diag("Sun shadows: depth shadows not possible here (%s) - the outline shadows", why); return false; };
+    std::vector<char> wb, rb;
+    if (!shPsW[ci] && (!OwCompile(SH_PS_WRITE, "ps_2_0", wb) || FAILED(d->CreatePixelShader((const DWORD*)wb.data(), &shPsW[ci])))) { shPsW[ci] = nullptr; return fail("pixel shader"); }
+    if (!shPsR[ci] && (!OwCompile(SH_PS_READ, "ps_2_0", rb) || FAILED(d->CreatePixelShader((const DWORD*)rb.data(), &shPsR[ci])))) { shPsR[ci] = nullptr; return fail("pixel shader"); }
+    if (!shDS[ci] && FAILED(d->CreateDepthStencilSurface(RS, RS, D3DFMT_D24X8, D3DMULTISAMPLE_NONE, 0, TRUE, &shDS[ci], NULL))
+                  && FAILED(d->CreateDepthStencilSurface(RS, RS, D3DFMT_D16, D3DMULTISAMPLE_NONE, 0, TRUE, &shDS[ci], NULL))) { shDS[ci] = nullptr; return fail("depth buffer"); }
+    if (!shWhite[ci]) {
+        if (FAILED(d->CreateTexture(1, 1, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &shWhite[ci], NULL))) { shWhite[ci] = nullptr; return fail("texture"); }
+        D3DLOCKED_RECT lr; if (SUCCEEDED(shWhite[ci]->LockRect(0, &lr, NULL, 0))) { *(uint32_t*)lr.pBits = 0xFFFFFFFF; shWhite[ci]->UnlockRect(0); }
+    }
+    return true;
+}
 static std::vector<wl::Vtx> modelTris; static uint32_t modelSig = 0; static size_t o3Count = 0;
 static void BuildModelTris() {
     int nm = Rd<int32_t>(mm::OUTDOOR + 176); uint32_t mp = Rd<uint32_t>(mm::OUTDOOR + 216);
@@ -6232,7 +6273,9 @@ static void ShadowMask(IDirect3DDevice9* d, float ex, float ey, float ez) {
     if (k < 0.04f) return;
     const int RS = 2048; const float L = 9000;
     if (shDev[ci] != d || !shTex[ci]) { ShadowRelease(shDev[ci]); shDev[ci] = d;
-        if (FAILED(d->CreateTexture(RS, RS, 1, D3DUSAGE_RENDERTARGET, D3DFMT_X8R8G8B8, D3DPOOL_DEFAULT, &shTex[ci], NULL))) { shTex[ci] = nullptr; static int said = 0; if (!said++) Diag("Sun shadows: no picture for them on this device"); return; } }
+        shDepth[ci] = ShadowDepthSetup(d, ci, RS) && SUCCEEDED(d->CreateTexture(RS, RS, 1, D3DUSAGE_RENDERTARGET, D3DFMT_R32F, D3DPOOL_DEFAULT, &shTex[ci], NULL));
+        if (shDepth[ci]) { static int said = 0; if (!said++) Diag("Sun shadows: depth shadows (%dx%d, soft edges) - only where something stands between the ground and the sun", RS, RS); }
+        if (!shDepth[ci] && FAILED(d->CreateTexture(RS, RS, 1, D3DUSAGE_RENDERTARGET, D3DFMT_X8R8G8B8, D3DPOOL_DEFAULT, &shTex[ci], NULL))) { shTex[ci] = nullptr; static int said = 0; if (!said++) Diag("Sun shadows: no picture for them on this device"); return; } }
     BuildModelTris();
     // the sun's camera: straight down the sunlight onto a square around the eye
     double gz; float cz = o3::GroundAt(ex, ey, gz) ? (float)gz : ez;
@@ -6245,12 +6288,21 @@ static void ShadowMask(IDirect3DDevice9* d, float ex, float ey, float ez) {
     D3DMATRIX w0, v0, p0; d->GetTransform(D3DTS_WORLD, &w0); d->GetTransform(D3DTS_VIEW, &v0); d->GetTransform(D3DTS_PROJECTION, &p0);
     DWORD rs[8]; d->GetRenderState(D3DRS_ZENABLE, &rs[0]); d->GetRenderState(D3DRS_LIGHTING, &rs[1]); d->GetRenderState(D3DRS_ALPHABLENDENABLE, &rs[2]); d->GetRenderState(D3DRS_FOGENABLE, &rs[3]);
     d->GetRenderState(D3DRS_CULLMODE, &rs[4]); d->GetRenderState(D3DRS_ALPHATESTENABLE, &rs[5]); d->GetRenderState(D3DRS_ZWRITEENABLE, &rs[6]); d->GetRenderState(D3DRS_TEXTUREFACTOR, &rs[7]);
-    d->SetRenderTarget(0, sf); d->SetDepthStencilSurface(NULL);
+    const bool dep = shDepth[ci];
+    d->SetRenderTarget(0, sf); d->SetDepthStencilSurface(dep ? shDS[ci] : NULL);
     D3DVIEWPORT9 vp = {0, 0, (DWORD)RS, (DWORD)RS, 0, 1}; d->SetViewport(&vp);
-    d->Clear(0, NULL, D3DCLEAR_TARGET, 0xFFFFFFFF, 1, 0);
+    d->Clear(0, NULL, D3DCLEAR_TARGET | (dep ? D3DCLEAR_ZBUFFER : 0), 0xFFFFFFFF, 1, 0);
+    DWORD zf0 = D3DCMP_LESSEQUAL; d->GetRenderState(D3DRS_ZFUNC, &zf0);
     D3DMATRIX I = {}; I._11 = I._22 = I._33 = I._44 = 1; d->SetTransform(D3DTS_WORLD, &I); SetMat(d, D3DTS_VIEW, Vs); SetMat(d, D3DTS_PROJECTION, Ps);
-    d->SetRenderState(D3DRS_ZENABLE, D3DZB_FALSE); d->SetRenderState(D3DRS_ZWRITEENABLE, FALSE); d->SetRenderState(D3DRS_LIGHTING, FALSE); d->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE);
+    d->SetRenderState(D3DRS_ZENABLE, dep ? D3DZB_TRUE : D3DZB_FALSE); d->SetRenderState(D3DRS_ZWRITEENABLE, dep ? TRUE : FALSE); d->SetRenderState(D3DRS_ZFUNC, D3DCMP_LESSEQUAL);
+    d->SetRenderState(D3DRS_LIGHTING, FALSE); d->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE);
     d->SetRenderState(D3DRS_FOGENABLE, FALSE); d->SetRenderState(D3DRS_CULLMODE, D3DCULL_NONE);
+    if (dep) {   // (the sun-space depth 0 .. 1 as texture coordinate 1, written by the pixel shader)
+        D3DMATRIX tz = {}; tz._31 = 1 / (zf - zn); tz._41 = -zn / (zf - zn); tz._44 = 1;
+        d->SetTransform(D3DTS_TEXTURE1, &tz);
+        d->SetTextureStageState(1, D3DTSS_TEXCOORDINDEX, D3DTSS_TCI_CAMERASPACEPOSITION | 1); d->SetTextureStageState(1, D3DTSS_TEXTURETRANSFORMFLAGS, D3DTTFF_COUNT2);
+        d->SetPixelShader(shPsW[ci]);
+    }
     d->SetRenderState(D3DRS_TEXTUREFACTOR, 0xFF000000);
     d->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_SELECTARG1); d->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_TFACTOR);
     d->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_SELECTARG1); d->SetTextureStageState(0, D3DTSS_ALPHAARG1, D3DTA_TFACTOR);
@@ -6258,6 +6310,7 @@ static void ShadowMask(IDirect3DDevice9* d, float ex, float ey, float ez) {
     // (the buildings near enough: the square plus the longest shadow)
     static std::vector<wl::Vtx> nearT; nearT.clear(); const float R = L * 0.75f + 2500;
     for (size_t i = 0; i + 2 < modelTris.size(); i += 3) { const wl::Vtx& a = modelTris[i]; if (fabsf(a.x - ex) < R && fabsf(a.y - ey) < R) { nearT.push_back(a); nearT.push_back(modelTris[i + 1]); nearT.push_back(modelTris[i + 2]); } }
+    if (dep) d->SetTexture(0, shWhite[ci]);
     if (!nearT.empty()) DrawTris(d, nearT);
     // trees, decorations, monsters and people: their pictures upright, turned to face the sun - their real outline
     float hx = -sy, hy = sx, hl = sqrtf(hx * hx + hy * hy); if (hl > 1e-4f) { hx /= hl; hy /= hl; } else { hx = 1; hy = 0; }
@@ -6275,6 +6328,7 @@ static void ShadowMask(IDirect3DDevice9* d, float ex, float ey, float ez) {
     }
     for (auto& kv : bq) { d->SetTexture(0, kv.first); DrawTris(d, kv.second); }
     d->SetTexture(0, NULL);
+    if (dep) { d->SetPixelShader(NULL); d->SetTextureStageState(1, D3DTSS_TEXCOORDINDEX, 1); d->SetTextureStageState(1, D3DTSS_TEXTURETRANSFORMFLAGS, D3DTTFF_DISABLE); d->SetRenderState(D3DRS_ZFUNC, zf0); }
     // restore
     d->SetRenderTarget(0, rt0); d->SetDepthStencilSurface(ds0); d->SetViewport(&vp0);
     if (rt0) rt0->Release(); if (ds0) ds0->Release(); sf->Release();
@@ -6301,12 +6355,16 @@ static void ShadowGround(IDirect3DDevice9* d, const wl::Mat& V, float ex, float 
     d->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE); d->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_ZERO); d->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_SRCCOLOR);
     d->SetRenderState(D3DRS_ZWRITEENABLE, FALSE); d->SetRenderState(D3DRS_FOGENABLE, FALSE); d->SetRenderState(D3DRS_ALPHATESTENABLE, FALSE); d->SetRenderState(D3DRS_LIGHTING, FALSE);
     d->SetTexture(0, shTex[ci]); d->SetTransform(D3DTS_TEXTURE0, &m);
-    d->SetTextureStageState(0, D3DTSS_TEXCOORDINDEX, D3DTSS_TCI_CAMERASPACEPOSITION); d->SetTextureStageState(0, D3DTSS_TEXTURETRANSFORMFLAGS, D3DTTFF_COUNT2);
+    d->SetTextureStageState(0, D3DTSS_TEXCOORDINDEX, D3DTSS_TCI_CAMERASPACEPOSITION); d->SetTextureStageState(0, D3DTSS_TEXTURETRANSFORMFLAGS, shDepth[ci] ? D3DTTFF_COUNT3 : D3DTTFF_COUNT2);
+    if (shDepth[ci]) {   // (8.77: compared with the depth picture, 3 x 3 texels)
+        float kc[4] = {shK[ci], shTexel, 0.0004f, 0}; d->SetPixelShaderConstantF(0, kc, 1); d->SetPixelShader(shPsR[ci]);
+    }
     d->SetRenderState(D3DRS_TEXTUREFACTOR, D3DCOLOR_ARGB((int)(shK[ci] * 255), 255, 255, 255));
     d->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_BLENDFACTORALPHA); d->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_TEXTURE); d->SetTextureStageState(0, D3DTSS_COLORARG2, D3DTA_TFACTOR);
     d->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP); d->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
-    d->SetSamplerState(0, D3DSAMP_MINFILTER, D3DTEXF_LINEAR); d->SetSamplerState(0, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR);
+    { D3DTEXTUREFILTERTYPE ft = shDepth[ci] ? D3DTEXF_POINT : D3DTEXF_LINEAR; d->SetSamplerState(0, D3DSAMP_MINFILTER, ft); d->SetSamplerState(0, D3DSAMP_MAGFILTER, ft); d->SetSamplerState(0, D3DSAMP_MIPFILTER, D3DTEXF_NONE); }
     drawGround();
+    if (shDepth[ci]) { d->SetPixelShader(NULL); d->SetSamplerState(0, D3DSAMP_MINFILTER, D3DTEXF_LINEAR); d->SetSamplerState(0, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR); d->SetSamplerState(0, D3DSAMP_MIPFILTER, D3DTEXF_LINEAR); }
     d->SetTextureStageState(0, D3DTSS_TEXCOORDINDEX, 0); d->SetTextureStageState(0, D3DTSS_TEXTURETRANSFORMFLAGS, D3DTTFF_DISABLE);
     d->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_MODULATE); d->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_TEXTURE); d->SetTextureStageState(0, D3DTSS_COLORARG2, D3DTA_DIFFUSE);
     d->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_WRAP); d->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_WRAP);

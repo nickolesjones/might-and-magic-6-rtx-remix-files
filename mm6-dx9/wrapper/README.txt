@@ -1,4 +1,4 @@
-MM6 DX9 v8.76 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v8.77 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,14 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+FIXED: SUN SHADOWS (8.77)
+  - The sun shadows were an outline only: a house's shadow went on through hills and out the other side (hard dark
+    shapes on hillsides), and the pictures' blocky outlines lay on the ground. They are depth shadows now: the ground
+    is darker only where something really stands between it and the sun, with soft edges (render log: "Sun shadows:
+    depth shadows"). A card that cannot do it keeps the old shadows; [Display] DepthShadows=0 / SunShadows=0.
+  - RTX Remix's start written to the render log (MM6_DX9.log is off unless MM6_DX9.log.enable exists): whether its
+    d3d9.dll loaded and with which error, and when Settings changed the graphics output.
 
 RTX MODE: STARTING STRAIGHT INTO IT (8.76)
   - launch.exe --rtx starts in RTX mode (RTX Remix), launch.exe --normal in the regular Direct3D 9 mode - the

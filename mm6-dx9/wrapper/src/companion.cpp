@@ -51,6 +51,8 @@ FARPROC RealDDraw(const char* name) {
                 if (cur) GetModuleFileNameA(cur, got, MAX_PATH);
                 Log("RTX Remix: %s %s; d3d9.dll in use: %s; .trex folder %s", rd.c_str(), r ? "loaded" : "NOT found",
                     got[0] ? got : "(none)", GetFileAttributesA((ExeDir() + ".trex").c_str()) != INVALID_FILE_ATTRIBUTES ? "found" : "missing");
+                { void Diag(const char*, ...); Diag("RTX Remix: %s %s (error %lu); d3d9.dll in use: %s; .trex folder %s", rd.c_str(), r ? "loaded" : "NOT loaded", r ? 0ul : GetLastError(),
+                    got[0] ? got : "(none)", GetFileAttributesA((ExeDir() + ".trex").c_str()) != INVALID_FILE_ATTRIBUTES ? "found" : "missing"); }
                 if (cur) GePresent_HookRemix(cur);
             } else if (g_cfg.gpuWorld && GetPrivateProfileIntA("General", "Enhancer", 0, (ExeDir() + "MM6_DX9.ini").c_str()) == 0
                        && GetPrivateProfileIntA("Display", "NoEnhancerWorld", 1, (ExeDir() + "MM6_DX9.ini").c_str()) != 0) {
@@ -66,9 +68,10 @@ FARPROC RealDDraw(const char* name) {
             std::string w = ExeDir() + "dxwrapper.dll";
             if (GetFileAttributesA(w.c_str()) != INVALID_FILE_ATTRIBUTES) {
                 HMODULE m = LoadLibraryA(w.c_str());
+                void Diag(const char*, ...);
                 if (m && GetProcAddress(m, "DirectDrawCreate")) { real = m; dx9Active = 1; Log("DirectDraw -> Direct3D 9 through DxWrapper (%s)", w.c_str()); }
-                else Log("dxwrapper.dll could not be loaded (error %lu) - using Windows' DirectDraw", GetLastError());
-            } else Log("dxwrapper.dll not found - using Windows' DirectDraw");
+                else { Log("dxwrapper.dll could not be loaded (error %lu) - using Windows' DirectDraw", GetLastError()); Diag("PROBLEM: dxwrapper.dll could not be loaded (error %lu) - no Direct3D 9, no RTX Remix", GetLastError()); }
+            } else { Log("dxwrapper.dll not found - using Windows' DirectDraw"); void Diag(const char*, ...); Diag("PROBLEM: dxwrapper.dll not found next to MM6.exe - no Direct3D 9, no RTX Remix"); }
         }
         if (!real) {
             char p[MAX_PATH]; GetSystemDirectoryA(p, MAX_PATH);   // SysWOW64 for this 32-bit process

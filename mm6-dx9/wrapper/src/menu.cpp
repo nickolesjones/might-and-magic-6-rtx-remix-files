@@ -600,6 +600,7 @@ static void AdjustDisplay(int row, int dir) {
     case D_CHARNEW: c.charNew = !c.charNew; break;
     case D_HUDNEW: c.hudNew = !c.hudNew; break;
     case D_DX9: c.dx9Output = c.dx9Output == 2 ? 1 : 2; Cfg_Save();     // Normal (Direct3D 9) or RTX (RTX Remix)
+        { void Diag(const char*, ...); Diag("Graphics output set to %s in Settings - MM6_DX9.ini DirectX9Output=%d now", c.dx9Output == 2 ? "RTX" : "Normal", GetPrivateProfileIntA("General", "DirectX9Output", -1, (ExeDirPath() + "MM6_DX9.ini").c_str())); }
         Log("Graphics output set to %s - written to MM6_DX9.ini [General] DirectX9Output=%d (used from the next start)", c.dx9Output == 2 ? "RTX (RTX Remix)" : "Normal (Direct3D 9)", c.dx9Output); break;
     case D_RESTART:
         if (RestartPending()) RestartNow();
