@@ -1,4 +1,4 @@
-MM6 DX9 v8.79 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v8.80 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -5380,6 +5380,14 @@ BUILDING FROM SOURCE
     src/forward.cpp    pass-through of ddraw.dll's internal exports
     lua/MM6DX9Bridge.lua  MMExtension script for the Graphics tab
     launcher/       launch.exe (embeds bin/ddraw.dll and the bridge script)
+==== v8.80 - Settings from the game menu works ====
+- The game menu's Settings button opens MM6 DX9's settings in the new look, drawn into the
+  game's own picture. Opening it also paused MM6, and a paused MM6 stops drawing - so the
+  picture froze and the settings never appeared. The game menu has the game stopped already;
+  no pause there now. Closing the settings goes back to the game menu.
+- The settings' backdrop is made on its own, sharing nothing with the title and new game
+  screens (those were changed from two threads at once before - a possible crash).
+
 ==== v8.79 - clicking Settings no longer freezes and crashes ====
 - Opening a menu pauses MM6 by telling it its window went to the background. In Direct3D 9
   mode that message also reached DxWrapper, which threw away its Direct3D device exactly as on

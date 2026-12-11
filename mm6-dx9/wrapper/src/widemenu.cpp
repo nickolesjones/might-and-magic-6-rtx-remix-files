@@ -2384,5 +2384,31 @@ const uint32_t* WideMenu_Waiting(int W, int H, const char* text) {
 
 // 8.53: the marble wall for MM6 DX9's settings screen (menu.cpp), the same as these screens'
 // 8.78: the settings' backdrop in the new look - the new game screen's (the title painting, softened and darkened)
-bool WideMenu_ModernBg(uint32_t* dst, int W, int H) { if (!dst || W < 8 || H < 8) return false; if (W != stW || H != stH || stBg.empty()) { auto keep = ttlB; StoryLayout(W, H); ttlB = keep; } if (stBg.size() != (size_t)W * H) return false; memcpy(dst, stBg.data(), (size_t)W * H * 4); return true; }
+bool WideMenu_ModernBg(uint32_t* dst, int W, int H) {   // (8.80: its own picture - drawn on the menu's thread, nothing shared with the game's screens)
+    if (!dst || W < 8 || H < 8) return false;
+    static std::vector<uint32_t> cache; static int cW = 0, cH = 0;
+    if (cW != W || cH != H || cache.size() != (size_t)W * H) {
+        if (!ttl::art[0].tried) ttl::Load(0);
+        if (!ttl::art[0].ok || ttl::art[0].px.size() < 1920u * 1080u) return false;
+        const int SW = 1920, LW = 240, LH = 135; std::vector<float> sm(LW * LH * 3, 0), t2(LW * LH * 3);
+        const uint32_t* P = ttl::art[0].px.data();
+        for (int y = 0; y < LH; y++) for (int x = 0; x < LW; x++) { float r = 0, g = 0, b = 0;
+            for (int j = 0; j < 8; j++) for (int i = 0; i < 8; i++) { uint32_t c = P[(size_t)(y * 8 + j) * SW + x * 8 + i]; r += (c >> 16) & 255; g += (c >> 8) & 255; b += c & 255; }
+            float* o = &sm[(y * LW + x) * 3]; o[0] = r / 64; o[1] = g / 64; o[2] = b / 64; }
+        for (int pass = 0; pass < 3; pass++) { for (int y = 0; y < LH; y++) for (int x = 0; x < LW; x++) for (int c = 0; c < 3; c++) { float a = 0; int n = 0;
+                for (int dy = -2; dy <= 2; dy++) for (int dx = -2; dx <= 2; dx++) { int X = std::max(0, std::min(LW - 1, x + dx)), Y = std::max(0, std::min(LH - 1, y + dy)); a += sm[(Y * LW + X) * 3 + c]; n++; }
+                t2[(y * LW + x) * 3 + c] = a / n; } sm.swap(t2); }
+        cache.assign((size_t)W * H, 0xFF0C0A08u);
+        double sc = std::max((double)W / LW, (double)H / LH), ox = (W - LW * sc) / 2, oy = (H - LH * sc) / 2;
+        for (int Y = 0; Y < H; Y++) { double fy = (Y + 0.5 - oy) / sc - 0.5; int y0 = std::max(0, std::min(LH - 1, (int)floor(fy))), y1 = std::min(LH - 1, y0 + 1); double ay = std::max(0.0, std::min(1.0, fy - floor(fy)));
+            for (int X = 0; X < W; X++) { double fx = (X + 0.5 - ox) / sc - 0.5; int x0 = std::max(0, std::min(LW - 1, (int)floor(fx))), x1 = std::min(LW - 1, x0 + 1); double ax = std::max(0.0, std::min(1.0, fx - floor(fx)));
+                double nx = (X - W * 0.5) / (W * 0.5), ny = (Y - H * 0.5) / (H * 0.5), vig = 0.42 * (1 - 0.35 * (nx * nx + ny * ny) * 0.5);
+                uint32_t o = 0xFF000000u;
+                for (int c = 0; c < 3; c++) { double v = sm[(y0 * LW + x0) * 3 + c] * (1 - ax) * (1 - ay) + sm[(y0 * LW + x1) * 3 + c] * ax * (1 - ay) + sm[(y1 * LW + x0) * 3 + c] * (1 - ax) * ay + sm[(y1 * LW + x1) * 3 + c] * ax * ay;
+                    o |= (uint32_t)std::min(255.0, v * vig) << (16 - 8 * c); }
+                cache[(size_t)Y * W + X] = o; } }
+        cW = W; cH = H;
+    }
+    memcpy(dst, cache.data(), (size_t)W * H * 4); return true;
+}
 bool WideMenu_Marble(uint32_t* dst, int W, int H) { if (!dst || W < 8 || H < 8) return false; MakeBg(W, H); memcpy(dst, bg.data(), (size_t)W * H * 4); return true; }

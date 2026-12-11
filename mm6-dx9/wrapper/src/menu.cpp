@@ -301,7 +301,14 @@ static void RevertResolution(const char* why) {
 }
 
 void Menu_Open() { settingsFromPause = false; marble = false; OpenScreen(SCR_SETTINGS); }
-void Menu_OpenWideSettings() { settingsFromPause = false; marble = true; tab = TAB_DISPLAY; sel = 0; scroll = 0; OpenScreen(SCR_SETTINGS); }
+// 8.80: the settings from the game menu are drawn into MM6's own picture (as the character screen) - so MM6 must go on
+//  drawing: no pause (the pause made MM6 stop drawing - the picture froze with the settings never shown; the game menu
+//  has the game stopped already). Back to the game menu when closed.
+void Menu_OpenWideSettings() {
+    settingsFromPause = false; marble = true; tab = TAB_DISPLAY; sel = 0; scroll = 0;
+    g_menuNoPause = true; OpenScreen(SCR_SETTINGS); g_menuNoPause = false;
+    Diag("Settings opened from the game menu (drawn into the game's picture, %s)", EnhTab() ? "World & effects: MM6 DX9's own" : "World & effects: the Enhancer's");
+}
 void Menu_OpenPause() { pauseSel = 0; OpenScreen(SCR_PAUSE); }
 
 void Menu_Close() {
