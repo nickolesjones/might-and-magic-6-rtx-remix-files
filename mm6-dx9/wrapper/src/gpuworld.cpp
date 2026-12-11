@@ -465,10 +465,11 @@ void GpuWorld_PasteShot(int32_t buf, int32_t w, int32_t h, int32_t pitch) {
     ShotLock(false);
 }
 int BedVBRefs(IDirect3DDevice9* d);
-int GpuWorld_HeldRefs(IDirect3DDevice9* d) { return (d == ctxMain.m_texDev ? ctxMain.m_texRefs + (ctxMain.m_outVB ? 1 : 0) + (ctxMain.m_inVB ? 1 : 0) : 0) + ShotRefs(d) + (d ? BedVBRefs(d) : 0); }
+namespace fx { static void ShadowRelease(IDirect3DDevice9* d); static int ShadowRefs(IDirect3DDevice9* d); }
+int GpuWorld_HeldRefs(IDirect3DDevice9* d) { return (d == ctxMain.m_texDev ? ctxMain.m_texRefs + (ctxMain.m_outVB ? 1 : 0) + (ctxMain.m_inVB ? 1 : 0) : 0) + ShotRefs(d) + (d ? BedVBRefs(d) : 0) + fx::ShadowRefs(d); }
 static void SkyCubeReleaseFor(IDirect3DDevice9* d);
 void GpuWorld_ReleaseFor(IDirect3DDevice9* d) {
-    SkyCubeReleaseFor(d);
+    SkyCubeReleaseFor(d); fx::ShadowRelease(d);
     if (d == shotDev) GpuWorld_ReleaseShot();
     if (d == ctxMain.m_texDev) { Ctx* o = C; C = &ctxMain; texDev = nullptr; ReleaseAll(); C = o; }
 }
@@ -2735,7 +2736,10 @@ bool Gfx_Shore(float& seaD, float& seaX, float& seaY, float& rivD, float& rivX, 
     return true;
 }
 namespace o3 { extern std::set<uint64_t> hiddenFacets; void PlanMapModels(uint32_t models, int nm); }
+static std::set<int> terrainTex;                                         // (8.58: the ground's pictures - what the sun shadows fall on)
+static std::map<std::string, obj3d::Group> g_o3geo;                     // (8.58: the 3D objects' shapes, for their shadows too)
 static void BuildOutdoor(wl::Geo& g) {
+    terrainTex.clear();
     g.Clear(); shoreQ.clear(); nearWater.clear();
     uint32_t hm = Rd<uint32_t>(mm::OUTDOOR + 180), tm = Rd<uint32_t>(mm::OUTDOOR + 184);
     int16_t offs[4]; for (int i = 0; i < 4; i++) offs[i] = Rd<int16_t>(mm::OUTDOOR + 162 + 4 * i);
@@ -2748,7 +2752,7 @@ static void BuildOutdoor(wl::Geo& g) {
             if (Get<uint16_t>(t + 24) & 0x40) return -1;                // NoDraw
             int b = TileBmp(t);
             g_groundUp = !(Get<uint16_t>(t + 24) & 0x02);                // (7.11: a ground tile - made real when loaded; not the water)
-            Tex* bt = BitmapTex(b); g_groundUp = false;
+            Tex* bt = BitmapTex(b); g_groundUp = false; if (bt) terrainTex.insert(b);
             return bt ? b : -1;
         });
     if (tileFixed) Diag("GPU world: %d of %d ground tiles had another picture's number - taken by their own names: %s", tileFixed, tileChecked, tileFixEx.c_str());
@@ -4957,7 +4961,7 @@ static void DrawTrees(IDirect3DDevice9* d, const std::vector<Bill>& bl) {
 static bool TexSizeOf(const std::string& n, double& w, double& h) { Tex* t = NamedTex(n.c_str()); if (!t || t->uw <= 0 || t->uh <= 0) return false; w = t->uw; h = t->uh; return true; }
 static void DrawObjects3D(IDirect3DDevice9* d) {
     if (o3::places.empty() && o3::mapPlaces.empty()) return;
-    static std::map<std::string, obj3d::Group> geo; static std::map<std::string, std::vector<wl::Vtx>> vtx; static uint64_t sig = 0;
+    std::map<std::string, obj3d::Group>& geo = g_o3geo; static std::map<std::string, std::vector<wl::Vtx>> vtx; static uint64_t sig = 0;
     uint64_t h = 1469598103934665603ull;
     for (auto& p : o3::places) { float k[7] = {p.x, p.y, p.z, (float)p.q, p.nx, p.ny, (float)p.arm}; const uint8_t* b = (const uint8_t*)k; for (int j = 0; j < 28; j++) { h ^= b[j]; h *= 1099511628211ull; } h ^= (uintptr_t)p.k; }
     for (auto& p : o3::mapPlaces) { float k[4] = {p.x, p.y, p.z, (float)p.q}; const uint8_t* b = (const uint8_t*)k; for (int j = 0; j < 16; j++) { h ^= b[j]; h *= 1099511628211ull; } h ^= (uintptr_t)p.k * 3; h ^= (uintptr_t)p.opt.models * 7 + p.opt.skip.size() * 131 + p.opt.subst.size() * 17; h *= 1099511628211ull; for (auto& kv : p.opt.subst) for (char ch : kv.second) { h ^= (uint8_t)ch; h *= 1099511628211ull; } }
@@ -6106,6 +6110,195 @@ static void FireLights(IDirect3DDevice9* d, float ex, float ey, float yaw) {
     d->SetRenderState(D3DRS_TEXTUREFACTOR, D3DCOLOR_ARGB(255, (int)(120 * dark), (int)(66 * dark), (int)(26 * dark))); DrawTris(d, ground);
     d->SetRenderState(D3DRS_TEXTUREFACTOR, D3DCOLOR_ARGB(255, (int)(150 * dark), (int)(90 * dark), (int)(40 * dark))); DrawTris(d, halo);
     if (!sparks.empty()) { d->SetRenderState(D3DRS_TEXTUREFACTOR, D3DCOLOR_ARGB(255, 255, (int)(170 * std::max(0.4f, dark)), 70)); DrawTris(d, sparks); }
+    Restore(d, sv);
+}
+// ---- 8.58: sun shadows (the Enhancer's experimental 46_ModelShadows): a shadow picture made from the sun each frame -
+//  the buildings, the 3D objects, trees and other decorations by their real outline, monsters and people - looking
+//  straight down the sunlight over 9000 units around you, then laid on the ground (only the ground: a house does not
+//  darken its own sunny side). None at night; faint under clouds, in fog or rain. [Display] SunShadows.
+static IDirect3DTexture9* shTex[2] = {}; static IDirect3DDevice9* shDev[2] = {}; static D3DMATRIX shM[2]; static float shK[2] = {}; static bool shOk[2] = {};
+static int ShadowRefs(IDirect3DDevice9* d) { int n = 0; for (int i = 0; i < 2; i++) if (d && shDev[i] == d && shTex[i]) n++; return n; }
+static void ShadowRelease(IDirect3DDevice9* d) { for (int i = 0; i < 2; i++) if (shDev[i] == d) { if (shTex[i]) shTex[i]->Release(); shTex[i] = nullptr; shDev[i] = nullptr; shOk[i] = false; } }
+static std::vector<wl::Vtx> modelTris; static uint32_t modelSig = 0; static size_t o3Count = 0;
+static void BuildModelTris() {
+    int nm = Rd<int32_t>(mm::OUTDOOR + 176); uint32_t mp = Rd<uint32_t>(mm::OUTDOOR + 216);
+    uint32_t sig = mp ^ (uint32_t)nm * 2654435761u ^ (uint32_t)o3::hiddenFacets.size() * 31;
+    size_t o3n = 0; for (auto& g : g_o3geo) o3n += g.second.v.size();
+    if (sig == modelSig && o3n == o3Count) return; modelSig = sig; o3Count = o3n; modelTris.clear();
+    if (nm > 0 && nm < 2000 && Readable((void*)(uintptr_t)mp, (size_t)nm * 0xBC))
+        for (int mi = 0; mi < nm; mi++) {
+            const uint8_t* b = (const uint8_t*)(uintptr_t)mp + (size_t)mi * 0xBC;
+            int nv = Get<int32_t>(b + 0x44), nf = Get<int32_t>(b + 0x4C); uint32_t vp = Get<uint32_t>(b + 0x48), fp = Get<uint32_t>(b + 0x54);
+            if (nv <= 0 || nf <= 0 || nv > 10000 || nf > 10000 || !Readable((void*)(uintptr_t)vp, (size_t)nv * 12) || !Readable((void*)(uintptr_t)fp, (size_t)nf * 0x134)) continue;
+            const int32_t* Vv = (const int32_t*)(uintptr_t)vp;
+            for (int fi = 0; fi < nf; fi++) {
+                const uint8_t* f = (const uint8_t*)(uintptr_t)fp + (size_t)fi * 0x134;
+                if (o3::hiddenFacets.count((uint64_t)mi << 16 | (uint32_t)fi) || (Get<uint32_t>(f + 0x1C) & 0x2001)) continue;
+                int n = f[0x12E]; if (n < 3 || n > 20) continue;
+                int v0 = Get<int16_t>(f + 0x20); if (v0 < 0 || v0 >= nv) continue;
+                for (int k = 1; k + 1 < n; k++) { int a = Get<int16_t>(f + 0x20 + 2 * k), c = Get<int16_t>(f + 0x20 + 2 * (k + 1)); if (a < 0 || c < 0 || a >= nv || c >= nv) continue;
+                    for (int vi : {v0, a, c}) modelTris.push_back(wl::Vtx((float)Vv[vi * 3], (float)Vv[vi * 3 + 1], (float)Vv[vi * 3 + 2], 0, 0)); }
+            }
+        }
+    for (auto& g : g_o3geo) for (auto& t : g.second.v) modelTris.push_back(wl::Vtx(t.x, t.y, t.z, 0, 0));
+}
+static void ShadowMask(IDirect3DDevice9* d, float ex, float ey, float ez) {
+    int ci = C == &ctxMain ? 0 : 1; shOk[ci] = false;
+    if (!DxIni("SunShadows", 1)) return;
+    float sx, sy, sz; SunDir(sx, sy, sz); if (sz < 0.06f) return;
+    float k = std::min(1.0f, (sz - 0.06f) / 0.15f) * (1 - 0.8f * std::min(1.0f, wx::cur.cloud * 1.1f)) * (1 - std::min(0.8f, wx::cur.rain * 2));
+    if (k < 0.04f) return;
+    const int RS = 2048; const float L = 9000;
+    if (shDev[ci] != d || !shTex[ci]) { ShadowRelease(shDev[ci]); shDev[ci] = d;
+        if (FAILED(d->CreateTexture(RS, RS, 1, D3DUSAGE_RENDERTARGET, D3DFMT_X8R8G8B8, D3DPOOL_DEFAULT, &shTex[ci], NULL))) { shTex[ci] = nullptr; static int said = 0; if (!said++) Diag("Sun shadows: no picture for them on this device"); return; } }
+    BuildModelTris();
+    // the sun's camera: straight down the sunlight onto a square around the eye
+    double gz; float cz = o3::GroundAt(ex, ey, gz) ? (float)gz : ez;
+    float yawS = atan2f(-sy, -sx), pitchS = asinf(std::max(-1.0f, std::min(1.0f, -sz)));
+    wl::Mat Vs = wl::ViewMatrix(ex + sx * 30000, ey + sy * 30000, cz + sz * 30000, yawS, pitchS);
+    wl::Mat Ps = {}; float zn = 1000, zf = 70000; Ps.m[0][0] = 2 / L; Ps.m[1][1] = 2 / L; Ps.m[2][2] = 1 / (zf - zn); Ps.m[3][2] = -zn / (zf - zn); Ps.m[3][3] = 1;
+    IDirect3DSurface9 *rt0 = nullptr, *ds0 = nullptr, *sf = nullptr; D3DVIEWPORT9 vp0; d->GetViewport(&vp0);
+    if (FAILED(shTex[ci]->GetSurfaceLevel(0, &sf))) return;
+    d->GetRenderTarget(0, &rt0); d->GetDepthStencilSurface(&ds0);
+    D3DMATRIX w0, v0, p0; d->GetTransform(D3DTS_WORLD, &w0); d->GetTransform(D3DTS_VIEW, &v0); d->GetTransform(D3DTS_PROJECTION, &p0);
+    DWORD rs[8]; d->GetRenderState(D3DRS_ZENABLE, &rs[0]); d->GetRenderState(D3DRS_LIGHTING, &rs[1]); d->GetRenderState(D3DRS_ALPHABLENDENABLE, &rs[2]); d->GetRenderState(D3DRS_FOGENABLE, &rs[3]);
+    d->GetRenderState(D3DRS_CULLMODE, &rs[4]); d->GetRenderState(D3DRS_ALPHATESTENABLE, &rs[5]); d->GetRenderState(D3DRS_ZWRITEENABLE, &rs[6]); d->GetRenderState(D3DRS_TEXTUREFACTOR, &rs[7]);
+    d->SetRenderTarget(0, sf); d->SetDepthStencilSurface(NULL);
+    D3DVIEWPORT9 vp = {0, 0, (DWORD)RS, (DWORD)RS, 0, 1}; d->SetViewport(&vp);
+    d->Clear(0, NULL, D3DCLEAR_TARGET, 0xFFFFFFFF, 1, 0);
+    D3DMATRIX I = {}; I._11 = I._22 = I._33 = I._44 = 1; d->SetTransform(D3DTS_WORLD, &I); SetMat(d, D3DTS_VIEW, Vs); SetMat(d, D3DTS_PROJECTION, Ps);
+    d->SetRenderState(D3DRS_ZENABLE, D3DZB_FALSE); d->SetRenderState(D3DRS_ZWRITEENABLE, FALSE); d->SetRenderState(D3DRS_LIGHTING, FALSE); d->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE);
+    d->SetRenderState(D3DRS_FOGENABLE, FALSE); d->SetRenderState(D3DRS_CULLMODE, D3DCULL_NONE);
+    d->SetRenderState(D3DRS_TEXTUREFACTOR, 0xFF000000);
+    d->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_SELECTARG1); d->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_TFACTOR);
+    d->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_SELECTARG1); d->SetTextureStageState(0, D3DTSS_ALPHAARG1, D3DTA_TFACTOR);
+    d->SetFVF(D3DFVF_XYZ | D3DFVF_NORMAL | D3DFVF_TEX1); d->SetTexture(0, NULL); d->SetRenderState(D3DRS_ALPHATESTENABLE, FALSE);
+    // (the buildings near enough: the square plus the longest shadow)
+    static std::vector<wl::Vtx> nearT; nearT.clear(); const float R = L * 0.75f + 2500;
+    for (size_t i = 0; i + 2 < modelTris.size(); i += 3) { const wl::Vtx& a = modelTris[i]; if (fabsf(a.x - ex) < R && fabsf(a.y - ey) < R) { nearT.push_back(a); nearT.push_back(modelTris[i + 1]); nearT.push_back(modelTris[i + 2]); } }
+    if (!nearT.empty()) DrawTris(d, nearT);
+    // trees, decorations, monsters and people: their pictures upright, turned to face the sun - their real outline
+    float hx = -sy, hy = sx, hl = sqrtf(hx * hx + hy * hy); if (hl > 1e-4f) { hx /= hl; hy /= hl; } else { hx = 1; hy = 0; }
+    d->SetRenderState(D3DRS_ALPHATESTENABLE, TRUE); d->SetRenderState(D3DRS_ALPHAREF, 0x80); d->SetRenderState(D3DRS_ALPHAFUNC, D3DCMP_GREATEREQUAL);
+    d->SetTextureStageState(0, D3DTSS_ALPHAARG1, D3DTA_TEXTURE);
+    d->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP); d->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
+    std::map<IDirect3DTexture9*, std::vector<wl::Vtx>> bq;
+    for (const Bill& b : bills) {
+        int kind = b.pid & 7; if (!b.t || !b.t->t || b.o3d || (kind != 5 && kind != 3) || b.lying) continue;
+        if (fabsf(b.x - ex) > R || fabsf(b.y - ey) > R) continue;
+        float w = b.w * 0.5f, u0 = b.mirror ? 1.0f : 0.0f, u1 = 1 - u0;
+        auto& o = bq[b.t->t];
+        wl::Vtx a(b.x - hx * w, b.y - hy * w, b.z + b.h, u0, 0), c(b.x + hx * w, b.y + hy * w, b.z + b.h, u1, 0), e(b.x + hx * w, b.y + hy * w, b.z, u1, 1), g(b.x - hx * w, b.y - hy * w, b.z, u0, 1);
+        o.push_back(a); o.push_back(c); o.push_back(e); o.push_back(a); o.push_back(e); o.push_back(g);
+    }
+    for (auto& kv : bq) { d->SetTexture(0, kv.first); DrawTris(d, kv.second); }
+    d->SetTexture(0, NULL);
+    // restore
+    d->SetRenderTarget(0, rt0); d->SetDepthStencilSurface(ds0); d->SetViewport(&vp0);
+    if (rt0) rt0->Release(); if (ds0) ds0->Release(); sf->Release();
+    d->SetTransform(D3DTS_WORLD, &w0); d->SetTransform(D3DTS_VIEW, &v0); d->SetTransform(D3DTS_PROJECTION, &p0);
+    d->SetRenderState(D3DRS_ZENABLE, rs[0]); d->SetRenderState(D3DRS_LIGHTING, rs[1]); d->SetRenderState(D3DRS_ALPHABLENDENABLE, rs[2]); d->SetRenderState(D3DRS_FOGENABLE, rs[3]);
+    d->SetRenderState(D3DRS_CULLMODE, rs[4]); d->SetRenderState(D3DRS_ALPHATESTENABLE, rs[5]); d->SetRenderState(D3DRS_ZWRITEENABLE, rs[6]); d->SetRenderState(D3DRS_TEXTUREFACTOR, rs[7]);
+    d->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_MODULATE); d->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_TEXTURE); d->SetTextureStageState(0, D3DTSS_COLORARG2, D3DTA_DIFFUSE);
+    d->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_SELECTARG1); d->SetTextureStageState(0, D3DTSS_ALPHAARG1, D3DTA_TEXTURE);
+    d->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_WRAP); d->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_WRAP);
+    // the world -> the shadow picture's coordinates (orthographic: no divide)
+    D3DMATRIX T = {}; T._11 = 0.5f; T._22 = -0.5f; T._41 = 0.5f + 0.5f / RS; T._42 = 0.5f + 0.5f / RS; T._33 = 1; T._44 = 1;
+    wl::Mat VP = {}; for (int i = 0; i < 4; i++) for (int j = 0; j < 4; j++) { float s2 = 0; for (int q = 0; q < 4; q++) s2 += Vs.m[i][q] * Ps.m[q][j]; VP.m[i][j] = s2; }
+    for (int i = 0; i < 4; i++) for (int j = 0; j < 4; j++) { float s2 = 0; for (int q = 0; q < 4; q++) s2 += VP.m[i][q] * (&T._11)[q * 4 + j]; (&shM[ci]._11)[i * 4 + j] = s2; }
+    shK[ci] = k * 0.62f; shOk[ci] = true;
+}
+// the shadows laid on the ground: the ground drawn again, multiplied by the shadow picture (camera space -> the world -> it)
+static void ShadowGround(IDirect3DDevice9* d, const wl::Mat& V, float ex, float ey, float ez, const std::function<void()>& drawGround) {
+    int ci = C == &ctxMain ? 0 : 1; if (!shOk[ci] || !shTex[ci]) return;
+    D3DMATRIX inv = {}; for (int i = 0; i < 3; i++) for (int j = 0; j < 3; j++) (&inv._11)[i * 4 + j] = V.m[j][i];
+    inv._41 = ex; inv._42 = ey; inv._43 = ez; inv._44 = 1;
+    D3DMATRIX m = {}; for (int i = 0; i < 4; i++) for (int j = 0; j < 4; j++) { float s2 = 0; for (int q = 0; q < 4; q++) s2 += (&inv._11)[i * 4 + q] * (&shM[ci]._11)[q * 4 + j]; (&m._11)[i * 4 + j] = s2; }
+    DWORD ab, sb, db, zw, fog, at, lt; d->GetRenderState(D3DRS_ALPHABLENDENABLE, &ab); d->GetRenderState(D3DRS_SRCBLEND, &sb); d->GetRenderState(D3DRS_DESTBLEND, &db); d->GetRenderState(D3DRS_ZWRITEENABLE, &zw);
+    d->GetRenderState(D3DRS_FOGENABLE, &fog); d->GetRenderState(D3DRS_ALPHATESTENABLE, &at); d->GetRenderState(D3DRS_LIGHTING, &lt);
+    d->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE); d->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_ZERO); d->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_SRCCOLOR);
+    d->SetRenderState(D3DRS_ZWRITEENABLE, FALSE); d->SetRenderState(D3DRS_FOGENABLE, FALSE); d->SetRenderState(D3DRS_ALPHATESTENABLE, FALSE); d->SetRenderState(D3DRS_LIGHTING, FALSE);
+    d->SetTexture(0, shTex[ci]); d->SetTransform(D3DTS_TEXTURE0, &m);
+    d->SetTextureStageState(0, D3DTSS_TEXCOORDINDEX, D3DTSS_TCI_CAMERASPACEPOSITION); d->SetTextureStageState(0, D3DTSS_TEXTURETRANSFORMFLAGS, D3DTTFF_COUNT2);
+    d->SetRenderState(D3DRS_TEXTUREFACTOR, D3DCOLOR_ARGB((int)(shK[ci] * 255), 255, 255, 255));
+    d->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_BLENDFACTORALPHA); d->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_TEXTURE); d->SetTextureStageState(0, D3DTSS_COLORARG2, D3DTA_TFACTOR);
+    d->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP); d->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
+    d->SetSamplerState(0, D3DSAMP_MINFILTER, D3DTEXF_LINEAR); d->SetSamplerState(0, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR);
+    drawGround();
+    d->SetTextureStageState(0, D3DTSS_TEXCOORDINDEX, 0); d->SetTextureStageState(0, D3DTSS_TEXTURETRANSFORMFLAGS, D3DTTFF_DISABLE);
+    d->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_MODULATE); d->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_TEXTURE); d->SetTextureStageState(0, D3DTSS_COLORARG2, D3DTA_DIFFUSE);
+    d->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_WRAP); d->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_WRAP);
+    d->SetRenderState(D3DRS_ALPHABLENDENABLE, ab); d->SetRenderState(D3DRS_SRCBLEND, sb); d->SetRenderState(D3DRS_DESTBLEND, db); d->SetRenderState(D3DRS_ZWRITEENABLE, zw);
+    d->SetRenderState(D3DRS_FOGENABLE, fog); d->SetRenderState(D3DRS_ALPHATESTENABLE, at); d->SetRenderState(D3DRS_LIGHTING, lt);
+    static DWORD said = 0; if (GetTickCount() - said > 20000) { said = GetTickCount(); Diag("Sun shadows: %u building / object triangles and the decorations near you cast them (strength %.2f)", (unsigned)modelTris.size(), shK[ci]); }
+}
+
+// ---- 8.58: splashes on the water (the Enhancer's 13_WaterSplashes): rings where raindrops hit the water around you,
+//  and a splash - a ring and a spray of drops - where something falls into it (an arrow, a spell, a dropped item)
+struct Ring { float x, y, z, t, life, size; };
+struct Drop { float x, y, z, vx, vy, vz, t; };
+static std::vector<Ring> rings; static std::vector<Drop> drops; static std::map<int, float> objZ; static DWORD splLast = 0;
+static Tex* RingTex() {
+    return GenTex("fx:ring", 64, 64, [](int x, int y) { float dx = (x + 0.5f) / 32 - 1, dy = (y + 0.5f) / 32 - 1, r = sqrtf(dx * dx + dy * dy);
+        float a = std::max(0.0f, 1 - fabsf(r - 0.82f) / 0.14f); a *= a; return (uint32_t)(a * 255) << 24 | 0xFFFFFFu; });
+}
+static void Splashes(IDirect3DDevice9* d, float ex, float ey, float yaw) {
+    if (!DxIni("WaterSplashes", 1)) return;
+    const uint8_t* kd = ShoreKinds(); if (!kd) return;
+    DWORD now = GetTickCount(); float dt = splLast ? std::min(0.1f, (now - splLast) / 1000.0f) : 0; splLast = now;
+    {                                                                     // (moved on by the time passed - twice in a frame is no faster)
+        float rain = wx::cur.rain;
+        if (rain > 0.05f && dt > 0) {
+            float want = rain * 260 * dt * 10;
+            for (int i = 0; i < (int)want + ((Hf(now) < want - (int)want) ? 1 : 0) && rings.size() < 400; i++) {
+                float a = Hf(now * 7 + i) * 6.28f, r = sqrtf(Hf(now * 13 + i * 3)) * 2200, x = ex + cosf(a) * r, y = ey + sinf(a) * r;
+                if (wild::KindAt(kd, x, y) <= 0) continue;
+                rings.push_back({x, y, wild::WaterZ(x, y) + 2, 0, 0.6f + Hf(i + now) * 0.4f, 10 + Hf(i * 5 + now) * 14});
+            }
+        }
+        // something falling into the water: an object's height crossing the water from above
+        int no = Rd<int32_t>(mm::OBJECTS_N);
+        if (no > 0 && no <= 1000 && Readable((void*)(uintptr_t)mm::OBJECTS, (size_t)no * 0x64)) {
+            std::map<int, float> nz;
+            for (int i = 0; i < no; i++) {
+                const uint8_t* o = (const uint8_t*)(uintptr_t)mm::OBJECTS + (size_t)i * 0x64;
+                if (Get<int16_t>(o) == 0 || (Get<uint16_t>(o + 0x1A) & 0x200)) continue;
+                float x = (float)Get<int32_t>(o + 4), y = (float)Get<int32_t>(o + 8), z = (float)Get<int32_t>(o + 12);
+                if (fabsf(x - ex) > 6000 || fabsf(y - ey) > 6000 || wild::KindAt(kd, x, y) <= 0) continue;
+                float wz = wild::WaterZ(x, y); nz[i] = z;
+                auto it = objZ.find(i);
+                if (it != objZ.end() && it->second > wz + 15 && z <= wz + 15) {
+                    rings.push_back({x, y, wz + 2, 0, 1.1f, 55}); rings.push_back({x, y, wz + 2, -0.15f, 1.3f, 85});
+                    for (int k = 0; k < 14; k++) { float a = Hf(i * 31 + k + now) * 6.28f, sp = 60 + Hf(k * 7 + now) * 120; drops.push_back({x, y, wz + 4, cosf(a) * sp, sinf(a) * sp, 220 + Hf(k + i + now) * 220, 0}); }
+                }
+            }
+            objZ.swap(nz);
+        }
+        for (auto& r : rings) r.t += dt;
+        rings.erase(std::remove_if(rings.begin(), rings.end(), [](const Ring& r) { return r.t > r.life; }), rings.end());
+        for (auto& p : drops) { p.t += dt; p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt; p.vz -= 900 * dt; }
+        drops.erase(std::remove_if(drops.begin(), drops.end(), [](const Drop& p) { return p.t > 0.9f; }), drops.end());
+    }
+    if (rings.empty() && drops.empty()) return;
+    Tex* rt = RingTex(); Tex* dot = Dot(); if (!rt || !dot) return;
+    std::vector<wl::Vtx> rv[4], dv;
+    for (const Ring& r : rings) {
+        if (r.t < 0) continue;
+        float f = r.t / r.life, s = r.size * (0.25f + 0.75f * f); int b = std::min(3, (int)((1 - f) * 4));
+        wl::Vtx q[4] = {wl::Vtx(r.x - s, r.y - s, r.z, 0, 0), wl::Vtx(r.x + s, r.y - s, r.z, 1, 0), wl::Vtx(r.x + s, r.y + s, r.z, 1, 1), wl::Vtx(r.x - s, r.y + s, r.z, 0, 1)};
+        for (auto& p : q) { p.nx = 0; p.ny = 0; p.nz = 1; }
+        auto& o = rv[b]; o.push_back(q[0]); o.push_back(q[1]); o.push_back(q[2]); o.push_back(q[0]); o.push_back(q[2]); o.push_back(q[3]);
+    }
+    float rx = sinf(yaw), ry = -cosf(yaw);
+    for (const Drop& p : drops) { float s = 3.2f; wl::Vtx q[4] = {wl::Vtx(p.x - rx * s, p.y - ry * s, p.z + s, 0, 0), wl::Vtx(p.x + rx * s, p.y + ry * s, p.z + s, 1, 0), wl::Vtx(p.x + rx * s, p.y + ry * s, p.z - s, 1, 1), wl::Vtx(p.x - rx * s, p.y - ry * s, p.z - s, 0, 1)};
+        for (auto& v : q) { v.nx = -cosf(yaw); v.ny = -sinf(yaw); v.nz = 0; } dv.push_back(q[0]); dv.push_back(q[1]); dv.push_back(q[2]); dv.push_back(q[0]); dv.push_back(q[2]); dv.push_back(q[3]); }
+    DWORD sv[8]; RegularStates(d, sv);
+    d->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA); d->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
+    d->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_SELECTARG1); d->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_MODULATE); d->SetTextureStageState(0, D3DTSS_ALPHAARG1, D3DTA_TEXTURE); d->SetTextureStageState(0, D3DTSS_ALPHAARG2, D3DTA_TFACTOR);
+    d->SetTexture(0, rt->t);
+    for (int b = 0; b < 4; b++) if (!rv[b].empty()) { d->SetRenderState(D3DRS_TEXTUREFACTOR, D3DCOLOR_ARGB((int)(255 * (0.18f + 0.2f * b)), 255, 255, 255)); DrawTris(d, rv[b]); }
+    if (!dv.empty()) { d->SetTexture(0, dot->t); d->SetRenderState(D3DRS_TEXTUREFACTOR, D3DCOLOR_ARGB(200, 255, 255, 255)); DrawTris(d, dv); }
+    d->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_SELECTARG1);
     Restore(d, sv);
 }
 }  // namespace fx
@@ -8416,6 +8609,8 @@ static bool DrawImpl(IDirect3DDevice9* d, int vx, int vy, int vw, int vh, int fw
         // 6.07: the textures repeat (the sky left V clamped: every wall whose texture repeats downwards showed its
         // last row smeared into stripes below the first repeat)
         d->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_WRAP); d->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_WRAP);
+        if (skyPassMode != 1 && !shotPass && ((C == &ctxMain && !drawLit) || regPass)) fx::ShadowMask(d, ex, ey, ez);   // (8.58: the sun's shadow picture)
+        else { int ci = C == &ctxMain ? 0 : 1; fx::shOk[ci] = false; }
         if (outVB) {
             d->SetStreamSource(0, outVB, 0, sizeof(wl::Vtx));
             for (auto& r : outRanges) {
@@ -8508,6 +8703,14 @@ static bool DrawImpl(IDirect3DDevice9* d, int vx, int vy, int vw, int vh, int fw
                     for (auto& r : outRanges) {
                         if ((r.first >> 20) != 0 || r.first == waterTexId) continue;
                         Tex* t = BitmapTex(r.first & ((1 << 20) - 1)); if (!t || t->cut) continue;
+                        for (UINT k = 0; k < r.second.second; k += 3 * 20000) PerfDP(d, D3DPT_TRIANGLELIST, r.second.first + k, std::min<UINT>(20000, (r.second.second - k) / 3));
+                    }
+                });
+            if (skyPassMode != 1 && !shotPass && ((C == &ctxMain && !drawLit) || regPass))   // (8.58: the sun shadows on the ground)
+                fx::ShadowGround(d, V, ex, ey, ez, [&]() {
+                    d->SetStreamSource(0, outVB, 0, sizeof(wl::Vtx));
+                    for (auto& r : outRanges) {
+                        if ((r.first >> 20) != 0 || r.first == waterTexId || !terrainTex.count(r.first)) continue;
                         for (UINT k = 0; k < r.second.second; k += 3 * 20000) PerfDP(d, D3DPT_TRIANGLELIST, r.second.first + k, std::min<UINT>(20000, (r.second.second - k) / 3));
                     }
                 });
@@ -8659,7 +8862,7 @@ static bool DrawImpl(IDirect3DDevice9* d, int vx, int vy, int vw, int vh, int fw
     perf::Lap(perf::S_GRASS);
     if (where == 2 && skyPassMode != 1 && !shotPass) DrawReeds(d, ex, ey);
     if (where == 2 && skyPassMode != 1 && !shotPass && (C == &ctxMain || regPass)) wild::Draw(d, ex, ey, ez, yaw);   // (8.54)
-    if (where == 2 && skyPassMode != 1 && !shotPass && ((C == &ctxMain && !drawLit) || regPass)) { fx::Occlusion(d, ex, ey); fx::FireLights(d, ex, ey, yaw); fx::Mist(d, ex, ey, ez); fx::Ambient(d, ex, ey, ez, yaw); fx::Flare(d, V, P, ex, ey, ez); }   // (8.56 / 8.57: the regular picture's effects)
+    if (where == 2 && skyPassMode != 1 && !shotPass && ((C == &ctxMain && !drawLit) || regPass)) { fx::Occlusion(d, ex, ey); fx::Splashes(d, ex, ey, yaw); fx::FireLights(d, ex, ey, yaw); fx::Mist(d, ex, ey, ez); fx::Ambient(d, ex, ey, ez, yaw); fx::Flare(d, V, P, ex, ey, ez); }   // (8.56 / 8.57: the regular picture's effects)
     perf::Lap(perf::S_REEDS);           // (6.55)                          // (6.02: in the sky check too - the sky was laid over grass)
     if (where == 2 && !shotPass) DrawClouds3D(d, ex, ey, ez);                       // (5.98: RTX - the clouds as 3D shapes)
     if (where == 2 && RtxWorldSkyOn()) DrawSkyWorld(d, ex, ey, ez);   // (5.94 / 6.05: the sky as a dome in the world, behind everything)

@@ -1,4 +1,4 @@
-MM6 DX9 v8.57 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v8.58 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,21 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+SUN SHADOWS AND SPLASHES ON THE WATER (8.58)
+  - Sun shadows in the regular picture (the Enhancer's experimental 46_ModelShadows, rebuilt for the graphics card):
+    every frame a shadow picture is made looking straight down the sunlight over 9000 units around you - the
+    buildings (the rebuilt ones too), the 3D objects, trees and other decorations by their real outline, monsters
+    and people - and laid on the ground. The shadows turn and lengthen with the sun through the day and are soft
+    and faint under clouds or in rain; none at night. Only the ground takes them (a house never darkens its own
+    sunny side).
+  - Splashes on the water (13_WaterSplashes): rings where the raindrops hit the water around you, as many as the
+    rain is heavy, and a splash - two rings and a spray of drops - where something falls into the water: an arrow, a
+    spell, a dropped item.
+  - Settings > Enhancer: "Sun shadows" and "Splashes on the water". Regular picture only (RTX Remix casts its own
+    shadows).
+  - Of the Enhancer's look, only the deer are left out: their pictures are not in the game's Data folder (put the
+    Enhancer's MM6GraphicsEnhancer-Deer.bin there and say so, and they can come in the same way as the others).
 
 THE REST OF THE ENHANCER'S REGULAR-MODE EFFECTS, ON THE GRAPHICS CARD (8.57)
   - The regular picture (the regular mode, and RTX mode's Select / Back picture) now also has the rest of the

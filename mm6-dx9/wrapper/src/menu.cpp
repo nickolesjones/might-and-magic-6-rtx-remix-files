@@ -120,6 +120,8 @@ static const EnhRow enhRows[] = {
     {"ShoreSound", "Shore sound", 2, {"Off", "On"}, {0, 1}, 1, true, "The surf near the sea and the sound of streams near flowing water."},
     {"LargeTrees", "Tree sizes", 2, {"MM6's", "The Enhancer's (large)"}, {0, 1}, 1, true, "The Enhancer's tree proportions: each kind of tree up to its real size (1.6 - 4 times MM6's), every tree a little different, MM6's size next to houses and kept off the roads."},
     {"AmbientParticles", "Dust, pollen and fireflies", 2, {"Off", "On"}, {0, 1}, 1, true, "Motes drifting in the air by day (brighter towards the sun) and fireflies over the land at night. Regular picture only - RTX Remix makes its own light."},
+    {"SunShadows", "Sun shadows", 2, {"Off", "On"}, {0, 1}, 1, true, "Buildings, the 3D objects, trees, decorations, monsters and people cast sun shadows on the ground around you (9000 units), moving with the sun. Regular picture only."},
+    {"WaterSplashes", "Splashes on the water", 2, {"Off", "On"}, {0, 1}, 1, true, "Rings where the rain hits the water around you, and a splash with a spray of drops where something falls in. Regular picture only."},
     {"CloudShadows", "Cloud shadows", 2, {"Off", "On"}, {0, 1}, 1, true, "Shadows of the drifting clouds moving over the land and the buildings on partly cloudy days. Regular picture only."},
     {"GodRays", "Light shafts", 2, {"Off", "On"}, {0, 1}, 1, true, "Shafts of sunlight from the sun, strongest when it shines through trees or past a roof. Regular picture only."},
     {"AmbientOcclusion", "Ambient occlusion", 2, {"Off", "On"}, {0, 1}, 1, true, "Darker wall feet, the ground darker along the walls and under the trees. Regular picture only."},
