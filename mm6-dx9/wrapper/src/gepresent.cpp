@@ -615,6 +615,10 @@ void GePresent_WindowMessage(UINT m, WPARAM w) {
     if (remixMode && g_cfg.dx9Output == 2) return;                    // (RTX Remix: forgotten when it lets go, as before)
     bool change = m == WM_ACTIVATEAPP || (m == WM_ACTIVATE && LOWORD(w) == WA_INACTIVE) || (m == WM_SIZE && w == SIZE_MINIMIZED) || m == WM_DISPLAYCHANGE;
     if (!change || !sharedDev) return;
+    // (8.79: a focus message while the game still has the front window - our own menu or overlay - changes nothing:
+    //  DxWrapper keeps its device then. Only a real switch away lets go of the textures.)
+    if (m == WM_ACTIVATEAPP || m == WM_ACTIVATE) { HWND f = GetForegroundWindow(); DWORD pid = 0; if (f) GetWindowThreadProcessId(f, &pid);
+        if ((m == WM_ACTIVATEAPP && w) || (f && pid == GetCurrentProcessId())) return; }
     int held = HeldOn(sharedDev);
     if (!held) return;
     Log("Direct3D 9: the window %s - our %d textures let go of now (made again when drawn), before DxWrapper may let go of its device",

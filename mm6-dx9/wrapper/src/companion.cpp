@@ -169,20 +169,25 @@ static bool paused = false, pauseBroken = false;
 static DWORD pausedAt = 0;
 
 static void ReinstallKeyboardHook();
-static DWORD companionTid = 0;
+static DWORD companionTid = 0; static HWND stretchWnd = 0;
+// 8.79: the menu pauses MM6 with a pretend "window to the background" message. Through DxWrapper that message also
+//  reached DxWrapper's window procedure, which let go of its Direct3D 9 device as on Alt-Tab - and we let go of all
+//  our textures: clicking Settings froze and crashed the game. Now the message carries this tag and goes to MM6's
+//  own window procedure only (StretchProc), past DxWrapper and the texture handling.
+#define MENU_PAUSE_TAG ((LPARAM)0x4D364458)
 bool g_menuNoPause = false;
 void Companion_OnMenuOpen() {
     // Windows quietly drops a low-level keyboard hook that was slow to answer once too often (e.g. while the game
     // loaded a map); then Esc and every other key did nothing in the menu. A fresh hook each time the menu opens.
     if (GetCurrentThreadId() == companionTid) ReinstallKeyboardHook();
     ClipCursor(NULL);
-    if (g_cfg.pauseInMenus && !g_menuNoPause && !pauseBroken && g_hwnd && !paused) {
-        PostMessageA(g_hwnd, WM_ACTIVATEAPP, FALSE, 0);    // MM6 pauses itself when it is deactivated
+    if (g_cfg.pauseInMenus && !g_menuNoPause && !pauseBroken && g_hwnd && !paused && stretchWnd == g_hwnd) {
+        PostMessageA(g_hwnd, WM_ACTIVATEAPP, FALSE, MENU_PAUSE_TAG);    // MM6 pauses itself when it is deactivated
         paused = true; pausedAt = NowMs();
     }
 }
 void Companion_OnMenuClose() {
-    if (paused && g_hwnd) PostMessageA(g_hwnd, WM_ACTIVATEAPP, TRUE, 0);
+    if (paused && g_hwnd) PostMessageA(g_hwnd, WM_ACTIVATEAPP, TRUE, MENU_PAUSE_TAG);
     paused = false;
 }
 static void CheckPause() {
@@ -190,7 +195,7 @@ static void CheckPause() {
     if (paused && g_hwnd && IsIconic(g_hwnd) && NowMs() - pausedAt < 2000) {
         Log("game minimised when paused; pausing disabled for this session");
         pauseBroken = true; paused = false;
-        PostMessageA(g_hwnd, WM_ACTIVATEAPP, TRUE, 0);
+        PostMessageA(g_hwnd, WM_ACTIVATEAPP, TRUE, MENU_PAUSE_TAG);
         ShowWindow(g_hwnd, SW_RESTORE);
         SetForegroundWindow(g_hwnd);
     }
@@ -1001,10 +1006,15 @@ bool Gfx_Weather(float& cloud, float& rain, float& storm, int& mode, bool& roof,
 // the 4:3 middle of the window. On those screens every mouse message is moved before GrayFace sees it: a point in the
 // 4:3 middle becomes the point of the whole window that GrayFace's stretched picture has there, so the click reaches
 // what is drawn under the cursor. The game view (the enhancer moves its own HUD clicks there) is left as it is.
-static WNDPROC stretchPrev = nullptr; static HWND stretchWnd = 0;
+static WNDPROC stretchPrev = nullptr;
 static bool LoadInset(RECT& d, RECT& b); static bool LgOnLoad(); static bool RenderRect(RECT& r); static int LgI4(uint32_t a);
 bool GePresent_GfBox(RECT& r); bool GePresent_NoGeFull(); bool GePresent_NoGeBox(RECT& r);
 static LRESULT CALLBACK StretchProc(HWND h, UINT m, WPARAM w, LPARAM l) {
+    if (m == WM_ACTIVATEAPP && l == MENU_PAUSE_TAG) {          // (8.79: the menu's pause - MM6's own window procedure only)
+        WNDPROC own = (WNDPROC)GetClassLongPtrA(h, GCLP_WNDPROC);
+        if (own && own != StretchProc) return CallWindowProcA(own, h, m, w, 0);
+        return 0;
+    }
     { void GePresent_WindowMessage(UINT m, WPARAM w); GePresent_WindowMessage(m, w); }   // (8.72: textures let go of before DxWrapper's device goes)
     if (m == WM_APP + 77) {                                  // (8.28: the cursor hidden / shown on MM6's own thread)
         static bool hidden = false;

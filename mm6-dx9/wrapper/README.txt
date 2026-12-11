@@ -1,4 +1,4 @@
-MM6 DX9 v8.78 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v8.79 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -5380,6 +5380,13 @@ BUILDING FROM SOURCE
     src/forward.cpp    pass-through of ddraw.dll's internal exports
     lua/MM6DX9Bridge.lua  MMExtension script for the Graphics tab
     launcher/       launch.exe (embeds bin/ddraw.dll and the bridge script)
+==== v8.79 - clicking Settings no longer freezes and crashes ====
+- Opening a menu pauses MM6 by telling it its window went to the background. In Direct3D 9
+  mode that message also reached DxWrapper, which threw away its Direct3D device exactly as on
+  Alt-Tab, and MM6 DX9 let go of all its textures with it: the game froze, then crashed.
+  The pause message now goes to MM6 alone, and only a real switch to another program lets go
+  of the textures.
+
 ==== v8.78 - settings pages: one Enhancer list, new look ====
 - The "World & effects" tab (was "Enhancer") now lists MM6 DX9's own working versions of the
   Graphics Enhancer's features whenever the Enhancer is switched off ([General] Enhancer=0),
