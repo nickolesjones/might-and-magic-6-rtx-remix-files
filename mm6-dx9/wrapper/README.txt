@@ -1,4 +1,4 @@
-MM6 DX9 v8.90 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v8.91 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -5380,6 +5380,12 @@ BUILDING FROM SOURCE
     src/forward.cpp    pass-through of ddraw.dll's internal exports
     lua/MM6DX9Bridge.lua  MMExtension script for the Graphics tab
     launcher/       launch.exe (embeds bin/ddraw.dll and the bridge script)
+==== v8.91 - MM6 DX9's own patch: no more "Please insert disk 2" ====
+- MM6 itself checks for its second CD at start unless mm6.ini [Settings] use_cd = 0 (GrayFace's
+  patch skipped the check). With MM6 DX9's own patch launch.exe sets use_cd = 0 when
+  Anims\Anims2.vid is in the game folder - MM6 then plays its videos from there.
+- Switched on by itself once more for the test (its last start stopped at the CD question).
+
 ==== v8.90 - MM6 DX9's own patch switched on by itself for its first test ====
 - The next start uses MM6 DX9's own MM6patch.dll without any setting (once; GrayFace's
   kept as MM6patch.dll.grayface). If that start crashes or MMExtension does not load,

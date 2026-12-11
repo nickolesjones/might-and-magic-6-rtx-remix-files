@@ -1594,11 +1594,15 @@ static bool IsOwnPatch(const std::string& f) {
 static void SetOwnPatch(const std::string& dir) {
     std::string ini = dir + "MM6_DX9.ini", p = dir + "MM6patch.dll", gf = p + ".grayface", err;
     // 8.90: on by itself the first time (the setting was never written) - a failed start puts GrayFace's back (OwnPatch = 0)
-    if (GetPrivateProfileIntA("General", "OwnPatchTried", 0, ini.c_str()) == 0) { WritePrivateProfileStringA("General", "OwnPatchTried", "1", ini.c_str()); WritePrivateProfileStringA("General", "OwnPatch", "1", ini.c_str()); g_syncLog += "MM6 DX9 Patch: switched on by itself for testing (first start with it)\r\n"; }
+    if (GetPrivateProfileIntA("General", "OwnPatchTried", 0, ini.c_str()) < 2) { WritePrivateProfileStringA("General", "OwnPatchTried", "2", ini.c_str());   /* (8.91: once more with the CD fix) */ WritePrivateProfileStringA("General", "OwnPatch", "1", ini.c_str()); g_syncLog += "MM6 DX9 Patch: switched on by itself for testing (first start with it)\r\n"; }
     bool own = GetPrivateProfileIntA("General", "OwnPatch", 0, ini.c_str()) != 0;
     g_syncLog += std::string("MM6 DX9 Patch: [General] OwnPatch = ") + (own ? "1" : "0") + "; MM6patch.dll " + (Exists(p) ? (IsOwnPatch(p) ? "is MM6 DX9's" : "is GrayFace's") : "missing") + (Exists(gf) ? ", GrayFace's kept as MM6patch.dll.grayface" : "") + "\r\n";
     if (own) {
         if (Exists(p) && !IsOwnPatch(p)) { if (Exists(gf)) DeleteFileA(gf.c_str()); if (!MoveFileExA(p.c_str(), gf.c_str(), MOVEFILE_REPLACE_EXISTING)) { g_syncLog += "MM6 DX9 Patch: GrayFace's MM6patch.dll could not be put aside (error " + std::to_string(GetLastError()) + ") - kept\r\n"; return; } }
+        // 8.91: no CD - MM6 reads mm6.ini [settings] use_cd at its start (1 = look for disk 2's Anims2.vid on a CD drive,
+        //  "Please insert disk 2" if none); 0 = no CD check, its videos from the game folder's Anims (where it looks first)
+        if (Exists(dir + "Anims\\Anims2.vid")) { WritePrivateProfileStringA("Settings", "use_cd", "0", (dir + "MM6.ini").c_str()); g_syncLog += "MM6 DX9 Patch: no CD needed (MM6.ini use_cd = 0 - the videos are in Anims)\r\n"; }
+        else g_syncLog += "MM6 DX9 Patch: Anims\\Anims2.vid is not in the game folder - MM6 asks for disk 2 (copy Anims2.vid from the CD into Anims)\r\n";
         if (WriteResource(106, p, err) == 0 && (g_ownPatchRun = IsOwnPatch(p), true)) g_syncLog += "MM6 DX9 Patch: MM6 DX9's own MM6patch.dll in use (GrayFace's kept as MM6patch.dll.grayface; [General] OwnPatch = 0 puts it back)\r\n";
         else g_syncLog += "MM6 DX9 Patch: could not be written - " + err + "\r\n";
     } else if (Exists(gf) && (!Exists(p) || IsOwnPatch(p))) {
