@@ -377,6 +377,7 @@ static void ReleaseSkyTex() { if (skyTex) { IDirect3DTexture9* t = skyTex; skyTe
 //  marble wall with a fluted marble pillar (capital and base, gold bands) and a gold trim along the screen's edge, in
 //  the style of MM6's own interface. Drawn once for the side's size (left side; the right side is its mirror).
 static IDirect3DTexture9* artTex = nullptr; static int artW = 0, artH = 0;
+static IDirect3DTexture9* blurTex = nullptr; static IDirect3DDevice9* blurDev = nullptr; static unsigned blurTexSer = 0;   // (8.68)
 namespace art {
 static float Hash(int x, int y, int s) { uint32_t h = (uint32_t)x * 374761393u + (uint32_t)y * 668265263u + (uint32_t)s * 2246822519u; h = (h ^ (h >> 13)) * 1274126177u; return ((h ^ (h >> 16)) & 0xFFFFFF) / 16777215.0f; }
 static float Noise(float x, float y, int s) {
@@ -523,11 +524,29 @@ static bool PatchSlot(void** slot, void* fn, void** old) {
     return true;
 }
 static IDirect3DTexture9* hudTex[8];
+static IDirect3DTexture9* g_rvTex = nullptr; static IDirect3DDevice9* g_rvDev = nullptr;   // (8.56: RTX mode's regular picture)
+// 8.71: every texture of ours made on DxWrapper's device - each holds a reference to it. 8.56 - 8.68 added the menus'
+//  side art, the painted title sides, the soft picture beside films and the regular picture without counting them: the
+//  device's last release never came down to ours, nothing was let go of, and DxWrapper went on with a device still alive
+//  (Windows' d3d9.dll crashed writing at 0000000F when the window lost focus or the graphics output was switched)
+static int ExtraRefs(IDirect3DDevice9* d) {
+    int n = 0; for (auto& t : hudTex) if (t) n++;
+    if (artTex) n++; if (wide169::tex && wide169::texDev == d) n++; if (blurTex && blurDev == d) n++; if (g_rvTex && g_rvDev == d) n++;
+    return n;
+}
+static void DropExtras(IDirect3DDevice9* d, bool release) {
+    auto drop = [&](IDirect3DTexture9*& t) { if (t) { IDirect3DTexture9* x = t; t = nullptr; if (release) x->Release(); } };
+    for (auto& t : hudTex) drop(t);
+    drop(artTex); artW = artH = 0;
+    if (wide169::texDev == d) { drop(wide169::tex); wide169::texFor = -1; }
+    if (blurDev == d) { drop(blurTex); blurTexSer = 0; }
+    if (g_rvDev == d) drop(g_rvTex);
+}
 static ULONG STDMETHODCALLTYPE Hk_DevRelease(IDirect3DDevice9* d) {
     static int depth = 0;                                 // (only the game thread draws into this device)
     if (depth) return realDevRelease(d);                // our own releases below come back through here: pass on
     bool ours = d == sharedDev;
-    int held = (ours && sharedTex ? 1 : 0) + (ours && prevTex ? 1 : 0) + (ours && skyTex ? 1 : 0) + (ours ? GpuWorld_HeldRefs(d) : 0);
+    int held = (ours && sharedTex ? 1 : 0) + (ours && prevTex ? 1 : 0) + (ours && skyTex ? 1 : 0) + (ours ? GpuWorld_HeldRefs(d) + ExtraRefs(d) : 0);
     if (held) {
         depth++;                                          // our textures hold references: drop them first on the last release
         ULONG n = d->AddRef(); realDevRelease(d);        // n = references + 1
@@ -536,7 +555,7 @@ static ULONG STDMETHODCALLTYPE Hk_DevRelease(IDirect3DDevice9* d) {
             if (g_windowGoing) {                         // 5.11: the game is closing - forget ours, release nothing into a device being torn down
                 Log("RTX Remix: the game is closing - our %d textures are left to Windows (not released into a device going away)", held);
                 g_gwForget = true; sharedTex = nullptr; shW = shH = 0; prevTex = nullptr; skyTex = nullptr;
-                for (auto& t : hudTex) t = nullptr;
+                DropExtras(d, false);
                 GpuWorld_ReleaseFor(d);
                 depth--;
                 return realDevRelease(d);
@@ -544,16 +563,21 @@ static ULONG STDMETHODCALLTYPE Hk_DevRelease(IDirect3DDevice9* d) {
             // 6.07: with RTX Remix's bridge, releasing our textures here crashed inside its d3d9.dll (a null call -
             // MM6_DX9_crash.log, the window losing focus): they are let go of without being released (forgotten, as
             // when the game closes); DxWrapper makes a new device and everything is made anew on it
-            if (remixMode) {
+            // 8.71: only with RTX Remix's bridge (Graphics output RTX). In the regular Direct3D 9 mode the device is
+            //  Windows' own d3d9.dll: our textures forgotten kept it alive (each holds a reference to it), DxWrapper went
+            //  on with a device it thought gone and Windows' d3d9.dll crashed (writing at 0000000F - MM6_DX9_crash.log,
+            //  the window losing focus / the graphics output switched). There they are released first, as before 6.07.
+            if (remixMode && g_cfg.dx9Output == 2) {
                 Log("RTX Remix: DxWrapper lets go of its device - our %d textures are forgotten (not released into RTX Remix's bridge)", held);
                 g_gwForget = true; sharedTex = nullptr; shW = shH = 0; prevTex = nullptr; skyTex = nullptr; skyTW = skyTH = 0;
-                for (auto& t : hudTex) t = nullptr;
+                DropExtras(d, false);
                 GpuWorld_ReleaseFor(d);
                 g_gwForget = false;
                 depth--;
                 return realDevRelease(d);
             }
-            Log("RTX Remix: DxWrapper lets go of its device - our %d textures go first", held);
+            Log("%s: DxWrapper lets go of its device - our %d textures go first", g_cfg.dx9Output == 2 ? "RTX Remix" : "Direct3D 9", held);
+            DropExtras(d, true);
             if (sharedTex) { IDirect3DTexture9* t = sharedTex; sharedTex = nullptr; shW = shH = 0; t->Release(); }
             ReleasePrev(); ReleaseSkyTex();
             GpuWorld_ReleaseFor(d);
@@ -704,7 +728,6 @@ static void BlurNote(const void* bits, const BITMAPINFO* bmi, int sx, int sy, in
     for (int k = 0; k < BLW * BLH; k++) blurPx[k] = 0xFF000000u | (uint32_t)std::min(255.0f, acc[k * 3]) << 16 | (uint32_t)std::min(255.0f, acc[k * 3 + 1]) << 8 | (uint32_t)std::min(255.0f, acc[k * 3 + 2]);
     blurSer++;
 }
-static IDirect3DTexture9* blurTex = nullptr; static IDirect3DDevice9* blurDev = nullptr; static unsigned blurTexSer = 0;
 static bool BlitShared(const void* bits, const BITMAPINFO* bmi, int sx, int sy, int sw, int sh, int dx, int dy, int dw, int dh, HWND wnd) {
     struct OwnG { bool was; OwnG() : was(inOwnDraw) { inOwnDraw = true; } ~OwnG() { inOwnDraw = was; } } ownG;
     Hud_WindowMode(true);
@@ -1024,7 +1047,7 @@ static bool BlitShared(const void* bits, const BITMAPINFO* bmi, int sx, int sy, 
         bool GpuWorld_RegularImage(int fw, int fh, const uint32_t** px, int* w, int* h, unsigned* serial);
         const uint32_t* rpx; int rvw, rvh; unsigned rser; bool regPic = false;
         if (GpuWorld_RegularImage((int)(x1 - x0 + 1), (int)(y1 - y0 + 1), &rpx, &rvw, &rvh, &rser)) {
-            static IDirect3DTexture9* rvTex = nullptr; static int rtw = 0, rth = 0; static IDirect3DDevice9* rvDev = nullptr;
+            IDirect3DTexture9*& rvTex = g_rvTex; static int rtw = 0, rth = 0; IDirect3DDevice9*& rvDev = g_rvDev;
             if (rvDev != d || rtw != rvw || rth != rvh) { if (rvTex && rvDev == d) rvTex->Release(); rvTex = nullptr; rvDev = d; rtw = rth = 0;
                 if (SUCCEEDED(d->CreateTexture(rvw, rvh, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &rvTex, NULL))) { rtw = rvw; rth = rvh; } else rvTex = nullptr; }
             D3DLOCKED_RECT rl;

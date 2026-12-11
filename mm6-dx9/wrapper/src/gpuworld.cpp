@@ -4593,7 +4593,8 @@ bool GpuWorld_Enabled() {
 int GpuWorld_Toggle() {
     GpuWorld_Enabled();
     if (!g_companion || gwStartDx9 == 0 || gwStartGw == 0) return -1;
-    if (gwStartDx9 == 1) { Diag("GPU world: Select / Back pressed - the regular mode is always drawn by the graphics card (8.55), nothing to switch"); return 1; }
+    // (8.71: the regular Direct3D 9 mode switches again - the graphics card's world <-> MM6's own picture; 8.55 had
+    //  taken that away, "regular mode" then turned out to mean RTX mode's Select / Back, done in 8.56)
     if (gwStartDx9 == 2) {                    // (8.56: RTX <-> the regular picture, both drawn by the graphics card - MM6 no longer draws it by hand)
         regView = regView ? 0 : 1;
         Diag("GPU world: Select / Back - %s", regView ? "the regular picture (the 3D world drawn without ray tracing on the graphics card)" : "RTX Remix's picture");

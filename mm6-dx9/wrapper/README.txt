@@ -1,4 +1,4 @@
-MM6 DX9 v8.70 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v8.71 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -89,6 +89,18 @@ made parts of the picture vanish for a frame, flicker or look grainy)
   3D world is shown by the enhancer's own OpenGL window on top; Direct3D 9
   carries everything that goes through DirectDraw (interface, menus, videos,
   and the whole picture with the software renderer).
+
+FIXED: THE CRASH WHEN SWITCHING / LEAVING THE WINDOW; SELECT / BACK SWITCHES AGAIN IN THE REGULAR MODE (8.71)
+  - The regular Direct3D 9 mode crashed in Windows' d3d9.dll (writing at 0000000F) whenever DxWrapper let go of its
+    device - the window losing focus, switching the graphics output, the game restarting. MM6 DX9's own textures on
+    that device (the menus' side art, the painted title sides, the soft picture beside the films, RTX mode's regular
+    picture - added in 8.56 - 8.68) were not counted among those to let go of first, so the device was never really
+    let go of. All of them are counted and released first now; in the regular mode they are released, not forgotten
+    (forgetting is only for RTX Remix's bridge).
+  - Select / Back in the regular (Direct3D 9) mode switches again between the graphics card's world and MM6's own
+    picture (8.55 had made the regular mode always the graphics card's; in RTX mode Select / Back still switches
+    between RTX Remix's picture and the regular one). Switching between the regular mode and RTX mode itself is
+    Settings > MM6 DX9 > Graphics output (from the next start).
 
 THINGS STAY STILL - NO BENDING OR RESHAPING WITH DISTANCE AND THE LOOKING ANGLE (8.70)
   - Plants (bushes, flowers, cacti, mushrooms, ferns): three crossed pictures fixed in the world, like a star seen
