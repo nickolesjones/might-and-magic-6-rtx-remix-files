@@ -1,4 +1,4 @@
-MM6 DX9 v8.85 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v8.86 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -5380,6 +5380,20 @@ BUILDING FROM SOURCE
     src/forward.cpp    pass-through of ddraw.dll's internal exports
     lua/MM6DX9Bridge.lua  MMExtension script for the Graphics tab
     launcher/       launch.exe (embeds bin/ddraw.dll and the bridge script)
+==== v8.86 - GrayFace's patch settings in the settings ====
+- New "Game" tab in the marble settings (after World & effects): GrayFace's patch's own
+  options from MM6.ini, changed there instead of by hand:
+  - Keys (Enter, then press the new key): quick save, quick load, inventory, character
+    screen, autorun, double speed.
+  - Quick saves kept, arrow keys strafe, mouse wheel flies, turning speed (normal / double
+    speed), monsters' and party's speed in turn-based mode, least recovery of blasters and
+    bows, shooter mode, paper doll with chests, item info of unconscious heroes, right
+    button closes dialogs, location music loops, loud CD music.
+  - Del puts a row back to GrayFace's default. Each row explains itself at the bottom.
+- The patch reads MM6.ini when the game starts: changes are used from the next start.
+- Not on the tab: what MM6 DX9 sets in MM6.ini itself before every start (window and full
+  screen, stretching, mouse look and Caps Lock, the intro) - those are on the MM6 DX9 tab.
+
 ==== v8.85 - the Graphics Enhancer retired ====
 - At the next start launch.exe makes MM6 DX9 stand alone:
   - Everything of the Enhancer MM6 DX9 uses is in MM6_DX9_Assets: HD textures and sprites

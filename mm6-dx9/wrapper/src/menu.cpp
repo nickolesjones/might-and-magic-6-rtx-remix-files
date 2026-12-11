@@ -8,7 +8,7 @@
 
 static void CharClosing();
 enum Screen { SCR_NONE, SCR_PAUSE, SCR_SETTINGS, SCR_GAME, SCR_GE, SCR_CHAR };
-enum { TAB_PAD, TAB_KEYS, TAB_DISPLAY, TAB_GFX, TAB_COMBO };
+enum { TAB_PAD, TAB_KEYS, TAB_DISPLAY, TAB_GFX, TAB_COMBO, TAB_GAME };   // (8.86: TAB_GAME - GrayFace's patch, MM6.ini)
 // 8.53: opened from the game menu's Settings button - the same settings, in that menu's marble and gold, drawn into the
 //  game's own picture at the window's shape; MM6 DX9's own settings first, then the Enhancer's
 static bool marble = false;
@@ -16,20 +16,63 @@ static bool marbleOv = false;   // (8.83: the marble settings in the window over
 static bool GeOff() { return GetPrivateProfileIntA("General", "Enhancer", 0, (ExeDirPath() + "MM6_DX9.ini").c_str()) == 0; }
 static bool GeAbsent() { static int a = -1; if (a < 0) a = GetFileAttributesA((ExeDirPath() + "Scripts\\General\\MM6GraphicsEnhancer.lua").c_str()) == INVALID_FILE_ATTRIBUTES ? 1 : 0; return a == 1; }
 // visual order: companion mode has a Graphics tab for the MM6 Graphics Enhancer
-static int TabCountN() { return g_companion ? 5 : 4; }
+static int TabCountN() { return (marble && g_companion) ? 6 : g_companion ? 5 : 4; }
 static int TabAt(int pos) {
     static const int gf[5] = {TAB_PAD, TAB_COMBO, TAB_KEYS, TAB_GFX, TAB_DISPLAY};
     static const int dx[4] = {TAB_PAD, TAB_COMBO, TAB_KEYS, TAB_DISPLAY};
-    static const int mb[5] = {TAB_DISPLAY, TAB_GFX, TAB_PAD, TAB_COMBO, TAB_KEYS};
-    if (marble && g_companion) return mb[pos % 5];
+    static const int mb[6] = {TAB_DISPLAY, TAB_GFX, TAB_GAME, TAB_PAD, TAB_COMBO, TAB_KEYS};
+    if (marble && g_companion) return mb[pos % 6];
     return g_companion ? gf[pos % 5] : dx[pos % 4];
 }
 static int TabPos(int t) { for (int i = 0; i < TabCountN(); i++) if (TabAt(i) == t) return i; return 0; }
 static const char* TabName(int t) {
-    switch (t) { case TAB_PAD: return "Controller"; case TAB_COMBO: return "Combos"; case TAB_KEYS: return "Keyboard"; case TAB_GFX: return (marble || GeAbsent() || GeOff()) ? "World & effects" : "Graphics"; }
+    switch (t) { case TAB_PAD: return "Controller"; case TAB_COMBO: return "Combos"; case TAB_KEYS: return "Keyboard"; case TAB_GAME: return "Game"; case TAB_GFX: return (marble || GeAbsent() || GeOff()) ? "World & effects" : "Graphics"; }
     return marble ? "MM6 DX9" : g_companion ? "Options" : "Display";
 }
 
+// 8.86: GrayFace's patch's own settings (MM6.ini [Settings]) in the settings - no more editing MM6.ini by hand. The
+//  patch reads them when the game starts: used from the next start. Left out: what MM6 DX9 sets itself before every
+//  start (window and full screen, stretching, its mouse look and Caps Lock, the intro).
+struct GfRow { const char* key; const char* label; bool isKey; int n; const char* names[6]; int vals[6]; int def; const char* help; };
+static const GfRow gfRows[] = {
+    {"QuickSavesKey", "Quick save key", true, 0, {}, {}, 116, "The key that saves the game to a quick slot."},
+    {"QuickLoadKey", "Quick load key", true, 0, {}, {}, 119, "The key that loads the last quick save."},
+    {"QuickSavesCount", "Quick saves kept", false, 5, {"1", "2", "3", "5", "10"}, {1, 2, 3, 5, 10}, 3, "This many of the latest quick saves are kept."},
+    {"InventoryKey", "Inventory key", true, 0, {}, {}, 73, "The key that opens the inventory at once."},
+    {"ToggleCharacterScreenKey", "Character screen key", true, 0, {}, {}, 192, "The key that opens and closes the character screen."},
+    {"AutorunKey", "Autorun key", true, 0, {}, {}, 114, "Press once to keep walking forward until you do something other than turning."},
+    {"DoubleSpeedKey", "Double speed key", true, 0, {}, {}, 113, "The key that doubles the game's speed (and again for normal speed)."},
+    {"AlwaysStrafe", "Arrow keys strafe", false, 2, {"Off", "On"}, {0, 1}, 1, "Left / right always step sideways (strafe) instead of turning, without holding Ctrl."},
+    {"MouseWheelFly", "Mouse wheel flies", false, 2, {"Off", "On"}, {0, 1}, 1, "While flying, the mouse wheel takes you up and down."},
+    {"TurnSpeedNormal", "Turning speed", false, 6, {"50", "75", "100", "125", "150", "200"}, {50, 75, 100, 125, 150, 200}, 100, "How fast the keys turn you."},
+    {"TurnSpeedDouble", "Turning speed (double speed)", false, 5, {"80", "100", "120", "150", "200"}, {80, 100, 120, 150, 200}, 120, "How fast the keys turn you in double speed."},
+    {"TurnBasedSpeed", "Monsters' turns (turn-based)", false, 4, {"Normal", "x2", "x3", "x4"}, {1, 2, 3, 4}, 1, "Speeds up the monsters' moves in turn-based mode."},
+    {"TurnBasedPartySpeed", "Party's turns (turn-based)", false, 4, {"Normal", "x2", "x3", "x4"}, {1, 2, 3, 4}, 1, "Speeds up the party's moves in turn-based mode."},
+    {"BlasterRecovery", "Least recovery of blasters / bows", false, 4, {"0 (original)", "2", "4", "6"}, {0, 2, 4, 6}, 4, "The shortest recovery time blasters and bows can have (0 in the original game)."},
+    {"ShooterMode", "Shooter mode", false, 2, {"Off", "On"}, {0, 1}, 0, "Aim and attack with the crosshair, like a shooter (see GrayFace's patch read-me)."},
+    {"PaperDollInChests", "Paper doll with chests", false, 3, {"Off", "From the inventory", "Next to the chest"}, {0, 1, 2}, 1, "Seeing your character's paper doll when you open the inventory from a chest - or right next to the chest's contents."},
+    {"DeadPlayerShowItemInfo", "Item info of unconscious heroes", false, 2, {"Off", "On"}, {0, 1}, 0, "Lets you see item information in the inventory of an unconscious hero."},
+    {"ExitDialogsWithRightButton", "Right button closes dialogs", false, 2, {"Off", "On"}, {0, 1}, 0, "The right mouse button acts as Esc in houses, NPC talks, map entrances and messages."},
+    {"MusicLoopsCount", "Location music", false, 4, {"Endless", "Once", "Twice", "3 times"}, {0, 1, 2, 3}, 1, "How often a place's music plays before it stops."},
+    {"LoudMusic", "Loud CD music", false, 2, {"Off", "On"}, {0, 1}, 0, "The in-game CD music's top volume the same as Windows' CD audio slider at its top."},
+};
+static const int GF_N = sizeof(gfRows) / sizeof(gfRows[0]);
+static std::string Mm6Ini() { return ExeDirPath() + "MM6.ini"; }
+static int GfGet(const GfRow& r) { return GetPrivateProfileIntA("Settings", r.key, r.def, Mm6Ini().c_str()); }
+static void GfSet(const GfRow& r, int v) { WritePrivateProfileStringA("Settings", r.key, std::to_string(v).c_str(), Mm6Ini().c_str()); }
+static std::string GfValue(const GfRow& r) {
+    int v = GfGet(r);
+    if (r.isKey) return v > 0 ? KeyName(v) : std::string("(none)");
+    for (int i = 0; i < r.n; i++) if (r.vals[i] == v) return r.names[i];
+    return std::to_string(v);
+}
+static std::string GfChange(const GfRow& r, int dir) {
+    int v = GfGet(r), i = -1; for (int k = 0; k < r.n; k++) if (r.vals[k] == v) i = k;
+    if (i < 0) i = dir > 0 ? -1 : 0;
+    i = ((i + dir) % r.n + r.n) % r.n;
+    GfSet(r, r.vals[i]);
+    return std::string(r.label) + ": " + r.names[i] + "  - GrayFace's patch uses it from the next start.";
+}
 // ---- Graphics tab: MM6 Graphics Enhancer settings, applied live through MM6DX9Bridge.lua
 struct GfxRow { int id; const char* label; int n; const char* names[5]; const char* help; };
 static const GfxRow gfxRows[] = {
@@ -257,7 +300,7 @@ static int LX() { return (screen == SCR_CHAR || (screen == SCR_SETTINGS && marbl
 static int MOx() { return 0; }
 static int MarbleR() { return PANEL_R + ((marble && screen == SCR_SETTINGS) ? std::max(0, LX() - (int)MENU_W) : 0); }
 static void Changed() { redraw = true; }
-static int RowCount() { if (dRows.empty()) BuildDisplayRows(); return tab == TAB_PAD ? PI_COUNT : tab == TAB_COMBO ? NUM_COMBOS : tab == TAB_KEYS ? g_numActions : tab == TAB_GFX ? (EnhTab() ? ENH_N : GfxCount()) : (int)dRows.size(); }
+static int RowCount() { if (dRows.empty()) BuildDisplayRows(); return tab == TAB_PAD ? PI_COUNT : tab == TAB_COMBO ? NUM_COMBOS : tab == TAB_KEYS ? g_numActions : tab == TAB_GAME ? GF_N : tab == TAB_GFX ? (EnhTab() ? ENH_N : GfxCount()) : (int)dRows.size(); }
 void Menu_Refresh() { redraw = true; }
 
 static void BuildChoices() {
@@ -674,6 +717,7 @@ static void ResetRow() {
     if (tab == TAB_PAD) { g_cfg.pad[sel] = d.pad[sel]; g_cfg.pad2[sel] = d.pad2[sel]; }
     else if (tab == TAB_COMBO) { g_cfg.combos[sel].mod = COMBO_UNUSED; g_cfg.combos[sel].code = BC_NONE; status = "Combo cleared."; return; }
     else if (tab == TAB_KEYS) g_cfg.keyPhys[sel] = g_actions[sel].vk;
+    else if (tab == TAB_GAME) { if (sel >= 0 && sel < GF_N) { GfSet(gfRows[sel], gfRows[sel].def); status = std::string(gfRows[sel].label) + " back to GrayFace's default (from the next start)."; } return; }
     else return;
     Cfg_RebuildKeymap();
     status = "Reset to default.";
@@ -701,6 +745,8 @@ static void AssignKey(int vk) {
         if (c.mod == COMBO_UNUSED) { c.mod = PI_LB; c.btn = PI_A; }
         c.code = code; field = 2;
         status = std::string("Combo ") + std::to_string(sel + 1) + " now sends " + KeyName(vk) + ".";
+    } else if (tab == TAB_GAME) {                                     // (8.86)
+        if (sel >= 0 && sel < GF_N) { GfSet(gfRows[sel], vk); status = std::string(gfRows[sel].label) + " = " + KeyName(vk) + "  - GrayFace's patch uses it from the next start."; }
     } else if (tab == TAB_KEYS) {
         uint8_t old = g_cfg.keyPhys[sel];
         std::string moved;
@@ -741,6 +787,11 @@ static void Activate(int dir, bool fromAccept) {
         }
     }
     else if (tab == TAB_KEYS) { listening = true; status = std::string("Press a key for \"") + g_actions[sel].name + "\"   (Esc / Backspace / B cancels)"; }
+    else if (tab == TAB_GAME) {                                       // (8.86)
+        if (sel < 0 || sel >= GF_N) return;
+        if (gfRows[sel].isKey) { if (fromAccept) { listening = true; status = std::string("Press a key for \"") + gfRows[sel].label + "\"   (Esc / Backspace cancels)"; } }
+        else status = GfChange(gfRows[sel], dir);
+    }
     else if (DRow(sel) == D_RES && fromAccept && resPending) { resPending = false; status = "Resolution kept."; }
     else if (DRow(sel) == D_RESET) {
         if (confirmReset) { ResetAll(); confirmReset = false; }
@@ -1178,6 +1229,11 @@ static std::string DisplayHelp(int row) {
 
 // (8.53: one row's words - shared by both looks of the settings screen; custom: the value has its own < > markers)
 static void RowStrings(int i, bool s, std::string& label, std::string& val, bool& changed, bool& cyc, bool& custom) {
+    if (tab == TAB_GAME) {                                            // (8.86)
+        if (i < 0 || i >= GF_N) return;
+        const GfRow& r = gfRows[i]; label = r.label; val = GfValue(r); cyc = !r.isKey; changed = GfGet(r) != r.def; (void)s; (void)custom;
+        return;
+    }
     {
         if (tab == TAB_PAD) {
             label = g_padNames[i];
@@ -1238,6 +1294,7 @@ static void RowStrings(int i, bool s, std::string& label, std::string& val, bool
 static std::string FooterInfo() {
     std::string info = status;
     if (info.empty() && tab == TAB_DISPLAY) info = DisplayHelp(DRow(sel));
+    if (info.empty() && tab == TAB_GAME && sel >= 0 && sel < GF_N) info = std::string(gfRows[sel].help) + (gfRows[sel].isKey ? "  (Enter: press the new key.)" : "") + "  GrayFace's patch, MM6.ini - used from the next start.";
     if (info.empty() && tab == TAB_PAD) info = "Each button can do two things at once: action 1 + action 2. Switch between them with A / Enter.";
     if (info.empty() && tab == TAB_COMBO) info = "Hold the first button, press the second. The held button still does its own action when tapped alone.";
     if (info.empty() && tab == TAB_GFX && EnhTab()) { if (sel >= 0 && sel < ENH_N) info = std::string(EnhHelp(EnhAt(sel))) + (EnhAt(sel).live ? "" : "  (Used from the next start.)"); }
