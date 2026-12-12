@@ -1,4 +1,4 @@
-MM6 DX9 v8.99 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v9.00 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -5380,6 +5380,20 @@ BUILDING FROM SOURCE
     src/forward.cpp    pass-through of ddraw.dll's internal exports
     lua/MM6DX9Bridge.lua  MMExtension script for the Graphics tab
     launcher/       launch.exe (embeds bin/ddraw.dll and the bridge script)
+==== v9.00 - MM6 DX9's own patch, part 4: music, extra archives, always strafe ====
+MM6 DX9's own MM6patch.dll (written from scratch, none of GrayFace's code) now does the rest of what a game needs
+from GrayFace's patch day to day. It reads the same MM6.ini [Settings] lines:
+- Music from files: MM6 plays its music from the CD; now track N comes from Music\N.mp3 (or .wav) or Sounds\N.mp3
+  (the GOG copy), played through MM6's own sound driver at MM6's music volume. LoudMusic = 1: twice as loud.
+  MusicLoopsCount (0 = for ever). PlayMP3 = 0: the CD as before.
+- Extra archives: Data\*.games.lod, *.icons.lod, *.bitmaps.lod, *.sprites.lod are looked in before the game's own
+  (GrayFace's map fixes "00 patch.games.lod" and the rest, and mods), the later name first.
+- AlwaysStrafe = 1: left / right step sideways, Ctrl with them turns.
+- Already there: quick save / load, inventory and character screen keys, autorun, double speed, mouse wheel fly,
+  ExeMods (MMExtension), no CD check, the mouse over the whole window.
+MM6_DX9_patch.log lists what was done (each music track and each extra archive).
+MM6 DX9's own patch is tried once more by itself on the next start.
+
 ==== v8.99 - MM6 DX9's own look, part 1: sounds, HUD pictures, 3D wildlife ====
 Everything here is made for MM6 DX9 itself (from code - assetgen\*.py in the source), nothing taken from the
 Graphics Enhancer or the game, so it can be shared freely. launch.exe carries it and writes it to MM6_DX9_Data

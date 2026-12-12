@@ -17,8 +17,10 @@
 #include <cstring>
 #include <cstdint>
 #include <cstdarg>
+#include <algorithm>
+#include <cctype>
 
-static const char* MARK = "MM6DX9-OWNPATCH 1";   // (launch.exe tells this DLL from GrayFace's by this text)
+static const char* MARK = "MM6DX9-OWNPATCH 1";   // (9.00: music, archives, strafing)   // (launch.exe tells this DLL from GrayFace's by this text)
 
 static std::string Dir() {
     char p[MAX_PATH]; GetModuleFileNameA(NULL, p, MAX_PATH);
@@ -155,12 +157,204 @@ static bool HookTimers() {
     if (!VirtualProtect(g, 4, PAGE_READWRITE, &old)) return false; *g = (void*)Hk_GTC; VirtualProtect(g, 4, old, &old);
     return true;
 }
+
+// ---- 9.00: settings of GrayFace's that this patch honours, from MM6.ini [Settings] (the same names)
+static int Ini(const char* key, int def) { return GetPrivateProfileIntA("Settings", key, def, (Dir() + "MM6.ini").c_str()); }
+static bool Patch(uintptr_t at, const void* bytes, size_t n) {
+    DWORD old; if (!VirtualProtect((void*)at, n, PAGE_EXECUTE_READWRITE, &old)) return false;
+    memcpy((void*)at, bytes, n); VirtualProtect((void*)at, n, old, &old); FlushInstructionCache(GetCurrentProcess(), (void*)at, n); return true;
+}
+static bool SetIat(uintptr_t slot, void* fn, void** orig) {
+    if (IsBadReadPtr((void*)slot, 4)) return false;
+    if (orig) *orig = *(void**)slot;
+    return Patch(slot, &fn, 4);
+}
+
+// ---- 9.00: music from files (MM6 plays CD audio tracks; nobody has the CD in a drive now). MM6's CD calls (MSS's
+//  AIL_redbook_*) are answered here: track N is Music\N.mp3 / Music\N.wav, or Sounds\N.mp3 (GOG's copy), played as
+//  an MSS stream on MM6's own sound driver. MM6's music volume is kept (LoudMusic = 1: twice as loud as MM6 sets it,
+//  like the CD slider at full); MusicLoopsCount (0 = for ever). PlayMP3 = 0 in MM6.ini: the CD as before.
+typedef void* (WINAPI* OpenStream_t)(void*, const char*, int);
+typedef void (WINAPI* HStream_t)(void*);
+typedef void (WINAPI* HStreamI_t)(void*, int);
+static OpenStream_t sOpen; static HStream_t sStart, sClose; static HStreamI_t sVol, sLoops, sPause, sAuto;
+static void* music = nullptr; static int musicVol = 127, musicTrack = 0;
+static const uintptr_t FAKE_CD = 0x6D6D3600;
+static std::string TrackFile(int t) {
+    for (const char* f : {"Music\\%d.mp3", "Music\\%d.wav", "Sounds\\%d.mp3", "Music\\%02d.mp3"}) {
+        char b[64]; snprintf(b, sizeof b, f, t); std::string p = Dir() + b;
+        if (GetFileAttributesA(p.c_str()) != INVALID_FILE_ATTRIBUTES) return p;
+    }
+    return "";
+}
+static void MusicStop() { if (music && sClose) sClose(music); music = nullptr; }
+static int WINAPI Rb_Tracks(void*) { return 20; }
+static int WINAPI Rb_TrackInfo(void*, int t, int* s, int* e) { if (s) *s = t * 100000; if (e) *e = t * 100000 + 99999; return 1; }
+static int WINAPI Rb_Play(void*, int s, int) {
+    int t = s / 100000; MusicStop(); musicTrack = t;
+    std::string f = TrackFile(t); void* dig = *(void**)0x9CF5A4;
+    if (f.empty() || !dig || !sOpen) { Log("music: track %d - %s", t, f.empty() ? "no file (Music\\N.mp3 / .wav, Sounds\\N.mp3)" : "no sound driver"); return 0; }
+    music = sOpen(dig, f.c_str(), 0);
+    if (!music) { Log("music: %s could not be opened", f.c_str()); return 0; }
+    if (sLoops) sLoops(music, Ini("MusicLoopsCount", 1));
+    if (sVol) sVol(music, musicVol);
+    if (sAuto) sAuto(music, 1);
+    sStart(music);
+    static int logged = 0; if (logged++ < 30) Log("music: track %d from %s", t, f.c_str());
+    return 1;
+}
+static int WINAPI Rb_Stop(void*) { MusicStop(); return 1; }
+static int WINAPI Rb_Pause(void*) { if (music && sPause) sPause(music, 1); return 1; }
+static int WINAPI Rb_Resume(void*) { if (music && sPause) sPause(music, 0); return 1; }
+static int WINAPI Rb_Volume(void*, int v) {
+    if (Ini("LoudMusic", 0)) v *= 2;
+    musicVol = v < 0 ? 0 : v > 127 ? 127 : v; if (music && sVol) sVol(music, musicVol); return musicVol;
+}
+static void WINAPI Rb_Close(void*) { MusicStop(); }
+static bool HookMusic() {
+    if (!Ini("PlayMP3", 1)) return false;
+    bool any = false; for (int t = 2; t <= 20 && !any; t++) any = !TrackFile(t).empty();
+    if (!any) { Log("music: no Music\\N.mp3 or Sounds\\N.mp3 files - the CD as before"); return false; }
+    HMODULE m = GetModuleHandleA("mss32.dll"); if (!m) return false;
+    sOpen = (OpenStream_t)GetProcAddress(m, "_AIL_open_stream@12"); sStart = (HStream_t)GetProcAddress(m, "_AIL_start_stream@4");
+    sClose = (HStream_t)GetProcAddress(m, "_AIL_close_stream@4"); sVol = (HStreamI_t)GetProcAddress(m, "_AIL_set_stream_volume@8");
+    sLoops = (HStreamI_t)GetProcAddress(m, "_AIL_set_stream_loop_count@8"); sPause = (HStreamI_t)GetProcAddress(m, "_AIL_pause_stream@8");
+    sAuto = (HStreamI_t)GetProcAddress(m, "_AIL_auto_service_stream@8");
+    if (!sOpen || !sStart || !sClose) { Log("music: this mss32.dll has no streams - the CD as before"); return false; }
+    // MM6's CD opening (0x4B8FA0, called at 0x48FCF8, result kept in its sound manager +8): a CD handle of our own
+    static const uint8_t ret[6] = {0xB8, (uint8_t)FAKE_CD, (uint8_t)(FAKE_CD >> 8), (uint8_t)(FAKE_CD >> 16), (uint8_t)(FAKE_CD >> 24), 0xC3};
+    const uint8_t want[3] = {0x56, 0x57, 0xE8};
+    if (IsBadReadPtr((void*)0x4B8FA0, 3) || memcmp((void*)0x4B8FA0, want, 3)) { Log("music: MM6's CD opening not as expected at 0x4B8FA0"); return false; }
+    Patch(0x4B8FA0, ret, sizeof ret);
+    SetIat(0x4B9258, (void*)Rb_Tracks, nullptr); SetIat(0x4B9288, (void*)Rb_TrackInfo, nullptr); SetIat(0x4B928C, (void*)Rb_Play, nullptr);
+    SetIat(0x4B92A0, (void*)Rb_Stop, nullptr); SetIat(0x4B923C, (void*)Rb_Pause, nullptr); SetIat(0x4B925C, (void*)Rb_Resume, nullptr);
+    SetIat(0x4B9284, (void*)Rb_Volume, nullptr); SetIat(0x4B9238, (void*)Rb_Close, nullptr);
+    return true;
+}
+
+// ---- 9.00: extra archives (mods and map fixes): Data\*.icons.lod are looked in before icons.lod, Data\*.games.lod
+//  before games.lod and so on (bitmaps, sprites, spriteLO), the later name first. MM6 finds every file of an archive
+//  through one routine (0x44CBC0: the archive, a name - an open file at the data, or 0) and checks for one through
+//  another (0x44CCA0); both look in the extra archives first. The files are opened with MM6's own C library (fopen
+//  0x4AE445, fseek 0x4AE5B0), so MM6 reads them like its own.
+typedef void* (__cdecl* Fopen_t)(const char*, const char*);
+typedef int (__cdecl* Fseek_t)(void*, long, int);
+struct Extra { std::string file; void* fp = nullptr; std::vector<std::pair<std::string, uint32_t>> dir; };
+struct Kind { std::string kind; bool scanned = false; std::vector<Extra> x; };
+static std::vector<Kind> kinds;
+static std::string Lower(std::string s) { for (auto& c : s) c = (char)tolower((unsigned char)c); return s; }
+static Kind* KindOf(void* lod) {
+    const char* path = (const char*)lod + 4;
+    if (IsBadReadPtr(path, 8)) return nullptr;
+    std::string p = Lower(std::string(path, strnlen(path, 255)));
+    size_t sl = p.find_last_of("\\/"); std::string base = sl == std::string::npos ? p : p.substr(sl + 1);
+    if (base.size() < 5 || base.compare(base.size() - 4, 4, ".lod")) return nullptr;
+    std::string k = base.substr(0, base.size() - 4);
+    if (k != "icons" && k != "bitmaps" && k != "sprites" && k != "spritelo" && k != "games") return nullptr;   // (not the saves)
+    for (auto& e : kinds) if (e.kind == k) return &e;
+    kinds.push_back(Kind{k}); return &kinds.back();
+}
+static void Scan(Kind& K) {
+    K.scanned = true;
+    std::string d = Dir() + "Data\\";
+    WIN32_FIND_DATAA fd; HANDLE h = FindFirstFileA((d + "*." + K.kind + ".lod").c_str(), &fd);
+    if (h == INVALID_HANDLE_VALUE) return;
+    std::vector<std::string> names;
+    do if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) names.push_back(fd.cFileName); while (FindNextFileA(h, &fd));
+    FindClose(h);
+    std::sort(names.begin(), names.end(), [](const std::string& a, const std::string& b) { return Lower(a) > Lower(b); });   // (the later name first)
+    for (auto& nm : names) {
+        Extra x; x.file = d + nm;
+        HANDLE f = CreateFileA(x.file.c_str(), GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+        if (f == INVALID_HANDLE_VALUE) continue;
+        uint8_t hd[0x120]; DWORD got = 0;
+        bool ok = ReadFile(f, hd, sizeof hd, &got, NULL) && got == sizeof hd && !memcmp(hd, "LOD", 3);
+        uint32_t base = ok ? *(uint32_t*)(hd + 0x110) : 0, cnt = ok ? *(uint32_t*)(hd + 0x11C) : 0;
+        if (ok && cnt && cnt < 100000) {
+            std::vector<uint8_t> e((size_t)cnt * 32);
+            SetFilePointer(f, base, NULL, FILE_BEGIN);
+            if (ReadFile(f, e.data(), (DWORD)e.size(), &got, NULL) && got == e.size())
+                for (uint32_t i = 0; i < cnt; i++) { const char* n = (const char*)&e[i * 32]; x.dir.push_back({Lower(std::string(n, strnlen(n, 16))), base + *(uint32_t*)&e[i * 32 + 16]}); }
+        }
+        CloseHandle(f);
+        if (x.dir.empty()) { Log("archives: %s - not an archive MM6 can read, left out", nm.c_str()); continue; }
+        x.fp = ((Fopen_t)0x4AE445)(x.file.c_str(), "rb");
+        if (!x.fp) { Log("archives: %s could not be opened", nm.c_str()); continue; }
+        Log("archives: Data\\%s - %d files, looked in before %s.lod", nm.c_str(), (int)x.dir.size(), K.kind.c_str());
+        K.x.push_back(std::move(x));
+    }
+}
+static const Extra* Lookup(void* lod, const char* name, uint32_t* off) {
+    if (!name || IsBadReadPtr(name, 1)) return nullptr;
+    Kind* K = KindOf(lod); if (!K) return nullptr;
+    if (!K->scanned) Scan(*K);
+    if (K->x.empty()) return nullptr;
+    std::string n = Lower(std::string(name, strnlen(name, 64)));
+    for (auto& x : K->x) for (auto& e : x.dir) if (e.first == n) { *off = e.second; return &x; }
+    return nullptr;
+}
+extern "C" void* __cdecl MM6DX9_FindExtra(void* lod, const char* name) {
+    uint32_t off = 0; const Extra* x = Lookup(lod, name, &off);
+    if (!x) return nullptr;
+    ((Fseek_t)0x4AE5B0)(x->fp, (long)off, 0);
+    return x->fp;
+}
+extern "C" int __cdecl MM6DX9_HasExtra(void* lod, const char* name) { uint32_t off; return Lookup(lod, name, &off) ? 1 : 0; }
+extern "C" void MM6DX9_FindStub(); extern "C" void MM6DX9_HasStub();
+asm(".globl _MM6DX9_FindStub\n"
+    "_MM6DX9_FindStub:\n"            // thiscall (name, how) - ret 8
+    "  pushl %ecx\n"
+    "  pushl 8(%esp)\n"               // name
+    "  pushl %ecx\n"
+    "  call _MM6DX9_FindExtra\n"
+    "  addl $8,%esp\n"
+    "  popl %ecx\n"
+    "  testl %eax,%eax\n"
+    "  jz 1f\n"
+    "  ret $8\n"
+    "1:\n"
+    "  pushl %ebx\n  pushl %ebp\n  pushl %esi\n  movl %ecx,%esi\n  pushl %edi\n"   // (MM6's own first 6 bytes)
+    "  pushl $0x44CBC6\n  ret\n"
+    ".globl _MM6DX9_HasStub\n"
+    "_MM6DX9_HasStub:\n"             // thiscall (name) - ret 4
+    "  pushl %ecx\n"
+    "  pushl 8(%esp)\n"
+    "  pushl %ecx\n"
+    "  call _MM6DX9_HasExtra\n"
+    "  addl $8,%esp\n"
+    "  popl %ecx\n"
+    "  testl %eax,%eax\n"
+    "  jz 2f\n"
+    "  ret $4\n"
+    "2:\n"
+    "  pushl %ebx\n  pushl %ebp\n  pushl %esi\n  movl %ecx,%esi\n  xorl %ebx,%ebx\n"   // (7 bytes)
+    "  pushl $0x44CCA7\n  ret\n");
+static bool JmpAt(uintptr_t at, void* to, size_t len) {
+    uint8_t b[8]; b[0] = 0xE9; *(int32_t*)(b + 1) = (int32_t)((uintptr_t)to - (at + 5)); for (size_t i = 5; i < len; i++) b[i] = 0x90;
+    return Patch(at, b, len);
+}
+static bool HookArchives() {
+    const uint8_t f[6] = {0x53, 0x55, 0x56, 0x8B, 0xF1, 0x57}, h[7] = {0x53, 0x55, 0x56, 0x8B, 0xF1, 0x33, 0xDB};
+    if (IsBadReadPtr((void*)0x44CBC0, 8) || memcmp((void*)0x44CBC0, f, 6) || memcmp((void*)0x44CCA0, h, 7)) return false;
+    return JmpAt(0x44CBC0, (void*)MM6DX9_FindStub, 6) && JmpAt(0x44CCA0, (void*)MM6DX9_HasStub, 7);
+}
+
+// ---- 9.00: AlwaysStrafe = 1 - the left / right keys step sideways, Ctrl with them turns (MM6: the other way round).
+//  MM6's key handler asks for Ctrl at 0x42AF20 (left) and 0x42AF87 (right) and turns when it is up (je); jne swaps it.
+static bool HookStrafe() {
+    if (!Ini("AlwaysStrafe", 0)) return false;
+    if (IsBadReadPtr((void*)0x42AF27, 2) || *(uint8_t*)0x42AF27 != 0x74 || *(uint8_t*)0x42AF8E != 0x74 || *(uint8_t*)0x42AF20 != 0x6A || *(uint8_t*)0x42AF87 != 0x6A) return false;
+    const uint8_t jne = 0x75; return Patch(0x42AF27, &jne, 1) && Patch(0x42AF8E, &jne, 1);
+}
 BOOL WINAPI DllMain(HINSTANCE, DWORD why, LPVOID) {
     if (why == DLL_PROCESS_ATTACH) {
         volatile const char* keep = MARK; (void)keep;
         AddVectoredExceptionHandler(1, CrashVeh);                      // (8.94)
         Log(HookEvtRunner() ? "MM6's map-script runner (0x43C7C0): a proper call in place for MMExtension" : "MM6's map-script runner (0x43C7C0) not as expected - left alone");
         Log(HookTimers() ? "MM6's clock taken (double speed on F2 possible)" : "MM6's clock imports not as expected - no double speed");
+        Log(HookMusic() ? "music: from files (Music\\N.mp3 / Sounds\\N.mp3) instead of the CD" : "music: the CD calls left as MM6 has them");
+        Log(HookArchives() ? "archives: Data\\*.<archive>.lod looked in first (mods, map fixes)" : "archives: MM6's archive lookup not as expected - extra archives not used");
+        Log(HookStrafe() ? "AlwaysStrafe: left / right step sideways, Ctrl turns" : "AlwaysStrafe: off (or MM6's key handler not as expected)");
         if (HookAfterLoad()) Log("MM6.exe 1.2 as expected - ExeMods loaded right after this patch");
         else Log("MM6.exe not as expected at 0x4B8DEA - ExeMods not loaded by this patch");
     }
