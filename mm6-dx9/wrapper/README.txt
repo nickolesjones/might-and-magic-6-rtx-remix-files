@@ -1,4 +1,4 @@
-MM6 DX9 v8.98 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v8.99 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -5380,6 +5380,21 @@ BUILDING FROM SOURCE
     src/forward.cpp    pass-through of ddraw.dll's internal exports
     lua/MM6DX9Bridge.lua  MMExtension script for the Graphics tab
     launcher/       launch.exe (embeds bin/ddraw.dll and the bridge script)
+==== v8.99 - MM6 DX9's own look, part 1: sounds, HUD pictures, 3D wildlife ====
+Everything here is made for MM6 DX9 itself (from code - assetgen\*.py in the source), nothing taken from the
+Graphics Enhancer or the game, so it can be shared freely. launch.exe carries it and writes it to MM6_DX9_Data
+next to MM6.exe; it is used before the Enhancer's copies. MM6_DX9.ini [General] EnhancerLook = 1: the Enhancer's
+copies (MM6_DX9_Assets) first again.
+- Sounds: rain, heavy rain, rain heard indoors (light and heavy), 6 thunder claps, the surf, a river, ducks, two
+  bird songs and wing flutters - all made from noise and tones (no recordings). The loops repeat without a seam.
+- HUD: new button icons (quests scroll, notes book and quill, map, calendar, campfire, help, quick spell, attack,
+  spellbook, helm) with a lit version for the pointer, new minimap magnifiers, and the clock's day / night window
+  painted for every 15 minutes (sky colours, sun, moon, stars, clouds, hills) at four times the old detail.
+- Wildlife as real 3D models instead of flat pictures: ducks (drake, female, ducklings, bobbing), sparrows (wings
+  beating in flight, pecking on the ground), dragonflies (four beating wings), the whale breaching and water lilies
+  (some flowering). [Display] Wildlife3D = 0: the old pictures, if the Enhancer's files are there.
+- The quick keys from 8.98 as before.
+
 ==== v8.98 - quick save / quick load with either patch ====
 - Quick save and quick load now work with GrayFace's patch as well as with MM6 DX9's own (the game had gone back to
   GrayFace's patch, where the 8.97 keys were not listened to).

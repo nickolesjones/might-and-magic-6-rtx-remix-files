@@ -150,7 +150,7 @@ const Art* GeArt(const std::string& name) {
     auto it = arts.find(name); if (it != arts.end()) return &it->second;
     if (missing.count(name)) return nullptr;
     Art a; if (!geart::Load(name, a)) { missing.insert(name); return nullptr; }
-    Diag("HUD: the Enhancer's %s (%dx%d%s)", name.c_str(), a.w, a.h, a.frames > 1 ? ", frames" : "");
+    Diag("HUD: %s (%dx%d%s)", name.c_str(), a.w, a.h, a.frames > 1 ? ", frames" : "");
     return &(arts[name] = std::move(a));
 }
 // one frame of a picture over a surface: (l, t) and the size in units, smoothly scaled, mixed by how much it covers
@@ -459,7 +459,8 @@ void DrawMap() {
         double wr = cr * 0.42, wy = ccy - 2.5, hr = hHour + hMin / 60.0;
         if (const Art* dial = GeArt("ClockDial.bin")) {                     // (8.62: the Enhancer's painted window, one per 15 minutes)
             double k = cr / 27.0; GdiFlush();
-            BlitArt(w, dial, ccx - 10 * k, ccy - 14 * k, dial->w * k, dial->h * k, ((hHour % 24) * 60 + hMin) / 15 % dial->frames);
+            double dw = 21 * k, dh = dw * dial->h / std::max(1, dial->w);   // (8.99: a finer picture is shown at the same size)
+            BlitArt(w, dial, ccx - 10 * k, ccy - 14 * k + (11 * k - dh), dw, dh, ((hHour % 24) * 60 + hMin) / 15 % dial->frames);
             goto handsAfterWindow;
         }
         COLORREF sky = hr < 4.5 || hr >= 21.5 ? RGB(18, 24, 60) : hr < 6 ? RGB(200, 120, 90) : hr < 8 ? RGB(150, 190, 230) : hr < 18 ? RGB(110, 170, 235) : hr < 20 ? RGB(230, 140, 80) : RGB(90, 60, 110);

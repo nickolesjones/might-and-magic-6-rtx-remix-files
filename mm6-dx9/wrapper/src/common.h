@@ -243,6 +243,19 @@ bool GpuWorld_DrawSkyScreen(IDirect3DDevice9* d, IDirect3DTexture9* mask, float 
 std::string ExeDirPath();
 // 8.85: a Graphics Enhancer file that was in Data\ - there, else where the launcher keeps it once the Enhancer is retired
 //  (MM6_DX9_Assets\Enhancer\, the same name)
+// 8.99: MM6 DX9's own look - sounds, HUD pictures and the rest made for MM6 DX9 itself (free to share), in the
+//  MM6_DX9_Data folder next to MM6.exe; used before anything of the Graphics Enhancer's. MM6_DX9.ini [General]
+//  EnhancerLook = 1: the Enhancer's copies (MM6_DX9_Assets) first again. "" when there is no own file of that name.
+inline bool EnhancerLookFirst() {
+    static int v = -1; if (v < 0) v = GetPrivateProfileIntA("General", "EnhancerLook", 0, (ExeDirPath() + "MM6_DX9.ini").c_str()) ? 1 : 0;
+    return v == 1;
+}
+inline std::string OwnData(const std::string& sub, const std::string& name) {
+    std::string a = ExeDirPath() + "MM6_DX9_Data\\" + sub + "\\" + name;
+    if (GetFileAttributesA(a.c_str()) == INVALID_FILE_ATTRIBUTES) return "";
+    if (EnhancerLookFirst()) { std::string b = ExeDirPath() + "MM6_DX9_Assets\\" + sub + "\\" + name; if (GetFileAttributesA(b.c_str()) != INVALID_FILE_ATTRIBUTES) return b; }
+    return a;
+}
 inline std::string GeData(const std::string& file) {
     std::string a = ExeDirPath() + "Data\\" + file;
     if (GetFileAttributesA(a.c_str()) != INVALID_FILE_ATTRIBUTES) return a;

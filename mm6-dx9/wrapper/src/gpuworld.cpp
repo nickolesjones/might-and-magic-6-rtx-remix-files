@@ -107,6 +107,7 @@ static bool LFind(MappedLod& L, const std::string& name, const uint8_t*& r, uint
 //  MM6_DX9_Assets\World\     Grass.bin, Reeds.bin
 //  MM6_DX9_Assets\Objects\   *3DData.lua (the 3D objects' data)
 static std::string AssetPath(const char* sub, const char* name, const char* geName) {
+    { std::string o = OwnData(sub, name); if (!o.empty()) return o; }   // (8.99)
     std::string a = ExeDirPath() + "MM6_DX9_Assets\\" + sub + "\\" + name;
     if (GetFileAttributesA(a.c_str()) != INVALID_FILE_ATTRIBUTES) return a;
     return GeData(geName);
@@ -5729,14 +5730,190 @@ static void Quad(std::vector<wl::Vtx>& o, const Frame& f, float x, float y, floa
     for (wl::Vtx* t : {&a, &c, &e, &g}) { t->nx = nx; t->ny = ny; t->nz = 0.2f; }
     o.push_back(a); o.push_back(c); o.push_back(e); o.push_back(a); o.push_back(e); o.push_back(g);
 }
+// 8.99: MM6 DX9's own wildlife, real 3D models made here (no pictures from the Enhancer): ducks (drake, female,
+//  duckling), sparrows (wings beating in flight, pecking on the ground), dragonflies (four wings a blur of beats), the
+//  whale breaching and the water lilies (pads, some flowering). Coloured from one small palette texture: each colour a
+//  column, its light by the face's slope (a soft top light) baked into the row - so they read as round in the regular
+//  picture too; RTX Remix lights them itself. [Display] Wildlife3D = 0: the Enhancer's pictures if they are there.
+namespace m3 {
+enum { WHITE, GREEN_HEAD, GREY_BODY, BROWN_CHEST, ORANGE, BROWN_F, BROWN_DARK, YELLOW_DUCKLING, BLACK,
+       SPARROW, SPARROW_LIGHT, BLUE_D, GREEN_D, RED_D, WING, WHALE_TOP, WHALE_BELLY, PAD, PAD_DARK, PINK, YELLOW, NCOL };
+static const uint8_t pal[NCOL][3] = {{236, 234, 226}, {22, 92, 48}, {150, 148, 140}, {118, 72, 46}, {226, 140, 36}, {136, 104, 70},
+    {84, 62, 44}, {200, 172, 80}, {24, 22, 22}, {120, 86, 58}, {196, 176, 146}, {44, 96, 200}, {48, 150, 70}, {186, 52, 40},
+    {196, 210, 218}, {58, 66, 78}, {200, 204, 206}, {52, 118, 48}, {36, 86, 34}, {236, 170, 196}, {240, 210, 70}};
+static const int SH = 8;                              // light rows
+static Tex* Pal() {
+    auto it = texCache.find("m3:pal"); if (it != texCache.end()) return it->second.ok ? &it->second : nullptr;
+    wl::Image im; im.w = NCOL * 4; im.h = SH * 4; im.px.resize((size_t)im.w * im.h);
+    for (int y = 0; y < im.h; y++) for (int x = 0; x < im.w; x++) {
+        int c = x / 4, r = y / 4; float l = 0.62f + 0.38f * r / (SH - 1);
+        im.px[(size_t)y * im.w + x] = 0xFF000000u | (uint32_t)(pal[c][0] * l) << 16 | (uint32_t)(pal[c][1] * l) << 8 | (uint32_t)(pal[c][2] * l);
+    }
+    return Upload("m3:pal", im);
+}
+struct V3 { float x, y, z; };
+static V3 operator+(V3 a, V3 b) { return {a.x + b.x, a.y + b.y, a.z + b.z}; }
+static V3 operator-(V3 a, V3 b) { return {a.x - b.x, a.y - b.y, a.z - b.z}; }
+static V3 operator*(V3 a, float k) { return {a.x * k, a.y * k, a.z * k}; }
+static V3 Cross(V3 a, V3 b) { return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x}; }
+static V3 Nrm(V3 a) { float l = sqrtf(a.x * a.x + a.y * a.y + a.z * a.z); return l > 1e-6f ? a * (1 / l) : V3{0, 0, 1}; }
+// a model's place: its origin, heading (x forward), pitch (nose up) and size
+struct Pose { V3 o; float yaw = 0, pitch = 0, roll = 0, s = 1; };
+static V3 Apply(const Pose& P, V3 v) {
+    v = v * P.s;
+    float cr = cosf(P.roll), sr = sinf(P.roll); v = {v.x, v.y * cr - v.z * sr, v.y * sr + v.z * cr};
+    float cp = cosf(P.pitch), sp = sinf(P.pitch); v = {v.x * cp - v.z * sp, v.y, v.x * sp + v.z * cp};
+    float cy = cosf(P.yaw), sy = sinf(P.yaw); return {P.o.x + v.x * cy - v.y * sy, P.o.y + v.x * sy + v.y * cy, P.o.z + v.z};
+}
+static std::vector<wl::Vtx>* g_out = nullptr;
+static void Tri(int col, V3 a, V3 b, V3 c) {           // (world space)
+    V3 n = Nrm(Cross(b - a, c - a));
+    float lit = 0.5f + 0.5f * std::max(fabsf(n.z) * 0.7f + 0.3f * (n.z > 0 ? 1.0f : -0.4f), -0.2f);
+    int row = std::max(0, std::min(SH - 1, (int)(lit * SH)));
+    float u = (col * 4 + 2) / (float)(NCOL * 4), v = (row * 4 + 2) / (float)(SH * 4);
+    for (V3 p : {a, b, c}) { wl::Vtx t(p.x, p.y, p.z, u, v); t.nx = n.x; t.ny = n.y; t.nz = n.z; g_out->push_back(t); }
+}
+static void TriL(const Pose& P, int col, V3 a, V3 b, V3 c) { Tri(col, Apply(P, a), Apply(P, b), Apply(P, c)); }
+// an ellipsoid (centre c, radii r), coloured by a function of the point's own direction (for bellies, masks)
+template <class F> static void BlobF(const Pose& P, V3 c, V3 r, int seg, int rings, F colAt) {
+    auto at = [&](int i, int j) { float th = 3.14159265f * j / rings, ph = 6.2831853f * i / seg; V3 d = {cosf(th), sinf(th) * cosf(ph), sinf(th) * sinf(ph)}; return std::make_pair(c + V3{d.x * r.x, d.y * r.y, d.z * r.z}, d); };
+    for (int j = 0; j < rings; j++) for (int i = 0; i < seg; i++) {
+        auto a = at(i, j), b = at(i + 1, j), e = at(i + 1, j + 1), g = at(i, j + 1);
+        V3 m = Nrm(a.second + e.second); int col = colAt(m);
+        if (j > 0) TriL(P, col, a.first, e.first, b.first);
+        if (j < rings - 1) TriL(P, col, a.first, g.first, e.first);
+    }
+}
+static void Blob(const Pose& P, V3 c, V3 r, int seg, int rings, int col) { BlobF(P, c, r, seg, rings, [col](V3) { return col; }); }
+// a tube along a spine (each point a ring of its own radius) - bodies of whales and dragonflies
+static void Loft(const Pose& P, const std::vector<V3>& sp, const std::vector<float>& rad, int seg, int colTop, int colBelly, float squash = 1) {
+    int n = (int)sp.size();
+    std::vector<std::vector<V3>> ring(n);
+    for (int k = 0; k < n; k++) {
+        V3 t = Nrm(sp[std::min(n - 1, k + 1)] - sp[std::max(0, k - 1)]), up = {0, 0, 1};
+        V3 side = Nrm(Cross(up, t)), u2 = Cross(t, side);
+        for (int i = 0; i < seg; i++) { float a = 6.2831853f * i / seg; ring[k].push_back(sp[k] + side * (cosf(a) * rad[k]) + u2 * (sinf(a) * rad[k] * squash)); }
+    }
+    for (int k = 0; k + 1 < n; k++) for (int i = 0; i < seg; i++) {
+        int j = (i + 1) % seg; float a = 6.2831853f * (i + 0.5f) / seg; int col = sinf(a) < -0.15f ? colBelly : colTop;
+        TriL(P, col, ring[k][i], ring[k + 1][j], ring[k][j]); TriL(P, col, ring[k][i], ring[k + 1][i], ring[k + 1][j]);
+    }
+    for (int i = 0; i < seg; i++) { int j = (i + 1) % seg; TriL(P, colTop, sp[0], ring[0][i], ring[0][j]); TriL(P, colBelly, sp[n - 1], ring[n - 1][j], ring[n - 1][i]); }
+}
+static void Quad(const Pose& P, int col, V3 a, V3 b, V3 c, V3 d) { TriL(P, col, a, b, c); TriL(P, col, a, c, d); }
+
+// ---- the models (units: MM6's world units; x forward, y left, z up; origin where it touches the water / ground)
+static void Duck(const Pose& P, int kind, float bob) {
+    float k = kind == 2 ? 0.55f : 1.0f; Pose Q = P; Q.s *= k; Q.o.z += bob;
+    int body = kind == 0 ? GREY_BODY : kind == 1 ? BROWN_F : YELLOW_DUCKLING, head = kind == 0 ? GREEN_HEAD : kind == 1 ? BROWN_F : YELLOW_DUCKLING;
+    BlobF(Q, {0, 0, 7}, {30, 15, 11}, 12, 7, [&](V3 d) { return kind == 0 ? (d.x > 0.55f ? BROWN_CHEST : d.x < -0.7f ? BLACK : body) : (kind == 1 && d.z > 0.4f ? BROWN_DARK : body); });
+    Blob(Q, {-26, 0, 12}, {9, 6, 4}, 8, 4, kind == 0 ? BLACK : kind == 1 ? BROWN_DARK : body);            // tail up
+    Blob(Q, {17, 0, 17}, {6, 6, 9}, 8, 5, kind == 0 ? WHITE : body);                                      // neck (the drake's ring)
+    Blob(Q, {21, 0, 27}, {9, 7.5f, 8}, 10, 6, head);
+    Blob(Q, {31, 0, 24.5f}, {7, 3.5f, 1.8f}, 8, 4, kind == 0 ? YELLOW : ORANGE);                          // bill
+    for (float s = -1; s <= 1; s += 2) Blob(Q, {25, 4.2f * s, 29}, {1.4f, 1.0f, 1.4f}, 6, 3, BLACK);        // eyes
+    for (float s = -1; s <= 1; s += 2) Blob(Q, {-4, 11.5f * s, 11}, {18, 3, 6}, 8, 4, kind == 1 ? BROWN_DARK : kind == 0 ? GREY_BODY : body);   // folded wings
+}
+static void Sparrow(const Pose& P, bool fly, float flap, bool peck) {
+    Pose Q = P; if (peck) Q.pitch -= 0.6f;
+    BlobF(Q, {0, 0, 6}, {7, 3.8f, 4}, 8, 5, [](V3 d) { return d.z < -0.2f ? SPARROW_LIGHT : SPARROW; });
+    BlobF(Q, {6.5f, 0, 9}, {3.6f, 3.2f, 3.3f}, 8, 5, [](V3 d) { return d.z > 0.3f ? BROWN_DARK : d.y * d.y > 0.5f ? SPARROW_LIGHT : SPARROW; });
+    TriL(Q, BROWN_DARK, {9.5f, 0.8f, 9}, {12.5f, 0, 8.6f}, {9.5f, -0.8f, 9}); TriL(Q, BROWN_DARK, {9.5f, 0, 8.2f}, {12.5f, 0, 8.6f}, {9.5f, 0.8f, 9}); TriL(Q, BROWN_DARK, {9.5f, -0.8f, 9}, {12.5f, 0, 8.6f}, {9.5f, 0, 8.2f});
+    Quad(Q, BROWN_DARK, {-5, -1.6f, 7}, {-5, 1.6f, 7}, {-12, 2.4f, 8.5f}, {-12, -2.4f, 8.5f});        // tail
+    if (!fly) { for (float s = -1; s <= 1; s += 2) Blob(Q, {-1, 3.4f * s, 7}, {6, 1.2f, 2.6f}, 6, 3, BROWN_DARK); return; }
+    float a = sinf(flap) * 1.0f;                                                                        // wings: up and down
+    for (float s = -1; s <= 1; s += 2) {
+        float c = cosf(a), z = sinf(a);
+        V3 r0 = {3, 3 * s, 8}, r1 = {-3, 3 * s, 8}, t0 = {1, (3 + 13 * c) * s, 8 + 13 * z}, t1 = {-5, (3 + 10 * c) * s, 8 + 10 * z};
+        Quad(Q, SPARROW, r0, t0, t1, r1);
+    }
+}
+static void Dragonfly(const Pose& P, int col, float flap) {
+    int c = col == 0 ? BLUE_D : col == 1 ? GREEN_D : col == 2 ? RED_D : BLUE_D;
+    std::vector<V3> sp; std::vector<float> rr;
+    for (int k = 0; k <= 6; k++) { float t = k / 6.0f; sp.push_back({-2 - 22 * t, 0, -1.5f * t * t}); rr.push_back(1.1f - 0.5f * t); }
+    Loft(P, sp, rr, 6, c, c);
+    Blob(P, {1, 0, 0}, {3.5f, 2.2f, 2.2f}, 8, 4, c);
+    for (float s = -1; s <= 1; s += 2) Blob(P, {4.5f, 1.4f * s, 0.6f}, {1.6f, 1.5f, 1.5f}, 6, 3, c == RED_D ? RED_D : GREEN_D);
+    for (int w = 0; w < 2; w++) for (float s = -1; s <= 1; s += 2) {
+        float a = sinf(flap + w * 1.7f) * 0.7f, ca = cosf(a), sa = sinf(a), x0 = w ? -1.5f : 2.0f, len = w ? 15.0f : 16.0f;
+        Quad(P, WING, {x0 + 1.4f, 1 * s, 1.2f}, {x0 + 1.4f, (1 + len * ca) * s, 1.2f + len * sa}, {x0 - 1.8f, (1 + len * ca) * s, 1.2f + len * sa}, {x0 - 1.8f, 1 * s, 1.2f});
+    }
+}
+static void WhaleM(const Pose& P) {
+    std::vector<V3> sp; std::vector<float> rr;
+    for (int k = 0; k <= 14; k++) { float t = k / 14.0f; sp.push_back({300 - 640 * t, 0, 0}); float r = t < 0.15f ? 40 + 600 * t : 130 * (1 - powf(std::max(0.0f, (t - 0.15f) / 0.85f), 1.6f)) + 14; rr.push_back(r); }
+    Loft(P, sp, rr, 14, WHALE_TOP, WHALE_BELLY, 0.85f);
+    for (float s = -1; s <= 1; s += 2) {                                                                  // flippers and flukes
+        Quad(P, WHALE_TOP, {170, 90 * s, -40}, {190, 120 * s, -50}, {80, 330 * s, -120}, {40, 300 * s, -110});
+        Quad(P, WHALE_TOP, {-320, 10 * s, 0}, {-320, 40 * s, 0}, {-460, 230 * s, 30}, {-400, 200 * s, 10});
+        TriL(P, WHALE_TOP, {-330, 0, 0}, {-330, 30 * s, 0}, {-420, 170 * s, 22});
+    }
+    for (float s = -1; s <= 1; s += 2) Blob(P, {255, 70 * s, 20}, {8, 4, 8}, 6, 3, BLACK);
+}
+static void LilyPad(const Pose& P, bool flower) {
+    const int n = 20; V3 c = {0, 0, 0.6f};
+    for (int i = 0; i < n; i++) {
+        if (i == 0) continue;                                                                           // the notch
+        float a0 = 6.2831853f * i / n, a1 = 6.2831853f * (i + 1) / n;
+        V3 p0 = {cosf(a0) * 60, sinf(a0) * 60, 0.6f}, p1 = {cosf(a1) * 60, sinf(a1) * 60, 0.6f};
+        TriL(P, (i & 3) == 0 ? PAD_DARK : PAD, c, p0, p1);
+    }
+    if (!flower) return;
+    for (int i = 0; i < 8; i++) {
+        float a = 6.2831853f * i / 8 + 0.2f, ca = cosf(a), sa = sinf(a);
+        V3 b = {10 + ca * 3, 6 + sa * 3, 2}, t = {10 + ca * 18, 6 + sa * 18, 12}, l = {10 + cosf(a + 0.35f) * 10, 6 + sinf(a + 0.35f) * 10, 6}, r = {10 + cosf(a - 0.35f) * 10, 6 + sinf(a - 0.35f) * 10, 6};
+        TriL(P, PINK, b, l, t); TriL(P, PINK, b, t, r);
+    }
+    Blob(P, {10, 6, 5}, {4, 4, 3}, 6, 3, YELLOW);
+}
+}  // namespace m3
 static void Draw(IDirect3DDevice9* d, float ex, float ey, float ez, float yaw) {
     const uint8_t* k = ShoreKinds(); if (!k) return;
     uint32_t sig = Rd<uint32_t>(mm::OUTDOOR + 184) ^ (uint32_t)reeds.size() * 2654435761u ^ (k[100] << 3) ^ (k[8000] << 7);
     if (sig != mapSig) { mapSig = sig; PlanMap(k); }
     Tick(k, ex, ey, ez, yaw);
-    LoadSheet(lilyS, "Lily", "LIL1"); bool on = On();
-    if (on) { LoadSheet(ducksS, "Ducks", "DCK1"); LoadSheet(dflyS, "Dragonfly", "DFL1"); LoadSheet(birdsS, "Birds", "BRD1"); LoadSheet(whaleS, "Whale", "WHL1"); }
+    bool on = On(), m3d = DxIni("Wildlife3D", 1) != 0;
     std::map<Tex*, std::vector<wl::Vtx>> out;
+    if (m3d) {                                                                 // (8.99: MM6 DX9's own 3D animals)
+        Tex* pt = m3::Pal(); if (!pt) return; auto& o3 = out[pt]; m3::g_out = &o3;
+        float ts = (float)((double)(GetTickCount() % 3600000) / 1000.0);
+        for (const Lily& l : lilies) {
+            if (fabsf(l.x - ex) > 9000 || fabsf(l.y - ey) > 9000) continue;
+            m3::Pose P; P.o = {l.x, l.y, l.z}; P.yaw = l.rot; P.s = l.size * 1.1f;
+            m3::LilyPad(P, (((int)(l.x * 0.37f + l.y * 0.11f)) & 7) == 0);
+        }
+        if (on) {
+            for (const auto& g : ducks) {
+                if (fabsf(g.cx - ex) > 8000 || fabsf(g.cy - ey) > 8000) continue;
+                for (const auto& dk : g.d) {
+                    float rr = g.r + dk.r, x = g.cx + cosf(dk.a) * rr, y = g.cy + sinf(dk.a) * rr;
+                    m3::Pose P; P.o = {x, y, g.z - 2}; P.yaw = dk.a + 1.5707963f * (g.dir < 0 ? -1.0f : 1.0f);
+                    m3::Duck(P, dk.kind, sinf(ts * 1.7f + dk.a * 3) * 1.2f);
+                }
+            }
+            for (const auto& f2 : dflies) {
+                if (fabsf(f2.x - ex) > 3500 || fabsf(f2.y - ey) > 3500) continue;
+                m3::Pose P; P.o = {f2.x, f2.y, f2.z}; P.yaw = atan2f(f2.vy, f2.vx); P.s = 0.8f;
+                m3::Dragonfly(P, f2.col, ts * 90 + f2.hx);
+            }
+            for (const auto& g : groups) for (const auto& b : g.b) {
+                m3::Pose P; P.o = {b.x, b.y, b.z}; P.s = 1.3f;
+                P.yaw = b.fly ? atan2f(b.vy, b.vx) : (float)(((int)(b.x * 7 + b.y)) % 628) / 100.0f;
+                if (b.fly) P.pitch = atan2f(b.vz, sqrtf(b.vx * b.vx + b.vy * b.vy) + 1e-3f) * 0.6f;
+                m3::Sparrow(P, b.fly, b.ph * 0.785f * 1.0f + ts * 3, !b.fly && b.peckAt < 0.35f);
+            }
+            if (whale.on) {
+                float t = whale.t / 4.2f;                                       // up out of the sea, over and down again
+                m3::Pose P; P.o = {whale.x + whale.dirX * (t - 0.5f) * 900, whale.y, whale.z - 260 + sinf(t * 3.14159265f) * 520};
+                P.yaw = whale.dirX < 0 ? 3.14159265f : 0; P.pitch = (0.5f - t) * 1.9f; P.roll = sinf(t * 3.14159265f) * 0.5f;
+                m3::WhaleM(P);
+            }
+        }
+        m3::g_out = nullptr;
+    } else {
+    LoadSheet(lilyS, "Lily", "LIL1");
+    if (on) { LoadSheet(ducksS, "Ducks", "DCK1"); LoadSheet(dflyS, "Dragonfly", "DFL1"); LoadSheet(birdsS, "Birds", "BRD1"); LoadSheet(whaleS, "Whale", "WHL1"); }
     float rx = sinf(yaw), ry = -cosf(yaw), nx = -cosf(yaw), ny = -sinf(yaw);
     auto mirrorFor = [&](float vx, float vy) { return vx * rx + vy * ry < 0; };   // (the pictures look right: moving left on the screen, mirrored)
     // lilies: flat on the water
@@ -5777,6 +5954,7 @@ static void Draw(IDirect3DDevice9* d, float ex, float ey, float ez, float yaw) {
             int fi = std::min((int)whaleS.f.size() - 1, (int)(whale.t / 4.2f * whaleS.f.size()));
             const Frame& f = whaleS.f[fi]; if (f.t) Quad(out[f.t], f, whale.x, whale.y, whale.z, 1300, whale.dirX < 0, rx, ry, nx, ny);
         }
+    }
     }
     if (out.empty()) return;
     DWORD at, ab, cm, lt, ar; d->GetRenderState(D3DRS_ALPHATESTENABLE, &at); d->GetRenderState(D3DRS_ALPHABLENDENABLE, &ab); d->GetRenderState(D3DRS_CULLMODE, &cm); d->GetRenderState(D3DRS_LIGHTING, &lt); d->GetRenderState(D3DRS_ALPHAREF, &ar);

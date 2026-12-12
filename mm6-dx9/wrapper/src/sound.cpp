@@ -40,6 +40,7 @@ bool LoadWav(const std::string& path, Wav& w) {
     return w.ok;
 }
 std::string Find(const char* name) {
+    { std::string o = OwnData("Sounds", name); if (!o.empty()) return o; }   // (8.99: MM6 DX9's own)
     std::string a = ExeDirPath() + "MM6_DX9_Assets\\Sounds\\" + name, b = ExeDirPath() + "Data\\" + name;
     if (GetFileAttributesA(a.c_str()) != INVALID_FILE_ATTRIBUTES) return a;
     if (GetFileAttributesA(b.c_str()) != INVALID_FILE_ATTRIBUTES) return b;
@@ -127,7 +128,7 @@ std::vector<Wav> thunder; bool thunderTried = false;
 DWORD clapAt = 0; bool lastFlash = false; float clapVol = 1;
 void LoadThunder() {
     if (thunderTried) return; thunderTried = true;
-    for (const char* dir : {"MM6_DX9_Assets\\Sounds\\", "Data\\"}) {
+    for (const char* dir : {EnhancerLookFirst() ? "MM6_DX9_Assets\\Sounds\\" : "MM6_DX9_Data\\Sounds\\", EnhancerLookFirst() ? "MM6_DX9_Data\\Sounds\\" : "MM6_DX9_Assets\\Sounds\\", "Data\\"}) {
         WIN32_FIND_DATAA fd; HANDLE f = FindFirstFileA((ExeDirPath() + dir + "thunder*.wav").c_str(), &fd);
         if (f == INVALID_HANDLE_VALUE) continue;
         do { Wav w; if (LoadWav(ExeDirPath() + dir + fd.cFileName, w)) thunder.push_back(std::move(w)); } while (FindNextFileA(f, &fd) && thunder.size() < 16);

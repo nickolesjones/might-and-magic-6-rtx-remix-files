@@ -12,6 +12,8 @@
 #include "laa.h"
 #include <vector>
 #include <algorithm>
+#include <zlib.h>
+#include <cstdint>
 
 static const char* MARKER = "MM6DX9-WRAPPER";
 static const char* TITLE = "Might and Magic VI - DX9 launcher";
@@ -1687,6 +1689,34 @@ static void RetireEnhancer(const std::string& dir) {
 }
 // 8.46: the folder for assets the player adds (MM6 DX9 brings no sound or picture files of its own): made once, with a
 //  note of what goes where
+// 8.99: MM6 DX9's own look, free to share - sounds (rain, storm, thunder, surf, river, ducks, birds) and HUD pictures
+//  (button icons, magnifiers, the clock's day / night window), all made for MM6 DX9 (assetgen\*.py) - carried inside
+//  launch.exe and written to MM6_DX9_Data next to MM6.exe, each file only when it is missing or different.
+static void ExtractOwnData(const std::string& dir) {
+    HRSRC r = FindResourceA(NULL, MAKEINTRESOURCEA(107), (LPCSTR)RT_RCDATA); if (!r) return;
+    DWORD sz = SizeofResource(NULL, r); const uint8_t* p = (const uint8_t*)LockResource(LoadResource(NULL, r));
+    if (!p || sz < 8 || memcmp(p, "MM6P", 4)) return;
+    auto u16 = [&](size_t o) { return (uint32_t)(p[o] | p[o + 1] << 8); };
+    auto u32 = [&](size_t o) { return (uint32_t)(p[o] | p[o + 1] << 8 | p[o + 2] << 16 | (uint32_t)p[o + 3] << 24); };
+    uint32_t n = u32(4); size_t o = 8; int wrote = 0, same = 0, bad = 0;
+    std::string base = dir + "MM6_DX9_Data\\"; CreateDirectoryA(base.c_str(), NULL);
+    for (uint32_t i = 0; i < n && o + 2 <= sz; i++) {
+        uint32_t nl = u16(o); o += 2; if (o + nl + 12 > sz) break;
+        std::string name((const char*)p + o, nl); o += nl;
+        uint32_t raw = u32(o), crc = u32(o + 4), zs = u32(o + 8); o += 12; if (o + zs > sz) break;
+        std::string to = base + name;
+        for (size_t k = base.size(); k < to.size(); k++) if (to[k] == '\\') CreateDirectoryA(to.substr(0, k).c_str(), NULL);
+        std::vector<char> cur;
+        if (ReadFile(to, cur) && cur.size() == raw && (uint32_t)crc32(0, (const Bytef*)cur.data(), (uInt)cur.size()) == crc) { same++; o += zs; continue; }
+        std::vector<uint8_t> out(raw); uLongf ol = raw;
+        if (uncompress(out.data(), &ol, p + o, zs) != Z_OK || ol != raw) { bad++; o += zs; continue; }
+        o += zs;
+        HANDLE h = CreateFileA(to.c_str(), GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+        if (h == INVALID_HANDLE_VALUE) { bad++; continue; }
+        DWORD wr = 0; WriteFile(h, out.data(), raw, &wr, NULL); CloseHandle(h); if (wr == raw) wrote++; else bad++;
+    }
+    g_syncLog += "MM6 DX9's own sounds and pictures (MM6_DX9_Data): " + std::to_string(wrote) + " written, " + std::to_string(same) + " already there" + (bad ? ", " + std::to_string(bad) + " could not be written" : std::string()) + "\r\n";
+}
 static void MakeAssetsFolder(const std::string& dir) {
     std::string a = dir + "MM6_DX9_Assets", sd = a + "\\Sounds", note = a + "\\READ ME.txt";
     CreateDirectoryA(a.c_str(), NULL); CreateDirectoryA(sd.c_str(), NULL);
@@ -1747,7 +1777,7 @@ static void MakeAssetsFolder(const std::string& dir) {
     FILE* f = fopen(note.c_str(), "wb"); if (!f) return;   // (8.47: rewritten each start - always the current list)
     fputs("MM6 DX9 - assets you add\r\n"
           "=========================\r\n"
-          "MM6 DX9 brings no sound files of its own. Put your own here and they are used:\r\n\r\n"
+          "MM6 DX9 brings its own sounds and HUD pictures (MM6_DX9_Data, used first; [General] EnhancerLook = 1 in MM6_DX9.ini puts the copies here first). Your own sounds here:\r\n\r\n"
           "Sounds\\rain.wav            the rain loop (any PCM WAV; it loops)\r\n"
           "Sounds\\heavyrain.wav       the storm's rain loop (optional)\r\n"
           "Sounds\\rain_indoor.wav     the rain heard from inside (optional)\r\n"
@@ -1828,7 +1858,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmdIn, int) {
     std::vector<char> clbuf(cl.begin(), cl.end()); clbuf.push_back(0);
     bool companion = Exists(dir + "MM6patch.dll") && GetPrivateProfileIntA("General", "Mode", 0, (dir + "MM6_DX9.ini").c_str()) != 1;
     SyncIniFiles(dir, companion);
-    MakeAssetsFolder(dir);
+    MakeAssetsFolder(dir); ExtractOwnData(dir);
     RetireEnhancer(dir);
     SetOwnPatch(dir);                                                  // (8.87)                                               // (8.85)
     bool modeSet = SetGameDisplayMode(dir + "MM6_DX9.ini", companion);
