@@ -1,4 +1,4 @@
-MM6 DX9 v9.00 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v9.01 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -5380,6 +5380,14 @@ BUILDING FROM SOURCE
     src/forward.cpp    pass-through of ddraw.dll's internal exports
     lua/MM6DX9Bridge.lua  MMExtension script for the Graphics tab
     launcher/       launch.exe (embeds bin/ddraw.dll and the bridge script)
+==== v9.01 - RTX Remix installs itself ====
+- When RTX Remix's files are not next to MM6.exe (its d3d9.dll and the .trex folder), launch.exe fetches NVIDIA's
+  newest RTX Remix runtime from GitHub (github.com/NVIDIAGameWorks/rtx-remix) and puts it in - a small window shows
+  the download. Another d3d9.dll there is kept as d3d9.dll.before-remix; rtx.conf, dxvk.conf and user.conf are never
+  replaced. Then choose RTX in the settings. MM6_DX9_launch.log says what was done.
+  MM6_DX9.ini [General] AutoInstallRemix = 0: never. A failed try is tried again the next day.
+- A game in Program Files (GOG, Steam) may need launch.exe run as administrator once for this.
+
 ==== v9.00 - MM6 DX9's own patch, part 4: music, extra archives, always strafe ====
 MM6 DX9's own MM6patch.dll (written from scratch, none of GrayFace's code) now does the rest of what a game needs
 from GrayFace's patch day to day. It reads the same MM6.ini [Settings] lines:

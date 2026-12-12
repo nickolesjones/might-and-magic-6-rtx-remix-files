@@ -14,6 +14,6 @@ $CXX -O2 -std=c++17 -shared -static -static-libgcc -static-libstdc++ -Wall -o bi
 if command -v python3 >/dev/null; then python3 assetgen/pack.py assets/MM6_DX9_Data bin/owndata.pak; fi
 (cd launcher && $WINDRES launch.rc -O coff -o ../bin/launch.res)
 $CXX -O2 -std=c++17 -mwindows -static -static-libgcc -static-libstdc++ -Wall \
-  -o bin/launch.exe launcher/launch.cpp bin/launch.res -lshell32 -lurlmon -lwininet -lz -s
+  -o bin/launch.exe launcher/launch.cpp bin/launch.res -lshell32 -lurlmon -lwininet -lz -luuid -lole32 -s
 rm -f bin/launch.res
 echo "built bin/ddraw.dll, bin/MM6patch.dll and bin/launch.exe"

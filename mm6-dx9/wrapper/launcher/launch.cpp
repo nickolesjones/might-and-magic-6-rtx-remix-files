@@ -1717,6 +1717,120 @@ static void ExtractOwnData(const std::string& dir) {
     }
     g_syncLog += "MM6 DX9's own sounds and pictures (MM6_DX9_Data): " + std::to_string(wrote) + " written, " + std::to_string(same) + " already there" + (bad ? ", " + std::to_string(bad) + " could not be written" : std::string()) + "\r\n";
 }
+// 9.01: RTX Remix installed by itself. When its files are not next to MM6.exe (d3d9.dll and the .trex folder),
+//  launch.exe asks GitHub for NVIDIA's newest RTX Remix runtime release (github.com/NVIDIAGameWorks/rtx-remix), downloads
+//  its zip (a small window shows how far), unpacks it with Windows' own tar.exe and copies it in: d3d9.dll (any other
+//  d3d9.dll kept as d3d9.dll.before-remix), the .trex folder, and the release's other files only where none are there
+//  yet (your rtx.conf / dxvk.conf / user.conf are never replaced). MM6_DX9.ini [General] AutoInstallRemix = 0: never.
+//  A failed try is not repeated the same day.
+struct DlProgress : public IBindStatusCallback {
+    HWND w; DWORD last = 0;
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID r, void** p) override { if (r == IID_IUnknown || r == IID_IBindStatusCallback) { *p = this; return S_OK; } *p = nullptr; return E_NOINTERFACE; }
+    ULONG STDMETHODCALLTYPE AddRef() override { return 1; }
+    ULONG STDMETHODCALLTYPE Release() override { return 1; }
+    HRESULT STDMETHODCALLTYPE OnStartBinding(DWORD, IBinding*) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE GetPriority(LONG*) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE OnLowResource(DWORD) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE OnProgress(ULONG done, ULONG total, ULONG, LPCWSTR) override {
+        if (GetTickCount() - last > 200) {
+            last = GetTickCount(); char t[200];
+            if (total) snprintf(t, sizeof t, "Installing RTX Remix (NVIDIA's path tracer) for MM6 DX9...\n\nDownloading: %lu of %lu MB", done >> 20, total >> 20);
+            else snprintf(t, sizeof t, "Installing RTX Remix (NVIDIA's path tracer) for MM6 DX9...\n\nDownloading: %lu MB", done >> 20);
+            SetWindowTextA(GetDlgItem(w, 1), t);
+        }
+        MSG m; while (PeekMessageA(&m, NULL, 0, 0, PM_REMOVE)) { TranslateMessage(&m); DispatchMessageA(&m); }
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE OnStopBinding(HRESULT, LPCWSTR) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE GetBindInfo(DWORD*, BINDINFO*) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE OnDataAvailable(DWORD, DWORD, FORMATETC*, STGMEDIUM*) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE OnObjectAvailable(REFIID, IUnknown*) override { return S_OK; }
+};
+static std::string HttpGet(const char* url) {
+    std::string out; HINTERNET in = InternetOpenA("MM6DX9-launch", INTERNET_OPEN_TYPE_PRECONFIG, NULL, NULL, 0); if (!in) return out;
+    HINTERNET h = InternetOpenUrlA(in, url, "Accept: application/vnd.github+json\r\n", (DWORD)-1, INTERNET_FLAG_RELOAD | INTERNET_FLAG_SECURE | INTERNET_FLAG_NO_CACHE_WRITE, 0);
+    if (h) { char b[8192]; DWORD n = 0; while (InternetReadFile(h, b, sizeof b, &n) && n) out.append(b, n); InternetCloseHandle(h); }
+    InternetCloseHandle(in); return out;
+}
+static bool RunWait(const std::string& cmd, DWORD ms) {
+    STARTUPINFOA si = {sizeof si}; si.dwFlags = STARTF_USESHOWWINDOW; si.wShowWindow = SW_HIDE; PROCESS_INFORMATION pi;
+    std::vector<char> c(cmd.begin(), cmd.end()); c.push_back(0);
+    if (!CreateProcessA(NULL, c.data(), NULL, NULL, FALSE, CREATE_NO_WINDOW, NULL, NULL, &si, &pi)) return false;
+    DWORD r = WaitForSingleObject(pi.hProcess, ms), code = 1; GetExitCodeProcess(pi.hProcess, &code);
+    CloseHandle(pi.hThread); CloseHandle(pi.hProcess); return r == WAIT_OBJECT_0 && code == 0;
+}
+static int CopyTree(const std::string& from, const std::string& to, bool overwrite) {
+    CreateDirectoryA(to.c_str(), NULL); int n = 0;
+    WIN32_FIND_DATAA fd; HANDLE h = FindFirstFileA((from + "\\*").c_str(), &fd); if (h == INVALID_HANDLE_VALUE) return 0;
+    do {
+        std::string nm = fd.cFileName; if (nm == "." || nm == "..") continue;
+        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) n += CopyTree(from + "\\" + nm, to + "\\" + nm, overwrite);
+        else if (CopyFileA((from + "\\" + nm).c_str(), (to + "\\" + nm).c_str(), !overwrite)) n++;
+    } while (FindNextFileA(h, &fd));
+    FindClose(h); return n;
+}
+static std::string FindDirWith(const std::string& root, const char* file, int depth) {
+    if (Exists(root + "\\" + file)) return root;
+    if (depth <= 0) return "";
+    WIN32_FIND_DATAA fd; HANDLE h = FindFirstFileA((root + "\\*").c_str(), &fd); if (h == INVALID_HANDLE_VALUE) return "";
+    std::string got;
+    do { std::string nm = fd.cFileName; if (nm != "." && nm != ".." && (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) { got = FindDirWith(root + "\\" + nm, file, depth - 1); if (!got.empty()) break; } } while (FindNextFileA(h, &fd));
+    FindClose(h); return got;
+}
+static void InstallRemix(const std::string& dir) {
+    std::string ini = dir + "MM6_DX9.ini";
+    if (!GetPrivateProfileIntA("General", "AutoInstallRemix", 1, ini.c_str())) return;
+    if (Exists(dir + "d3d9.dll") && Exists(dir + ".trex")) return;
+    SYSTEMTIME st; GetLocalTime(&st); char today[16]; snprintf(today, sizeof today, "%04d%02d%02d", st.wYear, st.wMonth, st.wDay);
+    char tried[32] = {}; GetPrivateProfileStringA("General", "RemixInstallTried", "", tried, sizeof tried, ini.c_str());
+    if (!strcmp(tried, today)) { g_syncLog += "RTX Remix: not installed - today's try failed (MM6_DX9_launch.log); tried again tomorrow\r\n"; return; }
+    WritePrivateProfileStringA("General", "RemixInstallTried", today, ini.c_str());
+    // the newest release and its runtime zip
+    std::string js = HttpGet("https://api.github.com/repos/NVIDIAGameWorks/rtx-remix/releases/latest"), url, tag;
+    { size_t t = js.find("\"tag_name\""); if (t != std::string::npos) { size_t a = js.find('"', js.find(':', t) + 1), b = a == std::string::npos ? a : js.find('"', a + 1); if (b != std::string::npos) tag = js.substr(a + 1, b - a - 1); } }
+    for (size_t p = 0; (p = js.find("\"browser_download_url\"", p)) != std::string::npos; p++) {
+        size_t a = js.find('"', js.find(':', p) + 1), b = a == std::string::npos ? a : js.find('"', a + 1); if (b == std::string::npos) break;
+        std::string u = js.substr(a + 1, b - a - 1), l = u; for (auto& c : l) c = (char)tolower((unsigned char)c);
+        size_t sl = l.rfind('/'); std::string fn = sl == std::string::npos ? l : l.substr(sl + 1);
+        if (fn.size() < 5 || fn.compare(fn.size() - 4, 4, ".zip") || fn.find("remix") == std::string::npos) continue;
+        if (fn.find("debug") != std::string::npos || fn.find("symbol") != std::string::npos || fn.find("pdb") != std::string::npos || fn.find("toolkit") != std::string::npos || fn.find("source") != std::string::npos) continue;
+        url = u; if (fn.find("release") != std::string::npos) break;
+    }
+    if (url.empty()) { g_syncLog += "RTX Remix: not installed - GitHub's release list could not be read (no internet?)\r\n"; return; }
+    char tmp[MAX_PATH]; GetTempPathA(MAX_PATH, tmp);
+    std::string zip = std::string(tmp) + "mm6dx9_remix.zip", un = std::string(tmp) + "mm6dx9_remix";
+    HWND w = CreateWindowExA(WS_EX_TOPMOST | WS_EX_TOOLWINDOW, "STATIC", "MM6 DX9", WS_POPUP | WS_BORDER | WS_VISIBLE, (GetSystemMetrics(SM_CXSCREEN) - 460) / 2, (GetSystemMetrics(SM_CYSCREEN) - 110) / 2, 460, 110, NULL, NULL, NULL, NULL);
+    HWND t = CreateWindowExA(0, "STATIC", "Installing RTX Remix (NVIDIA's path tracer) for MM6 DX9...", WS_CHILD | WS_VISIBLE, 16, 16, 428, 80, w, (HMENU)1, NULL, NULL);
+    SendMessageA(t, WM_SETFONT, (WPARAM)GetStockObject(DEFAULT_GUI_FONT), TRUE); UpdateWindow(w);
+    DlProgress pr; pr.w = w; DeleteFileA(zip.c_str());
+    HRESULT hr = URLDownloadToFileA(NULL, url.c_str(), zip.c_str(), 0, &pr);
+    std::string why;
+    if (hr != S_OK || !Exists(zip)) why = "the download failed";
+    else {
+        SetWindowTextA(t, "Installing RTX Remix (NVIDIA's path tracer) for MM6 DX9...\n\nUnpacking...");
+        MSG m; while (PeekMessageA(&m, NULL, 0, 0, PM_REMOVE)) DispatchMessageA(&m);
+        RunWait("cmd.exe /c rmdir /s /q \"" + un + "\"", 60000); CreateDirectoryA(un.c_str(), NULL);
+        char sys[MAX_PATH]; GetSystemDirectoryA(sys, MAX_PATH);
+        if (!RunWait("\"" + std::string(sys) + "\\tar.exe\" -xf \"" + zip + "\" -C \"" + un + "\"", 600000)
+            && !RunWait("powershell.exe -NoProfile -Command \"Expand-Archive -LiteralPath '" + zip + "' -DestinationPath '" + un + "' -Force\"", 600000)) why = "the zip could not be unpacked";
+        else {
+            std::string root = FindDirWith(un, "d3d9.dll", 3);
+            if (root.empty() || !Exists(root + "\\.trex")) why = "the zip has no d3d9.dll with a .trex folder";
+            else {
+                if (Exists(dir + "d3d9.dll")) MoveFileExA((dir + "d3d9.dll").c_str(), (dir + "d3d9.dll.before-remix").c_str(), MOVEFILE_REPLACE_EXISTING);
+                int n = CopyFileA((root + "\\d3d9.dll").c_str(), (dir + "d3d9.dll").c_str(), FALSE) ? 1 : 0;
+                n += CopyTree(root + "\\.trex", dir + ".trex", true);
+                n += CopyTree(root, dir.substr(0, dir.size() - 1), false);           // (the rest only where nothing is there)
+                if (!Exists(dir + "d3d9.dll") || !Exists(dir + ".trex")) why = "the files could not be copied (folder write protected? run launch.exe as administrator once)";
+                else g_syncLog += "RTX Remix: " + (tag.empty() ? std::string("the newest runtime") : tag) + " installed next to MM6.exe (" + std::to_string(n) + " files) - choose RTX in the settings\r\n";
+            }
+        }
+    }
+    DestroyWindow(w);
+    DeleteFileA(zip.c_str()); RunWait("cmd.exe /c rmdir /s /q \"" + un + "\"", 60000);
+    if (!why.empty()) g_syncLog += "RTX Remix: not installed - " + why + " (" + url + ")\r\n";
+    else WritePrivateProfileStringA("General", "RemixInstallTried", "", ini.c_str());
+}
 static void MakeAssetsFolder(const std::string& dir) {
     std::string a = dir + "MM6_DX9_Assets", sd = a + "\\Sounds", note = a + "\\READ ME.txt";
     CreateDirectoryA(a.c_str(), NULL); CreateDirectoryA(sd.c_str(), NULL);
@@ -1860,6 +1974,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmdIn, int) {
     SyncIniFiles(dir, companion);
     MakeAssetsFolder(dir); ExtractOwnData(dir);
     RetireEnhancer(dir);
+    InstallRemix(dir);                                                 // (9.01)
     SetOwnPatch(dir);                                                  // (8.87)                                               // (8.85)
     bool modeSet = SetGameDisplayMode(dir + "MM6_DX9.ini", companion);
     WriteSyncLog(dir);
