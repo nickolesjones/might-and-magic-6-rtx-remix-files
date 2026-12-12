@@ -1,4 +1,4 @@
-MM6 DX9 v8.94 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v8.95 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -5380,6 +5380,14 @@ BUILDING FROM SOURCE
     src/forward.cpp    pass-through of ddraw.dll's internal exports
     lua/MM6DX9Bridge.lua  MMExtension script for the Graphics tab
     launcher/       launch.exe (embeds bin/ddraw.dll and the bridge script)
+==== v8.95 - MM6 DX9's own patch: the crash a few seconds into the game fixed ====
+- The crash record showed it: MMExtension expects a proper call at the start of MM6's
+  map-script runner (GrayFace's patch has one there); without it only the call's first byte
+  was written over MM6's own instruction, and the game jumped into the middle of MM6's
+  bounce code when a map's scripts first ran. MM6 DX9's own patch now puts a proper call
+  there (which simply does MM6's own first step) before MMExtension loads.
+- Switched on by itself once more for the test; a crash still puts GrayFace's back.
+
 ==== v8.94 - MM6 DX9's own patch: a precise crash record ====
 - With MM6 DX9's own patch the menus and loading work; a few seconds into the game MM6 crashed
   in its own code where thrown items and missiles bounce off building walls (GrayFace's patch

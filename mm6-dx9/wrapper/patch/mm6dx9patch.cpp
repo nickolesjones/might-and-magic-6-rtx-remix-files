@@ -98,10 +98,32 @@ static LONG CALLBACK CrashVeh(EXCEPTION_POINTERS* e) {
     fclose(f);
     return EXCEPTION_CONTINUE_SEARCH;
 }
+// 8.95: MM6's map-script runner (0x43C7C0, "sub esp, 26Ch" - 6 bytes) gets a proper 5-byte call there before MMExtension
+//  loads. Run with GrayFace's patch, MMExtension finds a call already in place at that spot; without one only the call's
+//  first byte (E8) was written over MM6's own instruction - the call went into the middle of MM6's bounce code
+//  (0x4634B1) and the game crashed a few seconds into every map (MM6_DX9_patch.log of v8.94). The call goes to a stub
+//  that does MM6's own first instruction and goes on - the script runner works as in the original game.
+extern "C" void MM6DX9_EvtStub();
+asm(".globl _MM6DX9_EvtStub\n"
+    "_MM6DX9_EvtStub:\n"
+    "  addl $4, %esp\n"            // (the call's return address - MM6 goes on at 0x43C7C6 itself)
+    "  subl $0x26C, %esp\n"        // (MM6's own first instruction)
+    "  pushl $0x43C7C6\n"
+    "  ret\n");
+static bool HookEvtRunner() {
+    static const unsigned char want[6] = {0x81, 0xEC, 0x6C, 0x02, 0x00, 0x00};
+    unsigned char* p = (unsigned char*)0x43C7C0;
+    if (IsBadReadPtr(p, 6) || memcmp(p, want, 6)) return false;
+    DWORD old; if (!VirtualProtect(p, 6, PAGE_EXECUTE_READWRITE, &old)) return false;
+    p[0] = 0xE8; *(int32_t*)(p + 1) = (int32_t)((uintptr_t)MM6DX9_EvtStub - ((uintptr_t)p + 5)); p[5] = 0x90;
+    VirtualProtect(p, 6, old, &old); FlushInstructionCache(GetCurrentProcess(), p, 6);
+    return true;
+}
 BOOL WINAPI DllMain(HINSTANCE, DWORD why, LPVOID) {
     if (why == DLL_PROCESS_ATTACH) {
         volatile const char* keep = MARK; (void)keep;
         AddVectoredExceptionHandler(1, CrashVeh);                      // (8.94)
+        Log(HookEvtRunner() ? "MM6's map-script runner (0x43C7C0): a proper call in place for MMExtension" : "MM6's map-script runner (0x43C7C0) not as expected - left alone");
         if (HookAfterLoad()) Log("MM6.exe 1.2 as expected - ExeMods loaded right after this patch");
         else Log("MM6.exe not as expected at 0x4B8DEA - ExeMods not loaded by this patch");
     }
