@@ -679,7 +679,7 @@ bool GePresent_NoGeFull();
 //  every click fell outside its 640x480 screen. Now MM6 DX9 hands MM6 its 640x480 points itself while its own patch runs.
 static bool OwnPatch() {
     static int own = -1;
-    if (own < 0) { HMODULE m = GetModuleHandleA("MM6patch.dll"); own = (m && GetProcAddress(m, "MM6DX9_OwnPatch")) ? 1 : 0; }
+    if (own < 0) { HMODULE m = GetModuleHandleA("MM6patch.dll"); if (m) own = GetProcAddress(m, "MM6DX9_OwnPatch") ? 1 : 0; }
     return own == 1;
 }
 bool GePresent_GfBox(RECT& r);
@@ -867,8 +867,37 @@ static int QuickLoadSlot() {
     for (int i = 0; i < 40; i++) { FILETIME t = {}; std::string n = SaveName(i, &t); if (_strnicmp(n.c_str(), "Quicksave", 9) == 0 && (best < 0 || CompareFileTime(&t, &bt) > 0)) { best = i; bt = t; } }
     return best;
 }
+static bool QuickKeys(int vk, bool down) {             // (8.97 / 8.98: F11 or MM6.ini QuickSavesKey, QuickLoadKey)
+    int qsk = GF_Key("QuickSavesKey", VK_F11), qlk = GF_Key("QuickLoadKey", VK_F8);
+    bool isSave = vk == qsk || (vk == VK_F11 && qlk != VK_F11), isLoad = vk == qlk;
+    if (!isSave && !isLoad) return false;
+    static bool held[256];
+    if (!down) { if (held[vk]) { held[vk] = false; return true; } return false; }
+    if (held[vk]) return true;                             // (auto-repeat)
+    int scr = IsBadReadPtr((void*)0x4BCDD8, 4) ? -1 : *(volatile int32_t*)0x4BCDD8;
+    Diag("MM6 DX9 quick keys: %s pressed (key %d, MM6 screen %d, %s patch)", isSave ? "quick save" : "quick load", vk, scr, OwnPatch() ? "MM6 DX9's own" : "GrayFace's");
+    if (isSave) {
+        if (scr != 0) { Diag("MM6 DX9 quick keys: quick save only from the game view"); held[vk] = true; return true; }                    // (8.97)
+        int slot = QuickSaveSlot();
+        if (slot < 0) Diag("MM6 DX9 Patch: quick save - no slot free (all 40 hold your own saves)");
+        else { Autorun_Set(false); SYSTEMTIME st; GetLocalTime(&st); Gfx_Command(41, 0, slot, st.wHour * 100 + st.wMinute, 0, nullptr); Diag("MM6 DX9 Patch: quick save into slot %d (Saves\\save%03d.mm6)", slot, slot); }
+        held[vk] = true; return true;
+    }
+    if (isLoad) {
+        if (scr != 0 && scr != 1) { Diag("MM6 DX9 quick keys: quick load only from the game view or game menu"); held[vk] = true; return true; }
+        int slot = QuickLoadSlot();
+        if (slot < 0) Diag("MM6 DX9 Patch: quick load - no quick save yet");
+        else { Autorun_Set(false); QuickLoad_Want(slot); if (scr == 0) Pad_TapKey(BC_RAWKEY | VK_ESCAPE); Gfx_NativeAction(125);
+               Diag("MM6 DX9 Patch: quick load from slot %d - through MM6's Load Game", slot); }
+        held[vk] = true; return true;
+    }
+    return false;
+}
 static bool OwnKeys_Key(int vk, bool down) {              // (true: the key is taken)
-    if (!OwnPatch() || Menu_IsOpen() || !Win_AppActive()) return false;
+    if (Menu_IsOpen() || !Win_AppActive()) return false;
+    if (vk <= 0 || vk > 255) return false;
+    if (QuickKeys(vk, down)) return true;                 // (8.98: with either patch)
+    if (!OwnPatch()) return false;
     if (autorun && down && (vk == VK_UP || vk == VK_DOWN)) Autorun_Set(false);   // (a move key ends it - the key goes on)
     int inv = GF_Key("InventoryKey", 'I'), chr = GF_Key("ToggleCharacterScreenKey", VK_OEM_3), run = GF_Key("AutorunKey", VK_F3), dbl = GF_Key("DoubleSpeedKey", VK_F2);
     int scr = IsBadReadPtr((void*)0x4BCDD8, 4) ? -1 : *(volatile int32_t*)0x4BCDD8;
@@ -878,20 +907,6 @@ static bool OwnKeys_Key(int vk, bool down) {              // (true: the key is t
     if (vk == inv && inv) { if (scr == 0 || scr == 7 || scr == 15) { Gfx_Command(40, 0, 1, 0, 0, nullptr); held[vk] = true; return true; } return false; }
     if (vk == chr && chr) { if (scr == 0 || scr == 7) { Gfx_Command(40, 0, 0, 0, 0, nullptr); held[vk] = true; return true; } return false; }
     if (vk == run && run && scr == 0) { Autorun_Set(!autorun); held[vk] = true; return true; }
-    int qsk = GF_Key("QuickSavesKey", VK_F11), qlk = GF_Key("QuickLoadKey", VK_F8);
-    if (vk == qsk && qsk && scr == 0) {                    // (8.97)
-        int slot = QuickSaveSlot();
-        if (slot < 0) Diag("MM6 DX9 Patch: quick save - no slot free (all 40 hold your own saves)");
-        else { Autorun_Set(false); SYSTEMTIME st; GetLocalTime(&st); Gfx_Command(41, 0, slot, st.wHour * 100 + st.wMinute, 0, nullptr); Diag("MM6 DX9 Patch: quick save into slot %d (Saves\\save%03d.mm6)", slot, slot); }
-        held[vk] = true; return true;
-    }
-    if (vk == qlk && qlk && (scr == 0 || scr == 1)) {
-        int slot = QuickLoadSlot();
-        if (slot < 0) Diag("MM6 DX9 Patch: quick load - no quick save yet");
-        else { Autorun_Set(false); QuickLoad_Want(slot); if (scr == 0) Pad_TapKey(BC_RAWKEY | VK_ESCAPE); Gfx_NativeAction(125);
-               Diag("MM6 DX9 Patch: quick load from slot %d - through MM6's Load Game", slot); }
-        held[vk] = true; return true;
-    }
     if (vk == dbl && dbl) {
         typedef void (*Sp_t)(int); typedef int (*Gs_t)();
         HMODULE m = GetModuleHandleA("MM6patch.dll"); Sp_t sp = m ? (Sp_t)GetProcAddress(m, "MM6DX9_Speed") : nullptr; Gs_t gs = m ? (Gs_t)GetProcAddress(m, "MM6DX9_GetSpeed") : nullptr;
