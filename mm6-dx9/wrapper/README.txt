@@ -1,4 +1,4 @@
-MM6 DX9 v8.93 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v8.94 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -5380,6 +5380,15 @@ BUILDING FROM SOURCE
     src/forward.cpp    pass-through of ddraw.dll's internal exports
     lua/MM6DX9Bridge.lua  MMExtension script for the Graphics tab
     launcher/       launch.exe (embeds bin/ddraw.dll and the bridge script)
+==== v8.94 - MM6 DX9's own patch: a precise crash record ====
+- With MM6 DX9's own patch the menus and loading work; a few seconds into the game MM6 crashed
+  in its own code where thrown items and missiles bounce off building walls (GrayFace's patch
+  keeps the game from getting there). The crash logs could not show why. MM6 DX9's own patch
+  now writes everything about such a crash into MM6_DX9_patch.log: registers, stack, the
+  code and memory involved and MM6's bounce state - enough to make the fix.
+- Switched on by itself once more for that; launch.exe still switches back to GrayFace's
+  after a crash.
+
 ==== v8.93 - MM6 DX9's own patch: the mouse better than GrayFace's ====
 - Exact on every screen: a click goes to what is drawn under the cursor - on MM6 DX9's
   redrawn wide screens too (title, game menu, load / save, houses), not GrayFace's plain

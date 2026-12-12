@@ -74,9 +74,34 @@ static bool HookAfterLoad() {
     return true;
 }
 
+// 8.94: a crash inside MM6.exe while this patch runs is written down precisely (MM6_DX9_patch.log): every register, the
+//  stack, the code round the address, the memory the registers point at, and MM6's collision state (the object / model
+//  facet being bounced off). The crash itself goes on as before (MM6 DX9's crash log, launch.exe's switch back).
+static void Dump(FILE* f, const char* what, uintptr_t a, int n) {
+    fprintf(f, "  %s %08X:", what, (unsigned)a);
+    if (a < 0x10000 || IsBadReadPtr((void*)a, n)) { fputs(" (not readable)\r\n", f); return; }
+    for (int i = 0; i < n; i++) fprintf(f, "%s%02X", i % 16 ? " " : "\r\n    ", ((unsigned char*)a)[i]);
+    fputs("\r\n", f);
+}
+static LONG CALLBACK CrashVeh(EXCEPTION_POINTERS* e) {
+    static volatile LONG once = 0;
+    DWORD code = e->ExceptionRecord->ExceptionCode; uintptr_t eip = (uintptr_t)e->ExceptionRecord->ExceptionAddress;
+    if (code != EXCEPTION_ACCESS_VIOLATION || eip < 0x401000 || eip >= 0x4B9000 || InterlockedExchange(&once, 1)) return EXCEPTION_CONTINUE_SEARCH;
+    FILE* f = fopen((Dir() + "MM6_DX9_patch.log").c_str(), "ab"); if (!f) return EXCEPTION_CONTINUE_SEARCH;
+    CONTEXT* c = e->ContextRecord;
+    fprintf(f, "CRASH in MM6.exe at %08X - %s %08X\r\n", (unsigned)eip, e->ExceptionRecord->ExceptionInformation[0] ? "writing" : "reading", (unsigned)e->ExceptionRecord->ExceptionInformation[1]);
+    fprintf(f, "  EAX %08lX EBX %08lX ECX %08lX EDX %08lX ESI %08lX EDI %08lX EBP %08lX ESP %08lX\r\n", c->Eax, c->Ebx, c->Ecx, c->Edx, c->Esi, c->Edi, c->Ebp, c->Esp);
+    Dump(f, "code before/at", eip - 48, 64);
+    Dump(f, "stack", c->Esp, 256);
+    Dump(f, "[ESI]", c->Esi, 64); Dump(f, "[EDI]", c->Edi, 64); Dump(f, "[EBP]", c->Ebp, 32);
+    Dump(f, "collision 6A71A0", 0x6A71A0, 0x90);   // (MM6's bounce state: object position, speed, what was hit at 6A7220)
+    fclose(f);
+    return EXCEPTION_CONTINUE_SEARCH;
+}
 BOOL WINAPI DllMain(HINSTANCE, DWORD why, LPVOID) {
     if (why == DLL_PROCESS_ATTACH) {
         volatile const char* keep = MARK; (void)keep;
+        AddVectoredExceptionHandler(1, CrashVeh);                      // (8.94)
         if (HookAfterLoad()) Log("MM6.exe 1.2 as expected - ExeMods loaded right after this patch");
         else Log("MM6.exe not as expected at 0x4B8DEA - ExeMods not loaded by this patch");
     }
