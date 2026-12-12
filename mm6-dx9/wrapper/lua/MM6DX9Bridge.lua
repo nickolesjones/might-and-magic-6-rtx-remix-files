@@ -1268,6 +1268,16 @@ local function command(p)
 		end
 		if op == 6 then code = pageStep(a < 0 and -1 or 1); return end
 		if op == 10 then code = openInventory(); return end
+		if op == 40 then                                  -- 8.96: MM6 DX9's own patch: the inventory key (a = 1) / the character screen key (a = 0, opens and closes)
+			local sc = Game.CurrentScreen
+			if a == 0 and sc == 7 then Game.Actions:Add(113, 0); code = 0; return end
+			if sc == 7 or sc == 15 then if a == 1 then Game.CurrentCharScreen = 103; refreshKodex() end; code = 0; return end
+			if sc ~= 0 then code = 3; return end
+			local cp = tonumber(Game.CurrentPlayer) or 0; if cp < 0 or cp > 3 then cp = 0 end
+			Game.Actions:Add(0x6E, cp + 1)
+			if a == 1 then invWanted = 0 end
+			code = 0; return
+		end
 		if op == 8 then                                   -- 4.71: LT / RT on the pages: the previous / next hero
 			local n = 4
 			Game.CurrentPlayer = ((tonumber(Game.CurrentPlayer) or 0) + (a < 0 and -1 or 1)) % n

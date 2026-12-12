@@ -119,11 +119,48 @@ static bool HookEvtRunner() {
     VirtualProtect(p, 6, old, &old); FlushInstructionCache(GetCurrentProcess(), p, 6);
     return true;
 }
+// 8.96: double speed (GrayFace's F2) - MM6 times its world with QueryPerformanceCounter and GetTickCount (its imports at
+//  0x4B906C / 0x4B9080): while double speed is on, the time MM6 sees passes twice as fast from the moment it was
+//  switched on (no jump either way). ddraw.dll switches it with MM6DX9_Speed(2 / 1).
+typedef BOOL (WINAPI* QPC_t)(LARGE_INTEGER*); typedef DWORD (WINAPI* GTC_t)();
+static QPC_t realQPC = nullptr; static GTC_t realGTC = nullptr;
+static CRITICAL_SECTION spCs; static int spMul = 1;
+static LONGLONG qBaseR = 0, qBaseV = 0; static DWORD tBaseR = 0, tBaseV = 0;
+static BOOL WINAPI Hk_QPC(LARGE_INTEGER* p) {
+    BOOL r = realQPC(p); if (!r || !p || spMul == 1) { if (r && p && spMul == 1 && qBaseR) { EnterCriticalSection(&spCs); p->QuadPart = qBaseV + (p->QuadPart - qBaseR); LeaveCriticalSection(&spCs); } return r; }
+    EnterCriticalSection(&spCs); p->QuadPart = qBaseV + (p->QuadPart - qBaseR) * spMul; LeaveCriticalSection(&spCs); return r;
+}
+static DWORD WINAPI Hk_GTC() {
+    DWORD t = realGTC(); if (!tBaseR) return t;
+    EnterCriticalSection(&spCs); DWORD v = tBaseV + (t - tBaseR) * (DWORD)spMul; LeaveCriticalSection(&spCs); return v;
+}
+extern "C" __declspec(dllexport) void MM6DX9_Speed(int mul) {
+    if (mul < 1) mul = 1; if (mul > 4) mul = 4;
+    EnterCriticalSection(&spCs);
+    LARGE_INTEGER now; realQPC(&now); DWORD t = realGTC();
+    // (the time MM6 sees now stays where it is; from here on it runs at the new rate)
+    LONGLONG vq = qBaseR ? qBaseV + (now.QuadPart - qBaseR) * spMul : now.QuadPart;
+    DWORD vt = tBaseR ? tBaseV + (t - tBaseR) * (DWORD)spMul : t;
+    qBaseR = now.QuadPart; qBaseV = vq; tBaseR = t; tBaseV = vt; spMul = mul;
+    LeaveCriticalSection(&spCs);
+}
+extern "C" __declspec(dllexport) int MM6DX9_GetSpeed() { return spMul; }
+static bool HookTimers() {
+    InitializeCriticalSection(&spCs);
+    void** q = (void**)0x4B906C; void** g = (void**)0x4B9080;
+    if (IsBadReadPtr(q, 4) || IsBadReadPtr(g, 4) || !*q || !*g) return false;   // (whatever is there - Windows' compatibility layer may stand in between)
+    realQPC = (QPC_t)*q; realGTC = (GTC_t)*g;
+    DWORD old;
+    if (!VirtualProtect(q, 4, PAGE_READWRITE, &old)) return false; *q = (void*)Hk_QPC; VirtualProtect(q, 4, old, &old);
+    if (!VirtualProtect(g, 4, PAGE_READWRITE, &old)) return false; *g = (void*)Hk_GTC; VirtualProtect(g, 4, old, &old);
+    return true;
+}
 BOOL WINAPI DllMain(HINSTANCE, DWORD why, LPVOID) {
     if (why == DLL_PROCESS_ATTACH) {
         volatile const char* keep = MARK; (void)keep;
         AddVectoredExceptionHandler(1, CrashVeh);                      // (8.94)
         Log(HookEvtRunner() ? "MM6's map-script runner (0x43C7C0): a proper call in place for MMExtension" : "MM6's map-script runner (0x43C7C0) not as expected - left alone");
+        Log(HookTimers() ? "MM6's clock taken (double speed on F2 possible)" : "MM6's clock imports not as expected - no double speed");
         if (HookAfterLoad()) Log("MM6.exe 1.2 as expected - ExeMods loaded right after this patch");
         else Log("MM6.exe not as expected at 0x4B8DEA - ExeMods not loaded by this patch");
     }

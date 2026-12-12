@@ -1,4 +1,4 @@
-MM6 DX9 v8.95 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v8.96 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -5380,6 +5380,19 @@ BUILDING FROM SOURCE
     src/forward.cpp    pass-through of ddraw.dll's internal exports
     lua/MM6DX9Bridge.lua  MMExtension script for the Graphics tab
     launcher/       launch.exe (embeds bin/ddraw.dll and the bridge script)
+==== v8.96 - MM6 DX9's own patch, part 2: GrayFace's keys ====
+- With MM6 DX9's own patch these now work (the keys as set on the settings' Game tab):
+  - Inventory key (I): the current hero's inventory - from the game view or the character screen.
+  - Character screen key (~): opens and closes the character screen.
+  - Autorun (F3): walks on by itself until you press forward / back, a screen opens or you
+    switch to another program.
+  - Double speed (F2): the game runs twice as fast, F2 again for normal - no jump either way.
+  - Mouse wheel flying: while flying, the wheel takes you up and down (Game tab: Mouse wheel flies).
+- Still to come: quick save / quick load (F11 / F8) and several quick saves. MM6 saves into the
+  same slots as your own saves, so they come in their own part, made so they can never
+  overwrite one of your saves. Until then save with the game's Save menu.
+- Switched on by itself once more for the test; a crash still puts GrayFace's back.
+
 ==== v8.95 - MM6 DX9's own patch: the crash a few seconds into the game fixed ====
 - The crash record showed it: MMExtension expects a proper call at the start of MM6's
   map-script runner (GrayFace's patch has one there); without it only the call's first byte

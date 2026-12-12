@@ -175,6 +175,7 @@ static DWORD companionTid = 0; static HWND stretchWnd = 0;
 //  our textures: clicking Settings froze and crashed the game. Now the message carries this tag and goes to MM6's
 //  own window procedure only (StretchProc), past DxWrapper and the texture handling.
 #define MENU_PAUSE_TAG ((LPARAM)0x4D364458)
+static bool OwnKeys_Key(int vk, bool down);   // (8.96)
 bool g_menuNoPause = false;
 void Companion_OnMenuOpen() {
     // Windows quietly drops a low-level keyboard hook that was slow to answer once too often (e.g. while the game
@@ -375,6 +376,7 @@ static LRESULT CALLBACK LLKeyboard(int code, WPARAM w, LPARAM l) {
                 if (down) { openPauseRequested = true; swallowF10Up = true; }
                 return 1;
             }
+            if (OwnKeys_Key(vk, down)) return 1;                // (8.96: GrayFace's keys, with MM6 DX9's own patch)
             // 7.68: Space jumps (MM6's jump is X) and E takes Space's old job, MM6's "use" (doors, people, chests) - in the
             //  game view only (Space still goes on through dialogs and menus). MM6_DX9.ini [Controls] SpaceJump=0: as MM6 has it
             {
@@ -798,6 +800,51 @@ static void OwnPatchClip_Tick() {
         }
     } else if (clipped) { ClipCursor(NULL); clipped = false; }
 }
+// 8.96: MM6 DX9's own patch - GrayFace's keys, made here (their keys as set in MM6.ini [Settings], changed on the
+//  settings' Game tab): inventory (I), character screen (~, opens and closes), autorun (F3: walks on until a move key, a
+//  screen or another program), double speed (F2: MM6's clock twice as fast - MM6DX9_Speed in the own patch), the mouse
+//  wheel flying up / down (MouseWheelFly). Quick save / quick load come in the next part.
+static volatile LONG autorun = 0; static volatile DWORD wheelUpTo = 0; static volatile int wheelKey = 0;
+static void Autorun_Set(bool on) {
+    if (on == (autorun != 0)) return;
+    autorun = on ? 1 : 0; Out_Key(VK_UP, on);
+    Diag("MM6 DX9 Patch: autorun %s", on ? "on" : "off");
+}
+static void OwnKeys_Tick() {
+    if (autorun) {
+        int scr = IsBadReadPtr((void*)0x4BCDD8, 4) ? -1 : *(volatile int32_t*)0x4BCDD8;
+        if (!OwnPatch() || !Win_AppActive() || Menu_IsOpen() || scr != 0) Autorun_Set(false);
+    }
+    if (wheelKey && (int)(GetTickCount() - wheelUpTo) >= 0) { Out_Key(wheelKey, false); wheelKey = 0; }
+}
+static bool OwnKeys_Wheel(int delta) {                    // (true: taken - flying up / down)
+    if (!OwnPatch() || Menu_IsOpen() || !GetPrivateProfileIntA("Settings", "MouseWheelFly", 1, (ExeDirPath() + "MM6.ini").c_str())) return false;
+    int scr = IsBadReadPtr((void*)0x4BCDD8, 4) ? -1 : *(volatile int32_t*)0x4BCDD8; if (scr != 0) return false;
+    int k = delta > 0 ? VK_INSERT : VK_DELETE;              // (MM6's own fly up / fly down keys)
+    if (wheelKey && wheelKey != k) Out_Key(wheelKey, false);
+    if (wheelKey != k) Out_Key(k, true);
+    wheelKey = k; wheelUpTo = GetTickCount() + 160;          // (held a moment per notch - MM6 looks at its keys every frame)
+    return true;
+}
+static bool OwnKeys_Key(int vk, bool down) {              // (true: the key is taken)
+    if (!OwnPatch() || Menu_IsOpen() || !Win_AppActive()) return false;
+    if (autorun && down && (vk == VK_UP || vk == VK_DOWN)) Autorun_Set(false);   // (a move key ends it - the key goes on)
+    int inv = GF_Key("InventoryKey", 'I'), chr = GF_Key("ToggleCharacterScreenKey", VK_OEM_3), run = GF_Key("AutorunKey", VK_F3), dbl = GF_Key("DoubleSpeedKey", VK_F2);
+    int scr = IsBadReadPtr((void*)0x4BCDD8, 4) ? -1 : *(volatile int32_t*)0x4BCDD8;
+    static bool held[256];
+    if (vk <= 0 || vk > 255) return false;
+    if (!down) { if (held[vk]) { held[vk] = false; return true; } return false; }
+    if (vk == inv && inv) { if (scr == 0 || scr == 7 || scr == 15) { Gfx_Command(40, 0, 1, 0, 0, nullptr); held[vk] = true; return true; } return false; }
+    if (vk == chr && chr) { if (scr == 0 || scr == 7) { Gfx_Command(40, 0, 0, 0, 0, nullptr); held[vk] = true; return true; } return false; }
+    if (vk == run && run && scr == 0) { Autorun_Set(!autorun); held[vk] = true; return true; }
+    if (vk == dbl && dbl) {
+        typedef void (*Sp_t)(int); typedef int (*Gs_t)();
+        HMODULE m = GetModuleHandleA("MM6patch.dll"); Sp_t sp = m ? (Sp_t)GetProcAddress(m, "MM6DX9_Speed") : nullptr; Gs_t gs = m ? (Gs_t)GetProcAddress(m, "MM6DX9_GetSpeed") : nullptr;
+        if (sp && gs) { int now = gs() == 1 ? 2 : 1; sp(now); Diag("MM6 DX9 Patch: double speed %s", now == 2 ? "on" : "off"); held[vk] = true; return true; }
+        return false;
+    }
+    return false;
+}
 static void MouseLook_Init() {
     if (!MlIni("MouseLook", 1)) { Log("mouse look: off (MM6_DX9.ini [Controls] MouseLook=0)"); return; }
     WNDCLASSA wc = {}; wc.lpfnWndProc = MlWnd; wc.hInstance = GetModuleHandleA(NULL); wc.lpszClassName = "MM6DX9MouseLook";
@@ -881,6 +928,7 @@ static DWORD WINAPI CompanionThread(LPVOID) {
         Hud_Tick();
         MouseLook_Tick();
         { static DWORD clAt = 0; if (now - clAt > 200) { clAt = now; OwnPatchClip_Tick(); } }   // (8.93)
+        OwnKeys_Tick();                                                                  // (8.96)
         { static DWORD fvAt = 0; if (now - fvAt > 1000) { fvAt = now; FullViewMouse_Init(); } }
         Gfx_SkipNote();
         RegWorld_Note();
@@ -1111,6 +1159,7 @@ static LRESULT CALLBACK StretchProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     {
         bool WideMenu_Map(POINT c, double& mx, double& my); bool WideMenu_Click(POINT c, bool down); bool WideMenu_Wheel(int delta);
         if (m == WM_MOUSEWHEEL && WideMenu_Wheel((short)HIWORD(w))) return 0;   // (7.96: the Load / Save list scrolls)
+        if (m == WM_MOUSEWHEEL && OwnKeys_Wheel((short)HIWORD(w))) return 0;    // (8.96: flying up / down)
         if (m == WM_LBUTTONDOWN || m == WM_LBUTTONUP || m == WM_LBUTTONDBLCLK) {      // (7.96: its rows and arrows act here)
             POINT c = {(short)LOWORD(l), (short)HIWORD(l)};
             if (WideMenu_Click(c, m != WM_LBUTTONUP)) return 0;
