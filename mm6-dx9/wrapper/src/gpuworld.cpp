@@ -24,6 +24,7 @@
 #include <cstdarg>
 #include "dxtc.h"
 #include "obj3d.h"
+#include "remodel.h"
 #include <math.h>
 #include <algorithm>
 #include <functional>
@@ -3631,6 +3632,28 @@ static void BuildOutdoor(wl::Geo& g) {
         wl::AddModel(g, (const uint8_t*)(uintptr_t)fp, nf, (const uint8_t*)(uintptr_t)vp, nv, sizeOfId,
                      [k](int fi, const uint8_t* f) { return o3::hiddenFacets.count((uint64_t)k << 16 | (uint32_t)fi) ? -1 : (int)Get<int16_t>(f + 0x110); });
     }
+    // 9.02: the roofs made real (remodel.h) - overhang, thickness, timber underside and fascia, ridge caps
+    if (DxIni("RemodelRoofs", 1)) {
+        auto texByName = [](const char* tn) {
+            int n = Rd<int32_t>(mm::BITMAPS_LOD + 0x8EDC);
+            for (int i = 0; i < n && i < 4096; i++) { uint32_t e = mm::BITMAPS_LOD + 0x23C + i * 0x48; if (!Readable((void*)(uintptr_t)e, 16)) break; char nm[17] = {}; memcpy(nm, (void*)(uintptr_t)e, 16); if (_stricmp(nm, tn) == 0) return i; }
+            const uint8_t* fr; uint32_t fs; if (!FindBitmap(tn, fr, fs)) return -1;
+            for (size_t i = 0; i < g_synthBmp.size(); i++) if (_stricmp(g_synthBmp[i].c_str(), tn) == 0) return SYNTH0 + (int)i;
+            if (g_synthBmp.size() >= 4000) return -1;
+            g_synthBmp.push_back(tn); return SYNTH0 + (int)g_synthBmp.size() - 1;
+        };
+        wl::RemodelOpts ro; ro.overhang = (float)DxIni("RoofOverhang", 40); ro.thick = (float)DxIni("RoofThickness", 10);
+        for (const char* w : {"Cedsqrdk", "Bemdk1", "Beamplnh", "WOOD011"}) { int t = texByName(w); if (t >= 0 && BitmapTex(t)) { ro.woodTex = t; break; } }
+        int nRoofs = 0;
+        for (int k = 0; k < nm; k++) {
+            const uint8_t* b = (const uint8_t*)(uintptr_t)models + (size_t)k * 0xBC;
+            int nv = Get<int32_t>(b + 0x44), nf = Get<int32_t>(b + 0x4C); uint32_t vp = Get<uint32_t>(b + 0x48), fp = Get<uint32_t>(b + 0x54);
+            if (nv <= 0 || nf <= 0 || nv > 10000 || nf > 10000 || !Readable((void*)(uintptr_t)vp, (size_t)nv * 12) || !Readable((void*)(uintptr_t)fp, (size_t)nf * 0x134)) continue;
+            wl::RemodelRoofs(g, (const uint8_t*)(uintptr_t)fp, nf, (const uint8_t*)(uintptr_t)vp, nv, sizeOfId,
+                             [k](int fi, const uint8_t* f) { return o3::hiddenFacets.count((uint64_t)k << 16 | (uint32_t)fi) ? -1 : (int)Get<int16_t>(f + 0x110); }, ro, &nRoofs);
+        }
+        static int saidR = -1; if (nRoofs != saidR) { saidR = nRoofs; Diag("Buildings: %d roof faces made real (overhang %.0f, thickness %.0f, timber %s)", nRoofs, ro.overhang, ro.thick, ro.woodTex >= 0 ? "yes" : "none found"); }
+    }
     // 7.45: the water in the map's 3D objects (wells, fountains, ponds, pools) - its faces carry the map's water picture,
     //  and since 7.03 that picture's triangles were left to the one water surface, which is the ground's water only:
     //  the wells and fountains were empty. Their faces are now kept apart (key 2 << 20 | picture) and drawn as the
@@ -3931,7 +3954,8 @@ static Kind* KindOf(const char* decName) {
 static bool Ready(Kind& k) {
     if (k.state == 0) {
         k.state = -1;
-        for (std::string p : {ExeDirPath() + "MM6_DX9_Assets\\Objects\\MM6GE_36_" + k.file + ".lua", ExeDirPath() + "Scripts\\Modules\\MM6GE_36_" + k.file + ".lua"})
+        std::string own = OwnData("Objects", std::string("MM6DX9_") + k.file + ".lua");     // (9.02: MM6 DX9's own models first)
+        for (std::string p : {own, ExeDirPath() + "MM6_DX9_Assets\\Objects\\MM6GE_36_" + k.file + ".lua", ExeDirPath() + "Scripts\\Modules\\MM6GE_36_" + k.file + ".lua"}) if (!p.empty())
             if (obj3d::ParseFile(p, k.data) && (k.data.get("models") || k.data.get("lengths") || k.data.get("heights") || k.data.get("layouts") || k.data.get("lods"))) { k.state = 1; Diag("3D objects: %s from %s", k.dec, p.c_str()); break; }
         if (k.state < 0) Diag("3D objects: no data for \"%s\" (MM6GE_36_%s.lua) - its picture stays", k.dec, k.file);
     }
@@ -4008,11 +4032,13 @@ static inline const uint8_t* Fc(const MModel& m, int i) { return m.f + (size_t)i
 static inline std::string FTex(const MModel& m, int i) { return i >= 0 && i < m.nf ? MmBmpName(Get<int16_t>(Fc(m, i) + 0x110)) : ""; }
 static inline int FEv(const MModel& m, int i) { return Get<int16_t>(Fc(m, i) + 0x124); }
 static inline bool Is(const MModel& m, int i, const char* tex) { return FTex(m, i) == wl::Lower(tex); }
-static void HideList(int model, std::initializer_list<int> l) { for (int i : l) hiddenFacets.insert((uint64_t)model << 16 | (uint32_t)i); }
-static void HideRange(int model, int a, int b) { for (int i = a; i <= b; i++) hiddenFacets.insert((uint64_t)model << 16 | (uint32_t)i); }
-static void HideAll(const MModel& m, int except = -1) { for (int i = 0; i < m.nf; i++) if (i != except) hiddenFacets.insert((uint64_t)m.idx << 16 | (uint32_t)i); }
+static std::set<uint64_t> pendingHide;                      // (9.02: left out only when something is put in their place)
+static void Commit() { hiddenFacets.insert(pendingHide.begin(), pendingHide.end()); pendingHide.clear(); }
+static void HideList(int model, std::initializer_list<int> l) { for (int i : l) pendingHide.insert((uint64_t)model << 16 | (uint32_t)i); }
+static void HideRange(int model, int a, int b) { for (int i = a; i <= b; i++) pendingHide.insert((uint64_t)model << 16 | (uint32_t)i); }
+static void HideAll(const MModel& m, int except = -1) { for (int i = 0; i < m.nf; i++) if (i != except) pendingHide.insert((uint64_t)m.idx << 16 | (uint32_t)i); }
 static int ZBottom(const MModel& m) { int zb = INT32_MAX; for (int i = 0; i < m.nf; i++) { const uint8_t* f = Fc(m, i); int n = f[0x12E]; for (int k = 0; k < n && k < 20; k++) { int vi = Get<int16_t>(f + 0x20 + 2 * k); if (vi >= 0 && vi < m.nv) zb = std::min(zb, (int)m.v[vi * 3 + 2]); } } return zb == INT32_MAX ? m.minZ : zb; }
-static void Place(const char* key, float x, float y, float z, int q, const obj3d::Opts* o = nullptr) { Kind* k = MK(key); if (k && Ready(*k)) mapPlaces.push_back({k, x, y, z, q, o ? *o : obj3d::Opts()}); }
+static void Place(const char* key, float x, float y, float z, int q, const obj3d::Opts* o = nullptr) { Kind* k = MK(key); if (k && Ready(*k)) { mapPlaces.push_back({k, x, y, z, q, o ? *o : obj3d::Opts()}); Commit(); } else pendingHide.clear(); }
 static float Rnd(double v) { return (float)floor(v + 0.5); }
 // (8.50) a facet's box, and the outdoor ground's height (MM6's height map, between its corners) - Map.GetGroundLevel's stand-in
 struct FBox { int lo[3], hi[3]; };
@@ -4037,7 +4063,7 @@ static void PlaceLen(const char* key, const MModel& a, float x, float y, float z
         double ax = kv.second.arr[0].n, ay = kv.second.arr[1].n, gz;
         if (GroundAt(Rnd(x + C[q] * ax - S[q] * ay), Rnd(y + S[q] * ax + C[q] * ay), gz) && gz > z + 12) o.skip.insert(atoi(kv.first.c_str()));
     }
-    HideAll(a); mapPlaces.push_back({k, x, y, z, q, o});
+    HideAll(a); mapPlaces.push_back({k, x, y, z, q, o}); Commit();
 }
 static bool RampOf(const MModel& a, int& nx, int& ny, int* fi = nullptr) {
     bool got = false; for (int i = 0; i < a.nf; i++) { double nz = NZ(a, i); if (nz > 0.8 && nz < 0.95) { nx = Get<int32_t>(Fc(a, i)); ny = Get<int32_t>(Fc(a, i) + 4); if (fi) *fi = i; got = true; } } return got;
@@ -4105,7 +4131,7 @@ static void WayPost(const MModel& a) {
         if (cnt > postCnt) { post = e.s; postCnt = cnt; } }
     if (board.empty() || post.empty()) return;
     obj3d::Opts o; o.models = lay->get("models"); o.subst["@board"] = board; o.subst["@post"] = post;
-    HideAll(a); mapPlaces.push_back({k, Rnd(px), Rnd(py), (float)zb, quarter, o});
+    HideAll(a); mapPlaces.push_back({k, Rnd(px), Rnd(py), (float)zb, quarter, o}); Commit();
 }
 // a sign gallows (stand-alone or part of a tavern): the board stays, post, arm and hangers are rebuilt
 static void SignPost(const MModel& a) {
@@ -4153,7 +4179,7 @@ static void Cottage(const MModel& m, const char* key, const char* doorTex, int o
     HideAll(m); Place(key, floorf(cx + 0.5f), floorf(cy + 0.5f), (float)zb, q);
 }
 void PlanMapModels(uint32_t models, int nm) {
-    mapPlaces.clear(); hiddenFacets.clear();
+    mapPlaces.clear(); hiddenFacets.clear(); pendingHide.clear();
     if (!On()) return;
     std::vector<MModel> ms;
     for (int k = 0; k < nm; k++) {
@@ -4169,6 +4195,7 @@ void PlanMapModels(uint32_t models, int nm) {
     }
     auto W = [](const MModel& m) { return m.maxX - m.minX; }; auto H = [](const MModel& m) { return m.maxY - m.minY; };
     for (const MModel& a : ms) {
+        pendingHide.clear();
         if (a.nf <= 0) continue;
         const std::string& n = a.name;
         SignPost(a);                                                     // (8.50: any model - also the tavern's own sign)

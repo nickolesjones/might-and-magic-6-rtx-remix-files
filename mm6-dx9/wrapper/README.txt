@@ -1,4 +1,4 @@
-MM6 DX9 v9.01 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v9.02 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -5380,6 +5380,16 @@ BUILDING FROM SOURCE
     src/forward.cpp    pass-through of ddraw.dll's internal exports
     lua/MM6DX9Bridge.lua  MMExtension script for the Graphics tab
     launcher/       launch.exe (embeds bin/ddraw.dll and the bridge script)
+==== v9.02 - MM6 DX9's own look, part 2: real roofs on every building, barrels and kegs ====
+- Every outdoor building's roofs (all towns, all maps) are made real from MM6's own geometry - no Enhancer files:
+  the eaves carried out past the walls (the same shingles running on; hip corners and round roofs meet without gaps),
+  thickness with a timber underside you see from below, fascia boards round the open edges, a rounded cap along each
+  ridge. [Display] RemodelRoofs = 0: MM6's roofs; RoofOverhang = 40, RoofThickness = 10 (world units).
+- Fixed: without the Enhancer's files, parts of 16 New Sorpigal buildings (roofs, posts, porches - 1041 faces) were
+  left out with nothing in their place. Faces are now only left out when a 3D model really stands there.
+- Barrels and kegs as MM6 DX9's own 3D models (staves bulging in the middle, iron hoops, lids; the keg on a trestle),
+  in MM6's own wood pictures - MM6_DX9_Data\Objects (made by assetgen\objects.py).
+
 ==== v9.01 - RTX Remix installs itself ====
 - When RTX Remix's files are not next to MM6.exe (its d3d9.dll and the .trex folder), launch.exe fetches NVIDIA's
   newest RTX Remix runtime from GitHub (github.com/NVIDIAGameWorks/rtx-remix) and puts it in - a small window shows
