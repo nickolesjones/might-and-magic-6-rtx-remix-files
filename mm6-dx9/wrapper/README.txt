@@ -1,4 +1,4 @@
-MM6 DX9 v9.02 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v9.03 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -5380,6 +5380,18 @@ BUILDING FROM SOURCE
     src/forward.cpp    pass-through of ddraw.dll's internal exports
     lua/MM6DX9Bridge.lua  MMExtension script for the Graphics tab
     launcher/       launch.exe (embeds bin/ddraw.dll and the bridge script)
+==== v9.03 - MM6 DX9's own look, part 3: ships, fountains, cook fires; own textures ====
+All made for MM6 DX9 (assetgen\objects.py, assetgen\textures.py) - free to share; MM6_DX9_Data\Objects and Textures.
+- The ships in the harbours: a three-masted sailing ship (round hull of dark planks, a deck, stern castle and cabin,
+  forecastle, masts with yards and six sails full of wind, a bowsprit and its stay, shrouds, a flag on each mast),
+  MM6's size for them (about 2300 long), turned as MM6 turns them, sitting on the water.
+- The fountain statues (New Sorpigal's square): a two-bowl marble fountain on a plinth, water standing in both bowls
+  and eight streams falling from the lower bowl's lips (the water drawn moving).
+- The cook fires: a ring of fieldstones, a wooden tripod, an iron kettle on its chain - MM6's own flame burning in it.
+- Barrels and kegs at MM6's own sizes now (the barrel 90 x 117, the keg 65 x 89 with a tap), with iron hoops.
+- MM6 DX9's own textures (MM6_DX9_Data\Textures\mm6dx9.bitmaps.lod): hull and deck planks, sail canvas, a flag,
+  iron, fieldstones, marble, wood - 512 x 512, made from noise and shapes.
+
 ==== v9.02 - MM6 DX9's own look, part 2: real roofs on every building, barrels and kegs ====
 - Every outdoor building's roofs (all towns, all maps) are made real from MM6's own geometry - no Enhancer files:
   the eaves carried out past the walls (the same shingles running on; hip corners and round roofs meet without gaps),

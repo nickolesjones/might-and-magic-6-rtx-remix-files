@@ -1,0 +1,157 @@
+#!/usr/bin/env python3
+# MM6 DX9 - its own HD textures (made here from noise and shapes, no outside art) for its 3D objects: ship hull and deck
+# planks, sail canvas, a flag, dark iron, fieldstones, marble. Written as MM6's own bitmap archive (LOD) so the GPU world
+# finds them by name: MM6_DX9_Data\Textures\mm6dx9.bitmaps.lod.  Run: python3 textures.py <out dir> [--preview png]
+import sys, os, struct, zlib
+import numpy as np
+from PIL import Image
+
+OUT = sys.argv[1] if len(sys.argv) > 1 else "Textures"
+os.makedirs(OUT, exist_ok=True)
+N = 512
+rng = np.random.default_rng(7)
+
+
+def noise(n, scale, seed, octaves=4):
+    """tileable value noise 0..1"""
+    r = np.random.default_rng(seed)
+    out = np.zeros((n, n)); amp = 1; tot = 0
+    for o in range(octaves):
+        g = max(2, int(scale * 2 ** o))
+        grid = r.random((g, g))
+        x = np.linspace(0, g, n, endpoint=False)
+        i0 = np.floor(x).astype(int); f = x - i0; f = f * f * (3 - 2 * f); i1 = (i0 + 1) % g
+        a = grid[np.ix_(i0, i0)]; b = grid[np.ix_(i0, i1)]; c = grid[np.ix_(i1, i0)]; d = grid[np.ix_(i1, i1)]
+        fy = f[:, None]; fx = f[None, :]
+        out += amp * ((a * (1 - fx) + b * fx) * (1 - fy) + (c * (1 - fx) + d * fx) * fy); tot += amp; amp *= 0.5
+    return out / tot
+
+
+def colorize(v, c0, c1):
+    v = np.clip(v, 0, 1)[..., None]
+    return np.array(c0) * (1 - v) + np.array(c1) * v
+
+
+def planks(n, rows, c0, c1, seed, grain=40):
+    y = np.arange(n)[:, None].repeat(n, 1); x = np.arange(n)[None, :].repeat(n, 0)
+    row = (y * rows // n)
+    r = np.random.default_rng(seed); tint = r.uniform(0.82, 1.12, rows)[row]
+    off = r.uniform(0, 1, rows)[row]
+    g = noise(n, 2, seed + 1, 3)
+    streak = 0.5 + 0.5 * np.sin((x / n * grain + g * 6 + off * 20) * 2 * np.pi / 3)          # the grain along the plank
+    v = 0.35 + 0.35 * streak + 0.3 * noise(n, 16, seed + 2, 3)
+    img = colorize(v, c0, c1) * tint[..., None]
+    seam = ((y * rows) % n) < max(2, n // (rows * 14))                                        # dark joint between planks
+    img[seam] *= 0.35
+    butt = ((x + (off * n).astype(int)) % (n // 2)) < 2                                        # plank ends
+    img[butt & ~seam] *= 0.45
+    return img
+
+
+def canvas(n, seed):
+    x = np.arange(n)[None, :].repeat(n, 0); y = np.arange(n)[:, None].repeat(n, 1)
+    weave = 0.5 + 0.25 * np.sin(x * np.pi / 2) * np.sin(y * np.pi / 2)
+    v = 0.78 + 0.08 * weave + 0.14 * (noise(n, 6, seed, 4) - 0.5)
+    img = colorize(v, (150, 138, 112), (250, 244, 226))
+    seam = (x % (n // 4)) < 3                                                                   # sewn panels
+    img[seam] *= 0.82
+    return img
+
+
+def stones(n, seed, c0, c1, cells=9):
+    r = np.random.default_rng(seed)
+    pts = r.random((cells * cells, 2)) * n
+    pts = np.concatenate([pts + [dx * n, dy * n] for dx in (-1, 0, 1) for dy in (-1, 0, 1)])
+    y, x = np.mgrid[0:n, 0:n]
+    d = np.full((n, n), 1e9); d2 = np.full((n, n), 1e9); idx = np.zeros((n, n), int)
+    for i, (px, py) in enumerate(pts):
+        dd = (x - px) ** 2 + (y - py) ** 2
+        m = dd < d; d2 = np.where(m, d, np.minimum(d2, dd)); idx = np.where(m, i % (cells * cells), idx); d = np.minimum(d, dd)
+    edge = np.sqrt(d2) - np.sqrt(d)                                                             # distance to the gap between stones
+    tint = r.uniform(0.75, 1.15, cells * cells)[idx]
+    v = 0.45 + 0.35 * noise(n, 12, seed + 1, 4)
+    img = colorize(v, c0, c1) * tint[..., None]
+    shade = np.clip(edge / (n / cells * 0.18), 0, 1) ** 0.6
+    return img * (0.25 + 0.75 * shade)[..., None]
+
+
+def marble(n, seed):
+    x = np.arange(n)[None, :].repeat(n, 0) / n
+    t = noise(n, 3, seed, 5)
+    vein = np.abs(np.sin((x * 3 + t * 4) * np.pi))
+    v = 0.82 + 0.12 * noise(n, 10, seed + 3, 3) - 0.35 * (1 - vein) ** 12
+    return colorize(v, (120, 118, 116), (246, 244, 238))
+
+
+def iron(n, seed):
+    v = 0.3 + 0.4 * noise(n, 8, seed, 5)
+    img = colorize(v, (22, 22, 24), (92, 88, 84))
+    rust = noise(n, 5, seed + 9, 4) > 0.68
+    img[rust] = img[rust] * 0.6 + np.array([120, 62, 30]) * 0.4
+    return img
+
+
+def flag(n, seed):
+    img = np.zeros((n, n, 3)); img[:] = (150, 24, 28)
+    y, x = np.mgrid[0:n, 0:n]
+    band = (np.abs(y - n / 2) < n * 0.08)
+    img[band] = (214, 172, 64)
+    cx, cy = n * 0.3, n * 0.5
+    star = ((x - cx) ** 2 + (y - cy) ** 2) < (n * 0.14) ** 2
+    img[star] = (214, 172, 64)
+    return img * (0.85 + 0.15 * noise(n, 6, seed, 3))[..., None]
+
+
+TEX = {
+    "dx9hull": lambda: planks(N, 8, (34, 22, 14), (112, 74, 42), 11),
+    "dx9deck": lambda: planks(N, 6, (92, 66, 40), (190, 150, 104), 12, grain=30),
+    "dx9sail": lambda: canvas(N, 13),
+    "dx9flag": lambda: flag(256, 14),
+    "dx9iron": lambda: iron(256, 15),
+    "dx9stone": lambda: stones(N, 16, (70, 66, 60), (170, 162, 148)),
+    "dx9marbl": lambda: marble(N, 17),
+    "dx9wood": lambda: planks(N, 4, (60, 38, 22), (150, 104, 62), 18, grain=24),
+}
+
+
+def bitmap_record(name, rgb):
+    img = Image.fromarray(np.clip(rgb, 0, 255).astype(np.uint8))
+    q = img.quantize(256, method=Image.MEDIANCUT, dither=Image.NONE)
+    pal = bytes(q.getpalette()[:768]).ljust(768, b"\0")
+    w, h = img.size
+    levels = [np.array(q)]
+    for k in range(1, 4):                                        # MM6's three smaller copies after the picture
+        levels.append(np.array(q.resize((max(1, w >> k), max(1, h >> k)), Image.NEAREST)))
+    raw = b"".join(l.astype(np.uint8).tobytes() for l in levels)
+    z = zlib.compress(raw, 9)
+    lg = lambda v: v.bit_length() - 1
+    hdr = name.encode()[:15].ljust(16, b"\0") + struct.pack("<IIHHHHHHHHII", w * h, len(z), w, h, lg(w), lg(h), w - 1, h - 1, 0, 0, len(raw), 0)
+    return hdr + z + pal
+
+
+def write_lod(path, records):
+    names = sorted(records, key=lambda s: s.lower())
+    head = bytearray(0x100); head[0:4] = b"LOD\0"; head[4:9] = b"MMVI\0"; head[0x10:0x10 + 22] = b"MM6 DX9's own textures"
+    count = len(names); base = 0x120
+    dirent = bytearray(0x20); dirent[0:8] = b"bitmaps\0"
+    entries = bytearray(); data = bytearray(); off = count * 32
+    for n in names:
+        r = records[n]
+        entries += n.encode()[:15].ljust(16, b"\0") + struct.pack("<IIII", off + len(data), len(r), 0, 0)
+        data += r
+    struct.pack_into("<IIII", dirent, 0x10, base, len(entries) + len(data), 0, count)
+    with open(path, "wb") as f:
+        f.write(bytes(head) + bytes(dirent) + bytes(entries) + bytes(data))
+    print(path, count, "textures", os.path.getsize(path) // 1024, "KB")
+
+
+if __name__ == "__main__":
+    recs = {}; imgs = {}
+    for n, fn in TEX.items():
+        rgb = fn(); imgs[n] = rgb; recs[n] = bitmap_record(n, rgb)
+    write_lod(os.path.join(OUT, "mm6dx9.bitmaps.lod"), recs)
+    if "--preview" in sys.argv:
+        sheet = Image.new("RGB", (256 * 4, 256 * 2))
+        for i, (n, rgb) in enumerate(imgs.items()):
+            sheet.paste(Image.fromarray(np.clip(rgb, 0, 255).astype(np.uint8)).resize((256, 256)), ((i % 4) * 256, (i // 4) * 256))
+        sheet.save(sys.argv[sys.argv.index("--preview") + 1])

@@ -242,6 +242,11 @@ static void OpenFiles() {
         }
         Diag("GPU world: HD textures from %u extra bitmap archive(s), %u HD sprites%s", (unsigned)hdBmp.size(), (unsigned)hdSprites.size(), lodSprHD.p ? "" : " (hd.sprites.lod not found)");
     } else Diag("GPU world: the enhancer's HD textures are off - MM6's own textures");
+    {   // 9.03: MM6 DX9's own textures (its 3D objects' planks, canvas, iron, stones ...) - always there, whatever the HD setting
+        WIN32_FIND_DATAA fd; HANDLE h = FindFirstFileA((ExeDirPath() + "MM6_DX9_Data\\Textures\\*.bitmaps.lod").c_str(), &fd);
+        if (h != INVALID_HANDLE_VALUE) { do { MappedLod* L = new MappedLod; OpenLod(*L, (ExeDirPath() + "MM6_DX9_Data\\Textures\\" + fd.cFileName).c_str());
+            if (L->p) { hdBmp.push_back(L); Diag("GPU world: MM6 DX9's own textures from MM6_DX9_Data\\Textures\\%s", fd.cFileName); } else delete L; } while (FindNextFileA(h, &fd)); FindClose(h); }
+    }
     FILE* f = fopen(AssetPath("Textures", "TextureToggle.tsv", "MM6GraphicsEnhancer-TextureToggle.tsv").c_str(), "r");
     if (!f) return;
     char line[256];

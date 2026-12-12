@@ -45,18 +45,129 @@ def box(m, x0, y0, z0, x1, y1, z1, bmp):
     for q in ((0, 2, 3, 1), (4, 5, 7, 6), (0, 1, 5, 4), (2, 6, 7, 3), (0, 4, 6, 2), (1, 3, 7, 5)):
         m.face([c[i] for i in q], bmp)
 
-TEX = '{CEDFNCDK = {128, 128}, WOOD012 = {128, 128}, Bemdk1 = {128, 128}, Cedsqrdk = {128, 128}}'
+def ring(m, cx, cy, z, rx, ry, seg, a0=0.0):
+    return [m.vert(cx + math.cos(a0 + 2 * math.pi * i / seg) * rx, cy + math.sin(a0 + 2 * math.pi * i / seg) * ry, z) for i in range(seg)]
 
-def write(name, models):
+def loft(m, rings_, bmp, cap0=None, cap1=None):
+    # rings of the same size joined in order (a tube / a turned shape); caps: a texture for each closed end
+    for a, b in zip(rings_, rings_[1:]):
+        n = len(a)
+        for i in range(n):
+            m.face([a[i], a[(i + 1) % n], b[(i + 1) % n], b[i]], bmp)
+    if cap0: m.face(list(reversed(rings_[0])), cap0, center=True)
+    if cap1: m.face(rings_[-1], cap1, center=True)
+
+def turned(m, cx, cy, profile, seg, bmp, cap0=None, cap1=None):
+    # a shape turned on a lathe: profile = [(radius, z), ...] from the bottom up
+    loft(m, [ring(m, cx, cy, z, r, r, seg) for r, z in profile], bmp, cap0, cap1)
+
+def rod(m, a, b, r, bmp, seg=6):
+    # a round rod (mast, leg, rope) from point a to point b; r = radius or (radius at a, radius at b)
+    r0, r1 = (r, r) if isinstance(r, (int, float)) else r
+    d = [b[i] - a[i] for i in range(3)]; L = math.sqrt(sum(c * c for c in d)) or 1; d = [c / L for c in d]
+    up = (0, 0, 1) if abs(d[2]) < 0.9 else (1, 0, 0)
+    u = [d[1] * up[2] - d[2] * up[1], d[2] * up[0] - d[0] * up[2], d[0] * up[1] - d[1] * up[0]]; ul = math.sqrt(sum(c * c for c in u)); u = [c / ul for c in u]
+    v = [d[1] * u[2] - d[2] * u[1], d[2] * u[0] - d[0] * u[2], d[0] * u[1] - d[1] * u[0]]
+    rings_ = []
+    for p, rr in ((a, r0), (b, r1)):
+        rings_.append([m.vert(*[p[k] + (math.cos(2 * math.pi * i / seg) * u[k] + math.sin(2 * math.pi * i / seg) * v[k]) * rr for k in range(3)]) for i in range(seg)])
+    loft(m, rings_, bmp, bmp, bmp)
+
+def ship():
+    m = Model()
+    L = 2300.0; ST = 15
+    def beam(t): return 300 * math.sin(math.pi * (0.08 + 0.84 * t)) ** 0.7       # half width, t 0 stern .. 1 bow
+    def deck(t): return 230 + 150 * (abs(t - 0.45) / 0.55) ** 2                   # the sheer: rising to bow and stern
+    def keel(t): return 170 * math.sin(math.pi * (0.03 + 0.94 * t)) ** 0.5
+    secs = []
+    for j in range(ST + 1):
+        t = j / ST; x = -L / 2 + L * t; b = max(beam(t), 18); h = deck(t); k = keel(t)
+        prof = [(0.0, -k), (0.45 * b, -0.85 * k), (0.85 * b, -0.45 * k), (b, 0.15 * h), (0.96 * b, 0.75 * h), (0.92 * b, h)]
+        secs.append(([m.vert(x, y, z) for y, z in prof], [m.vert(x, -y, z) for y, z in prof], h, b, x))
+    for (l0, r0, _, _, _), (l1, r1, _, _, _) in zip(secs, secs[1:]):
+        for side, (a, b) in ((0, (l0, l1)), (1, (r0, r1))):
+            for i in range(len(a) - 1):
+                q = [a[i], b[i], b[i + 1], a[i + 1]]
+                m.face(q if side else list(reversed(q)), "dx9hull")
+    l, r, h, b, x = secs[0]; m.face(list(reversed(l)) + r[1:], "dx9hull", center=True)            # the transom
+    for (l0, r0, h0, b0, x0), (l1, r1, h1, b1, x1) in zip(secs, secs[1:]):                       # the deck under the rail
+        m.face([m.vert(x0, 0.9 * b0, h0 - 40), m.vert(x1, 0.9 * b1, h1 - 40), m.vert(x1, -0.9 * b1, h1 - 40), m.vert(x0, -0.9 * b0, h0 - 40)], "dx9deck")
+    def house(x0, x1, w, z0, z1, wall, top):
+        c = [m.vert(x, y, z) for z in (z0, z1) for y in (-w, w) for x in (x0, x1)]
+        for q in ((4, 5, 7, 6), (0, 1, 5, 4), (2, 6, 7, 3), (0, 4, 6, 2), (1, 3, 7, 5)):
+            m.face([c[i] for i in q], top if q == (4, 5, 7, 6) else wall)
+    house(-L / 2 + 20, -L / 2 + 520, 250, deck(0.1) - 60, deck(0.1) + 190, "dx9hull", "dx9deck")    # the stern castle
+    house(-L / 2 + 520, -L / 2 + 700, 230, deck(0.25) - 60, deck(0.25) + 70, "dx9wood", "dx9deck")  # its cabin
+    house(L / 2 - 560, L / 2 - 200, 200, deck(0.85) - 60, deck(0.85) + 110, "dx9hull", "dx9deck")   # the forecastle
+    for mx, top, s in ((-L / 2 + 760, 1250, 0.8), (-40, 1560, 1.0), (L / 2 - 720, 1360, 0.9)):     # mizzen, main, fore
+        base = deck(0.5) - 40
+        rod(m, (mx, 0, base), (mx, 0, base + top), (22 * s, 12 * s), "dx9wood", 8)
+        for zf, span, hgt in ((0.42, 420, 0.30), (0.78, 300, 0.22)):
+            yz = base + top * zf
+            rod(m, (mx + 10, -span * s, yz), (mx + 10, span * s, yz), 7, "dx9wood", 6)                 # the yard
+            rows, cols = 4, 6; grid = []
+            for rr in range(rows + 1):                                                                # the sail, full of wind
+                row = []
+                for cc in range(cols + 1):
+                    u = cc / cols; v = rr / rows
+                    belly = math.sin(math.pi * u) * math.sin(math.pi * (0.15 + 0.85 * v)) * 70 * s
+                    row.append(m.vert(mx + 18 + belly, (-span + 2 * span * u) * s * (1 - 0.08 * v), yz - v * top * hgt))
+                grid.append(row)
+            for rr in range(rows):
+                for cc in range(cols):
+                    m.face([grid[rr][cc], grid[rr][cc + 1], grid[rr + 1][cc + 1], grid[rr + 1][cc]], "dx9sail")
+        fz = base + top
+        m.face([m.vert(mx, 0, fz + 20), m.vert(mx - 180 * s, 0, fz + 10), m.vert(mx - 180 * s, 0, fz - 70), m.vert(mx, 0, fz - 60)], "dx9flag", center=True)
+        for side in (-1, 1):                                                                          # the shrouds
+            for k in range(3):
+                rod(m, (mx - 60 + k * 60, side * 0.95 * beam(0.5), deck(0.5)), (mx, 0, base + top * 0.8), 2.5, "dx9wood", 4)
+    rod(m, (L / 2 - 120, 0, deck(1) - 30), (L / 2 + 520, 0, deck(1) + 260), (18, 8), "dx9wood", 8)   # the bowsprit
+    rod(m, (L / 2 + 480, 0, deck(1) + 240), (L / 2 - 720, 0, deck(0.5) + 1300), 2.5, "dx9wood", 4)  #   and its stay
+    return m
+
+def cookfire():
+    m = Model()
+    for i in range(12):                                          # a ring of fieldstones round the fire
+        a = 2 * math.pi * i / 12; r = 66
+        turned(m, math.cos(a) * r, math.sin(a) * r, [(10, 0), (17, 7), (14, 16), (5, 21)], 7, "dx9stone", None, "dx9stone")
+    for i in range(3):                                           # the tripod
+        a = 2 * math.pi * i / 3 + 0.4
+        rod(m, (math.cos(a) * 88, math.sin(a) * 88, 0), (0, 0, 205), (5, 3.5), "dx9wood", 6)
+    rod(m, (0, 0, 200), (0, 0, 132), 1.4, "dx9iron", 4)          # the chain and the kettle on it
+    turned(m, 0, 0, [(10, 62), (26, 68), (34, 86), (33, 108), (28, 122), (30, 126)], 14, "dx9iron", "dx9iron")
+    rod(m, (-30, 0, 126), (0, 0, 134), 1.6, "dx9iron", 4); rod(m, (30, 0, 126), (0, 0, 134), 1.6, "dx9iron", 4)
+    return m
+
+def fountain():
+    m = Model()
+    turned(m, 0, 0, [(78, 0), (78, 26), (62, 34), (58, 40)], 16, "dx9marbl", None, "dx9marbl")          # the plinth
+    turned(m, 0, 0, [(24, 40), (20, 70), (18, 112), (26, 124)], 12, "dx9marbl")                          # the shaft
+    turned(m, 0, 0, [(26, 124), (66, 134), (94, 146), (98, 156)], 18, "dx9marbl")                       # the lower bowl
+    m.face(ring(m, 0, 0, 150, 90, 90, 18), "WtrTyl", center=True)                                        #   its water
+    turned(m, 0, 0, [(14, 150), (12, 200), (18, 206)], 10, "dx9marbl")
+    turned(m, 0, 0, [(18, 206), (40, 214), (52, 224), (54, 230)], 14, "dx9marbl")                       # the upper bowl
+    m.face(ring(m, 0, 0, 226, 50, 50, 14), "WtrTyl", center=True)
+    turned(m, 0, 0, [(10, 226), (12, 238), (16, 250), (10, 262), (2, 268)], 10, "dx9marbl")             # the finial
+    for i in range(8):                                                                                  # streams falling from the bowl's lips
+        a = 2 * math.pi * i / 8 + math.pi / 8; c, sn = math.cos(a), math.sin(a)
+        rod(m, (c * 99, sn * 99, 152), (c * 106, sn * 106, 120), (5, 6), "WtrTyl", 6)
+        rod(m, (c * 106, sn * 106, 120), (c * 110, sn * 110, 38), (6, 8), "WtrTyl", 6)
+    return m
+
+TEX = ('{CEDFNCDK = {128, 128}, WOOD012 = {128, 128}, Bemdk1 = {128, 128}, Cedsqrdk = {128, 128}, dx9hull = {256, 256}, dx9deck = {256, 256}, '
+       'dx9sail = {256, 256}, dx9flag = {180, 90}, dx9iron = {64, 64}, dx9stone = {96, 96}, dx9marbl = {128, 128}, dx9wood = {128, 128}, WtrTyl = {128, 128}}')
+
+def write(name, models, extra=""):
     with open(os.path.join(OUT, "MM6DX9_%s3DData.lua" % name), "w") as f:
-        f.write("-- MM6 DX9's own model (assetgen/objects.py) - free to share\nreturn {\n textures = %s,\n models = {\n%s\n }\n}\n" % (TEX, ",\n".join(m.lua() for m in models)))
+        f.write("-- MM6 DX9's own model (assetgen/objects.py) - free to share\nreturn {\n textures = %s,%s\n models = {\n%s\n }\n}\n" % (TEX, extra, ",\n".join(m.lua() for m in models)))
     print(name, sum(len(m.f) for m in models), "faces")
 
-b = Model(); cask(b, 84, 31, 25, 18, 8, "CEDFNCDK", "WOOD012", "Bemdk1")
-write("Barrel", [b])
-k = Model()
-cask(k, 70, 26, 21, 16, 8, "CEDFNCDK", "WOOD012", "Bemdk1", axis="x", base=(0, 0, 42))
-for x in (-22, 22):                                                    # the trestle under it
-    box(k, x - 4, -24, 0, x + 4, -16, 30, "Cedsqrdk"); box(k, x - 4, 16, 0, x + 4, 24, 30, "Cedsqrdk")
-    box(k, x - 4, -24, 14, x + 4, 24, 20, "Cedsqrdk")
-write("Keg", [k])
+if __name__ == "__main__":
+    b = Model(); cask(b, 116, 45, 37, 20, 8, "CEDFNCDK", "dx9iron", "Bemdk1")          # MM6's big barrel: 89 wide, 117 high
+    write("Barrel", [b])
+    k = Model(); cask(k, 86, 32, 26, 16, 8, "CEDFNCDK", "dx9iron", "Bemdk1")           # the keg (MM6's small barrel): 65 x 89
+    rod(k, (30, 0, 22), (44, 0, 22), 3.5, "dx9iron", 6)                                 #   its tap
+    write("Keg", [k])
+    write("Ship", [ship()])
+    write("CookFire", [cookfire()], '\n flameFrames = {from = "ckfyr", to = "cmpfyr", count = 6, scale = 0.8},')
+    write("Fountain", [fountain()], '\n flow = {bmps = {WtrTyl = true}, speed = 40},')
