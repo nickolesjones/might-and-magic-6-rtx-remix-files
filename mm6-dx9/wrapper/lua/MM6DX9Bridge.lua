@@ -1278,6 +1278,15 @@ local function command(p)
 			if a == 1 then invWanted = 0 end
 			code = 0; return
 		end
+		if op == 41 then                                  -- 8.97: MM6 DX9's own patch: quick save into slot a (picked by the wrapper: empty or a quick save already), b = hhmm
+			if Game.CurrentScreen ~= 0 or a < 0 or a > 39 then code = 3; return end
+			local nm = string.format("Quicksave %02d:%02d", math.floor(b / 100) % 100, b % 100)
+			local rec = 0x5FB9B8 + a * 100
+			for i = 0, 19 do mem.u1[rec + i] = i < #nm and nm:byte(i + 1) or 0 end
+			local ok, err = pcall(mem.call, 0x44FEF0, 1, a)
+			if Game.CurrentScreen ~= 0 then Game.CurrentScreen = 0 end
+			code = ok and 0 or 4; return
+		end
 		if op == 8 then                                   -- 4.71: LT / RT on the pages: the previous / next hero
 			local n = 4
 			Game.CurrentPlayer = ((tonumber(Game.CurrentPlayer) or 0) + (a < 0 and -1 or 1)) % n

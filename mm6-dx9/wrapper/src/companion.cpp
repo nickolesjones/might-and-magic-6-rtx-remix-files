@@ -342,6 +342,7 @@ static bool swallowF10Up = false;
 static int keyQueue[64]; static int keyQHead = 0, keyQTail = 0;    // handled in the thread loop, not in the hook
 static bool openPauseRequested = false;
 void RegWorld_Note();
+static void QuickLoad_Want(int slot); static void QuickLoad_Tick();
 static void ClickTrace(); static void StretchHook(); static void Snap_Tick(); static void LoadGame_Tick(); static void SaveDel_Tick(); static void CpRing_Tick(); static void Numpad_Tick();
 static bool openGameRequested = false, openGfxRequested = false, swallowEscUp = false, swallowF9Up = false;
 static void QueueKey(int vk) { int n = (keyQTail + 1) % 64; if (n != keyQHead) { keyQueue[keyQTail] = vk; keyQTail = n; } }
@@ -811,6 +812,7 @@ static void Autorun_Set(bool on) {
     Diag("MM6 DX9 Patch: autorun %s", on ? "on" : "off");
 }
 static void OwnKeys_Tick() {
+    QuickLoad_Tick();
     if (autorun) {
         int scr = IsBadReadPtr((void*)0x4BCDD8, 4) ? -1 : *(volatile int32_t*)0x4BCDD8;
         if (!OwnPatch() || !Win_AppActive() || Menu_IsOpen() || scr != 0) Autorun_Set(false);
@@ -826,6 +828,45 @@ static bool OwnKeys_Wheel(int delta) {                    // (true: taken - flyi
     wheelKey = k; wheelUpTo = GetTickCount() + 160;          // (held a moment per notch - MM6 looks at its keys every frame)
     return true;
 }
+// 8.97: quick save / quick load with MM6 DX9's own patch. MM6 has 40 save slots (Saves\save000.mm6 - save039.mm6);
+//  its save routine writes into one by number. A quick save only ever goes into a slot that is empty or holds a quick
+//  save already (its name, the first 20 bytes of the save's header.bin, starts with "Quicksave") - never over one of
+//  the player's own saves. Up to MM6.ini QuickSavesCount of them (empty slots from the last one down); when that many
+//  are there, the oldest is written again. Quick load loads the newest of them through MM6's own Load Game screen.
+static std::string SaveName(int slot, FILETIME* ft) {   // ("" no file, "?" unreadable)
+    char f[MAX_PATH]; snprintf(f, sizeof f, "%sSaves\\save%03d.mm6", ExeDirPath().c_str(), slot);
+    HANDLE h = CreateFileA(f, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+    if (h == INVALID_HANDLE_VALUE) return "";
+    if (ft) GetFileTime(h, NULL, NULL, ft);
+    auto rd = [&](uint32_t off, void* b, DWORD n) { OVERLAPPED o = {}; o.Offset = off; DWORD got = 0; return ReadFile(h, b, n, &got, &o) && got == n; };
+    std::string name = "?"; uint8_t hd[0x120];
+    if (rd(0, hd, sizeof hd) && !memcmp(hd, "LOD", 3)) {
+        uint32_t base = *(uint32_t*)(hd + 0x110), cnt = *(uint32_t*)(hd + 0x11C);
+        if (cnt < 5000) { std::vector<uint8_t> d((size_t)cnt * 32);
+            if (rd(base, d.data(), (DWORD)d.size())) for (uint32_t i = 0; i < cnt; i++) {
+                const uint8_t* e = d.data() + (size_t)i * 32;
+                if (_strnicmp((const char*)e, "header.bin", 16)) continue;
+                char nm[21] = {}; if (rd(base + *(uint32_t*)(e + 16), nm, 20)) name = nm;
+                break; } }
+    }
+    CloseHandle(h); return name;
+}
+static int QuickSaveSlot() {                              // (-1: no slot it may use)
+    int want = std::max(1, std::min(10, (int)GetPrivateProfileIntA("Settings", "QuickSavesCount", 3, (ExeDirPath() + "MM6.ini").c_str())));
+    int quick = 0, oldest = -1; FILETIME oldT = {0xFFFFFFFF, 0xFFFFFFFF}; int empty = -1;
+    for (int i = 39; i >= 0; i--) {
+        FILETIME t = {}; std::string n = SaveName(i, &t);
+        if (n.empty()) { if (empty < 0) empty = i; continue; }
+        if (_strnicmp(n.c_str(), "Quicksave", 9) == 0) { quick++; if (CompareFileTime(&t, &oldT) < 0) { oldT = t; oldest = i; } }
+    }
+    if (quick < want && empty >= 0) return empty;
+    return oldest;                                        // (none of its own yet and no empty slot: -1)
+}
+static int QuickLoadSlot() {
+    int best = -1; FILETIME bt = {};
+    for (int i = 0; i < 40; i++) { FILETIME t = {}; std::string n = SaveName(i, &t); if (_strnicmp(n.c_str(), "Quicksave", 9) == 0 && (best < 0 || CompareFileTime(&t, &bt) > 0)) { best = i; bt = t; } }
+    return best;
+}
 static bool OwnKeys_Key(int vk, bool down) {              // (true: the key is taken)
     if (!OwnPatch() || Menu_IsOpen() || !Win_AppActive()) return false;
     if (autorun && down && (vk == VK_UP || vk == VK_DOWN)) Autorun_Set(false);   // (a move key ends it - the key goes on)
@@ -837,6 +878,20 @@ static bool OwnKeys_Key(int vk, bool down) {              // (true: the key is t
     if (vk == inv && inv) { if (scr == 0 || scr == 7 || scr == 15) { Gfx_Command(40, 0, 1, 0, 0, nullptr); held[vk] = true; return true; } return false; }
     if (vk == chr && chr) { if (scr == 0 || scr == 7) { Gfx_Command(40, 0, 0, 0, 0, nullptr); held[vk] = true; return true; } return false; }
     if (vk == run && run && scr == 0) { Autorun_Set(!autorun); held[vk] = true; return true; }
+    int qsk = GF_Key("QuickSavesKey", VK_F11), qlk = GF_Key("QuickLoadKey", VK_F8);
+    if (vk == qsk && qsk && scr == 0) {                    // (8.97)
+        int slot = QuickSaveSlot();
+        if (slot < 0) Diag("MM6 DX9 Patch: quick save - no slot free (all 40 hold your own saves)");
+        else { Autorun_Set(false); SYSTEMTIME st; GetLocalTime(&st); Gfx_Command(41, 0, slot, st.wHour * 100 + st.wMinute, 0, nullptr); Diag("MM6 DX9 Patch: quick save into slot %d (Saves\\save%03d.mm6)", slot, slot); }
+        held[vk] = true; return true;
+    }
+    if (vk == qlk && qlk && (scr == 0 || scr == 1)) {
+        int slot = QuickLoadSlot();
+        if (slot < 0) Diag("MM6 DX9 Patch: quick load - no quick save yet");
+        else { Autorun_Set(false); QuickLoad_Want(slot); if (scr == 0) Pad_TapKey(BC_RAWKEY | VK_ESCAPE); Gfx_NativeAction(125);
+               Diag("MM6 DX9 Patch: quick load from slot %d - through MM6's Load Game", slot); }
+        held[vk] = true; return true;
+    }
     if (vk == dbl && dbl) {
         typedef void (*Sp_t)(int); typedef int (*Gs_t)();
         HMODULE m = GetModuleHandleA("MM6patch.dll"); Sp_t sp = m ? (Sp_t)GetProcAddress(m, "MM6DX9_Speed") : nullptr; Gs_t gs = m ? (Gs_t)GetProcAddress(m, "MM6DX9_GetSpeed") : nullptr;
@@ -1592,6 +1647,29 @@ static void LoadGame_Tick() {
         Pad_TapKey(BC_RAWKEY | VK_ESCAPE);
         Diag("Load Game: MM6 did not act on the cross - Esc sent");
     }
+}
+// 8.97: quick load - MM6's Load Game is opened (game menu, Load); once it is up the row of the quick save's file is
+//  chosen (0x6A5F6C) and MM6's own load action 82 is put into its queue.
+static int qlSlot = -1; static uint64_t qlAt = 0; static bool qlDone = false;
+static void QuickLoad_Want(int slot) { qlSlot = slot; qlAt = NowMs(); qlDone = false; }
+static void QuickLoad_Tick() {
+    if (qlSlot < 0) return;
+    if (NowMs() - qlAt > 6000) { Diag("MM6 DX9 Patch: quick load - MM6's Load Game did not come up"); qlSlot = -1; return; }
+    if (LgI4(0x4BCDD8) != 12 || qlDone) { if (qlDone && LgI4(0x4BCDD8) != 12) qlSlot = -1; return; }
+    int n = LgI4(0x5FB9B4); if (n <= 0 || n > 1000) return;
+    char want[32]; snprintf(want, sizeof want, "save%03d.mm6", qlSlot);
+    for (int i = 0; i < n; i++) {
+        if (!LgReadable(0x5F883C + i * 280, 280)) break;
+        const char* f = (const char*)(uintptr_t)(0x5F883C + i * 280); size_t l = strnlen(f, 279), w = strlen(want);
+        if (l < w || _stricmp(f + l - w, want)) continue;
+        if (!LgI4(0x610444 + i * 4)) { Diag("MM6 DX9 Patch: quick load - MM6 says %s can't be loaded", want); qlSlot = -1; return; }
+        *(volatile int32_t*)0x6A5F6C = i;
+        if (i < LgI4(0x6A5F68) || i >= LgI4(0x6A5F68) + 10) *(volatile int32_t*)0x6A5F68 = i;
+        bool q = LgQueue(82);
+        Diag("MM6 DX9 Patch: quick load - %s is row %d, load %s", want, i, q ? "asked" : "queue full");
+        qlDone = q; if (!q) qlAt = NowMs() - 5000; return;
+    }
+    if (NowMs() - qlAt > 3000) { Diag("MM6 DX9 Patch: quick load - %s not in MM6's list", want); qlSlot = -1; }
 }
 // 6.77: deleting saved games on the main menu's Load Game. MM6 has no way to do it; X on the controller, the Delete
 //  key or the "Delete save" button under the window asks first (a small window: Delete - A / Enter, Keep - B / Esc),

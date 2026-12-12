@@ -1,4 +1,4 @@
-MM6 DX9 v8.96 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v8.97 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -5380,6 +5380,13 @@ BUILDING FROM SOURCE
     src/forward.cpp    pass-through of ddraw.dll's internal exports
     lua/MM6DX9Bridge.lua  MMExtension script for the Graphics tab
     launcher/       launch.exe (embeds bin/ddraw.dll and the bridge script)
+==== v8.97 - MM6 DX9's own patch, part 3: quick save and quick load ====
+- The quick save key (MM6.ini QuickSavesKey, F11 if not set) saves the game in the game view as "Quicksave hh:mm".
+  It only ever uses a save slot that is empty or already holds a quick save - never one of your own saved games.
+  Up to QuickSavesCount quick saves are kept (empty slots from the last one down); after that the oldest one is
+  written again. If all 40 slots hold your own saves, nothing is saved (noted in MM6_DX9_render.log).
+- The quick load key (QuickLoadKey, F8 if not set) loads the newest quick save through MM6's own Load Game.
+
 ==== v8.96 - MM6 DX9's own patch, part 2: GrayFace's keys ====
 - With MM6 DX9's own patch these now work (the keys as set on the settings' Game tab):
   - Inventory key (I): the current hero's inventory - from the game view or the character screen.
