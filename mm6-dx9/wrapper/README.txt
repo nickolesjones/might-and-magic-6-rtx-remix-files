@@ -1,4 +1,4 @@
-MM6 DX9 v9.58 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v9.59 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -5380,6 +5380,14 @@ BUILDING FROM SOURCE
     src/forward.cpp    pass-through of ddraw.dll's internal exports
     lua/MM6DX9Bridge.lua  MMExtension script for the Graphics tab
     launcher/       launch.exe (embeds bin/ddraw.dll and the bridge script)
+==== v9.59 - the New Game story screen on the marble ====
+- The story screen after New Game keeps its layout - the game's name in a gold-framed plate, the story in a dark
+  glass panel with a gold hairline scrolling up, Create Party / Quick Start as glass plates with a gold edge - but now
+  on MM6 DX9's marble wall in a gold frame, like the game menu and Load / Save (it was the title painting, blurred).
+- It is now always drawn this way: the screen is known by MM6's own state (MainMenuCode 1, set by the title's New
+  button) - before it was known only by comparing MM6's picture with the Enhancer's painting, and when that did not
+  match MM6's old screen showed with painted sides.
+
 ==== v9.58 - the motion log names the patch in use ====
 - MM6_DX9_motion.log's first line now says which patch ran (MM6 DX9's own or GrayFace's), so two logs can be told
   apart.
