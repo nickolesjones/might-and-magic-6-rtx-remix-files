@@ -3940,7 +3940,14 @@ struct Kind { const char* dec; const char* file; bool onWater, turn; obj3d::Val 
 //  wall torches' handle and bracket are 3D; torch: indoors only, turned to the wall behind it
 static Kind kinds[] = {{"shp", "Ship3DData", true, true, {}}, {"barrel", "Barrel3DData", false, false, {}}, {"keg", "Keg3DData", false, false, {}},
                        {"statue", "Fountain3DData", false, false, {}}, {"cookfire", "CookFire3DData", false, true, {}, 0, true, false},
-                       {"torch01", "Torch3DData", false, false, {}, 0, true, true}, {"torch", "Torch3DData", false, false, {}, 0, true, true}};
+                       {"torch01", "Torch3DData", false, false, {}, 0, true, true}, {"torch", "Torch3DData", false, false, {}, 0, true, true},
+                       // 9.28: MM6 DX9's own small props (assetgen/objects.py) in place of MM6's flat pictures of them
+                       {"bucket", "Bucket3DData", false, true, {}}, {"floursack", "FlourSack3DData", false, true, {}}, {"bag01", "Bag013DData", false, true, {}},
+                       {"bag02", "Bag023DData", false, true, {}}, {"cauldron", "Cauldron3DData", false, true, {}}, {"urn", "Urn3DData", false, false, {}},
+                       {"urn2", "Urn23DData", false, false, {}}, {"tcurn", "TcUrn3DData", false, false, {}}, {"potery1", "Pottery13DData", false, true, {}},
+                       {"potery2", "Pottery23DData", false, true, {}}, {"basket1", "Basket3DData", false, true, {}}, {"haybale2", "HayBales3DData", false, true, {}},
+                       {"cstump3a", "Stump33DData", false, true, {}}, {"stump5a", "Stump53DData", false, true, {}}, {"foodbowl", "FoodBowl3DData", false, false, {}},
+                       {"goblet", "Goblet3DData", false, false, {}}, {"coilofrope", "RopeCoil3DData", false, true, {}}};
 struct Place { int si; float x, y, z; int q; Kind* k; float nx = 1, ny = 0; int arm = 0; };
 static std::vector<Place> places;
 static bool On() {

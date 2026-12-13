@@ -166,8 +166,115 @@ def torch(arm):
     turned(m, -1.2, 0, [(4.6, 58), (6.4, 61), (6.8, 68), (5.6, 72), (3.5, 74)], 8, "dx9iron", None, "dx9iron")   # the wrap
     return m
 
+# ---- 9.28: MM6's small props (sizes from their pictures: about 0.8 of a picture's pixels in game units) ----------
+
+def torus(m, cx, cy, z, R, r, seg, side, bmp):
+    rings_ = []
+    for i in range(seg + 1):
+        a = 2 * math.pi * i / seg; c, s_ = math.cos(a), math.sin(a)
+        rings_.append([m.vert(cx + c * (R + r * math.cos(2 * math.pi * j / side)), cy + s_ * (R + r * math.cos(2 * math.pi * j / side)), z + r * math.sin(2 * math.pi * j / side)) for j in range(side)])
+    loft(m, rings_, bmp)
+
+def bucket():
+    m = Model()
+    turned(m, 0, 0, [(21, 0), (22, 4), (25, 40), (26, 46)], 16, "dx9wood", "dx9wood")
+    turned(m, 0, 0, [(21.6, 6), (22.4, 9)], 16, "dx9iron"); turned(m, 0, 0, [(24.6, 34), (25.4, 37)], 16, "dx9iron")
+    turned(m, 0, 0, [(26, 46), (23.5, 46), (22.5, 10)], 16, "dx9wood")                 # the inside of the rim
+    m.face(ring(m, 0, 0, 38, 24.2, 24.2, 16), "WtrTyl", center=True)                    # water in it
+    pts = [(-27, 0, 42)] + [(-27 * math.cos(t), 0, 42 + 22 * math.sin(t)) for t in [i * math.pi / 8 for i in range(1, 8)]] + [(27, 0, 42)]
+    for a, b in zip(pts, pts[1:]): rod(m, a, b, 1.2, "dx9iron", 4)                      # the handle
+    return m
+
+def sack(h, r, seed=0, tie=True):
+    m = Model(); prof = [(r * 0.7, 0), (r * 0.98, h * 0.08), (r * 1.06, h * 0.3), (r, h * 0.55), (r * 0.78, h * 0.75), (r * 0.42, h * 0.86)]
+    rs = []
+    for k, (rr, z) in enumerate(prof):                                                  # lumpy - a little squashed and dented
+        rs.append([m.vert(math.cos(2 * math.pi * i / 14) * rr * (1 + 0.07 * math.sin(3 * i + k + seed)) * 1.08,
+                          math.sin(2 * math.pi * i / 14) * rr * (1 + 0.07 * math.cos(2 * i + k * 2 + seed)) * 0.94, z) for i in range(14)])
+    loft(m, rs, "dx9sack", "dx9sack")
+    if tie:
+        turned(m, 0, 0, [(r * 0.42, h * 0.86), (r * 0.2, h * 0.9), (r * 0.22, h * 0.94)], 10, "dx9sack")
+        turned(m, 0, 0, [(r * 0.24, h * 0.885), (r * 0.25, h * 0.91)], 10, "dx9rope")
+        turned(m, 0, 0, [(r * 0.22, h * 0.94), (r * 0.42, h), (r * 0.1, h * 1.03)], 10, "dx9sack", None, "dx9sack")
+    else:
+        m.face(rs[-1], "dx9sack", center=True)
+    return m
+
+def cauldron():
+    m = Model()
+    for i in range(3):
+        a = 2 * math.pi * i / 3; rod(m, (math.cos(a) * 26, math.sin(a) * 26, 18), (math.cos(a) * 32, math.sin(a) * 32, 0), (4, 3), "dx9iron", 5)
+    turned(m, 0, 0, [(6, 10), (26, 14), (38, 30), (40, 46), (36, 60), (38, 64)], 18, "dx9iron", "dx9iron")
+    turned(m, 0, 0, [(38, 64), (34, 64), (33, 58)], 18, "dx9iron")
+    m.face(ring(m, 0, 0, 58, 33.5, 33.5, 18), "dx9brew", center=True)
+    torus(m, 41, 0, 58, 6, 1.5, 8, 5, "dx9iron"); torus(m, -41, 0, 58, 6, 1.5, 8, 5, "dx9iron")
+    return m
+
+def urn(h, r, neck, bmp):
+    m = Model()
+    turned(m, 0, 0, [(r * 0.55, 0), (r * 0.8, h * 0.08), (r, h * 0.35), (r * 0.95, h * 0.55), (r * 0.55, h * 0.78),
+                     (neck, h * 0.86), (neck * 1.35, h * 0.97), (neck * 1.25, h)], 16, bmp, bmp)
+    m.face(ring(m, 0, 0, h * 0.9, neck * 0.9, neck * 0.9, 16), "dx9iron", center=True)   # dark inside the mouth
+    return m
+
+def pottery(seed):
+    m = Model(); r = [(0, 0, 1.0), (30, 14, 0.75), (-6, -28, 0.6)] if seed == 1 else [(0, 0, 0.9), (-26, 18, 0.8), (22, -20, 0.55)]
+    for x, y, k in r:
+        h = 58 * k; rr = 22 * k
+        turned(m, x, y, [(rr * 0.6, 0), (rr, h * 0.4), (rr * 0.8, h * 0.72), (rr * 0.45, h * 0.86), (rr * 0.6, h)], 14, "dx9clay", "dx9clay")
+        m.face(ring(m, x, y, h * 0.92, rr * 0.4, rr * 0.4, 14), "dx9iron", center=True)
+    return m
+
+def basket():
+    m = Model()
+    turned(m, 0, 0, [(24, 0), (28, 4), (34, 40), (35, 46)], 18, "dx9wickr", "dx9wickr")
+    turned(m, 0, 0, [(35, 46), (32, 46), (31, 12)], 18, "dx9wickr")
+    torus(m, 0, 0, 46, 34, 2.4, 18, 5, "dx9wickr")
+    for x, y in [(-12, -8), (10, 6), (-2, 14), (14, -12), (0, -4), (-16, 10)]:          # apples
+        turned(m, x, y, [(1, 30), (6, 33), (7.5, 38), (6, 43), (2, 45)], 8, "dx9clay", None, "dx9clay")
+    pts = [(-34 * math.cos(t), 0, 46 + 40 * math.sin(t)) for t in [i * math.pi / 10 for i in range(11)]]
+    for a, b in zip(pts, pts[1:]): rod(m, a, b, 2.6, "dx9wickr", 5)
+    return m
+
+def haybales():
+    m = Model()
+    for x0, y0, z0 in [(-80, -30, 0), (2, -30, 0), (-40, -30, 56)]:                       # three bales stacked, a fourth beside
+        box(m, x0, y0, z0, x0 + 78, y0 + 50, z0 + 54, "dx9straw")
+        for bx in (x0 + 18, x0 + 58): box(m, bx, y0 - 0.6, z0 - 0.4, bx + 3, y0 + 50.6, z0 + 54.4, "dx9rope")
+    box(m, -60, 24, 0, -2, 70, 50, "dx9straw")
+    return m
+
+def stump(h, r, roots):
+    m = Model()
+    turned(m, 0, 0, [(r * 1.25, 0), (r * 1.05, h * 0.15), (r, h * 0.5), (r * 0.96, h)], 14, "dx9bark")
+    m.face(ring(m, 0, 0, h, r * 0.96, r * 0.96, 14), "dx9rings", center=True)
+    for i in range(roots):
+        a = 2 * math.pi * i / roots + 0.3
+        rod(m, (math.cos(a) * r * 0.9, math.sin(a) * r * 0.9, h * 0.22), (math.cos(a) * r * 1.55, math.sin(a) * r * 1.55, -3), (r * 0.36, r * 0.16), "dx9bark", 6)
+    return m
+
+def foodbowl():
+    m = Model()
+    turned(m, 0, 0, [(12, 0), (18, 4), (22, 14), (23, 18)], 16, "dx9wood", "dx9wood")
+    turned(m, 0, 0, [(23, 18), (20.5, 18), (19, 14)], 16, "dx9wood")
+    turned(m, 0, 0, [(19.5, 13), (14, 17), (6, 19.5), (1, 20)], 12, "dx9clay")              # stew
+    return m
+
+def goblet():
+    m = Model()
+    turned(m, 0, 0, [(10, 0), (9, 1.5), (2.4, 4), (2, 14), (4, 17), (9, 22), (11, 29), (11.5, 30)], 14, "dx9iron", "dx9iron")
+    m.face(ring(m, 0, 0, 27, 10, 10, 14), "dx9clay", center=True)
+    return m
+
+def ropecoil():
+    m = Model()
+    for k, (R, z) in enumerate([(26, 3), (20, 3), (14, 3), (23, 8.5), (17, 8.5)]): torus(m, 0, 0, z, R, 3, 20, 6, "dx9rope")
+    return m
+
 TEX = ('{CEDFNCDK = {128, 128}, WOOD012 = {128, 128}, Bemdk1 = {128, 128}, Cedsqrdk = {128, 128}, dx9hull = {256, 256}, dx9deck = {256, 256}, '
-       'dx9sail = {256, 256}, dx9flag = {180, 90}, dx9iron = {64, 64}, dx9stone = {96, 96}, dx9marbl = {128, 128}, dx9wood = {128, 128}, WtrTyl = {128, 128}}')
+       'dx9sail = {256, 256}, dx9flag = {180, 90}, dx9iron = {64, 64}, dx9stone = {96, 96}, dx9marbl = {128, 128}, dx9wood = {128, 128}, WtrTyl = {128, 128}, '
+       'dx9clay = {128, 128}, dx9clay2 = {128, 128}, dx9sack = {128, 128}, dx9straw = {128, 128}, dx9bark = {128, 128}, dx9rings = {64, 64}, '
+       'dx9wickr = {96, 96}, dx9brew = {64, 64}, dx9rope = {64, 64}}')
 
 def write(name, models, extra=""):
     with open(os.path.join(OUT, "MM6DX9_%s3DData.lua" % name), "w") as f:
@@ -187,3 +294,9 @@ if __name__ == "__main__":
     with open(os.path.join(OUT, "MM6DX9_Torch3DData.lua"), "w") as f:
         f.write("-- MM6 DX9's own model (assetgen/objects.py) - free to share\nreturn {\n textures = %s,\n flameFrames = {from = \"torch\", to = \"dx9tfl\", count = 11, scale = 1},\n lods = {full = {arms = {\n%s\n }}}\n}\n" % (TEX, arms))
     print("Torch", 17, "arms")
+    for name, mk in [("Bucket", bucket), ("FlourSack", lambda: sack(66, 34, 1)), ("Bag01", lambda: sack(74, 26, 2)), ("Bag02", lambda: sack(62, 32, 3, False)),
+                     ("Cauldron", cauldron), ("Urn", lambda: urn(63, 18, 7, "dx9clay")), ("Urn2", lambda: urn(61, 19, 8, "dx9clay2")),
+                     ("TcUrn", lambda: urn(51, 13, 5, "dx9marbl")), ("Pottery1", lambda: pottery(1)), ("Pottery2", lambda: pottery(2)),
+                     ("Basket", basket), ("HayBales", haybales), ("Stump3", lambda: stump(62, 24, 5)), ("Stump5", lambda: stump(36, 34, 6)),
+                     ("FoodBowl", foodbowl), ("Goblet", goblet), ("RopeCoil", ropecoil)]:
+        write(name, [mk()])

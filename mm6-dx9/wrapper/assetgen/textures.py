@@ -102,6 +102,70 @@ def flag(n, seed):
     return img * (0.85 + 0.15 * noise(n, 6, seed, 3))[..., None]
 
 
+def clay(n, seed, c0=(120, 58, 34), c1=(196, 116, 72)):
+    y = np.arange(n)[:, None].repeat(n, 1)
+    v = 0.5 + 0.3 * noise(n, 6, seed, 4) + 0.06 * np.sin(y / n * 2 * np.pi * 24)      # wheel lines round the pot
+    return colorize(v, c0, c1)
+
+
+def burlap(n, seed):
+    x = np.arange(n)[None, :].repeat(n, 0); y = np.arange(n)[:, None].repeat(n, 1)
+    weave = 0.5 + 0.5 * np.sin(x * np.pi / 3) * np.sin(y * np.pi / 3)
+    v = 0.55 + 0.18 * weave + 0.25 * (noise(n, 8, seed, 4) - 0.5)
+    return colorize(v, (96, 74, 46), (206, 180, 132))
+
+
+def straw(n, seed):
+    r = np.random.default_rng(seed)
+    img = colorize(noise(n, 4, seed, 3), (150, 120, 50), (210, 180, 90))
+    for _ in range(2600):                                                  # stalks lying mostly one way
+        x, y = r.integers(0, n, 2); L = r.integers(10, 40); dx = r.normal(1, 0.25); dy = r.normal(0, 0.25)
+        c = np.array((226, 196, 110)) * r.uniform(0.7, 1.1)
+        for t in range(L):
+            img[int(y + dy * t) % n, int(x + dx * t) % n] = c
+    return img
+
+
+def bark(n, seed):
+    x = np.arange(n)[None, :].repeat(n, 0) / n
+    t = noise(n, 4, seed, 4)
+    ridge = np.abs(np.sin((x * 9 + t * 1.5) * np.pi)) ** 0.5
+    v = 0.25 + 0.55 * ridge + 0.2 * noise(n, 16, seed + 1, 3)
+    return colorize(v, (34, 24, 16), (118, 92, 66))
+
+
+def rings(n, seed):
+    y, x = np.mgrid[0:n, 0:n]; d = np.hypot(x - n / 2, y - n / 2) / (n / 2)
+    t = noise(n, 4, seed, 3)
+    v = 0.55 + 0.25 * np.sin((d * 14 + t * 1.2) * 2 * np.pi) + 0.15 * noise(n, 16, seed + 1, 2)
+    img = colorize(v, (150, 108, 66), (222, 184, 130))
+    img[d > 0.92] = (70, 48, 30)
+    return img
+
+
+def wicker(n, seed):
+    x = np.arange(n)[None, :].repeat(n, 0); y = np.arange(n)[:, None].repeat(n, 1)
+    k = 16
+    over = ((x // k + y // (k // 2)) % 2 == 0)
+    v = np.where(over, 0.5 + 0.4 * np.sin((y % (k // 2)) / (k // 2) * np.pi), 0.4 + 0.35 * np.sin((x % k) / k * np.pi))
+    v = v + 0.12 * (noise(n, 8, seed, 3) - 0.5)
+    return colorize(v, (86, 58, 28), (204, 160, 96))
+
+
+def brew(n, seed):
+    v = noise(n, 6, seed, 5)
+    img = colorize(v, (34, 60, 20), (110, 150, 50))
+    bub = noise(n, 24, seed + 1, 2) > 0.72
+    img[bub] = img[bub] * 0.6 + np.array((190, 220, 120)) * 0.4
+    return img
+
+
+def rope(n, seed):
+    x = np.arange(n)[None, :].repeat(n, 0); y = np.arange(n)[:, None].repeat(n, 1)
+    v = 0.5 + 0.4 * np.sin((x + y * 0.6) / n * 2 * np.pi * 24) + 0.15 * (noise(n, 12, seed, 3) - 0.5)
+    return colorize(v, (98, 76, 44), (200, 170, 112))
+
+
 TEX = {
     "dx9hull": lambda: planks(N, 8, (34, 22, 14), (112, 74, 42), 11),
     "dx9deck": lambda: planks(N, 6, (92, 66, 40), (190, 150, 104), 12, grain=30),
@@ -111,6 +175,15 @@ TEX = {
     "dx9stone": lambda: stones(N, 16, (70, 66, 60), (170, 162, 148)),
     "dx9marbl": lambda: marble(N, 17),
     "dx9wood": lambda: planks(N, 4, (60, 38, 22), (150, 104, 62), 18, grain=24),
+    "dx9clay": lambda: clay(256, 19),
+    "dx9clay2": lambda: clay(256, 20, (70, 56, 46), (150, 128, 104)),
+    "dx9sack": lambda: burlap(256, 21),
+    "dx9straw": lambda: straw(256, 22),
+    "dx9bark": lambda: bark(256, 23),
+    "dx9rings": lambda: rings(256, 24),
+    "dx9wickr": lambda: wicker(256, 25),
+    "dx9brew": lambda: brew(128, 26),
+    "dx9rope": lambda: rope(128, 27),
 }
 
 

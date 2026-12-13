@@ -1,4 +1,4 @@
-MM6 DX9 v9.27 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v9.28 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -5380,6 +5380,14 @@ BUILDING FROM SOURCE
     src/forward.cpp    pass-through of ddraw.dll's internal exports
     lua/MM6DX9Bridge.lua  MMExtension script for the Graphics tab
     launcher/       launch.exe (embeds bin/ddraw.dll and the bridge script)
+==== v9.28 - MM6 DX9's own 3D props ====
+- 17 more of MM6's flat pictures are real 3D objects now, modelled for MM6 DX9 (free to share): the bucket (with
+  water in it), the flour sack and both bags, the cauldron on its legs, the three urns, both groups of pottery, the
+  basket of apples, the stack of hay bales, both tree stumps (with roots), the food bowl, the goblet and the coil of
+  rope. Sized from MM6's own pictures, turned the way the map has them. New textures for them (clay, sackcloth,
+  straw, bark, tree rings, wicker, rope) are in MM6_DX9_Data\Textures\mm6dx9.bitmaps.lod.
+  MM6_DX9.ini [Display] Objects3D = 0: MM6's flat pictures again (all 3D objects).
+
 ==== v9.27 - MM6 DX9's own HD ground and water ====
 - New high-resolution ground and water, made for MM6 DX9 (from noise and shapes, nothing taken from anyone's art, so
   it can be shared): 512 x 512 seamless pictures in place of MM6's 128 x 128 tiles, under MM6's own tile names -
