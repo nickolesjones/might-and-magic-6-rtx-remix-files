@@ -1,4 +1,4 @@
-MM6 DX9 v9.38 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v9.39 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -5380,6 +5380,14 @@ BUILDING FROM SOURCE
     src/forward.cpp    pass-through of ddraw.dll's internal exports
     lua/MM6DX9Bridge.lua  MMExtension script for the Graphics tab
     launcher/       launch.exe (embeds bin/ddraw.dll and the bridge script)
+==== v9.39 - looking around freely: a real camera turn up and down, and much further ====
+- Looking up and down only slid the picture up and down (the horizon moved, the camera never tilted) and stopped at
+  35 degrees - looking around felt held inside a flat picture, not free. Now, in the game view over the whole window,
+  looking up and down turns the camera for real (towers lean over you as you look up, you see your feet looking down),
+  out to 81 degrees up and down, with the mouse and with the controller's right stick alike. The clicks follow the
+  same camera. The controller's look now also gets the finer-than-MM6's view the mouse got in v9.32.
+  [Display] RealTilt = 0 in MM6_DX9.ini: the slide as before; [Controls] MouseLookMaxPitch (460 = 81 degrees).
+
 ==== v9.38 - smooth motion (what GrayFace's patch did for turning and moving, rebuilt) ====
 - MM6 times everything - its frames, turning, walking, monsters - with Windows' GetTickCount, which only moves every
   15.6 ms. MM6 waits for its next tick of that clock between frames, so its frames could only start on those 15.6 ms

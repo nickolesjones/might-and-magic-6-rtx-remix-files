@@ -931,7 +931,7 @@ static void MouseLook_Init() {
 volatile float g_mlYawF = 0, g_mlPitchF = 0; volatile DWORD g_mlStamp = 0;   // (9.32)
 static void MouseLook_Tick() {
     static int on = -1, speed = 100, invert = 0, maxP = 128; static bool active = false, wasActive = false; static LONG togSeen = 0;
-    if (on < 0) { on = MlIni("MouseLook", 1) ? 1 : 0; speed = std::max(10, std::min(400, MlIni("MouseLookSpeed", 100))); invert = MlIni("MouseLookInvert", 0); maxP = std::max(32, std::min(400, MlIni("MouseLookMaxPitch", 200))); }
+    if (on < 0) { on = MlIni("MouseLook", 1) ? 1 : 0; speed = std::max(10, std::min(400, MlIni("MouseLookSpeed", 100))); invert = MlIni("MouseLookInvert", 0); maxP = std::max(32, std::min(500, MlIni("MouseLookMaxPitch", 460)));   // (9.39: 460 = 81 degrees up / down - was 200, 35 degrees: a narrow band to look in) }
     LONG dx = InterlockedExchange(&mlDx, 0), dy = InterlockedExchange(&mlDy, 0);
     if (!on) return;
     LONG tg = mlToggles; if (tg != togSeen) { if (Win_AppActive()) active = !active ? true : false; togSeen = tg; }

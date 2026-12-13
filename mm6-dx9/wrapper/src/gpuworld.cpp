@@ -8655,7 +8655,7 @@ static bool DrawImpl(IDirect3DDevice9* d, int vx, int vy, int vw, int vh, int fw
             if (fabsf(pf - pu) <= 1.5f) pitch = pf * 3.14159265f / 1024;
         }
     }
-    pitch = std::max(-1.3f, std::min(1.3f, pitch));
+    pitch = std::max(-1.45f, std::min(1.45f, pitch));   // (9.39: up to 83 degrees up / down)
     // 4.82: RTX Remix's picture - looking around eased a little (MM6 turns the view in steps of its game ticks; the
     // path-traced world followed every step as a jerk): the drawn view follows MM6's in about 1 / 30 s, a big jump
     // (a teleport, a map change, a fast 90 degree turn key) at once. [Display] LookSmoothing = 0 ... 100 ms (0 = off).
@@ -8757,9 +8757,16 @@ static bool DrawImpl(IDirect3DDevice9* d, int vx, int vy, int vw, int vh, int fw
         if (GetTickCount() - said > 30000) { said = GetTickCount(); Diag("RTX camera (whole window): focal %.0f, centre %.0f,%.0f of %.0fx%.0f (MM6's view %d,%d-%d,%d; horizon %.0f%% down), width x%.3f for square pixels", f, cx + xL, cy + ft, Wt, Ht, bx1, by1, bx2, by2, hv * 100, g_fullXFix); }
     }
     float vPitch = truePersp ? pitch : 0.0f;
-    if (!Gfx_Ready() && f > 1 && (where == 2 || g_cfg.dx9Output == 2)) {   // (7.74: RTX indoors the picking too - MM6's indoor drawing is skipped there now)
+    // 9.39: looking up and down is a real turn of the camera again in the game view over the whole window - not the
+    //  picture slid up and down (7.73's horizon shift, kept for MM6's own small view): with the slide, looking around
+    //  felt held in a flat picture, never really looking up at a tower or down at your feet. The picture's centre is in
+    //  the middle of the window there, so a real tilt no longer leans the world (7.73's "drunk" look came from an
+    //  off-centre view). [Display] RealTilt = 0: the slide as before
+    const bool realTilt = fullNow && DxIni("RealTilt", 1) != 0;
+    if (!realTilt && !Gfx_Ready() && f > 1 && (where == 2 || g_cfg.dx9Output == 2)) {   // (7.74: RTX indoors the picking too - MM6's indoor drawing is skipped there now)
         cy += f * tanf(pitch); vPitch = 0;
     }
+    if (realTilt) vPitch = pitch;
     wl::Mat V = wl::ViewMatrix(ex, ey, ez, yaw, vPitch);
     // 4.98: any screen shape - the world drawn over the whole window, past the frame's own sides (the frame's 4:3 /
     // 16:9 picture stays where the enhancer puts it, the view simply goes on beyond it: no black bars)

@@ -594,7 +594,9 @@ void Pad_Poll() {
             int ix = (int)ax, iy = (int)ay; ax -= ix; ay -= iy;
             volatile int32_t* d = (volatile int32_t*)0x908CA4; volatile int32_t* lk = (volatile int32_t*)0x908CA8;
             if (ix) *d = ((*d - ix) % 2048 + 2048) % 2048;
-            if (iy) *lk = std::max(-200, std::min(200, (int)*lk + iy));
+            if (iy) *lk = std::max(-460, std::min(460, (int)*lk + iy));   // (9.39: 81 degrees up / down, as the mouse)
+            { extern volatile float g_mlYawF, g_mlPitchF; extern volatile DWORD g_mlStamp;   // (9.39: the fine view for the 3D world, as the mouse look's)
+              g_mlYawF = (float)*d - ax; g_mlPitchF = std::max(-460.0f, std::min(460.0f, (float)*lk + ay)); g_mlStamp = GetTickCount(); }
             rx = ry = 0;
         }
     }
