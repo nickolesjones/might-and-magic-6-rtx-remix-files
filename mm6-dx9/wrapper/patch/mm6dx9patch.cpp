@@ -411,6 +411,32 @@ static bool FixScholar() {
     if (IsBadReadPtr((void*)0x4215C7, 5) || memcmp((void*)0x4215C7, want, 5) || *(uint8_t*)0x4215CC != 0xE8) return false;
     return JmpAt(0x4215C7, (void*)MM6DX9_ScholarStub, 5);
 }
+
+//  FixMonsterSpells (default 1): every spell a monster cast at the party did Fire damage. Where MM6 picks the damage
+//  kind of a monster's hit (0x431D85, 0x432013) - its attack 1 or 2 element, or for its spell the attack's number
+//  (2 = Fire) - the spell now does the damage kind of that spell (Spells.txt, 0x56ABD0 + 0x1C each, kind at +0x18; the
+//  monster's spell number at +0x4E of the map monster in edi).
+#define MM6DX9_KIND_PICK(ret) \
+    "  cmpl $1, %eax\n  je 1f\n  cmpl $2, %eax\n  je 2f\n" \
+    "  movzbl 0x42(%edi), %eax\n  jmp 4f\n" \
+    "1:\n  movzbl 0x48(%edi), %eax\n  jmp 4f\n" \
+    "2:\n  movzbl 0x4E(%edi), %eax\n  testl %eax, %eax\n  jz 3f\n  cmpl $99, %eax\n  ja 3f\n" \
+    "  imull $0x1C, %eax, %eax\n  movzbl 0x56ABE8(%eax), %eax\n  jmp 4f\n" \
+    "3:\n  movl $2, %eax\n" \
+    "4:\n  pushl $" ret "\n  ret\n"
+extern "C" void MM6DX9_KindA(); extern "C" void MM6DX9_KindB();
+asm(".globl _MM6DX9_KindA\n_MM6DX9_KindA:\n  movl %ebx, %eax\n" MM6DX9_KIND_PICK("0x431D9F")
+    ".globl _MM6DX9_KindB\n_MM6DX9_KindB:\n  movl 0x10(%esp), %eax\n" MM6DX9_KIND_PICK("0x43202F"));
+static bool FixMonsterSpells() {
+    if (!Ini("FixMonsterSpells", 1)) return false;
+    const uint8_t a[6] = {0x8B, 0xC3, 0x48, 0x74, 0x0A, 0x48}, b[6] = {0x8B, 0x44, 0x24, 0x10, 0x48, 0x74};
+    const uint8_t ea[4] = {0x8B, 0x44, 0x24, 0x10};
+    if (IsBadReadPtr((void*)0x431D85, 0x2E) || memcmp((void*)0x431D85, a, 6) || memcmp((void*)0x432013, b, 6)
+        || memcmp((void*)0x431D9B, ea, 4) || memcmp((void*)0x43202B, ea, 4)) return false;
+    uint8_t pad[0x1C]; memset(pad, 0x90, sizeof pad);
+    Patch(0x431D8A, pad, 0x431D9F - 0x431D8A); Patch(0x432018, pad, 0x43202F - 0x432018);   // (the rest of MM6's choice: never reached now)
+    return JmpAt(0x431D85, (void*)MM6DX9_KindA, 5) && JmpAt(0x432013, (void*)MM6DX9_KindB, 5);
+}
 BOOL WINAPI DllMain(HINSTANCE, DWORD why, LPVOID) {
     if (why == DLL_PROCESS_ATTACH) {
         volatile const char* keep = MARK; (void)keep;
@@ -422,6 +448,7 @@ BOOL WINAPI DllMain(HINSTANCE, DWORD why, LPVOID) {
         Log(FixWaterWalk() ? "fix: Water Walk takes its spell point every 20 minutes (FixWaterWalkManaDrain)" : "fix: Water Walk drain left as MM6 has it");
         Log(FixBuffs() ? "fix: a stronger buff replaces a weaker, longer one (FixStrongerBuffs)" : "fix: buffs left as MM6 has them");
         Log(FixScholar() ? "fix: a Scholar in the party gives +5 % experience (FixScholar)" : "fix: Scholar left as MM6 has it");
+        Log(FixMonsterSpells() ? "fix: monsters' spells do their own kind of damage, not always Fire (FixMonsterSpells)" : "fix: monster spell damage left as MM6 has it");
         Log(HookStrafe() ? "AlwaysStrafe: left / right step sideways, Ctrl turns" : "AlwaysStrafe: off (or MM6's key handler not as expected)");
         if (HookAfterLoad()) Log("MM6.exe 1.2 as expected - ExeMods loaded right after this patch");
         else Log("MM6.exe not as expected at 0x4B8DEA - ExeMods not loaded by this patch");

@@ -1,4 +1,4 @@
-MM6 DX9 v9.07 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v9.08 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -5380,6 +5380,12 @@ BUILDING FROM SOURCE
     src/forward.cpp    pass-through of ddraw.dll's internal exports
     lua/MM6DX9Bridge.lua  MMExtension script for the Graphics tab
     launcher/       launch.exe (embeds bin/ddraw.dll and the bridge script)
+==== v9.08 - MM6 DX9's own patch, part 7: monsters' spells ====
+- Every spell a monster cast at the party did Fire damage: where MM6 picks the kind of a monster's hit it gave its
+  spell the attack's number, 2 - Fire. A monster's spell now does its own kind of damage (Spells.txt: Lightning Bolt
+  electric, Ice Bolt cold, Poison Spray poison, Mind Blast magic ...), so the matching resistances protect against it.
+  MM6.ini [Settings] FixMonsterSpells = 0: as MM6 had it.
+
 ==== v9.07 - RTX Remix install: the right build, right next to MM6.exe ====
 - launch.exe takes RTX Remix's build "for x86 games" (MM6 is a 32-bit game) - the release, never the debug, arm64 or
   x64 builds NVIDIA publishes beside it - and puts it right next to MM6.exe: its d3d9.dll beside MM6.exe and its
