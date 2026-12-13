@@ -2813,3 +2813,4 @@ bool WideMenu_ModernBg(uint32_t* dst, int W, int H) {   // (8.80: its own pictur
     memcpy(dst, cache.data(), (size_t)W * H * 4); return true;
 }
 bool WideMenu_Marble(uint32_t* dst, int W, int H) { if (!dst || W < 8 || H < 8) return false; MakeBg(W, H); memcpy(dst, bg.data(), (size_t)W * H * 4); return true; }
+bool WideMenu_LoadingUp() { int c, m; return LoadingUp(c, m); }   // (9.62: for ddraw.cpp)

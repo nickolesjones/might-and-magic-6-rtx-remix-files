@@ -1,4 +1,4 @@
-MM6 DX9 v9.61 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v9.62 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -5380,6 +5380,18 @@ BUILDING FROM SOURCE
     src/forward.cpp    pass-through of ddraw.dll's internal exports
     lua/MM6DX9Bridge.lua  MMExtension script for the Graphics tab
     launcher/       launch.exe (embeds bin/ddraw.dll and the bridge script)
+==== v9.62 - one picture per game frame: the world moves on every picture ====
+- From your two recordings, frame by frame (how far the picture turned from one shown picture to the next): with
+  GrayFace's patch every picture showed the world moved on - at 20 pictures a second, 7 - 8 steps each, evenly. With
+  MM6 DX9 the screen came at 30 pictures a second, but the world moved only on every third one: a step, two still
+  pictures, a step - the stutter. MM6 draws its view, its HUD and its other parts onto the screen one after another;
+  any of those coming 50 ms after the last picture showed a new picture at once, and with RTX Remix each picture takes
+  ~33 ms - so one MM6 frame became three pictures and MM6 itself only ran ~10 frames a second.
+- Now, in the game view, a picture is shown only once MM6 has begun a new frame (its frame timer moved on), at the end
+  of its loop: every picture is a step further, and MM6 runs as fast as pictures can be made (about three times as
+  often as before). Menus, houses, loading and the other screens are as before.
+  [Display] OnePicturePerFrame = 0 in MM6_DX9.ini: the old way.
+
 ==== v9.61 - the world no longer stops and jumps when you start walking ====
 - In MM6 DX9's motion log the picture's eye stood still for 4 frames (130 ms) while the party already walked 72
   units, then jumped after it - at every start of walking - and sat 25 units behind the party when standing but on it

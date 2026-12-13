@@ -1,3 +1,4 @@
+#include <cstdint>
 // Software emulation of DirectDraw v1. All surfaces live in system memory (DIB
 // sections, so GetDC works); the primary surface is presented through Direct3D 9.
 #include "common.h"
@@ -400,8 +401,33 @@ static void DoPresent() {
 // Drawing to the primary only marks it dirty; the frame is shown at the next
 // game-loop iteration (PeekMessage), after MM6 has also drawn its mouse cursor.
 // The 50 ms fallback keeps loading screens visible while the game is busy.
+// 9.62: in the game view exactly one picture per MM6 frame. The two recordings showed it: with MM6 DX9 the screen came
+//  at 30 a second but the world moved only on every third picture (a step, two still pictures, a step...) - MM6
+//  draws its view, its HUD and its parts onto the screen one after another, and each drawing that came 50 ms after the
+//  last picture showed a new one at once; with RTX Remix each picture takes ~33 ms, so one MM6 frame became three
+//  pictures and MM6 itself ran at ~10 frames a second. GrayFace's run showed every picture moved. Now in the game view
+//  a picture is shown only once MM6 has started a new frame (its frame timer 0x4D5180 moved on), at the end of its
+//  loop - every picture shows the world a frame further, and MM6 runs as fast as the pictures go.
+//  [Display] OnePicturePerFrame = 0: the old way.
+bool WideMenu_LoadingUp();
+static bool GameViewNow() {
+    static int on = -1; if (on < 0) on = GetPrivateProfileIntA("Display", "OnePicturePerFrame", 1, (ExeDirPath() + "MM6_DX9.ini").c_str()) ? 1 : 0;
+    if (!on || IsBadReadPtr((void*)0x5F811C, 4) || IsBadReadPtr((void*)0x4BCDD8, 4) || IsBadReadPtr((void*)0x6107D4, 4)) return false;
+    int where = *(volatile int32_t*)0x6107D4;
+    if (*(volatile int32_t*)0x5F811C != -1 || *(volatile int32_t*)0x4BCDD8 != 0 || (where != 1 && where != 2) || Menu_IsOpen()) return false;
+    if (WideMenu_LoadingUp()) return false;
+    return true;
+}
+static bool NewGameFrame() {
+    static int32_t lastT = INT32_MIN; static DWORD lastAt = 0;
+    int32_t t = IsBadReadPtr((void*)0x4D518C, 4) ? 0 : *(volatile int32_t*)0x4D518C;   // (MM6's frame timer: its last tick)
+    DWORD now = GetTickCount();
+    if (t == lastT && now - lastAt < 250) return false;           // (still the same MM6 frame - at least 4 pictures a second, whatever happens)
+    lastT = t; lastAt = now; return true;
+}
 void Present_MarkDirty(bool force) {
     g_dirty = true; g_contentDirty = true;
+    if (!force && GameViewNow()) return;                              // (9.62: shown at the end of MM6's loop, Frame_Tick)
     if (force || GetTickCount() - g_lastPresent >= 50) DoPresent();
 }
 
@@ -417,7 +443,7 @@ void Frame_Tick() {
         LONG c = GetClassLongA(g_hwnd, GCL_HCURSOR) ^ (g_gameCursorCount >= 0);
         if (p.x != lastPt.x || p.y != lastPt.y || c != lastCur) { lastPt = p; lastCur = c; g_dirty = true; }
     }
-    if (g_dirty) DoPresent();
+    if (g_dirty) { if (!GameViewNow() || NewGameFrame()) DoPresent(); }
     else if (Menu_IsOpen() && now - g_lastPresent >= 15) DoPresent();
 }
 
