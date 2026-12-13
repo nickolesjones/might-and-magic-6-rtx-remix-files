@@ -1,4 +1,4 @@
-MM6 DX9 v9.23 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v9.24 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -5380,6 +5380,15 @@ BUILDING FROM SOURCE
     src/forward.cpp    pass-through of ddraw.dll's internal exports
     lua/MM6DX9Bridge.lua  MMExtension script for the Graphics tab
     launcher/       launch.exe (embeds bin/ddraw.dll and the bridge script)
+==== v9.24 - MM6 DX9's own patch, part 23: the item spell screen pauses ====
+- The game is paused while the item screen of Enchant Item (and the other spells cast on an item) is open - MM6
+  let monsters keep attacking while you chose the item. It resumes when that screen closes. MM6.ini [Settings]
+  FixEnchantItemPause = 0: as MM6 had it.
+- Looked at and found already right in this MM6.exe (1.2), so nothing changed: Charm's durations (3 / 6 / 12
+  minutes per skill point, as Spells.txt says, and the buff is set with exactly that), and the party aiming at
+  dying monsters (MM6's target finder 0x42A430 and its "can be hit" check 0x409170 both skip dying, dead and removed
+  monsters).
+
 ==== v9.23 - MM6 DX9's own patch, part 22: duration text ====
 - Durations (spell buffs and the like) read correctly when they're a day or longer. MM6 left minutes out once there
   were days, but put seconds in whenever there were no hours, so "1 day 5 minutes 30 seconds" read "1 day 30

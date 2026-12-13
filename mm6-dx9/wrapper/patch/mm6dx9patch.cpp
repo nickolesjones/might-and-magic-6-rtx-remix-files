@@ -914,6 +914,8 @@ static bool FixSmackVolume() {
 //  attacking. Now opening it (message 0xC3, 0x42F138) pauses the game logic with MM6's own PauseTime (0x420DB0 on
 //  0x4D5180), if it wasn't paused already, and closing that window (MM6's window close 0x4190D0, window id 0xC3 at
 //  +0x1C) resumes it (0x420DF0).
+extern "C" { int32_t MM6DX9_encPaused = 0; }
+extern "C" void MM6DX9_OnWinClose(const uint8_t* win);
 extern "C" { int32_t MM6DX9_tpPaused = 0; void MM6DX9_TpOpenStub(); void MM6DX9_WinCloseStub(); void MM6DX9_TpPickStub(); }
 asm(".globl _MM6DX9_TpOpenStub\n"
     "_MM6DX9_TpOpenStub:\n"
@@ -931,19 +933,11 @@ asm(".globl _MM6DX9_TpOpenStub\n"
     "  ret\n"
     ".globl _MM6DX9_WinCloseStub\n"
     "_MM6DX9_WinCloseStub:\n"
-    "  cmpl $0, _MM6DX9_tpPaused\n"
-    "  je 1f\n"
-    "  testl %ecx, %ecx\n"
-    "  jz 1f\n"
-    "  cmpl $0xC3, 0x1C(%ecx)\n"
-    "  jne 1f\n"
-    "  movl $0, _MM6DX9_tpPaused\n"
     "  pushal\n"
-    "  movl $0x4D5180, %ecx\n"
-    "  movl $0x420DF0, %eax\n"
-    "  call *%eax\n"
+    "  pushl %ecx\n"
+    "  call _MM6DX9_OnWinClose\n"
+    "  addl $4, %esp\n"
     "  popal\n"
-    "1:\n"
     "  pushl %ebx\n  pushl %ebp\n  movl %ecx, %ebx\n  xorl %ebp, %ebp\n"      // (MM6's own)
     "  pushl $0x4190D6\n"
     "  ret\n"
@@ -961,6 +955,21 @@ asm(".globl _MM6DX9_TpOpenStub\n"
     "  movl 0x10(%esp), %eax\n  cmpl $5, %eax\n"           // (MM6's own)
     "  pushl $0x42E5EA\n"
     "  ret\n");
+extern "C" void MM6DX9_OnWinClose(const uint8_t* win) {
+    if (!win) return;
+    bool resume = false;
+    if (MM6DX9_tpPaused && *(const int32_t*)(win + 0x1C) == 0xC3) { MM6DX9_tpPaused = 0; resume = true; }
+    if (MM6DX9_encPaused && (*(const int32_t*)(win + 0x18) == 31 || *(volatile int32_t*)0x4BCDD8 != 0x67)) { MM6DX9_encPaused = 0; resume = true; }
+    if (resume) ((void (__attribute__((thiscall)) *)(void*))0x420DF0)((void*)0x4D5180);
+}
+static bool winCloseHooked = false;
+static bool HookWinClose() {
+    if (winCloseHooked) return true;
+    const uint8_t b[6] = {0x53, 0x55, 0x8B, 0xD9, 0x33, 0xED}, pz[6] = {0x56, 0x8B, 0xF1, 0x57, 0x33, 0xFF}, wid[6] = {0x89, 0x5E, 0x1C, 0x89, 0x4E, 0x18};
+    if (IsBadReadPtr((void*)0x4190D0, 6) || memcmp((void*)0x4190D0, b, 6) || memcmp((void*)0x420DB0, pz, 6) ||
+        memcmp((void*)0x420DF0, pz, 6) || memcmp((void*)0x4193C7, wid, 6)) return false;
+    return winCloseHooked = JmpAt(0x4190D0, (void*)MM6DX9_WinCloseStub, 6);
+}
 static bool FixTownPortalPause() {
     if (!Ini("FixTownPortalPause", 1)) return false;
     const uint8_t a[10] = {0x68, 0xC3, 0x00, 0x00, 0x00, 0xE9, 0xA1, 0xEE, 0xFF, 0xFF}, b[6] = {0x53, 0x55, 0x8B, 0xD9, 0x33, 0xED}, wid[3] = {0x89, 0x5E, 0x1C},
@@ -969,7 +978,7 @@ static bool FixTownPortalPause() {
         memcmp((void*)0x420DB0, pz, 6) || memcmp((void*)0x420DF0, pz, 6) || memcmp((void*)0x4193C7, wid, 3)) return false;
     const uint8_t pk[7] = {0x8B, 0x44, 0x24, 0x10, 0x83, 0xF8, 0x05};
     if (memcmp((void*)0x42E5E3, pk, 7)) return false;
-    return JmpAt(0x42F138, (void*)MM6DX9_TpOpenStub, 5) && JmpAt(0x4190D0, (void*)MM6DX9_WinCloseStub, 6) && JmpAt(0x42E5E3, (void*)MM6DX9_TpPickStub, 7);
+    return JmpAt(0x42F138, (void*)MM6DX9_TpOpenStub, 5) && HookWinClose() && JmpAt(0x42E5E3, (void*)MM6DX9_TpPickStub, 7);
 }
 //  FixDualWeaponsRecovery (default 1): a character with a weapon in the second hand recovered much slower than with one
 //  weapon - MM6's attack delay (0x481A80) takes the slower of the two weapons, and then (0x481C6A) also adds the
@@ -1107,6 +1116,33 @@ static bool FixBuffTimeText() {
         *(uint32_t*)0x41A3B1 != 0x0056B914) return false;
     return JmpAt(0x41A4DA, (void*)MM6DX9_TimeTextStub, 6);
 }
+//  FixEnchantItemPause (default 1): the game ran on while the item screen of Enchant Item (and the other item spells)
+//  was open. That window (type 31, MM6's window maker 0x419320 -> 0x4194E3) never paused, unlike its neighbour type 27
+//  (0x4194B1, which calls PauseTime). Now opening it pauses the game logic (0x420DB0), if it wasn't paused, and
+//  closing it (0x4190D0) resumes it.
+extern "C" void MM6DX9_ItemSpellStub();
+asm(".globl _MM6DX9_ItemSpellStub\n"
+    "_MM6DX9_ItemSpellStub:\n"
+    "  cmpl $0, 0x4D5184\n"
+    "  jne 1f\n"
+    "  pushal\n"
+    "  movl $0x4D5180, %ecx\n"
+    "  movl $0x420DB0, %eax\n"
+    "  call *%eax\n"
+    "  popal\n"
+    "  movl $1, _MM6DX9_encPaused\n"
+    "1:\n"
+    "  pushl $0x4BD974\n"                   // (MM6's own)
+    "  pushl $0x4194E8\n"
+    "  ret\n");
+static bool FixEnchantItemPause() {
+    if (!Ini("FixEnchantItemPause", 1)) return false;
+    const uint8_t want[10] = {0x68, 0x74, 0xD9, 0x4B, 0x00, 0xB9, 0x10, 0x61, 0x6A, 0x00};
+    const uint8_t scr[5] = {0xB8, 0x67, 0x00, 0x00, 0x00};
+    if (IsBadReadPtr((void*)0x4194E3, 10) || memcmp((void*)0x4194E3, want, 10) || memcmp((void*)0x41954F, scr, 5)) return false;
+    if (!HookWinClose()) return false;
+    return JmpAt(0x4194E3, (void*)MM6DX9_ItemSpellStub, 5);
+}
 BOOL WINAPI DllMain(HINSTANCE, DWORD why, LPVOID) {
     if (why == DLL_PROCESS_ATTACH) {
         volatile const char* keep = MARK; (void)keep;
@@ -1140,6 +1176,7 @@ BOOL WINAPI DllMain(HINSTANCE, DWORD why, LPVOID) {
         Log(FixMovieSkip() ? "fix: Esc skips the ending movies and the first intro (FixMovieSkip)" : "fix: movie skipping left as MM6 has it");
         Log(FixShopNoPlayer() ? "fix: shop item screens need a selected character (FixShopNoPlayer)" : "fix: shop item screens left as MM6 has them");
         Log(FixBuffTimeText() ? "fix: durations with days leave seconds out (FixBuffTimeText)" : "fix: duration text left as MM6 has it");
+        Log(FixEnchantItemPause() ? "fix: the game pauses on the item spell screen (FixEnchantItemPause)" : "fix: item spell screen left as MM6 has it");
         if (!FixSpellCosts()) Log("fix: spell costs left as MM6.exe has them");
         Log(HookStrafe() ? "AlwaysStrafe: left / right step sideways, Ctrl turns" : "AlwaysStrafe: off (or MM6's key handler not as expected)");
         if (HookAfterLoad()) Log("MM6.exe 1.2 as expected - ExeMods loaded right after this patch");
