@@ -1,4 +1,4 @@
-MM6 DX9 v9.50 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v9.51 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -5380,6 +5380,10 @@ BUILDING FROM SOURCE
     src/forward.cpp    pass-through of ddraw.dll's internal exports
     lua/MM6DX9Bridge.lua  MMExtension script for the Graphics tab
     launcher/       launch.exe (embeds bin/ddraw.dll and the bridge script)
+==== v9.51 - "MM6 Enhanced" and the build on the title picture ====
+- With your own title picture the bottom left of the ground reads "MM6 Enhanced v9.51" (always this build's
+  number) in gold, where the picture's own line was; the revision is no longer repeated at the bottom right.
+
 ==== v9.50 - the title buttons built into your own title picture ====
 - With MM6_DX9_Title.png in the game's folder the title's buttons are part of the picture: NEW GAME, LOAD GAME,
   CREDITS and EXIT on carved dark stone plaques with a bevel, a gold rim and an inner gold line, casting a soft shadow

@@ -619,7 +619,16 @@ void DrawTT(int W, int H, int kind, const uint16_t* fr) {
             HFONT f = MakeFont(LabelFace(), (int)(h * 0.62), true); GoldText(b.label, r, f, (int)i == hot, uu); DeleteObject(f);
         }
     }
-    if (kind == 0) {                                          // (9.46: MM6 DX9's revision, bottom right of the title screen)
+    if (kind == 0 && own) {                                   // (9.51: on the player's picture - bottom left, on the ground)
+        int fh = std::max(12, (int)(H / 30.0)), uu2 = std::max(1, H / 700);
+        HFONT f = MakeFont(HasFont("Palatino Linotype") ? "Palatino Linotype" : "Georgia", fh, true, true);
+        const char* v = strstr(g_marker, " v"); std::string txt = std::string("MM6 Enhanced") + (v ? v : "");
+        SelectObject(dc, f); SIZE sz; GetTextExtentPoint32A(dc, txt.c_str(), (int)txt.size(), &sz);
+        int x = (int)(ttlCoreL + 50 * ttlKx * ownTtl.w / 640.0); if (x < fh) x = fh;
+        int yc = (int)(ttlOy + 463 * ttlKy * ownTtl.h / 480.0); if (yc > H - fh) yc = H - fh;
+        RECT r = {x, yc - fh, x + sz.cx + fh / 2, yc + fh};
+        GoldText(txt, r, f, false, uu2); DeleteObject(f);
+    } else if (kind == 0) {                                   // (9.46: MM6 DX9's revision, bottom right of the title screen)
         int fh = std::max(12, H / 42), uu2 = std::max(1, H / 900);
         HFONT f = MakeFont("Georgia", fh, true);
         RECT r = {W - fh * 14, H - fh * 2, W - fh, H - fh / 2};
