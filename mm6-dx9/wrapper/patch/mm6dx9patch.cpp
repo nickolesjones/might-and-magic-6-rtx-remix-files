@@ -20,7 +20,7 @@
 #include <algorithm>
 #include <cctype>
 
-#define PATCH_VERSION 941                                         // (9.30: told in the log and to ddraw.dll - an old copy shows up)
+#define PATCH_VERSION 942                                         // (9.30: told in the log and to ddraw.dll - an old copy shows up)
 static const char* MARK = "MM6DX9-OWNPATCH 1";   // (9.00: music, archives, strafing)   // (launch.exe tells this DLL from GrayFace's by this text)
 
 static std::string Dir() {
@@ -560,6 +560,21 @@ static bool HookLook() {
 }
 static bool lookHooked = false;
 extern "C" __declspec(dllexport) int MM6DX9_LookReady() { return lookHooked ? 1 : 0; }
+
+// ---- 9.42: AlwaysRun (Mok's patch / GrayFace's, default on): the party runs, Shift walks. MM6.exe 1.2 as GOG ships it
+//  has Mok's running code built in (0x4B8E6E, called after MM6 reads Shift at 0x42ADE7): it runs when the dword at
+//  0x4C0E18 is 1 - and that dword was set only by GrayFace's MM6patch.dll. Without it the party always walked (and
+//  strafed at half a walk): slow. CapsLockToggleRun (0 by default): Caps Lock turns running / walking around - Mok's
+//  code asks the function at 0x4C0E4C (a GetKeyState-like call with 0x14, Caps Lock) for it.
+static int WINAPI CapsRunState(int vk) { return (Ini("CapsLockToggleRun", 0) && (GetKeyState(vk) & 1)) ? 1 : 0; }
+static int FixAlwaysRun() {
+    const uint8_t call[5] = {0xE8, 0x82, 0xE0, 0x08, 0x00};
+    if (IsBadReadPtr((void*)0x42ADE7, 5) || memcmp((void*)0x42ADE7, call, 5) || IsBadReadPtr((void*)0x4B8EAA, 6) ||
+        *(uint16_t*)0x4B8EAA != 0x0D8B || *(uint32_t*)0x4B8EAC != 0x4C0E18) return -1;
+    int on = Ini("AlwaysRun", 1) ? 1 : 0;
+    void* fn = (void*)CapsRunState;
+    return Patch(0x4C0E18, &on, 4) && Patch(0x4C0E4C, &fn, 4) ? on : -1;
+}
 
 // ---- 9.00: AlwaysStrafe = 1 - the left / right keys step sideways, Ctrl with them turns (MM6: the other way round).
 //  MM6's key handler asks for Ctrl at 0x42AF20 (left) and 0x42AF87 (right) and turns when it is up (je); jne swaps it.
@@ -1445,6 +1460,7 @@ BOOL WINAPI DllMain(HINSTANCE, DWORD why, LPVOID) {
         { int mb = MorePoolMemory(); if (mb > 0) Log("memory: MM6's memory block %d MB instead of 25 MB (MemoryPoolMB)", mb); else Log(mb == 0 ? "memory: MM6's own 25 MB block (MemoryPoolMB)" : "memory: MM6's memory block not as expected (or no room) - left at 25 MB"); }
         MoreMemoryHacks();
         lookHooked = HookLook(); Log(lookHooked ? "mouse / controller look: put into MM6's facing on MM6's own thread, right before its movement (nothing lost)" : "mouse / controller look: MM6's movement calls not as expected - written from outside as before");
+        { int r = FixAlwaysRun(); Log(r == 1 ? "running: the party runs, Shift walks (AlwaysRun%s)" : r == 0 ? "running: the party walks, Shift runs (AlwaysRun = 0)%s" : "running: MM6's running code not as expected - left alone%s", Ini("CapsLockToggleRun", 0) ? "; Caps Lock turns it around (CapsLockToggleRun)" : ""); }
         Log(FixSmoothTurn() ? "turning: smooth (keys, controller, mouse look - SmoothTurn)" : "turning: MM6's own turn steps (SmoothTurn = 0, or MM6 not as expected)");
         Log(HookStrafe() ? "AlwaysStrafe: left / right step sideways, Ctrl turns" : "AlwaysStrafe: off (or MM6's key handler not as expected)");
         if (HookAfterLoad()) Log("MM6.exe 1.2 as expected - ExeMods loaded right after this patch");

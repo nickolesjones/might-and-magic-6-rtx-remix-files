@@ -1,4 +1,4 @@
-MM6 DX9 v9.41 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v9.42 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -5380,6 +5380,13 @@ BUILDING FROM SOURCE
     src/forward.cpp    pass-through of ddraw.dll's internal exports
     lua/MM6DX9Bridge.lua  MMExtension script for the Graphics tab
     launcher/       launch.exe (embeds bin/ddraw.dll and the bridge script)
+==== v9.42 - the party runs again (AlwaysRun) ====
+- Walking and strafing were slow because the party never ran. MM6.exe (1.2, as GOG ships it) has Mok's running code
+  built in, but it runs only when a switch in MM6.exe's memory is set - and only GrayFace's MM6patch.dll set it. MM6
+  DX9's patch now does: AlwaysRun (MM6.ini, 1 by default as in GrayFace's patch) - the party runs, Shift walks;
+  strafing is twice as fast with it. CapsLockToggleRun = 1: Caps Lock turns running / walking around (off by default;
+  Caps Lock also toggles mouse look unless CapsLockToggleMouseLook = 0).
+
 ==== v9.41 - GrayFace's mouse look rebuilt: his sensitivity, his keys, no easing behind the hand ====
 - Rebuilt from GrayFace's read-me and MM6.ini descriptions (not his code), on top of v9.40 (the look put into MM6's
   facing on MM6's own thread, nothing lost):
