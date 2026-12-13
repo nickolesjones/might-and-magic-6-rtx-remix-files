@@ -543,6 +543,73 @@ static bool FixAOEParalyzed() {
     uint8_t call[5]; call[0] = 0xE8; *(int32_t*)(call + 1) = (int32_t)((uintptr_t)(void*)AoeCanHit - (0x430CD9 + 5));
     return Patch(0x430CD9, call, 5);
 }
+//  FixRecoveryEnchant (default 1): the "of Recovery" enchantment (Spcitems.txt bonus 17) did nothing - MM6 never asks
+//  for it. Now every recovery a player is given (MM6's 0x482C80, the one place recovery is set: attacks, spells, being
+//  hit) is IncreaseRecoveryRateStrength % shorter (default 10) while an unbroken "of Recovery" item is worn.
+extern "C" int MM6DX9_RecovAdj(const uint8_t* pl, int d) {
+    static int str = -1; if (str < 0) { str = Ini("IncreaseRecoveryRateStrength", 10); if (str > 100) str = 100; }
+    if (d <= 0 || !str) return d;
+    for (int slot = 0; slot < 16; slot++) {
+        int idx = *(const int32_t*)(pl + 0x1428 + slot * 4); if (idx <= 0 || idx > 138) continue;
+        const uint8_t* it = pl + 0x144 + (idx - 1) * 0x1C;
+        if (*(const int32_t*)(it + 0xC) == 17 && !(*(const uint32_t*)(it + 0x14) & 2)) return d * (100 - str) / 100;
+    }
+    return d;
+}
+extern "C" void MM6DX9_RecovStub();
+asm(".globl _MM6DX9_RecovStub\n"
+    "_MM6DX9_RecovStub:\n"
+    "  pushl %ecx\n"
+    "  pushl 8(%esp)\n"                      // (the recovery)
+    "  pushl %ecx\n"                         // (the player)
+    "  call _MM6DX9_RecovAdj\n"
+    "  addl $8, %esp\n"
+    "  popl %ecx\n"
+    "  movl %eax, 4(%esp)\n"
+    "  testl %eax, %eax\n"                   // (MM6's own: mov eax,[esp+4]; test eax,eax)
+    "  pushl $0x482C86\n"
+    "  ret\n");
+static bool FixRecoveryEnchant() {
+    if (!Ini("FixRecoveryEnchant", 1)) return false;
+    const uint8_t want[8] = {0x8B, 0x44, 0x24, 0x04, 0x85, 0xC0, 0x7D, 0x02};
+    if (IsBadReadPtr((void*)0x482C80, 8) || memcmp((void*)0x482C80, want, 8)) return false;
+    return JmpAt(0x482C80, (void*)MM6DX9_RecovStub, 6);
+}
+
+//  FixInactivePlayersActing (default 1): a character still recovering (or picked by clicking its portrait while it
+//  was) could attack - MM6's attack key (message 0x17, 0x42C4FB) only asks whether anyone is selected. Now, if the
+//  selected one is still recovering, the next ready character is selected (MM6's own 0x487780) and attacks; if no one
+//  is ready, nothing happens. Turn-based mode is left as MM6 has it (it picks who acts itself).
+extern "C" void MM6DX9_AttackStub();
+asm(".globl _MM6DX9_AttackStub\n"
+    "_MM6DX9_AttackStub:\n"
+    "  cmpl $0, 0x908E30\n"
+    "  jne 2f\n"
+    "  movl 0x4D50E8, %eax\n"
+    "  movl 0x944C64(,%eax,4), %eax\n"
+    "  testl %eax, %eax\n"
+    "  jz 3f\n"
+    "  cmpw $0, 0x137C(%eax)\n"
+    "  je 2f\n"
+    "  movl $0x908C70, %ecx\n"
+    "  movl $0x487780, %eax\n"
+    "  call *%eax\n"
+    "  testl %eax, %eax\n"
+    "  jz 3f\n"
+    "  movl %eax, 0x4D50E8\n"
+    "2:\n"
+    "  xorl %ecx, %ecx\n"                    // (MM6's own: the attack)
+    "  movl $0x429EC0, %eax\n"
+    "  call *%eax\n"
+    "3:\n"
+    "  pushl $0x42F505\n"
+    "  ret\n");
+static bool FixInactiveAttack() {
+    if (!Ini("FixInactivePlayersActing", 1)) return false;
+    const uint8_t want[12] = {0x33, 0xC9, 0xE8, 0xBE, 0xD9, 0xFF, 0xFF, 0xE9, 0xFE, 0x2F, 0x00, 0x00};
+    if (IsBadReadPtr((void*)0x42C4FB, 12) || memcmp((void*)0x42C4FB, want, 12)) return false;
+    return JmpAt(0x42C4FB, (void*)MM6DX9_AttackStub, 7);
+}
 BOOL WINAPI DllMain(HINSTANCE, DWORD why, LPVOID) {
     if (why == DLL_PROCESS_ATTACH) {
         volatile const char* keep = MARK; (void)keep;
@@ -558,6 +625,8 @@ BOOL WINAPI DllMain(HINSTANCE, DWORD why, LPVOID) {
         { int c = FixConditionSpells(); Log("fix: condition cures reach back 1 hour / 1 day per skill point at Expert / Master - %d of 6 spells (FixConditionSpells)", c); }
         Log(FixTownPortal() ? "fix: Town Portal takes the turn only when a town is picked, no extra save (FixTownPortal)" : "fix: Town Portal left as MM6 has it");
         Log(FixAOEParalyzed() ? "fix: area spells hurt paralyzed monsters (FixAOEParalyzed)" : "fix: area spells left as MM6 has them");
+        Log(FixRecoveryEnchant() ? "fix: the \"of Recovery\" enchantment shortens recovery (FixRecoveryEnchant, IncreaseRecoveryRateStrength)" : "fix: \"of Recovery\" left as MM6 has it");
+        Log(FixInactiveAttack() ? "fix: a recovering character can't attack - the next ready one does (FixInactivePlayersActing)" : "fix: attack key left as MM6 has it");
         if (!FixSpellCosts()) Log("fix: spell costs left as MM6.exe has them");
         Log(HookStrafe() ? "AlwaysStrafe: left / right step sideways, Ctrl turns" : "AlwaysStrafe: off (or MM6's key handler not as expected)");
         if (HookAfterLoad()) Log("MM6.exe 1.2 as expected - ExeMods loaded right after this patch");

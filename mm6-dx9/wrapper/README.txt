@@ -1,4 +1,4 @@
-MM6 DX9 v9.11 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v9.12 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -5380,6 +5380,15 @@ BUILDING FROM SOURCE
     src/forward.cpp    pass-through of ddraw.dll's internal exports
     lua/MM6DX9Bridge.lua  MMExtension script for the Graphics tab
     launcher/       launch.exe (embeds bin/ddraw.dll and the bridge script)
+==== v9.12 - MM6 DX9's own patch, part 11: "of Recovery", recovering characters attacking ====
+- The "of Recovery" enchantment works now - MM6 never looked at it. While a character wears an unbroken "of
+  Recovery" item, every recovery it gets (attacking, casting, being hit) is 10 % shorter. MM6.ini [Settings]
+  IncreaseRecoveryRateStrength sets the percentage (0 - 100); FixRecoveryEnchant = 0: as MM6 had it.
+- A character still recovering can't attack any more. MM6's attack key only asked whether someone was selected, so
+  clicking a recovering character's portrait and pressing attack let it hit again at once. Now the next ready
+  character is selected and attacks instead; if nobody is ready, nothing happens. Turn-based mode is left as MM6 has
+  it. FixInactivePlayersActing = 0: as MM6 had it.
+
 ==== v9.11 - MM6 DX9's own patch, part 10: Town Portal, area spells ====
 - Town Portal at Master no longer costs the caster's turn when the town list is closed without picking a town: the
   recovery is given when a town is picked (the 20 spell points were already taken only then). The extra save it made
@@ -5394,11 +5403,11 @@ MM6 DX9's own patch now (everything written from scratch, none of GrayFace's cod
     AlwaysStrafe, music from MP3 / WAV, extra LOD archives (mods, map fixes), ExeMods (MMExtension), no CD check,
     the mouse over the whole window, crash records
   game fixes: Water Walk drain, stronger buffs, the Scholar's bonus, monsters' spell damage kinds, the condition
-    cures' time limits, spell costs, Town Portal's turn, area spells on paralyzed monsters - each with its own
-    MM6.ini switch
+    cures' time limits, spell costs, Town Portal's turn, area spells on paralyzed monsters, "of Recovery",
+    recovering characters attacking - each with its own MM6.ini switch
   map fixes: GrayFace's "00 patch.games.lod" and the other "00 patch" archives
-  Still to come: weapon enchantments against resistances, the "of Recovery" enchantment, Charm durations, monsters'
-    Paralyze, Finger of Death experience, inactive characters acting - each is new game code rather than a wrong
+  Still to come: weapon enchantments against resistances, Charm durations, monsters' Paralyze, Finger of Death
+    experience, inactive characters using scrolls and fountains - each is new game code rather than a wrong
     number in MM6.exe, and each will come with its own switch and log line.
 
 ==== v9.10 - MM6 DX9's own patch, part 9: spell costs from Spells.txt ====
