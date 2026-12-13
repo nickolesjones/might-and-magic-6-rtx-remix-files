@@ -863,6 +863,53 @@ static bool FixChestNoPlayer() {
     uint8_t call[5]; call[0] = 0xE8; *(int32_t*)(call + 1) = (int32_t)((uintptr_t)(void*)ChestWrap - (0x43DD23 + 5));
     return Patch(0x43DD23, call, 5);
 }
+//  FixHitSwitch (default 1): a character hit by a monster lost the selection to the next character even when its
+//  Endurance took the hit recovery away completely. MM6's recovery setter (0x482C80) picks the next ready character
+//  whenever the one it is given is selected, recovering or not (0x482C9E). Now the selection only moves on if the
+//  character is actually recovering.
+extern "C" void MM6DX9_HitSwStub();
+asm(".globl _MM6DX9_HitSwStub\n"
+    "_MM6DX9_HitSwStub:\n"
+    "  cmpw $0, 0x137C(%ecx)\n"
+    "  je 1f\n"
+    "  movl 0x4D50E8, %eax\n"               // (MM6's own: is it the selected one?)
+    "  cmpl %ecx, 0x944C64(,%eax,4)\n"
+    "  jne 1f\n"
+    "  pushl $0x482CAC\n"
+    "  ret\n"
+    "1:\n"
+    "  pushl $0x482CBB\n"
+    "  ret\n");
+static bool FixHitSwitch() {
+    if (!Ini("FixHitSwitch", 1)) return false;
+    const uint8_t want[14] = {0xA1, 0xE8, 0x50, 0x4D, 0x00, 0x39, 0x0C, 0x85, 0x64, 0x4C, 0x94, 0x00, 0x75, 0x0F};
+    if (IsBadReadPtr((void*)0x482C9E, 14) || memcmp((void*)0x482C9E, want, 14) || *(uint8_t*)0x482CBB != 0xB8) return false;
+    return JmpAt(0x482C9E, (void*)MM6DX9_HitSwStub, 5);
+}
+
+//  FixSmackVolume (default 1): videos (Smacker .smk) played at full loudness whatever the Sound volume was set to -
+//  MM6 never tells Smacker a volume. Now every video MM6 opens (SmackOpen, IAT 0x4B92C0) gets the Sound volume
+//  (0x6107E3, 0 - 9) through Smacker's own SmackVolumePan.
+typedef void* (WINAPI* SmackOpen_t)(const char*, unsigned, int);
+typedef void (WINAPI* SmackVolPan_t)(void*, unsigned, unsigned, unsigned);
+static SmackOpen_t smkOpen; static SmackVolPan_t smkVol;
+static void* WINAPI SmkOpen(const char* name, unsigned flags, int extra) {
+    void* smk = smkOpen(name, flags, extra);
+    if (smk && smkVol) {
+        int v = *(volatile int32_t*)0x6107E3; if (v < 0) v = 0; if (v > 9) v = 9;
+        smkVol(smk, 0xFE000, (unsigned)(v * 32768 / 9), 32768);
+    }
+    return smk;
+}
+static bool FixSmackVolume() {
+    if (!Ini("FixSmackVolume", 1)) return false;
+    HMODULE h = GetModuleHandleA("smackw32.dll");
+    if (!h) return false;
+    smkVol = (SmackVolPan_t)GetProcAddress(h, "_SmackVolumePan@16");
+    void* cur = *(void**)0x4B92C0;
+    if (!smkVol || cur != (void*)GetProcAddress(h, "_SmackOpen@12")) return false;
+    return SetIat(0x4B92C0, (void*)SmkOpen, (void**)&smkOpen);
+}
 BOOL WINAPI DllMain(HINSTANCE, DWORD why, LPVOID) {
     if (why == DLL_PROCESS_ATTACH) {
         volatile const char* keep = MARK; (void)keep;
@@ -887,6 +934,8 @@ BOOL WINAPI DllMain(HINSTANCE, DWORD why, LPVOID) {
         Log(FixEnchantResist() ? "fix: weapon enchantments' fire / cold / electricity / poison damage meets monsters' resistances (FixEnchantResist)" : "fix: weapon enchantment damage left as MM6 has it");
         Log(FixEvtNoPlayer() ? "fix: with no one ready, an event uses one character throughout (FixEvtNoPlayer)" : "fix: events with no one ready left as MM6 has them");
         Log(FixChestNoPlayer() ? "fix: chests open with no one ready (FixChestNoPlayer)" : "fix: chests left as MM6 has them");
+        Log(FixHitSwitch() ? "fix: a hit with no recovery doesn't move the selection (FixHitSwitch)" : "fix: hit selection left as MM6 has it");
+        Log(FixSmackVolume() ? "fix: videos play at the Sound volume (FixSmackVolume)" : "fix: video volume left as MM6 has it (or smackw32.dll not loaded yet)");
         if (!FixSpellCosts()) Log("fix: spell costs left as MM6.exe has them");
         Log(HookStrafe() ? "AlwaysStrafe: left / right step sideways, Ctrl turns" : "AlwaysStrafe: off (or MM6's key handler not as expected)");
         if (HookAfterLoad()) Log("MM6.exe 1.2 as expected - ExeMods loaded right after this patch");

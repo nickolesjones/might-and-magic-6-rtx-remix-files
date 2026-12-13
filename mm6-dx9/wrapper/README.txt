@@ -1,4 +1,4 @@
-MM6 DX9 v9.18 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v9.19 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -5380,6 +5380,13 @@ BUILDING FROM SOURCE
     src/forward.cpp    pass-through of ddraw.dll's internal exports
     lua/MM6DX9Bridge.lua  MMExtension script for the Graphics tab
     launcher/       launch.exe (embeds bin/ddraw.dll and the bridge script)
+==== v9.19 - MM6 DX9's own patch, part 18: selection on hits, video volume ====
+- A character hit by a monster no longer loses the selection when its Endurance took the hit recovery away
+  completely - MM6 moved the selection to the next character on every hit. MM6.ini [Settings] FixHitSwitch = 0: as
+  MM6 had it.
+- Videos (the intro, the end, the Smacker clips in houses) play at the Sound volume from the options instead of at
+  full loudness. FixSmackVolume = 0: as MM6 had it.
+
 ==== v9.18 - MM6 DX9's own patch, part 17: chests with no one ready ====
 - Chests open when every character is still recovering - MM6 did nothing until someone was ready. Now the first
   character able to act (not asleep, paralyzed, unconscious...) is selected, as if you'd clicked its portrait, and
