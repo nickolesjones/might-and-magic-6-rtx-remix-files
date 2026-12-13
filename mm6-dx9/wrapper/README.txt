@@ -1,4 +1,4 @@
-MM6 DX9 v9.26 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v9.27 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -5380,6 +5380,16 @@ BUILDING FROM SOURCE
     src/forward.cpp    pass-through of ddraw.dll's internal exports
     lua/MM6DX9Bridge.lua  MMExtension script for the Graphics tab
     launcher/       launch.exe (embeds bin/ddraw.dll and the bridge script)
+==== v9.27 - MM6 DX9's own HD ground and water ====
+- New high-resolution ground and water, made for MM6 DX9 (from noise and shapes, nothing taken from anyone's art, so
+  it can be shared): 512 x 512 seamless pictures in place of MM6's 128 x 128 tiles, under MM6's own tile names -
+  grass (with a few wild flowers), tropical grass, swamp (with mossy wet patches), dirt (with pebbles), cracked
+  earth, cobblestones, sand (wind ripples), snow, lava (glowing cracks), volcanic ash, and both kinds of water.
+  Each keeps the average colour of the tile it replaces, so every map keeps its look and the minimap still matches.
+  The shore and blend tiles stay MM6's own (their cyan marks tell the game where the water is).
+  They are in MM6_DX9_Data\Textures\mm6dx9.bitmaps.lod (launch.exe puts it there). MM6_DX9.ini [Display] OwnHD = 1
+  goes back to MM6's tiles (upscaled).
+
 ==== v9.26 - MM6 DX9's own patch, part 25: turn-based time ====
 - A turn-based round moves the clock half as far as before - as far as the same recovery takes in real time. MM6
   keeps recovery in game-time ticks (the delay x 2.13), so a 100-point round is 213 ticks of real-time play, but the

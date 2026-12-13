@@ -175,6 +175,10 @@ if __name__ == "__main__":
     for i in range(1, 11):                                                # the torch flames dx9tfl01 - 10 (MM6's torch01 - 10)
         rgb, mask = flame(i); recs["dx9tfl%02d" % i] = bitmap_record("dx9tfl%02d" % i, rgb, mask)
         if i <= 4: imgs["flame%d" % i] = rgb * mask[..., None]
+    import ground                                                         # (9.27: HD ground and water under MM6's tile names)
+    for n, rgb in ground.make_all().items():
+        recs[n] = bitmap_record(n, rgb)
+        if "--preview" in sys.argv and len(imgs) < 12: imgs[n] = rgb
     write_lod(os.path.join(OUT, "mm6dx9.bitmaps.lod"), recs)
     if "--preview" in sys.argv:
         sheet = Image.new("RGB", (256 * 4, 256 * 3))
