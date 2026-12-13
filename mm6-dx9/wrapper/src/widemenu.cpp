@@ -256,19 +256,41 @@ void TtlCompose(int W, int H, const uint32_t* src, int sw, int sh, int cl, int c
             double d = cL - x;                                  // (out from the core's edge)
             if (cl > 0 && cA == 0) ux[X] = (float)(cl - d / sc);                                   // (the painting as it is)
             else if (cl > 0) { double t = d / sideW; ux[X] = (float)(cl - cl * log(1 + cA * t) / log(1 + cA)); }   // (drawn out to the edge)
-            else { double q = d / sc; int band = (int)(q / 48); double w = fmod(q, 48.0); ux[X] = (float)(band % 2 == 0 ? w : 48 - w); lv[X] = (float)std::max(0.45, 0.92 - 0.12 * band); }   // (no painting: MM6's edge mirrored, darker outwards)
+            else ux[X] = -1;   // (9.45: no painting: the soft backdrop below - MM6's edge mirrored over and over read as a broken picture)
         } else {
             double d = x - cR;
             if (sw - cr > 0 && cB == 0) ux[X] = (float)(cr + d / sc);
             else if (sw - cr > 0) { double t = d / sideW; ux[X] = (float)(cr + (sw - cr) * log(1 + cB * t) / log(1 + cB)); }
-            else { double q = d / sc; int band = (int)(q / 48); double w = fmod(q, 48.0); ux[X] = (float)(sw - 1 - (band % 2 == 0 ? w : 48 - w)); lv[X] = (float)std::max(0.45, 0.92 - 0.12 * band); }
+            else ux[X] = -1;
         }
+    }
+    // 9.45: past the picture's sides (no painting for them): the same picture behind it, filling the window, heavily
+    //  blurred and darkened, with a soft shadow along the picture's edges - as modern games show a 4:3 picture wide
+    if (cl == 0 && sw - cr == 0 && cL > 0.5) {
+        const int LW = 80, LH = 60; std::vector<float> sm(LW * LH * 3), t2(sm.size());
+        for (int y = 0; y < LH; y++) for (int x = 0; x < LW; x++) { float r = 0, g = 0, b = 0; int n = 0;
+            for (int j = y * sh / LH; j < (y + 1) * sh / LH; j++) for (int i = x * sw / LW; i < (x + 1) * sw / LW; i++) { uint32_t c = src[(size_t)j * sw + i]; r += (c >> 16) & 255; g += (c >> 8) & 255; b += c & 255; n++; }
+            float* o = &sm[(y * LW + x) * 3]; if (n) { o[0] = r / n; o[1] = g / n; o[2] = b / n; } }
+        for (int pass = 0; pass < 4; pass++) { for (int y = 0; y < LH; y++) for (int x = 0; x < LW; x++) for (int c = 0; c < 3; c++) { float a = 0; int n = 0;
+                for (int dy = -2; dy <= 2; dy++) for (int dx = -2; dx <= 2; dx++) { int X2 = std::max(0, std::min(LW - 1, x + dx)), Y2 = std::max(0, std::min(LH - 1, y + dy)); a += sm[(Y2 * LW + X2) * 3 + c]; n++; }
+                t2[(y * LW + x) * 3 + c] = a / n; } sm.swap(t2); }
+        double bs = std::max((double)W / LW, (double)H / LH), bx = (W - LW * bs) / 2, by = (H - LH * bs) / 2;
+        for (int Y = 0; Y < H; Y++) { double fy = (Y + 0.5 - by) / bs - 0.5; int y0 = std::max(0, std::min(LH - 1, (int)floor(fy))), y1 = std::min(LH - 1, y0 + 1); double ay = std::max(0.0, std::min(1.0, fy - floor(fy)));
+            for (int X = 0; X < W; X++) { if (X + 0.5 >= cL && X + 0.5 < cR) continue;
+                double fx = (X + 0.5 - bx) / bs - 0.5; int x0 = std::max(0, std::min(LW - 1, (int)floor(fx))), x1 = std::min(LW - 1, x0 + 1); double ax = std::max(0.0, std::min(1.0, fx - floor(fx)));
+                double edge = X + 0.5 < cL ? cL - (X + 0.5) : (X + 0.5) - cR;         // (distance from the picture)
+                double k = 0.42 * (0.55 + 0.45 * std::min(1.0, edge / (H * 0.08)));       // (darker right at the picture: its shadow)
+                uint32_t o = 0xFF000000u;
+                for (int c = 0; c < 3; c++) { double v = sm[(y0 * LW + x0) * 3 + c] * (1 - ax) * (1 - ay) + sm[(y0 * LW + x1) * 3 + c] * ax * (1 - ay) + sm[(y1 * LW + x0) * 3 + c] * (1 - ax) * ay + sm[(y1 * LW + x1) * 3 + c] * ax * ay;
+                    o |= (uint32_t)std::min(255.0, v * k) << (16 - 8 * c); }
+                ttlBg[(size_t)Y * W + X] = o; } }
     }
     for (int Y = 0; Y < H; Y++) {
         double vy = (Y + 0.5 - oy) / sc - 0.5; if (vy < -0.5 || vy > sh - 0.5) continue;
         int y0 = std::max(0, std::min(sh - 1, (int)floor(vy))), y1 = std::min(sh - 1, y0 + 1); float fy = (float)std::max(0.0, std::min(1.0, vy - floor(vy)));
         uint32_t* o = &ttlBg[(size_t)Y * W]; const uint32_t* r0 = src + (size_t)y0 * sw; const uint32_t* r1 = src + (size_t)y1 * sw;
         for (int X = 0; X < W; X++) {
+            if (ux[X] < 0) continue;                              // (9.45: the backdrop there)
             float u = std::max(0.0f, std::min((float)sw - 1.001f, ux[X] - 0.5f)); int x0 = (int)u, x1 = std::min(sw - 1, x0 + 1); float fx = u - x0;
             uint32_t c = Lerp4(r0[x0], r0[x1], r1[x0], r1[x1], fx, fy);
             if (lv[X] < 1) { float k = lv[X]; c = 0xFF000000u | (uint32_t)(((c >> 16) & 255) * k) << 16 | (uint32_t)(((c >> 8) & 255) * k) << 8 | (uint32_t)((c & 255) * k); }
@@ -412,7 +434,11 @@ void DrawStory(int W, int H) {
 void DrawTT(int W, int H, int kind, const uint16_t* fr) {
     if (kind == 1) { if (ttlKind != 1) { stT0 = GetTickCount(); InterlockedExchange(&stWheel, 0); } ttlKind = 1; DrawStory(W, H); return; }
     // the background, made once per window size (or per MM6 picture without the painting)
-    bool painted = ttl::Load(kind);
+    // 9.45: the Enhancer's 16:9 title painting is not used (its sides are mirrored copies of the picture - an "M" and a
+    //  "T" left of the logo, the riders and the gems twice on the right): MM6's own title in the middle, the soft
+    //  backdrop beside it. [Display] TitlePainting = 1: the painting as before
+    static int usePaint = -1; if (usePaint < 0) usePaint = GetPrivateProfileIntA("Display", "TitlePainting", 0, (ExeDirPath() + "MM6_DX9.ini").c_str());
+    bool painted = usePaint && ttl::Load(kind);
     uint64_t sk = painted ? 1 : 0;
     std::vector<uint32_t> live;
     if (!painted) {
@@ -2230,11 +2256,11 @@ const uint32_t* WideMenu_Frame(int W, int H, const uint16_t* fr) {
     }
     if (s == 900 || s == 901) {                              // (8.66: the title / new game screen for the window)
         uint64_t key = (uint64_t)(HoverTT() + 2) | (uint64_t)W << 8 | (uint64_t)H << 24 | (uint64_t)s << 40 | (s == 901 && stH ? (uint64_t)(int)StoryScroll() << 44 : 0);
-        if (key != lastKey || s != shownScreen || W != lastW || H != lastH || (!ttl::Load(s - 900) && fr)) {
+        if (key != lastKey || s != shownScreen || W != lastW || H != lastH || fr) {   /* (9.45: MM6's own picture is used now - follow it) */
             DrawTT(W, H, s - 900, fr);
             GdiFlush(); for (size_t i = 0, n = (size_t)W * H; i < n; i++) bits[i] |= 0xFF000000u;
             lastKey = key; lastW = W; lastH = H;
-            static int said[2] = {}; if (!said[s - 900]) { said[s - 900] = 1; Diag("Wide menus: MM6's %s drawn for the window (%dx%d)%s", s == 900 ? "title screen" : "new game screen", W, H, ttl::Load(s - 900) ? " - the Enhancer's painting behind, new buttons" : " - MM6's own picture carried to the edges, new buttons"); }
+            static int said[2] = {}; if (!said[s - 900]) { said[s - 900] = 1; Diag("Wide menus: MM6's %s drawn for the window (%dx%d)%s", s == 900 ? "title screen" : "new game screen", W, H, " - MM6's own picture in the middle, a soft backdrop beside it, new buttons"); }
         }
         shownAt = GetTickCount(); shownScreen = s;
         return bits;

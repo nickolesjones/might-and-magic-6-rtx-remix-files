@@ -20,7 +20,7 @@
 #include <algorithm>
 #include <cctype>
 
-#define PATCH_VERSION 944                                         // (9.30: told in the log and to ddraw.dll - an old copy shows up)
+#define PATCH_VERSION 945                                         // (9.30: told in the log and to ddraw.dll - an old copy shows up)
 static const char* MARK = "MM6DX9-OWNPATCH 1";   // (9.00: music, archives, strafing)   // (launch.exe tells this DLL from GrayFace's by this text)
 
 static std::string Dir() {
@@ -697,6 +697,35 @@ static bool FixConditionPriorities() {
     if (!Ini("FixConditionPriorities", 1)) return false;
     if (IsBadReadPtr((void*)0x4145C0, 5) || *(uint8_t*)0x4145C0 != 0xE8 || *(int32_t*)0x4145C1 != 0x482D30 - 0x4145C5) return false;
     int32_t r = (int32_t)((uintptr_t)MM6DX9_ShownCondition - 0x4145C5); return Patch(0x4145C1, &r, 4);
+}
+
+// ---- 9.45: FixMovement (GrayFace's "movement rounding issues fixed - strafes weren't precise", MM6.ini, 1 by default).
+//  Each frame MM6 moves the party by (its direction, 16.16) x (the distance this frame) through its fixed-point multiply
+//  0x4453C0 - rounded down to whole units, per axis, every frame: the part below one unit was lost each frame (more of
+//  the step the shorter the frames - a slower, uneven walk at a good frame rate), and always rounded towards minus
+//  infinity, so moving one way lost more than the other (strafes drifted). Here those four multiplies (x, y, z and the
+//  head's z; indoors 0x4645CC.., outdoors 0x465F32..) keep what was below a unit and hand it on to the next frame.
+static int64_t mvCarry[4];
+static inline int32_t MvMul(int a, int b, int k) {
+    int64_t p = (int64_t)a * b + mvCarry[k];
+    int64_t r = p >> 16; mvCarry[k] = p - (r << 16); return (int32_t)r;
+}
+extern "C" __attribute__((fastcall)) int MM6DX9_MvX(int a, int b) { return MvMul(a, b, 0); }
+extern "C" __attribute__((fastcall)) int MM6DX9_MvY(int a, int b) { return MvMul(a, b, 1); }
+extern "C" __attribute__((fastcall)) int MM6DX9_MvZ(int a, int b) { return MvMul(a, b, 2); }
+extern "C" __attribute__((fastcall)) int MM6DX9_MvZ2(int a, int b) { return MvMul(a, b, 3); }
+static int FixMovement() {
+    if (!Ini("FixMovement", 1)) return 0;
+    const uintptr_t sites[2][4] = {{0x4645CC, 0x4645EF, 0x464612, 0x464630}, {0x465F32, 0x465F55, 0x465F78, 0x465F96}};
+    void* fns[4] = {(void*)MM6DX9_MvX, (void*)MM6DX9_MvY, (void*)MM6DX9_MvZ, (void*)MM6DX9_MvZ2};
+    int n = 0;
+    for (auto& set : sites) {
+        bool ok = true;
+        for (uintptr_t at : set) ok = ok && !IsBadReadPtr((void*)at, 5) && *(uint8_t*)at == 0xE8 && *(int32_t*)(at + 1) == (int32_t)(0x4453C0 - (at + 5));
+        if (!ok) continue;
+        for (int k = 0; k < 4; k++) { int32_t r = (int32_t)((uintptr_t)fns[k] - (set[k] + 5)); if (Patch(set[k] + 1, &r, 4)) n++; }
+    }
+    return n;
 }
 
 // ---- 9.00: AlwaysStrafe = 1 - the left / right keys step sideways, Ctrl with them turns (MM6: the other way round).
@@ -1593,6 +1622,7 @@ BOOL WINAPI DllMain(HINSTANCE, DWORD why, LPVOID) {
         { int n = FixNoIntro(); Log("intro: %s%s", n & 1 ? "the intro movie left out (NoIntro)" : "the intro movie plays (NoIntro = 0)", n & 2 ? ", the logos too (NoIntroLogos)" : ""); }
         Log(FixWinScreenDelay() ? "the winning screen takes input after %d ms (WinScreenDelay; MM6: 5000)" : "winning screen delay as MM6 has it", Ini("WinScreenDelay", 500));
         Log(FixNoPlayerSwap() ? "fix: Ctrl + click no longer swaps characters (NoPlayerSwap)" : "Ctrl + click swaps characters as MM6 has it");
+        { int n = FixMovement(); Log(n ? "fix: the party's movement keeps what is below a unit from frame to frame - no lost or lopsided steps (FixMovement, %d of 8 places)" : "fix: movement rounding left as MM6 has it (FixMovement = 0, or not as expected)", n); }
         Log(FixSmoothTurn() ? "turning: smooth (keys, controller, mouse look - SmoothTurn)" : "turning: MM6's own turn steps (SmoothTurn = 0, or MM6 not as expected)");
         Log(HookStrafe() ? "AlwaysStrafe: left / right step sideways, Ctrl turns" : "AlwaysStrafe: off (or MM6's key handler not as expected)");
         if (HookAfterLoad()) Log("MM6.exe 1.2 as expected - ExeMods loaded right after this patch");

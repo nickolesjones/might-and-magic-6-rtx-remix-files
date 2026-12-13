@@ -1,4 +1,4 @@
-MM6 DX9 v9.44 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v9.45 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -5380,6 +5380,18 @@ BUILDING FROM SOURCE
     src/forward.cpp    pass-through of ddraw.dll's internal exports
     lua/MM6DX9Bridge.lua  MMExtension script for the Graphics tab
     launcher/       launch.exe (embeds bin/ddraw.dll and the bridge script)
+==== v9.45 - FixMovement rebuilt; the title screen without mirrored copies ====
+- FixMovement (GrayFace's, MM6.ini, 1 by default; from his read-me and MM6.exe, not his code): each frame MM6 moves
+  the party by its direction times the frame's distance, rounded down to whole units per axis - the part below a
+  unit was lost every frame (a slower, uneven walk, worse the higher the frame rate) and always rounded towards minus,
+  so one direction lost more than the other (strafes drifted). Those four multiplies (indoors and outdoors) now keep
+  the part below a unit and hand it on to the next frame: walking and strafing at their real speed, straight.
+- The title screen: the Enhancer's 16:9 painting is no longer used - its sides were mirrored copies of the picture
+  (an extra "M" and "T" left of the logo, the riders and the gems twice on the right). Now MM6's own title screen is
+  in the middle at full height, and beside it the same picture, heavily blurred and darkened, fills the window with a
+  soft shadow along the picture's edges - the way modern games show a 4:3 picture wide. ([Display] TitlePainting = 1
+  in MM6_DX9.ini: the painting as before.)
+
 ==== v9.44 - walking around no longer stutters ====
 - What made moving so much worse than standing still, found in the 3D world's grass and moving things:
   - the whole kept meadow (up to a million triangles of grass) was made again and sent to the graphics card whenever
