@@ -1,4 +1,4 @@
-MM6 DX9 v9.47 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v9.48 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -5380,6 +5380,16 @@ BUILDING FROM SOURCE
     src/forward.cpp    pass-through of ddraw.dll's internal exports
     lua/MM6DX9Bridge.lua  MMExtension script for the Graphics tab
     launcher/       launch.exe (embeds bin/ddraw.dll and the bridge script)
+==== v9.48 - a new loading screen with a load bar ====
+- MM6's loading screen is made anew for the window, on the same idea as the original (the sorceress' fireball
+  crossing the picture as the game loads): MM6's loading picture fills the window (as the title does), darker toward
+  the bottom, and the fireball is now the head of a load bar - a dark glass channel with a gold rim that fills with
+  fire as MM6 loads (deep crimson behind, orange, white-hot at the burning ball, embers thrown off it). "Loading" in
+  MM6's lettering above it, the share done (0-100%) at its right, MM6 DX9's revision at the bottom right.
+- The bar follows MM6's own loading steps (its progress object, MM6.exe 0x438C30 / 0x438D20), so it is exact for
+  every load: a saved game, a new game, going to another map. [Display] NewLoadScreen = 0 in MM6_DX9.ini: MM6's own.
+- Made in code - nothing new taken from the game's or anyone's files; the picture is the one MM6 itself loads.
+
 ==== v9.47 - the title screen made for a wide window; MM6 DX9's revision on it ====
 - MM6's own title picture now fills a wide window by itself: a little of its sky at the top and of the snow at the
   bottom is left out (the logo and the figures stay whole) and it is drawn a little wider (x1.19 at 16:9) - no

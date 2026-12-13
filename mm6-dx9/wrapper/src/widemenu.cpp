@@ -185,7 +185,25 @@ int Kind() {
     was = k; return k;
 }
 }
-int Screen() { int s = RdI4(0x4BCDD8); static int on = -1; if (on < 0) on = Ini("WideMenus", 1) && Ini("WideTitle", 1) ? 1 : 0; if (on) { int t = ttl::Kind(); if (t >= 0) return 900 + t; } return s; }
+// 9.48: MM6's loading screen (its progress object 0x52D0A8: +0x0C 1 = the full loading picture, +0x34 that picture's
+//  pixels while it is up - cleared when loading ends, +0x0A the steps in all, +0x0B the steps done; MM6.exe 0x438C30 /
+//  0x438D20 / 0x438D40). The picture itself: 16-bit, +0x24 / +0x26 its width and height.
+bool LoadingUp(int& cur, int& max) {
+    static int on = -1; if (on < 0) on = Ini("WideMenus", 1) && Ini("NewLoadScreen", 1) ? 1 : 0;
+    if (!on || IsBadReadPtr((void*)(uintptr_t)0x52D0A8, 0x40)) return false;
+    const volatile uint8_t* o = (const volatile uint8_t*)(uintptr_t)0x52D0A8;
+    if (*(const volatile int32_t*)(o + 0x0C) != 1 || !*(const volatile uint32_t*)(o + 0x34)) return false;
+    max = o[0x0A]; cur = o[0x0B]; if (max <= 0) max = 20; cur = std::max(0, std::min(max, cur));
+    return true;
+}
+const uint16_t* LoadingPic(int& w, int& h) {
+    const volatile uint8_t* o = (const volatile uint8_t*)(uintptr_t)0x52D0A8;
+    w = *(const volatile int16_t*)(o + 0x24); h = *(const volatile int16_t*)(o + 0x26);
+    uint32_t px = *(const volatile uint32_t*)(o + 0x34);
+    if (w != 640 || h != 480 || !px || IsBadReadPtr((void*)(uintptr_t)px, 640u * 480u * 2u)) return nullptr;
+    return (const uint16_t*)(uintptr_t)px;
+}
+int Screen() { { int c, m; if (LoadingUp(c, m)) return 902; } int s = RdI4(0x4BCDD8); static int on = -1; if (on < 0) on = Ini("WideMenus", 1) && Ini("WideTitle", 1) ? 1 : 0; if (on) { int t = ttl::Kind(); if (t >= 0) return 900 + t; } return s; }
 
 // =============================== the game menu (screen 1)
 void LayoutGM(int W, int H) {
@@ -506,6 +524,116 @@ void DrawTT(int W, int H, int kind, const uint16_t* fr) {
         HFONT f = MakeFont("Georgia", fh, true);
         RECT r = {W - fh * 14, H - fh * 2, W - fh, H - fh / 2};
         const char* v = strstr(g_marker, " v"); GoldText(std::string("MM6 DX9") + (v ? v : ""), r, f, false, uu2); DeleteObject(f);
+    }
+}
+
+
+// =============================== 9.48: the loading screen, made anew for the window
+// The same idea as MM6's own: its loading picture, and a fireball crossing it as the game loads. Here the picture fills
+// the window (as the title: a little sky and ground left out, a little wider), darkened toward the bottom, and the
+// fireball is the head of a load bar: a dark glass channel with a gold rim that fills with fire - deep crimson behind,
+// orange, then white-hot at the burning ball that leads it, embers drifting off it. "Loading" above it in MM6's
+// lettering, the share done at its right, MM6 DX9's revision at the bottom right. [Display] NewLoadScreen = 0: MM6's own.
+std::vector<uint32_t> ldBg; int ldW = 0, ldH = 0; uint64_t ldKey = 0;
+static inline void AddPx(uint32_t& d, float r, float g, float b) {
+    int R = std::min(255, (int)((d >> 16) & 255) + (int)r), G = std::min(255, (int)((d >> 8) & 255) + (int)g), B = std::min(255, (int)(d & 255) + (int)b);
+    d = 0xFF000000u | (uint32_t)R << 16 | (uint32_t)G << 8 | (uint32_t)B;
+}
+static inline void MixPx(uint32_t& d, uint32_t c, float a) {
+    if (a <= 0) return; if (a > 1) a = 1;
+    int R = (int)(((d >> 16) & 255) * (1 - a) + ((c >> 16) & 255) * a), G = (int)(((d >> 8) & 255) * (1 - a) + ((c >> 8) & 255) * a), B = (int)((d & 255) * (1 - a) + (c & 255) * a);
+    d = 0xFF000000u | (uint32_t)R << 16 | (uint32_t)G << 8 | (uint32_t)B;
+}
+void DrawLD(int W, int H, const uint16_t* fr) {
+    int cur = 0, mx = 20; LoadingUp(cur, mx);
+    double f = (double)cur / mx;
+    // the picture: MM6's loading picture itself (not the screen - that has MM6's own fireball on it)
+    int pw, ph; const uint16_t* pic = LoadingPic(pw, ph); int pp = 640;
+    if (!pic) { pic = fr; if (!pic) pic = ttl::Mm6Screen(pp); }
+    uint64_t key = (uint64_t)W << 32 | (uint64_t)H << 8;
+    if (pic) for (int y = 0; y < 480; y += 16) for (int x = 0; x < 640; x += 16) key = (key ^ pic[(size_t)y * pp + x]) * 1099511628211ull;
+    if (W != ldW || H != ldH || key != ldKey || ldBg.empty()) {
+        if (pic) {
+            std::vector<uint32_t> src(640 * 480);
+            for (int y = 0; y < 480; y++) for (int x = 0; x < 640; x++) { uint16_t v = pic[(size_t)y * pp + x]; src[(size_t)y * 640 + x] = 0xFF000000u | (uint32_t)((v >> 11) * 255 / 31) << 16 | (uint32_t)(((v >> 5) & 63) * 255 / 63) << 8 | (uint32_t)((v & 31) * 255 / 31); }
+            TtlCompose(W, H, src.data(), 640, 480, 0, 640);
+            ldBg.swap(ttlBg); ttlBg.clear(); ttlW = 0;               // (the title makes its own again)
+        } else { MakeBg(W, H); ldBg = bg; }
+        // darker toward the bottom (the bar's ground) and a soft vignette
+        for (int Y = 0; Y < H; Y++) { double t = (double)Y / H; double k = t < 0.62 ? 1.0 : 1.0 - 0.62 * std::pow((t - 0.62) / 0.38, 1.4);
+            for (int X = 0; X < W; X++) { double dx = (X + 0.5) / W - 0.5; double v = k * (1.0 - 0.35 * dx * dx * 2.2); uint32_t& c = ldBg[(size_t)Y * W + X];
+                c = 0xFF000000u | (uint32_t)(((c >> 16) & 255) * v) << 16 | (uint32_t)(((c >> 8) & 255) * v) << 8 | (uint32_t)((c & 255) * v); } }
+        ldW = W; ldH = H; ldKey = key;
+    }
+    memcpy(bits, ldBg.data(), (size_t)W * H * 4);
+    // the bar: a capsule, bw x bh, its middle at (W/2, by)
+    double bw = std::min(W * 0.62, H * 1.30), bh = std::max(10.0, H / 46.0), bx0 = (W - bw) / 2, by = H * 0.875, rad = bh / 2;
+    double fillX = bx0 + rad + (bw - 2 * rad) * f;                // (the fireball's middle)
+    int l = (int)(bx0 - bh * 3), r = (int)(bx0 + bw + bh * 3), t = (int)(by - bh * 3), b = (int)(by + bh * 3);
+    double tsec = GetTickCount() / 1000.0;
+    for (int Y = std::max(0, t); Y < std::min(H, b); Y++) for (int X = std::max(0, l); X < std::min(W, r); X++) {
+        double px = X + 0.5, py = Y + 0.5;
+        double cx = std::max(bx0 + rad, std::min(bx0 + bw - rad, px)), d = std::sqrt((px - cx) * (px - cx) + (py - by) * (py - by)) - rad;   // (signed: <0 inside)
+        uint32_t& o = bits[(size_t)Y * W + X];
+        if (d > 0 && d < bh * 1.2) MixPx(o, 0xFF000000u, (float)(0.55 * (1 - d / (bh * 1.2))));   // (its shadow)
+        double rimW = std::max(1.2, bh * 0.16);
+        if (d <= 0.5) {
+            // inside: dark glass, then the fire up to the ball
+            double gy = (py - (by - rad)) / (2 * rad);                       // 0 top .. 1 bottom
+            uint32_t glass = 0xFF000000u | (uint32_t)(14 + 10 * (1 - gy)) << 16 | (uint32_t)(11 + 8 * (1 - gy)) << 8 | (uint32_t)(9 + 6 * (1 - gy));
+            float a = (float)std::min(1.0, 0.5 - d);
+            MixPx(o, glass, a * 0.92f);
+            if (px <= fillX) {
+                double u = (px - bx0) / std::max(1.0, fillX - bx0);           // 0 at the start .. 1 at the ball
+                double n = Fbm((float)(px * 0.9 - tsec * 60), (float)(py * 2.4), 7);   // (flame grain)
+                double heat = std::min(1.0, std::max(0.0, 0.25 + 0.75 * std::pow(u, 1.6) + (n - 0.5) * 0.35));
+                double band = 1.0 - std::fabs(gy - 0.45) * 1.1;                   // (hotter along the middle)
+                heat *= 0.65 + 0.35 * band;
+                double R = 120 + 135 * std::min(1.0, heat * 1.6), G = 10 + 230 * std::pow(heat, 1.7), B = 4 + 200 * std::pow(heat, 4.0);
+                MixPx(o, 0xFF000000u | (uint32_t)std::min(255.0, R) << 16 | (uint32_t)std::min(255.0, G) << 8 | (uint32_t)std::min(255.0, B), a * (float)(0.88 + 0.12 * band));
+            }
+            // a glass sheen along the top
+            if (gy < 0.32) AddPx(o, (float)(26 * (1 - gy / 0.32) * a), (float)(22 * (1 - gy / 0.32) * a), (float)(16 * (1 - gy / 0.32) * a));
+        }
+        // the gold rim
+        double rd = std::fabs(d - rimW * 0.15);
+        if (rd < rimW) { double k = 1 - rd / rimW; double sh = (py < by) ? 1.0 : 0.72;
+            MixPx(o, 0xFF000000u | (uint32_t)(int)(230 * sh) << 16 | (uint32_t)(int)(186 * sh) << 8 | (uint32_t)(int)(96 * sh), (float)(k * 0.95)); }
+    }
+    // the fireball at the head, its glow and its embers (added light)
+    if (cur > 0) {
+        double R0 = bh * 1.05, G0 = bh * 4.2;
+        int fl = (int)(fillX - G0), frr = (int)(fillX + G0), ft = (int)(by - G0), fb = (int)(by + G0);
+        for (int Y = std::max(0, ft); Y < std::min(H, fb); Y++) for (int X = std::max(0, fl); X < std::min(W, frr); X++) {
+            double dx = X + 0.5 - fillX, dy = Y + 0.5 - by; double dd = std::sqrt(dx * dx * (dx < 0 ? 0.55 : 1.0) + dy * dy);   // (drawn out a little behind it)
+            uint32_t& o = bits[(size_t)Y * W + X];
+            if (dd < R0) { double k = 1 - dd / R0; AddPx(o, (float)(255 * std::min(1.0, k * 2.2)), (float)(230 * std::min(1.0, k * 1.8)), (float)(170 * k * k)); }
+            double g = std::exp(-(dd * dd) / (G0 * G0 * 0.18)); AddPx(o, (float)(200 * g), (float)(80 * g), (float)(18 * g));
+        }
+        for (int e = 0; e < 14; e++) {                              // (embers: thrown back and up off the ball)
+            double h1 = Hash(e, cur, 31), h2 = Hash(e, cur, 57), h3 = Hash(e, cur, 91);
+            double ex = fillX - (0.3 + h1 * 2.6) * bh * 2.2, ey = by - (h2 - 0.35) * bh * 3.2, er = std::max(1.0, bh * (0.10 + 0.14 * h3));
+            if (ex < bx0) continue;
+            for (int Y = (int)(ey - er * 3); Y <= (int)(ey + er * 3); Y++) for (int X = (int)(ex - er * 3); X <= (int)(ex + er * 3); X++) {
+                if (X < 0 || Y < 0 || X >= W || Y >= H) continue; double dd = std::hypot(X + 0.5 - ex, Y + 0.5 - ey) / er;
+                if (dd < 3) { double k = std::exp(-dd * dd * 0.7) * (0.55 + 0.45 * h3); AddPx(bits[(size_t)Y * W + X], (float)(255 * k), (float)(150 * k), (float)(40 * k)); } }
+        }
+    }
+    // the words: "Loading" above the bar's left end, the share done above its right end
+    int fh = std::max(14, (int)(bh * 1.9)), uu = std::max(1, H / 700);
+    HFONT ft = MakeFont(LabelFace(), fh, true);
+    SelectObject(dc, ft); SIZE sz; GetTextExtentPoint32A(dc, "Loading", 7, &sz);
+    RECT lr = {(LONG)bx0, (LONG)(by - rad - bh * 0.6 - fh * 1.25), (LONG)bx0 + sz.cx + fh, (LONG)(by - rad - bh * 0.6)};
+    GoldText("Loading", lr, ft, false, uu); DeleteObject(ft);
+    char pc[16]; sprintf(pc, "%d%%", (int)lround(f * 100));
+    HFONT fp = MakeFont("Georgia", (int)(fh * 0.8), true); SelectObject(dc, fp); GetTextExtentPoint32A(dc, pc, (int)strlen(pc), &sz);
+    RECT pr = {(LONG)(bx0 + bw) - sz.cx - fh / 2, lr.top, (LONG)(bx0 + bw), lr.bottom};
+    GoldText(pc, pr, fp, false, uu); DeleteObject(fp);
+    {   // the revision, as on the title screen
+        int rh = std::max(12, H / 42), u2 = std::max(1, H / 900);
+        HFONT fr2 = MakeFont("Georgia", rh, true);
+        RECT rr = {W - rh * 14, H - rh * 2, W - rh, H - rh / 2};
+        const char* v = strstr(g_marker, " v"); GoldText(std::string("MM6 DX9") + (v ? v : ""), rr, fr2, false, u2); DeleteObject(fr2);
     }
 }
 
@@ -2180,7 +2308,7 @@ void WideMenu_NoteGame(const uint16_t* f, int w, int h) {
     gameSnapLit = lit > 20; gameSnapAt = now;
 }
 
-static bool Wanted(int s) { return s == 900 || s == 901 || s == 1 || s == 2 || s == 21 || s == 104 || s == 11 || s == 12 || SplitScreen(s) || HouseScreen(s); }
+static bool Wanted(int s) { return s == 900 || s == 901 || s == 902 || s == 1 || s == 2 || s == 21 || s == 104 || s == 11 || s == 12 || SplitScreen(s) || HouseScreen(s); }
 // 8.17: MM6 shows the game view for a frame or two between a house's pages and when it opens one (its screen 0 while
 //  the house is still up): the last redrawn picture stays for up to 0.25 s instead of the world flashing through
 bool WideMenu_Hold() {
@@ -2286,6 +2414,14 @@ const uint32_t* WideMenu_Frame(int W, int H, const uint16_t* fr) {
         shownAt = GetTickCount(); shownScreen = s; lastKey = ~0ull;
         return bits;
     }
+    if (s == 902) {                                          // (9.48: the loading screen, drawn anew at every step MM6 shows)
+        DrawLD(W, H, fr);
+        GdiFlush(); for (size_t i = 0, n = (size_t)W * H; i < n; i++) bits[i] |= 0xFF000000u;
+        lastKey = ~0ull; lastW = W; lastH = H;
+        static int said = 0; if (!said) { said = 1; Diag("Wide menus: MM6's loading screen drawn for the window (%dx%d) - its picture wide, a fire load bar, the revision", W, H); }
+        shownAt = GetTickCount(); shownScreen = s;
+        return bits;
+    }
     if (s == 900 || s == 901) {                              // (8.66: the title / new game screen for the window)
         uint64_t key = (uint64_t)(HoverTT() + 2) | (uint64_t)W << 8 | (uint64_t)H << 24 | (uint64_t)s << 40 | (s == 901 && stH ? (uint64_t)(int)StoryScroll() << 44 : 0);
         if (key != lastKey || s != shownScreen || W != lastW || H != lastH || fr) {   /* (9.45: MM6's own picture is used now - follow it) */
@@ -2326,6 +2462,7 @@ bool WideMenu_Map(POINT c, double& mx, double& my) {
     InterlockedExchange(&hoverX, c.x); InterlockedExchange(&hoverY, c.y);
     int fx, fy; Mm6FreeSpot(fx, fy);
     mx = fx; my = fy;
+    if (shownScreen == 902) return true;                  // (9.48: loading - nothing to click)
     if (shownScreen == 900 || shownScreen == 901) {      // (8.66: a new button - MM6's own under it; elsewhere a spot with none)
         int i = HoverTT(); if (i >= 0) { mx = (ttlB[i].src.left + ttlB[i].src.right) / 2; my = (ttlB[i].src.top + ttlB[i].src.bottom) / 2; } else { mx = 320; my = 300; }
         return true;
