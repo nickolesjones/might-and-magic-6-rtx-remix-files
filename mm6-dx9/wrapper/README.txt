@@ -1,4 +1,4 @@
-MM6 DX9 v9.14 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v9.15 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -5380,6 +5380,15 @@ BUILDING FROM SOURCE
     src/forward.cpp    pass-through of ddraw.dll's internal exports
     lua/MM6DX9Bridge.lua  MMExtension script for the Graphics tab
     launcher/       launch.exe (embeds bin/ddraw.dll and the bridge script)
+==== v9.15 - MM6 DX9's own patch, part 14: monsters' Paralyze, Finger of Death experience ====
+- Monsters' Paralyze works now. MM6 had two gaps: a monster "casting" Paralyze did nothing at all (its spell switch
+  sent spell 86 nowhere), and the spell's bolt only knew what to do when it hit a monster. Now a monster fires it
+  like its other bolt spells, and a character it hits gets MM6's own paralyze effect (the one monsters with a
+  paralyzing touch use, with its own chance to resist). MM6.ini [Settings] FixParalyze = 0: as MM6 had it.
+- Finger of Death kills give experience. Its kill called MM6's monster death directly and skipped the experience
+  every other kill gives; now the same experience (the monster's Monsters.txt value, shared out as MM6 does) is given
+  first. FixFingerOfDeath = 0: as MM6 had it.
+
 ==== v9.14 - MM6 DX9's own patch, part 13: the Quick Spell key's spell point check ====
 - The Quick Spell key checked spell points against the wrong school for the last spell of every school (Incinerate,
   Starburst, Lloyd's Beacon, Mass Distortion, Resurrection, Telekinesis, Power Cure, Divine Intervention, Dark

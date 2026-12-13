@@ -663,6 +663,83 @@ static bool FixQuickSpell() {
     if (IsBadReadPtr((void*)0x42B18D, 25) || memcmp((void*)0x42B18D, want, 23) || *(uint16_t*)0x42B1A4 != 0x840F) return false;
     return JmpAt(0x42B18D, (void*)MM6DX9_QuickSpellStub, 8);
 }
+//  FixParalyze (default 1): Paralyze did nothing when cast by monsters. Two holes in MM6.exe: a monster's spell switch
+//  (0x43EC4A, table 0x43F9F0) sends spell 86 to "do nothing", and when the spell's object (8080) hits a character,
+//  MM6 only knows what to do with it against a monster (0x45D7A2). Now a monster casts it as the projectile every other
+//  bolt spell is (the case spell 4 uses), and a character it hits gets MM6's own monster-paralyze effect (DoBadThing
+//  0x480010, thing 12 - with its own chance to resist).
+extern "C" void MM6DX9_ParaStub();
+asm(".globl _MM6DX9_ParaStub\n"
+    "_MM6DX9_ParaStub:\n"
+    "  cmpl $4, %edx\n"                      // (a character hit)
+    "  jne 1f\n"
+    "  cmpw $0x1F90, %cx\n"                  // (by Paralyze)
+    "  jne 1f\n"
+    "  pushal\n"
+    "  movl %edi, %eax\n"
+    "  sarl $3, %eax\n"
+    "  cmpl $3, %eax\n"
+    "  ja 2f\n"
+    "  movl 0x944C68(,%eax,4), %ecx\n"
+    "  testl %ecx, %ecx\n"
+    "  jz 2f\n"
+    "  pushl $12\n"
+    "  movl $0x480010, %eax\n"
+    "  call *%eax\n"
+    "2:\n"
+    "  popal\n"
+    "1:\n"
+    "  movl $1, 0x1C(%esp)\n"                // (MM6's own instructions)
+    "  cmpl $3, %edx\n"
+    "  jne 3f\n"
+    "  pushl $0x45D7B3\n"
+    "  ret\n"
+    "3:\n"
+    "  pushl $0x45C760\n"
+    "  ret\n");
+static bool FixParalyze() {
+    if (!Ini("FixParalyze", 1)) return false;
+    const uint8_t want[17] = {0x83, 0xFA, 0x03, 0xC7, 0x44, 0x24, 0x1C, 0x01, 0x00, 0x00, 0x00, 0x0F, 0x85, 0xAD, 0xEF, 0xFF, 0xFF};
+    if (IsBadReadPtr((void*)0x45D7A2, 17) || memcmp((void*)0x45D7A2, want, 17) || *(uint16_t*)0x45D797 != 0x1F90) return false;
+    uint8_t* tab = (uint8_t*)0x43F9F0;                                    // (index spell - 2)
+    if (tab[84] != 11 || tab[2] != 1 || *(uint32_t*)(0x43F9C0 + 4) != 0x43ECD8) return false;
+    if (*(uint32_t*)0x48199B != 0x00A0C481) return false;                 // (DoBadThing ends add esp,0xA0 / ret 4)
+    const uint8_t one = 1;
+    return Patch((uintptr_t)(tab + 84), &one, 1) && JmpAt(0x45D7A2, (void*)MM6DX9_ParaStub, 5);
+}
+//  FixFingerOfDeath (default 1): a monster killed by Finger of Death gave no experience. Its kill (0x45D659) calls
+//  MM6's monster death (0x403050) directly, skipping the experience every other kill gets (0x431A7D: the monster's
+//  Monsters.txt experience, 0x56C1C0 + 0x48 per kind, given by AddKillExp 0x421520). Now, when a character's Finger of
+//  Death kills, that experience is given first, the same way.
+extern "C" void MM6DX9_FodStub();
+asm(".globl _MM6DX9_FodStub\n"
+    "_MM6DX9_FodStub:\n"
+    "  movl 0x4C(%esi), %eax\n"              // (who cast it)
+    "  andl $7, %eax\n"
+    "  cmpl $4, %eax\n"
+    "  jne 1f\n"
+    "  pushl %edi\n"
+    "  imull $0x224, %edi, %eax\n"
+    "  movzbl 0x56F4AC(%eax), %eax\n"        // (the monster's kind, +0x34)
+    "  leal (%eax,%eax,8), %eax\n"
+    "  movl 0x56C1C0(,%eax,8), %ecx\n"
+    "  movl $0x421520, %eax\n"
+    "  call *%eax\n"
+    "  popl %edi\n"
+    "1:\n"
+    "  movl %edi, %ecx\n"                    // (MM6's own: the monster dies)
+    "  movl $0x403050, %eax\n"
+    "  call *%eax\n"
+    "  pushl $0x45D6B0\n"
+    "  ret\n");
+static bool FixFingerOfDeath() {
+    if (!Ini("FixFingerOfDeath", 1)) return false;
+    const uint8_t want[9] = {0x8B, 0xCF, 0xE8, 0xF0, 0x59, 0xFA, 0xFF, 0xEB, 0x4E};
+    const uint8_t exp[9] = {0x8A, 0x46, 0x34, 0x8D, 0x04, 0xC0, 0x8B, 0x0C, 0xC5};   // (0x431A7F: MM6's own lookup)
+    if (IsBadReadPtr((void*)0x45D659, 9) || memcmp((void*)0x45D659, want, 9) || memcmp((void*)0x431A7F, exp, 9) ||
+        *(uint32_t*)0x431A88 != 0x0056C1C0) return false;
+    return JmpAt(0x45D659, (void*)MM6DX9_FodStub, 7);
+}
 BOOL WINAPI DllMain(HINSTANCE, DWORD why, LPVOID) {
     if (why == DLL_PROCESS_ATTACH) {
         volatile const char* keep = MARK; (void)keep;
@@ -682,6 +759,8 @@ BOOL WINAPI DllMain(HINSTANCE, DWORD why, LPVOID) {
         Log(FixInactiveAttack() ? "fix: a recovering character can't attack - the next ready one does (FixInactivePlayersActing)" : "fix: attack key left as MM6 has it");
         Log(FixScrolls() ? "fix: a recovering character can't read scrolls (FixInfiniteScrolls)" : "fix: scrolls left as MM6 has them");
         Log(FixQuickSpell() ? "fix: the Quick Spell key checks the spell's own school (FixQuickSpellCost)" : "fix: Quick Spell check left as MM6 has it");
+        Log(FixParalyze() ? "fix: monsters' Paralyze works on the party (FixParalyze)" : "fix: monsters' Paralyze left as MM6 has it");
+        Log(FixFingerOfDeath() ? "fix: Finger of Death kills give experience (FixFingerOfDeath)" : "fix: Finger of Death left as MM6 has it");
         if (!FixSpellCosts()) Log("fix: spell costs left as MM6.exe has them");
         Log(HookStrafe() ? "AlwaysStrafe: left / right step sideways, Ctrl turns" : "AlwaysStrafe: off (or MM6's key handler not as expected)");
         if (HookAfterLoad()) Log("MM6.exe 1.2 as expected - ExeMods loaded right after this patch");
