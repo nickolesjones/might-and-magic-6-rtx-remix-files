@@ -1,4 +1,4 @@
-MM6 DX9 v9.52 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v9.53 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -5380,6 +5380,13 @@ BUILDING FROM SOURCE
     src/forward.cpp    pass-through of ddraw.dll's internal exports
     lua/MM6DX9Bridge.lua  MMExtension script for the Graphics tab
     launcher/       launch.exe (embeds bin/ddraw.dll and the bridge script)
+==== v9.53 - the new title picture always shows ====
+- v9.52 looked for the picture only as a file (MM6_DX9_Assets\Menus\Title.png or MM6_DX9_Title.png); when it was
+  not there, or Windows' decoder would not read it, MM6's old title stayed. The picture and its makers now travel
+  inside ddraw.dll itself - nothing to copy. A file of yours still comes first (MM6_DX9_Title.png / .jpg / .bmp in
+  the game's folder); PNGs are read by MM6 DX9's own reader, other pictures by Windows'. The render log says which
+  picture is used and why another was not.
+
 ==== v9.52 - the new title picture comes with MM6 DX9; an ART CREDITS page ====
 - The title picture (MMGNEXT v5.0, for Alice - its own credit line cleaned off the ground, "MM6 Enhanced" and the
   build drawn there instead) is now part of MM6 DX9: MM6_DX9_Assets\Menus\Title.png, its makers in Title.txt

@@ -295,30 +295,79 @@ static void TtlBackdrop(int W, int H, const uint32_t* src, int sw, int sh, doubl
 //  own image decoder (WIC), any size; shown whole, filling the window's height.
 struct OwnTitle { std::vector<uint32_t> px; int w = 0, h = 0; bool tried = false; std::string from; };
 OwnTitle ownTtl;
+// a small PNG reader (8-bit RGB / RGBA, not interlaced) on zlib - the picture carried in ddraw.dll is such a PNG
+#include <zlib.h>
+static bool DecodePng(const uint8_t* d, size_t n, std::vector<uint32_t>& out, int& W, int& H) {
+    static const uint8_t sig[8] = {137, 80, 78, 71, 13, 10, 26, 10};
+    if (n < 33 || memcmp(d, sig, 8)) return false;
+    auto be = [](const uint8_t* p) { return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3]; };
+    size_t o = 8; int w = 0, h = 0, ct = -1, bd = 0, il = 0; std::vector<uint8_t> z;
+    while (o + 12 <= n) {
+        uint32_t len = be(d + o); const uint8_t* t = d + o + 4; if (o + 12 + len > n) return false;
+        if (!memcmp(t, "IHDR", 4) && len >= 13) { w = (int)be(t + 4); h = (int)be(t + 8); bd = t[12]; ct = t[13]; il = t[16]; }
+        else if (!memcmp(t, "IDAT", 4)) z.insert(z.end(), t + 4, t + 4 + len);
+        else if (!memcmp(t, "IEND", 4)) break;
+        o += 12 + len;
+    }
+    if (w <= 0 || h <= 0 || w > 8192 || h > 8192 || bd != 8 || il || (ct != 2 && ct != 6)) return false;
+    int bpp = ct == 6 ? 4 : 3; size_t stride = (size_t)w * bpp;
+    std::vector<uint8_t> raw((stride + 1) * h); uLongf rl = (uLongf)raw.size();
+    if (uncompress(raw.data(), &rl, z.data(), (uLong)z.size()) != Z_OK || rl != raw.size()) return false;
+    std::vector<uint8_t> prev(stride, 0), cur(stride); out.resize((size_t)w * h);
+    for (int y = 0; y < h; y++) {
+        const uint8_t* r = &raw[(size_t)y * (stride + 1)]; int f = r[0]; r++;
+        for (size_t i = 0; i < stride; i++) {
+            int a = i >= (size_t)bpp ? cur[i - bpp] : 0, b = prev[i], c = i >= (size_t)bpp ? prev[i - bpp] : 0, v = r[i];
+            if (f == 1) v += a; else if (f == 2) v += b; else if (f == 3) v += (a + b) / 2;
+            else if (f == 4) { int p = a + b - c, pa = abs(p - a), pb = abs(p - b), pc = abs(p - c); v += (pa <= pb && pa <= pc) ? a : pb <= pc ? b : c; }
+            cur[i] = (uint8_t)v;
+        }
+        for (int x = 0; x < w; x++) { const uint8_t* q = &cur[(size_t)x * bpp]; out[(size_t)y * w + x] = 0xFF000000u | (uint32_t)q[0] << 16 | (uint32_t)q[1] << 8 | q[2]; }
+        prev.swap(cur);
+    }
+    W = w; H = h; return true;
+}
+static bool ResData(int id, const uint8_t*& p, size_t& n) {
+    HMODULE m = NULL; GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCSTR)&ResData, &m);
+    HRSRC r = m ? FindResourceA(m, MAKEINTRESOURCEA(id), MAKEINTRESOURCEA(10)) : NULL; HGLOBAL g = r ? LoadResource(m, r) : NULL;
+    if (!g) return false; p = (const uint8_t*)LockResource(g); n = SizeofResource(m, r); return p && n;
+}
+std::string ownTtlText;
 bool LoadOwnTitle() {
     if (ownTtl.tried) return !ownTtl.px.empty(); ownTtl.tried = true;
-    static int on = -1; if (on < 0) on = Ini("OwnTitlePicture", 1); if (!on) return false;
+    static int on = -1; if (on < 0) on = Ini("OwnTitlePicture", 1); if (!on) { Diag("Title screen: MM6's own (OwnTitlePicture = 0)"); return false; }
     const char* names[] = {"MM6_DX9_Title.png", "MM6_DX9_Title.jpg", "MM6_DX9_Title.jpeg", "MM6_DX9_Title.bmp", "MM6_DX9_Assets\\Menus\\Title.png", "MM6_DX9_Assets\\Menus\\Title.jpg"};
-    std::string path; for (auto n : names) { std::string p = ExeDirPath() + n; if (GetFileAttributesA(p.c_str()) != INVALID_FILE_ATTRIBUTES) { path = p; break; } }
-    if (path.empty()) return false;
-    HRESULT ci = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
-    IWICImagingFactory* fac = nullptr; IWICBitmapDecoder* dec = nullptr; IWICBitmapFrameDecode* fr = nullptr; IWICFormatConverter* cv = nullptr;
-    wchar_t wp[MAX_PATH * 2]; MultiByteToWideChar(CP_ACP, 0, path.c_str(), -1, wp, MAX_PATH * 2);
-    UINT w = 0, h = 0; bool ok = false;
-    if (SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory, NULL, CLSCTX_INPROC_SERVER, IID_IWICImagingFactory, (void**)&fac)) &&
-        SUCCEEDED(fac->CreateDecoderFromFilename(wp, NULL, GENERIC_READ, WICDecodeMetadataCacheOnDemand, &dec)) &&
-        SUCCEEDED(dec->GetFrame(0, &fr)) && SUCCEEDED(fac->CreateFormatConverter(&cv)) &&
-        SUCCEEDED(cv->Initialize(fr, GUID_WICPixelFormat32bppBGRA, WICBitmapDitherTypeNone, NULL, 0.0, WICBitmapPaletteTypeCustom)) &&
-        SUCCEEDED(cv->GetSize(&w, &h)) && w >= 64 && h >= 48 && w <= 8192 && h <= 8192) {
-        ownTtl.px.resize((size_t)w * h);
-        ok = SUCCEEDED(cv->CopyPixels(NULL, w * 4, w * h * 4, (BYTE*)ownTtl.px.data()));
-        for (auto& c : ownTtl.px) c |= 0xFF000000u;
+    for (auto nm : names) {
+        std::string path = ExeDirPath() + nm; if (GetFileAttributesA(path.c_str()) == INVALID_FILE_ATTRIBUTES) continue;
+        // first the PNG reader of MM6 DX9's own, then Windows' decoder (JPEG, BMP, other PNGs)
+        FILE* f = fopen(path.c_str(), "rb"); std::vector<uint8_t> d;
+        if (f) { fseek(f, 0, SEEK_END); long n = ftell(f); fseek(f, 0, SEEK_SET); if (n > 0 && n < (64 << 20)) { d.resize(n); if (fread(d.data(), 1, n, f) != (size_t)n) d.clear(); } fclose(f); }
+        if (!d.empty() && DecodePng(d.data(), d.size(), ownTtl.px, ownTtl.w, ownTtl.h)) { ownTtl.from = path; Diag("Title screen: %s (%dx%d)", path.c_str(), ownTtl.w, ownTtl.h); return true; }
+        HRESULT ci = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+        IWICImagingFactory* fac = nullptr; IWICBitmapDecoder* dec = nullptr; IWICBitmapFrameDecode* fr = nullptr; IWICFormatConverter* cv = nullptr;
+        wchar_t wp[MAX_PATH * 2]; MultiByteToWideChar(CP_ACP, 0, path.c_str(), -1, wp, MAX_PATH * 2);
+        UINT w = 0, h = 0; bool ok = false; HRESULT hr;
+        if (SUCCEEDED(hr = CoCreateInstance(CLSID_WICImagingFactory, NULL, CLSCTX_INPROC_SERVER, IID_IWICImagingFactory, (void**)&fac)) &&
+            SUCCEEDED(hr = fac->CreateDecoderFromFilename(wp, NULL, GENERIC_READ, WICDecodeMetadataCacheOnDemand, &dec)) &&
+            SUCCEEDED(hr = dec->GetFrame(0, &fr)) && SUCCEEDED(hr = fac->CreateFormatConverter(&cv)) &&
+            SUCCEEDED(hr = cv->Initialize(fr, GUID_WICPixelFormat32bppBGRA, WICBitmapDitherTypeNone, NULL, 0.0, WICBitmapPaletteTypeCustom)) &&
+            SUCCEEDED(hr = cv->GetSize(&w, &h)) && w >= 64 && h >= 48 && w <= 8192 && h <= 8192) {
+            ownTtl.px.resize((size_t)w * h);
+            ok = SUCCEEDED(hr = cv->CopyPixels(NULL, w * 4, w * h * 4, (BYTE*)ownTtl.px.data()));
+            for (auto& c : ownTtl.px) c |= 0xFF000000u;
+        }
+        if (cv) cv->Release(); if (fr) fr->Release(); if (dec) dec->Release(); if (fac) fac->Release();
+        if (SUCCEEDED(ci)) CoUninitialize();
+        if (ok) { ownTtl.w = (int)w; ownTtl.h = (int)h; ownTtl.from = path; Diag("Title screen: %s (%ux%u, Windows' decoder)", path.c_str(), w, h); return true; }
+        ownTtl.px.clear(); Diag("Title screen: %s could not be read (0x%08lX) - the next one is tried", path.c_str(), (unsigned long)hr);
     }
-    if (cv) cv->Release(); if (fr) fr->Release(); if (dec) dec->Release(); if (fac) fac->Release();
-    if (SUCCEEDED(ci)) CoUninitialize();
-    if (!ok) { ownTtl.px.clear(); Diag("Title screen: %s could not be read", path.c_str()); return false; }
-    ownTtl.w = (int)w; ownTtl.h = (int)h; ownTtl.from = path;
-    Diag("Title screen: the player's own picture %s (%ux%u)", path.c_str(), w, h); return true;
+    // 9.53: the picture carried inside ddraw.dll itself (resource 202, its makers 203) - nothing to copy
+    const uint8_t* p; size_t n;
+    if (ResData(202, p, n) && DecodePng(p, n, ownTtl.px, ownTtl.w, ownTtl.h)) {
+        ownTtl.from = "(in ddraw.dll)"; if (ResData(203, p, n)) ownTtlText.assign((const char*)p, n);
+        Diag("Title screen: MM6 DX9's title picture, carried in ddraw.dll (%dx%d)", ownTtl.w, ownTtl.h); return true;
+    }
+    Diag("Title screen: no title picture found or readable - MM6's own"); return false;
 }
 double ttlKx = 1, ttlKy = 1; double ttlCropT = 24, ttlCropB = 28;   // (9.49: an own picture is not cut)                                  // (9.46: window px per MM6 px, across and down)
 void TtlCompose(int W, int H, const uint32_t* src, int sw, int sh, int cl, int cr) {
@@ -665,8 +714,9 @@ std::vector<uint32_t> crBg; int crW = 0, crH = 0;
 std::vector<std::string> CreditLines() {
     std::vector<std::string> v;
     std::string tp = ownTtl.from; size_t dot = tp.find_last_of('.'); if (dot != std::string::npos) tp = tp.substr(0, dot) + ".txt";
-    FILE* f = fopen(tp.c_str(), "rb"); if (!f) f = fopen((ExeDirPath() + "MM6_DX9_Assets\\Menus\\Title.txt").c_str(), "rb");
+    FILE* f = ownTtl.from[0] == '(' ? nullptr : fopen(tp.c_str(), "rb"); if (!f && ownTtl.from[0] != '(') f = fopen((ExeDirPath() + "MM6_DX9_Assets\\Menus\\Title.txt").c_str(), "rb");
     if (f) { char ln[512]; while (fgets(ln, sizeof ln, f)) { std::string t = ln; while (!t.empty() && (t.back() == '\n' || t.back() == '\r')) t.pop_back(); v.push_back(t); } fclose(f); }
+    if (v.empty() && !ownTtlText.empty()) { size_t a = 0; while (a < ownTtlText.size()) { size_t b = ownTtlText.find('\n', a); if (b == std::string::npos) b = ownTtlText.size(); std::string t = ownTtlText.substr(a, b - a); while (!t.empty() && (t.back() == '\r' || t.back() == '\n')) t.pop_back(); v.push_back(t); a = b + 1; } }
     while (!v.empty() && v.back().empty()) v.pop_back();
     if (v.empty()) v = {"MMGNEXT v5.0", "for Alice"};
     return v;

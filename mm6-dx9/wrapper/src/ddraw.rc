@@ -1,2 +1,5 @@
 // 9.33: MM6 DX9's own patch, carried inside ddraw.dll (written as MM6DX9.dll when missing)
 201 RCDATA "../bin/MM6DX9.dll"
+// 9.53: the title picture and its makers, carried inside ddraw.dll (no file to copy)
+202 RCDATA "../assets/MM6_DX9_Assets/Menus/Title.png"
+203 RCDATA "../assets/MM6_DX9_Assets/Menus/Title.txt"
