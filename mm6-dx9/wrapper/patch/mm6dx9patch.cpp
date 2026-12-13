@@ -971,6 +971,48 @@ static bool FixTownPortalPause() {
     if (memcmp((void*)0x42E5E3, pk, 7)) return false;
     return JmpAt(0x42F138, (void*)MM6DX9_TpOpenStub, 5) && JmpAt(0x4190D0, (void*)MM6DX9_WinCloseStub, 6) && JmpAt(0x42E5E3, (void*)MM6DX9_TpPickStub, 7);
 }
+//  FixDualWeaponsRecovery (default 1): a character with a weapon in the second hand recovered much slower than with one
+//  weapon - MM6's attack delay (0x481A80) takes the slower of the two weapons, and then (0x481C6A) also adds the
+//  second-hand item's recovery as if it were a shield's, which it only zeroes or halves for a shield (0x481C79: jne
+//  past that). Now a second-hand weapon adds nothing there (it goes to MM6's own "xor ebp,ebp" at 0x481C80) - the
+//  delay is the slower weapon's, as dual wielding was meant to work. Shields are unchanged.
+static bool FixDualWield() {
+    if (!Ini("FixDualWeaponsRecovery", 1)) return false;
+    const uint8_t want[11] = {0x80, 0xB8, 0x28, 0x0C, 0x56, 0x00, 0x04, 0x75, 0x17, 0xF6, 0xC1};
+    const uint8_t zero[4] = {0x33, 0xED, 0xEB, 0x0E};
+    if (IsBadReadPtr((void*)0x481C72, 11) || memcmp((void*)0x481C72, want, 11) || memcmp((void*)0x481C80, zero, 4)) return false;
+    const uint8_t rel = 0x05;
+    return Patch(0x481C7A, &rel, 1);
+}
+
+//  FixWeaponNPCDelay (default 1): the Armsmaster (+2) and Weaponsmaster (+3) followers raise weapon skills (MM6's own
+//  0x483930 adds them), but the attack delay (0x481E1B) took the weapon skill without them, so they didn't speed up
+//  attacks. Now the same bonus is added there.
+extern "C" int MM6DX9_WeaponNPC(int skill) {
+    typedef int (__attribute__((thiscall)) *HasNPC_t)(int);
+    if (((HasNPC_t)0x467F30)(0xF)) skill += 2;
+    if (((HasNPC_t)0x467F30)(0x10)) skill += 3;
+    return skill;
+}
+extern "C" void MM6DX9_WeaponNPCStub();
+asm(".globl _MM6DX9_WeaponNPCStub\n"
+    "_MM6DX9_WeaponNPCStub:\n"
+    "  andl $0x3F, %eax\n"
+    "  pushl %ecx\n  pushl %edx\n"
+    "  pushl %eax\n"
+    "  call _MM6DX9_WeaponNPC\n"
+    "  addl $4, %esp\n"
+    "  popl %edx\n  popl %ecx\n"
+    "  movl %eax, %edi\n"                    // (MM6's own: the skill into edi)
+    "  pushl $0x481E26\n"
+    "  ret\n");
+static bool FixWeaponNPCDelay() {
+    if (!Ini("FixWeaponNPCDelay", 1)) return false;
+    const uint8_t want[7] = {0x83, 0xE0, 0x3F, 0x8B, 0xF8, 0xEB, 0x04};
+    const uint8_t npc[10] = {0xB9, 0x0F, 0x00, 0x00, 0x00, 0x89, 0x5C, 0x24, 0x10, 0x33};
+    if (IsBadReadPtr((void*)0x481E1B, 7) || memcmp((void*)0x481E1B, want, 7) || memcmp((void*)0x483939, npc, 10)) return false;
+    return JmpAt(0x481E1B, (void*)MM6DX9_WeaponNPCStub, 5);
+}
 BOOL WINAPI DllMain(HINSTANCE, DWORD why, LPVOID) {
     if (why == DLL_PROCESS_ATTACH) {
         volatile const char* keep = MARK; (void)keep;
@@ -998,6 +1040,8 @@ BOOL WINAPI DllMain(HINSTANCE, DWORD why, LPVOID) {
         Log(FixHitSwitch() ? "fix: a hit with no recovery doesn't move the selection (FixHitSwitch)" : "fix: hit selection left as MM6 has it");
         Log(FixSmackVolume() ? "fix: videos play at the Sound volume (FixSmackVolume)" : "fix: video volume left as MM6 has it (or smackw32.dll not loaded yet)");
         Log(FixTownPortalPause() ? "fix: the game is paused while the Town Portal list is open (FixTownPortalPause)" : "fix: Town Portal pause left as MM6 has it");
+        Log(FixDualWield() ? "fix: a second-hand weapon doesn't add its recovery again (FixDualWeaponsRecovery)" : "fix: dual wielding left as MM6 has it");
+        Log(FixWeaponNPCDelay() ? "fix: Armsmaster / Weaponsmaster speed up attacks (FixWeaponNPCDelay)" : "fix: weapon NPCs and attack delay left as MM6 has them");
         if (!FixSpellCosts()) Log("fix: spell costs left as MM6.exe has them");
         Log(HookStrafe() ? "AlwaysStrafe: left / right step sideways, Ctrl turns" : "AlwaysStrafe: off (or MM6's key handler not as expected)");
         if (HookAfterLoad()) Log("MM6.exe 1.2 as expected - ExeMods loaded right after this patch");

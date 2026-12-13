@@ -1,4 +1,4 @@
-MM6 DX9 v9.20 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v9.21 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -5380,6 +5380,14 @@ BUILDING FROM SOURCE
     src/forward.cpp    pass-through of ddraw.dll's internal exports
     lua/MM6DX9Bridge.lua  MMExtension script for the Graphics tab
     launcher/       launch.exe (embeds bin/ddraw.dll and the bridge script)
+==== v9.21 - MM6 DX9's own patch, part 20: dual wielding, Armsmaster / Weaponsmaster ====
+- Dual wielding works: a weapon in the second hand no longer slows the character down twice. MM6 took the slower of
+  the two weapons and then added the second weapon's recovery again on top, as if it were a shield, so two weapons
+  were much slower than one. Now the slower weapon's recovery is the recovery. Shields are unchanged. MM6.ini
+  [Settings] FixDualWeaponsRecovery = 0: as MM6 had it.
+- The Armsmaster (+2) and Weaponsmaster (+3) followers now speed up attacks too - MM6 added their bonus to weapon
+  skill everywhere except the attack delay, which read the bare skill. FixWeaponNPCDelay = 0: as MM6 had it.
+
 ==== v9.20 - MM6 DX9's own patch, part 19: the game pauses for the Town Portal list ====
 - The game is paused while the Town Portal town list is open - MM6 let monsters keep attacking while you chose.
   It resumes when a town is picked or the list is closed. MM6.ini [Settings] FixTownPortalPause = 0: as MM6 had it.
