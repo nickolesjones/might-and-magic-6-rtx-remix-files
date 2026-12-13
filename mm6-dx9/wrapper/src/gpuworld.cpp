@@ -4404,6 +4404,8 @@ static Tex* SpriteTexNamed(const std::string& nameIn, int pal) {
         if (t->ok) { if (orig && sz >= 32 && Get<int16_t>(r + 16) > 0) { t->uw = Get<int16_t>(r + 16); t->uh = Get<int16_t>(r + 18); }
                      else { auto hk = hdSprites.find(name); float f = hk != hdSprites.end() ? hk->second : 1.0f; t->uw = std::max(1, (int)(im.w * f + 0.5f)); t->uh = std::max(1, (int)(im.h * f + 0.5f)); } }
     } else if (orig && wl::DecodeSprite(r, sz, palLod, im, pal)) { t = Upload(key, im); if (t->ok) { t->uw = im.w; t->uh = im.h; } }
+    else if (FindBitmapHD(name, hr, hs) && wl::DecodeBitmap(hr, hs, im, true)) {        // (9.04: MM6 DX9's own pictures - colour 0 see-through,
+        t = Upload(key, im); if (t->ok) { t->uw = std::max(1, im.w / 2); t->uh = std::max(1, im.h / 2); } }   //  drawn at half their pixels: HD)
     else t = &texCache[key];
     return t->ok ? t : nullptr;
 }

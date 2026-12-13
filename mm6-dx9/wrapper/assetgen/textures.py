@@ -114,11 +114,34 @@ TEX = {
 }
 
 
-def bitmap_record(name, rgb):
+def flame(i, w=64, h=128):
+    # a torch flame, frame i of 10: a flickering tongue - white-yellow at its root, orange, red at its edges;
+    #  returns (rgb, mask) - mask False = see-through (colour 0 in the picture)
+    r = np.random.default_rng(100 + i)
+    y, x = np.mgrid[0:h, 0:w].astype(float)
+    t = 1 - y / h                                                      # 0 bottom .. 1 top
+    sway = 4 * np.sin(t * 5 + i * 0.63) * t + 3 * np.sin(t * 11 + i * 1.7) * t * t
+    width = (w * 0.30) * np.sin(np.pi * np.clip(t * 1.05, 0, 1)) ** 0.8 * (1 - t) ** 0.35 + 1
+    nz = noise(w, 4, 200 + i, 3); nz = np.array(Image.fromarray((nz * 255).astype(np.uint8)).resize((w, h))) / 255.0
+    d = np.abs(x - w / 2 - sway) / width + (nz - 0.5) * 0.5 * t
+    heat = np.clip(1 - d, 0, 1) * np.clip(1.15 - t * 0.9, 0, 1)
+    rgb = np.zeros((h, w, 3))
+    rgb[..., 0] = np.clip(140 + 160 * heat, 0, 255); rgb[..., 1] = np.clip(255 * heat ** 1.3 + 30 * heat, 0, 255); rgb[..., 2] = np.clip(255 * heat ** 4, 0, 255)
+    mask = (d < 1) & (t > 0.03) & (heat > 0.08)
+    return rgb, mask
+
+
+def bitmap_record(name, rgb, mask=None):
     img = Image.fromarray(np.clip(rgb, 0, 255).astype(np.uint8))
-    q = img.quantize(256, method=Image.MEDIANCUT, dither=Image.NONE)
-    pal = bytes(q.getpalette()[:768]).ljust(768, b"\0")
     w, h = img.size
+    if mask is not None:                                                  # colour 0 kept for see-through
+        q0 = img.quantize(255, method=Image.MEDIANCUT, dither=Image.NONE)
+        idx = np.array(q0).astype(np.uint8) + 1; idx[~mask] = 0
+        pal = (b"\0\0\0" + bytes(q0.getpalette()[:765])).ljust(768, b"\0")
+        q = Image.fromarray(idx, "P")
+    else:
+        q = img.quantize(256, method=Image.MEDIANCUT, dither=Image.NONE)
+        pal = bytes(q.getpalette()[:768]).ljust(768, b"\0")
     levels = [np.array(q)]
     for k in range(1, 4):                                        # MM6's three smaller copies after the picture
         levels.append(np.array(q.resize((max(1, w >> k), max(1, h >> k)), Image.NEAREST)))
@@ -149,9 +172,12 @@ if __name__ == "__main__":
     recs = {}; imgs = {}
     for n, fn in TEX.items():
         rgb = fn(); imgs[n] = rgb; recs[n] = bitmap_record(n, rgb)
+    for i in range(1, 11):                                                # the torch flames dx9tfl01 - 10 (MM6's torch01 - 10)
+        rgb, mask = flame(i); recs["dx9tfl%02d" % i] = bitmap_record("dx9tfl%02d" % i, rgb, mask)
+        if i <= 4: imgs["flame%d" % i] = rgb * mask[..., None]
     write_lod(os.path.join(OUT, "mm6dx9.bitmaps.lod"), recs)
     if "--preview" in sys.argv:
-        sheet = Image.new("RGB", (256 * 4, 256 * 2))
+        sheet = Image.new("RGB", (256 * 4, 256 * 3))
         for i, (n, rgb) in enumerate(imgs.items()):
             sheet.paste(Image.fromarray(np.clip(rgb, 0, 255).astype(np.uint8)).resize((256, 256)), ((i % 4) * 256, (i // 4) * 256))
         sheet.save(sys.argv[sys.argv.index("--preview") + 1])

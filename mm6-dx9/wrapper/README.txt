@@ -1,4 +1,4 @@
-MM6 DX9 v9.03 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v9.04 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -5380,6 +5380,13 @@ BUILDING FROM SOURCE
     src/forward.cpp    pass-through of ddraw.dll's internal exports
     lua/MM6DX9Bridge.lua  MMExtension script for the Graphics tab
     launcher/       launch.exe (embeds bin/ddraw.dll and the bridge script)
+==== v9.04 - MM6 DX9's own look, part 4: wall torches ====
+- The wall torches in dungeons and castles as MM6 DX9's own 3D models: an iron plate on the wall, a bracket with its
+  brace out to an iron ring, the torch's wooden handle leaning out a little and its pitch-soaked wrap - the bracket as
+  long as the torch stands off its wall (MM6's 0 - 40), turned to face out of the wall.
+- Their flames: ten flickering flame pictures of MM6 DX9's own (MM6 has none of a torch's flame alone), burning on
+  the wrap in step with MM6's torch animation. MM6's unlit torches keep their picture.
+
 ==== v9.03 - MM6 DX9's own look, part 3: ships, fountains, cook fires; own textures ====
 All made for MM6 DX9 (assetgen\objects.py, assetgen\textures.py) - free to share; MM6_DX9_Data\Objects and Textures.
 - The ships in the harbours: a three-masted sailing ship (round hull of dark planks, a deck, stern castle and cabin,

@@ -154,6 +154,18 @@ def fountain():
         rod(m, (c * 106, sn * 106, 120), (c * 110, sn * 110, 38), (6, 8), "WtrTyl", 6)
     return m
 
+def torch(arm):
+    # a wall torch: an iron plate on the wall (arm units behind the torch), a bracket out to a ring holding the torch,
+    #  its handle of wood and a pitch-soaked wrap at the top (the flame: MM6 DX9's own flame pictures dx9tfl01 - 10)
+    m = Model(); a = max(arm, 10)
+    box(m, -a - 1, -8, 22, -a + 3, 8, 62, "dx9iron")                                 # the wall plate
+    rod(m, (-a + 3, 0, 44), (0, 0, 44), 2.6, "dx9iron", 6)                            # the arm
+    rod(m, (-a + 3, 0, 26), (-a * 0.35, 0, 43), 2.2, "dx9iron", 6)                    # its brace
+    turned(m, 0, 0, [(7.5, 38), (8.5, 42), (8.5, 47), (7.5, 50)], 10, "dx9iron")         # the ring
+    rod(m, (1.5, 0, 12), (-1.0, 0, 64), (3.2, 4.8), "dx9wood", 8)                     # the handle, leaning out a little
+    turned(m, -1.2, 0, [(4.6, 58), (6.4, 61), (6.8, 68), (5.6, 72), (3.5, 74)], 8, "dx9iron", None, "dx9iron")   # the wrap
+    return m
+
 TEX = ('{CEDFNCDK = {128, 128}, WOOD012 = {128, 128}, Bemdk1 = {128, 128}, Cedsqrdk = {128, 128}, dx9hull = {256, 256}, dx9deck = {256, 256}, '
        'dx9sail = {256, 256}, dx9flag = {180, 90}, dx9iron = {64, 64}, dx9stone = {96, 96}, dx9marbl = {128, 128}, dx9wood = {128, 128}, WtrTyl = {128, 128}}')
 
@@ -171,3 +183,7 @@ if __name__ == "__main__":
     write("Ship", [ship()])
     write("CookFire", [cookfire()], '\n flameFrames = {from = "ckfyr", to = "cmpfyr", count = 6, scale = 0.8},')
     write("Fountain", [fountain()], '\n flow = {bmps = {WtrTyl = true}, speed = 40},')
+    arms = ",\n".join("   [%d] = {%s}" % (arm, torch(arm).lua()) for arm in [0] + list(range(10, 42, 2)))
+    with open(os.path.join(OUT, "MM6DX9_Torch3DData.lua"), "w") as f:
+        f.write("-- MM6 DX9's own model (assetgen/objects.py) - free to share\nreturn {\n textures = %s,\n flameFrames = {from = \"torch\", to = \"dx9tfl\", count = 11, scale = 1},\n lods = {full = {arms = {\n%s\n }}}\n}\n" % (TEX, arms))
+    print("Torch", 17, "arms")
