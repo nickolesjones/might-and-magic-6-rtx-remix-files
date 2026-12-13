@@ -1,4 +1,4 @@
-MM6 DX9 v9.54 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v9.55 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -5380,6 +5380,16 @@ BUILDING FROM SOURCE
     src/forward.cpp    pass-through of ddraw.dll's internal exports
     lua/MM6DX9Bridge.lua  MMExtension script for the Graphics tab
     launcher/       launch.exe (embeds bin/ddraw.dll and the bridge script)
+==== v9.55 - controller movement like a modern game: any direction, any speed ====
+- The left stick used to press MM6's arrow keys: four directions (eight with two together), always full speed, on
+  or off - moving felt like pressing keys, not like moving the camera through the world. Now, in the game view, the
+  stick moves the party in exactly the direction it points, relative to where you look, at the speed of how far it is
+  pushed (a little: a slow walk; all the way: MM6's full walk or run). Strafing and diagonals are as smooth as forward.
+  How: the stick holds only "forward" so MM6 moves and keeps its own walking / running, collisions, stairs, water,
+  flying; MM6 DX9's patch then turns and scales that movement to the stick on MM6's own thread, outdoors and indoors
+  (backwards at MM6's own backward rate, sideways at its half speed). Keyboard movement is unchanged.
+  [Display] AnalogMove = 0 in MM6_DX9.ini: the stick presses the arrow keys as before.
+
 ==== v9.54 - the title picture fills the screen and is sharper; the black line gone; more of GrayFace's patch ====
 - Title picture: made for a 16:9 screen at 2560x1440 - it fills the whole window, no blurred bars at the sides (a
   little of its sky and ground left out, drawn a little wider). It is enlarged from its 640x480 original with a

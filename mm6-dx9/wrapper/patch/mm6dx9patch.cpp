@@ -19,8 +19,9 @@
 #include <cstdarg>
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 
-#define PATCH_VERSION 954                                         // (9.30: told in the log and to ddraw.dll - an old copy shows up)
+#define PATCH_VERSION 955                                         // (9.30: told in the log and to ddraw.dll - an old copy shows up)
 static const char* MARK = "MM6DX9-OWNPATCH 1";   // (9.00: music, archives, strafing)   // (launch.exe tells this DLL from GrayFace's by this text)
 
 static std::string Dir() {
@@ -1882,6 +1883,65 @@ static int FixBlackPotion() {
     return n;
 }
 
+
+// 9.55: analog movement from the controller (ddraw.dll's MM6DX9_PadMoveF / R / On: the left stick, forward and right,
+//  -1..1). While the stick is used MM6 is given only "forward" (walking or running as it would); here, after MM6's
+//  movement actions are summed (outdoors 0x465B14: x speed [esp+0x10], y speed in ebp, facing in ebx; indoors 0x4643FA:
+//  x in ebx, y in ebp, facing in edi), that forward speed is turned to the stick's direction and scaled by how far it
+//  is pushed - any direction, any speed, as in a modern game. Backwards uses MM6's own backward rate (0x6296CC against
+//  0x6296C8), sideways its half speed.
+static volatile float* pmF = nullptr; static volatile float* pmR = nullptr; static volatile long* pmOn = nullptr; static bool pmTried = false;
+extern "C" void __cdecl MM6DX9_Analog(int* vx, int* vy, int dir) {
+    if (!pmTried) { pmTried = true; HMODULE d = GetModuleHandleA("ddraw.dll");
+        if (d) { pmF = (volatile float*)GetProcAddress(d, "MM6DX9_PadMoveF"); pmR = (volatile float*)GetProcAddress(d, "MM6DX9_PadMoveR"); pmOn = (volatile long*)GetProcAddress(d, "MM6DX9_PadMoveOn"); } }
+    if (!pmF || !pmR || !pmOn || !*pmOn) return;
+    double x = *vx, y = *vy, mag = sqrt(x * x + y * y);
+    if (mag < 1) return;                                      // (MM6 did not move - blocked, or no forward)
+    float f = *pmF, r = *pmR;
+    float fc8 = *(volatile float*)0x6296C8, fcc = *(volatile float*)0x6296CC;
+    double back = (fc8 > 0 && fcc > 0) ? fcc / fc8 : 1.0;
+    double lf = f >= 0 ? f * mag : f * mag * back;           // along the facing
+    double ll = -r * mag * 0.5;                               // to the left (MM6 strafes at half speed)
+    double a = (dir & 2047) * 3.14159265358979 / 1024, c = cos(a), s = sin(a);
+    *vx = (int)lround(lf * c - ll * s); *vy = (int)lround(lf * s + ll * c);
+}
+extern "C" void MM6DX9_AnalogOut(); extern "C" void MM6DX9_AnalogIn();
+asm(".globl _MM6DX9_AnalogOut\n"
+    "_MM6DX9_AnalogOut:\n"            // outdoors at 0x465B14
+    "  pushal\n"
+    "  leal 8(%esp),%ecx\n"          // (the saved ebp: y)
+    "  leal 0x30(%esp),%eax\n"       // ([esp+0x10] of MM6: x)
+    "  pushl %ebx\n  pushl %ecx\n  pushl %eax\n"
+    "  call _MM6DX9_Analog\n"
+    "  addl $12,%esp\n"
+    "  popal\n"
+    "  movl %ebp,0x14(%esp)\n"
+    "  movl 0x1c(%esp),%esi\n  movl 0x34(%esp),%eax\n"   // (MM6's own 8 bytes)
+    "  pushl $0x465B1C\n  ret\n"
+    ".globl _MM6DX9_AnalogIn\n"
+    "_MM6DX9_AnalogIn:\n"             // indoors at 0x4643FA
+    "  pushal\n"
+    "  leal 16(%esp),%eax\n"         // (the saved ebx: x)
+    "  leal 8(%esp),%ecx\n"          // (the saved ebp: y)
+    "  pushl %edi\n  pushl %ecx\n  pushl %eax\n"
+    "  call _MM6DX9_Analog\n"
+    "  addl $12,%esp\n"
+    "  popal\n"
+    "  movl %ebx,0x18(%esp)\n  movl %ebp,0x1c(%esp)\n"
+    "  movl 0x2c(%esp),%eax\n  movl %edi,0x908CA4\n"     // (MM6's own 10 bytes)
+    "  pushl $0x464404\n  ret\n");
+static int FixAnalogMove() {
+    int n = 0;
+    const uint8_t wo[8] = {0x8B, 0x74, 0x24, 0x1C, 0x8B, 0x44, 0x24, 0x34};
+    if (!IsBadReadPtr((void*)0x465B14, 8) && !memcmp((void*)0x465B14, wo, 8) && JmpAt(0x465B14, (void*)MM6DX9_AnalogOut, 8)) n++;
+    const uint8_t wi[10] = {0x8B, 0x44, 0x24, 0x2C, 0x89, 0x3D, 0xA4, 0x8C, 0x90, 0x00};
+    if (!IsBadReadPtr((void*)0x4643FA, 10) && !memcmp((void*)0x4643FA, wi, 10)) {
+        uint8_t b[10] = {0xE9, 0, 0, 0, 0, 0x90, 0x90, 0x90, 0x90, 0x90}; *(int32_t*)(b + 1) = (int32_t)((uintptr_t)MM6DX9_AnalogIn - (0x4643FA + 5));
+        if (Patch(0x4643FA, b, 10)) n++;
+    }
+    return n;
+}
+
 BOOL WINAPI DllMain(HINSTANCE, DWORD why, LPVOID) {
     if (why == DLL_PROCESS_ATTACH) {
         volatile const char* keep = MARK; (void)keep;
@@ -1895,6 +1955,7 @@ BOOL WINAPI DllMain(HINSTANCE, DWORD why, LPVOID) {
         Log(FixSFT() ? "fix: sprite animation frames each get their own time (FixSFT)" : "sprite animation timing as MM6 has it");
         Log(FixHouseAnimationRestart() ? "fix: a house's animation keeps playing when a topic is clicked (FixHouseAnimationRestart)" : "house animations restart on topics, as MM6 has it");
         Log("fix: a black potion already drunk is not used up - %d of 7 (FixBlackPotion)", FixBlackPotion());
+        Log("controller: analog movement in any direction at any speed - %d of 2 places (outdoors, indoors)", FixAnalogMove());
         Log(FixCheckFreeSpace() ? "saving checks the free disk space first (CheckFreeSpace)" : "saving without a disk space check (CheckFreeSpace = 0, or not as expected)");
         Log(HookEvtRunner() ? "MM6's map-script runner (0x43C7C0): a proper call in place for MMExtension" : "MM6's map-script runner (0x43C7C0) not as expected - left alone");
         Log(HookTimers() ? "MM6's clock taken - precise to the microsecond instead of 15.6 ms steps (double speed on F2 possible)" : "MM6's clock imports not as expected - no double speed");

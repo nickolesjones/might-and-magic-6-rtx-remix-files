@@ -241,6 +241,7 @@ static bool LoadXInput() {
     return false;
 }
 
+extern "C" { volatile float MM6DX9_PadMoveF = 0, MM6DX9_PadMoveR = 0; volatile long MM6DX9_PadMoveOn = 0; }
 static float Axis(SHORT v, float dz) {
     float f = v / 32767.0f; if (f < -1) f = -1;
     float a = fabsf(f);
@@ -287,6 +288,19 @@ void Pad_Poll() {
     in[PI_DLEFT] = b & XINPUT_GAMEPAD_DPAD_LEFT; in[PI_DRIGHT] = b & XINPUT_GAMEPAD_DPAD_RIGHT;
     in[PI_LSUP] = ly > 0.35f; in[PI_LSDOWN] = ly < -0.35f;
     in[PI_LSLEFT] = lx < -0.35f; in[PI_LSRIGHT] = lx > 0.35f;
+    {   // 9.55: analog movement - in the game view the left stick moves the party in any direction at any speed, as
+        //  in a modern game, instead of pressing MM6's arrow keys (four directions, always full speed). The stick only
+        //  holds the forward binding (so MM6 moves at all, walking or running as it would); MM6 DX9's patch then turns
+        //  and scales that movement to the stick (MM6DX9_PadMove*, read on MM6's own thread). [Display] AnalogMove = 0: keys.
+        bool gameView = !Menu_IsOpen() && !IsBadReadPtr((const void*)0x5F811C, 4) && *(const int32_t*)0x5F811C == -1 && *(const int32_t*)0x4BCDD8 == 0;
+        float m = sqrtf(lx * lx + ly * ly);
+        if (DxIni("AnalogMove", 1) && gameView && m > 0.0f) {
+            bool go = m > 0.15f;
+            in[PI_LSUP] = go; in[PI_LSDOWN] = in[PI_LSLEFT] = in[PI_LSRIGHT] = false;
+            float k = m > 1 ? 1 / m : 1;
+            MM6DX9_PadMoveF = ly * k; MM6DX9_PadMoveR = lx * k; MM6DX9_PadMoveOn = go ? 1 : 0;
+        } else MM6DX9_PadMoveOn = 0;
+    }
     { bool any = lx != 0 || ly != 0 || rx != 0 || ry != 0; for (int i = 0; i < PI_COUNT && !any; i++) any = in[i]; if (any) PadUsed(); }
 
     if (Menu_IsOpen()) {
