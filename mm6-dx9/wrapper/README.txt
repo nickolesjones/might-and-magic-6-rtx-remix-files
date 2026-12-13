@@ -1,4 +1,4 @@
-MM6 DX9 v9.10 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v9.11 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -5380,6 +5380,27 @@ BUILDING FROM SOURCE
     src/forward.cpp    pass-through of ddraw.dll's internal exports
     lua/MM6DX9Bridge.lua  MMExtension script for the Graphics tab
     launcher/       launch.exe (embeds bin/ddraw.dll and the bridge script)
+==== v9.11 - MM6 DX9's own patch, part 10: Town Portal, area spells ====
+- Town Portal at Master no longer costs the caster's turn when the town list is closed without picking a town: the
+  recovery is given when a town is picked (the 20 spell points were already taken only then). The extra save it made
+  on the way is gone too (MM6 saved twice when going to another map, and once even for the map the party was on).
+  Turn-based mode is left as MM6 has it. MM6.ini [Settings] FixTownPortal = 0: as MM6 had it. MM6_DX9_patch.log
+  says "Town Portal: town picked" each time the recovery is given.
+- Area spells (Fireball, Meteor Shower, Inferno's blasts...) now hurt paralyzed monsters - MM6 left them unhurt.
+  Stoned, dying and dead monsters are still skipped. FixAOEParalyzed = 0: as MM6 had it.
+
+MM6 DX9's own patch now (everything written from scratch, none of GrayFace's code; GrayFace's map-fix archives read):
+  keys and features: quick save / load, inventory, character screen, autorun, double speed, mouse wheel fly,
+    AlwaysStrafe, music from MP3 / WAV, extra LOD archives (mods, map fixes), ExeMods (MMExtension), no CD check,
+    the mouse over the whole window, crash records
+  game fixes: Water Walk drain, stronger buffs, the Scholar's bonus, monsters' spell damage kinds, the condition
+    cures' time limits, spell costs, Town Portal's turn, area spells on paralyzed monsters - each with its own
+    MM6.ini switch
+  map fixes: GrayFace's "00 patch.games.lod" and the other "00 patch" archives
+  Still to come: weapon enchantments against resistances, the "of Recovery" enchantment, Charm durations, monsters'
+    Paralyze, Finger of Death experience, inactive characters acting - each is new game code rather than a wrong
+    number in MM6.exe, and each will come with its own switch and log line.
+
 ==== v9.10 - MM6 DX9's own patch, part 9: spell costs from Spells.txt ====
 - Spells cost what MM6.exe's own table says, not Data\Spells.txt - the two differ for Static Charge alone (2 points
   at Expert in MM6.exe, 1 in Spells.txt). Once the game has read Spells.txt its costs are the ones used, so Static

@@ -482,6 +482,67 @@ static bool FixSpellCosts() {
     if (!Ini("SpellCostsFromTxt", 1)) return false;
     HANDLE h = CreateThread(NULL, 0, SpellCostThread, NULL, 0, NULL); if (h) CloseHandle(h); return h != NULL;
 }
+//  FixTownPortal (default 1): Town Portal at Master took the caster's turn (recovery) as soon as the town list opened,
+//  even when it was closed without going anywhere, and saved the game twice on the way (once even when the town was
+//  the map the party was on). Now the recovery MM6 works out at the cast (0x425E00, the Master branch) is kept back
+//  and given when a town is picked (0x42E789, where MM6 takes the 20 spell points); the first save (0x42E642) is gone
+//  - MM6 still saves where it changes the map. Not in turn-based mode (left as MM6 has it there).
+extern "C" { int32_t MM6DX9_tpRecov = 0; uint32_t MM6DX9_tpWho = 0; void MM6DX9_TpCastStub(); }
+asm(".globl _MM6DX9_TpCastStub\n"
+    "_MM6DX9_TpCastStub:\n"
+    "  movl $1, 0x24(%esp)\n"                // (MM6's own instruction)
+    "  movl $0, _MM6DX9_tpWho\n"
+    "  testb $0x20, 8(%ebx)\n"               // (no recovery for this cast anyway)
+    "  jnz 1f\n"
+    "  cmpl $0, 0x908E30\n"                  // (turn-based)
+    "  jne 1f\n"
+    "  movl 0x9C(%esp), %eax\n"
+    "  movl %eax, _MM6DX9_tpRecov\n"
+    "  movzbl 2(%ebx), %eax\n"
+    "  incl %eax\n"
+    "  movl %eax, _MM6DX9_tpWho\n"
+    "  movl $0, 0x9C(%esp)\n"
+    "1:\n"
+    "  pushl $0x425CE9\n"
+    "  ret\n");
+typedef int (__attribute__((thiscall)) *SpendSP_t)(void*, int);
+typedef void (__attribute__((thiscall)) *SetRecov_t)(void*, int);
+static int __attribute__((thiscall)) TpSpend(void* pl, int sp) {
+    int r = ((SpendSP_t)0x421F30)(pl, sp);
+    uint32_t who = MM6DX9_tpWho; MM6DX9_tpWho = 0;
+    if (who && who <= 4 && pl == (void*)(0x908F34 + (who - 1) * 0x161C)) {
+        int v = (int)((double)*(float*)0x61080C * (double)(MM6DX9_tpRecov > 0 ? MM6DX9_tpRecov : 0) * *(double*)0x4B9318);
+        ((SetRecov_t)0x482C80)(pl, v);
+        Log("Town Portal: town picked - player %u's recovery given now (%d)", who, v);
+    }
+    return r;
+}
+static bool FixTownPortal() {
+    if (!Ini("FixTownPortal", 1)) return false;
+    const uint8_t a[8] = {0xC7, 0x44, 0x24, 0x24, 0x01, 0x00, 0x00, 0x00}, b[5] = {0xE8, 0xA2, 0x37, 0xFF, 0xFF},
+                  c[9] = {0x33, 0xD2, 0x8B, 0xCB, 0xE8, 0xD9, 0x0C, 0x02, 0x00};
+    if (IsBadReadPtr((void*)0x425E00, 16) || memcmp((void*)0x425E00, a, 8) || *(uint8_t*)0x425E08 != 0xE9) return false;
+    if (memcmp((void*)0x42E789, b, 5) || memcmp((void*)0x42E63E, c, 9) || *(uint32_t*)0x42E785 != 0x00908F34) return false;
+    uint8_t call[5]; call[0] = 0xE8; *(int32_t*)(call + 1) = (int32_t)((uintptr_t)(void*)TpSpend - (0x42E789 + 5));
+    const uint8_t nop5[5] = {0x90, 0x90, 0x90, 0x90, 0x90};
+    return JmpAt(0x425E00, (void*)MM6DX9_TpCastStub, 8) && Patch(0x42E789, call, 5) && Patch(0x42E642, nop5, 5);
+}
+//  FixAOEParalyzed (default 1): area spells (Fireball, Meteor Shower...) left paralyzed monsters unhurt. MM6's blast
+//  (0x430CD9) asks 0x409170 whether a monster can be hit, and that also says no for a paralyzed one; here it says no
+//  only for one that is dying, dead, gone or turned to stone.
+static int __attribute__((thiscall)) AoeCanHit(void* m) {
+    const uint8_t* p = (const uint8_t*)m; int16_t st = *(const int16_t*)(p + 0xA0);
+    if (st == 4 || st == 5 || st == 11) return 0;
+    if (*(const int64_t*)(p + 0x114) > 0) return 0;                      // (Stoned - spell buff 5)
+    return 1;
+}
+static bool FixAOEParalyzed() {
+    if (!Ini("FixAOEParalyzed", 1)) return false;
+    const uint8_t want[11] = {0x8D, 0x8B, 0x7E, 0xFF, 0xFF, 0xFF, 0xE8, 0x92, 0x84, 0xFD, 0xFF};
+    if (IsBadReadPtr((void*)0x430CD3, 11) || memcmp((void*)0x430CD3, want, 11) || *(uint32_t*)0x409170 != 0x0118818B) return false;
+    uint8_t call[5]; call[0] = 0xE8; *(int32_t*)(call + 1) = (int32_t)((uintptr_t)(void*)AoeCanHit - (0x430CD9 + 5));
+    return Patch(0x430CD9, call, 5);
+}
 BOOL WINAPI DllMain(HINSTANCE, DWORD why, LPVOID) {
     if (why == DLL_PROCESS_ATTACH) {
         volatile const char* keep = MARK; (void)keep;
@@ -495,6 +556,8 @@ BOOL WINAPI DllMain(HINSTANCE, DWORD why, LPVOID) {
         Log(FixScholar() ? "fix: a Scholar in the party gives +5 % experience (FixScholar)" : "fix: Scholar left as MM6 has it");
         Log(FixMonsterSpells() ? "fix: monsters' spells do their own kind of damage, not always Fire (FixMonsterSpells)" : "fix: monster spell damage left as MM6 has it");
         { int c = FixConditionSpells(); Log("fix: condition cures reach back 1 hour / 1 day per skill point at Expert / Master - %d of 6 spells (FixConditionSpells)", c); }
+        Log(FixTownPortal() ? "fix: Town Portal takes the turn only when a town is picked, no extra save (FixTownPortal)" : "fix: Town Portal left as MM6 has it");
+        Log(FixAOEParalyzed() ? "fix: area spells hurt paralyzed monsters (FixAOEParalyzed)" : "fix: area spells left as MM6 has them");
         if (!FixSpellCosts()) Log("fix: spell costs left as MM6.exe has them");
         Log(HookStrafe() ? "AlwaysStrafe: left / right step sideways, Ctrl turns" : "AlwaysStrafe: off (or MM6's key handler not as expected)");
         if (HookAfterLoad()) Log("MM6.exe 1.2 as expected - ExeMods loaded right after this patch");
