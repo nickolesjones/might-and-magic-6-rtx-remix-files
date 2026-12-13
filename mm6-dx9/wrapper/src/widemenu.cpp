@@ -204,7 +204,19 @@ const uint16_t* LoadingPic(int& w, int& h) {
     if (w != 640 || h != 480 || !px || IsBadReadPtr((void*)(uintptr_t)px, 640u * 480u * 2u)) return nullptr;
     return (const uint16_t*)(uintptr_t)px;
 }
-int Screen() { { int c, m; if (LoadingUp(c, m)) return 902; } int s = RdI4(0x4BCDD8); static int on = -1; if (on < 0) on = Ini("WideMenus", 1) && Ini("WideTitle", 1) ? 1 : 0; if (on) { int t = ttl::Kind(); if (t >= 0) return 900 + t; } return s; }
+// 9.52: a credits page of MM6 DX9's own, opened by the ART CREDITS button at the top right of the title screen when
+//  a title picture of MM6 DX9's is in use: it names who made that picture (Title.txt beside it, its lines as they
+//  are) and MM6 Enhanced's build. A click, Enter, Space or Esc closes it.
+bool LoadOwnTitle();
+DWORD crStart = 0;
+bool crOpen = false;
+bool CreditsPage() {
+    if (!crOpen) return false;
+    if (RdI4(0x5F811C) != 0 || !LoadOwnTitle()) { crOpen = false; return false; }      // (only over the title screen)
+    if (GetTickCount() - crStart > 400 && ((GetAsyncKeyState(VK_RETURN) & 0x8000) || (GetAsyncKeyState(VK_SPACE) & 0x8000) || (GetAsyncKeyState(VK_ESCAPE) & 0x8000))) { crOpen = false; return false; }
+    return true;
+}
+int Screen() { { int c, m; if (LoadingUp(c, m)) return 902; } if (CreditsPage()) return 903; int s = RdI4(0x4BCDD8); static int on = -1; if (on < 0) on = Ini("WideMenus", 1) && Ini("WideTitle", 1) ? 1 : 0; if (on) { int t = ttl::Kind(); if (t >= 0) return 900 + t; } return s; }
 
 // =============================== the game menu (screen 1)
 void LayoutGM(int W, int H) {
@@ -591,13 +603,15 @@ void DrawTT(int W, int H, int kind, const uint16_t* fr) {
                 int bh = std::max(24, (int)(H * 0.066)), bw = (int)(bh * 3.5), gap = (int)(bh * 0.55), tot = 4 * bw + 3 * gap, x0 = (W - tot) / 2, y0 = (int)(H * 0.86) - bh / 2;
                 static const char* L2[4] = {"NEW GAME", "LOAD GAME", "CREDITS", "EXIT"};
                 for (int i = 0; i < 4; i++) { ttlB[i].r = RECT{x0 + i * (bw + gap), y0, x0 + i * (bw + gap) + bw, y0 + bh}; ttlB[i].label = L2[i]; ttlB[i].oval = false; }
+                if (Ini("CreditsPage", 1)) { TtlBtn c; c.src = RECT{-1, -1, -1, -1}; int ch = (int)(bh * 0.78), cw = (int)(ch * 4.0), m = (int)(H * 0.03);   // (9.52: ART CREDITS, top right - MM6 DX9's own page)
+                    c.r = RECT{W - m - cw, m, W - m, m + ch}; c.label = "ART CREDITS"; c.oval = false; ttlB.push_back(c); }
             } }
         else { TtlBtn b; b.src = RECT{72, 432, 292, 474}; b.r = TtlRect(b.src, 2); b.label = "Create Party"; b.oval = false; ttlB.push_back(b);
             b.src = RECT{349, 432, 567, 474}; b.r = TtlRect(b.src, 2); b.label = "Quick Start"; ttlB.push_back(b); }
     }
     memcpy(bits, ttlBg.data(), (size_t)W * H * 4);
     int hot = HoverTT();
-    if (own && ttlB.size() == 4) {
+    if (own && ttlB.size() >= 4) {
         int bh = ttlB[0].r.bottom - ttlB[0].r.top;
         GoldRail((int)(ttlB[0].r.left - bh * 1.2), (int)(ttlB[3].r.right + bh * 1.2), (ttlB[0].r.top + ttlB[0].r.bottom) * 0.5, bh);
         for (int i = 0; i < 4; i++) {
@@ -605,6 +619,8 @@ void DrawTT(int W, int H, int kind, const uint16_t* fr) {
             int uu = std::max(1, bh / 40); HFONT f = MakeFont(HasFont("Palatino Linotype") ? "Palatino Linotype" : "Georgia", (int)(bh * 0.42), true);
             GoldText(b.label, b.r, f, i == hot, uu); DeleteObject(f);
         }
+        if (ttlB.size() == 5) { const TtlBtn& b = ttlB[4]; int ch = b.r.bottom - b.r.top; StonePlaque(b.r, hot == 4, 4);
+            HFONT f = MakeFont(HasFont("Palatino Linotype") ? "Palatino Linotype" : "Georgia", (int)(ch * 0.40), true); GoldText(b.label, b.r, f, hot == 4, std::max(1, ch / 40)); DeleteObject(f); }
     } else
     for (size_t i = 0; i < ttlB.size(); i++) {
         const TtlBtn& b = ttlB[i]; RECT r = b.r; int h = r.bottom - r.top, uu = std::max(1, h / 40);
@@ -644,6 +660,49 @@ void DrawTT(int W, int H, int kind, const uint16_t* fr) {
 // orange, then white-hot at the burning ball that leads it, embers drifting off it. "Loading" above it in MM6's
 // lettering, the share done at its right, MM6 DX9's revision at the bottom right. [Display] NewLoadScreen = 0: MM6's own.
 std::vector<uint32_t> ldBg; int ldW = 0, ldH = 0; uint64_t ldKey = 0;
+
+std::vector<uint32_t> crBg; int crW = 0, crH = 0;
+std::vector<std::string> CreditLines() {
+    std::vector<std::string> v;
+    std::string tp = ownTtl.from; size_t dot = tp.find_last_of('.'); if (dot != std::string::npos) tp = tp.substr(0, dot) + ".txt";
+    FILE* f = fopen(tp.c_str(), "rb"); if (!f) f = fopen((ExeDirPath() + "MM6_DX9_Assets\\Menus\\Title.txt").c_str(), "rb");
+    if (f) { char ln[512]; while (fgets(ln, sizeof ln, f)) { std::string t = ln; while (!t.empty() && (t.back() == '\n' || t.back() == '\r')) t.pop_back(); v.push_back(t); } fclose(f); }
+    while (!v.empty() && v.back().empty()) v.pop_back();
+    if (v.empty()) v = {"MMGNEXT v5.0", "for Alice"};
+    return v;
+}
+void DrawCR(int W, int H) {
+    if (W != crW || H != crH || crBg.empty()) {
+        ttlBg.assign((size_t)W * H, 0xFF101010u);
+        TtlBackdrop(W, H, ownTtl.px.data(), ownTtl.w, ownTtl.h, 0, 0);      // (the title picture, soft and dark, over the whole window)
+        crBg.swap(ttlBg); ttlBg.clear(); ttlW = 0; crW = W; crH = H;
+    }
+    memcpy(bits, crBg.data(), (size_t)W * H * 4);
+    std::vector<std::string> who = CreditLines();
+    double u = H / 1080.0;
+    int pw = (int)std::min(W * 0.8, 980 * u), ph = (int)((430 + 46 * who.size()) * u), pl = (W - pw) / 2, pt = (H - ph) / 2;
+    // a dark glass panel with a gold rim
+    GdiFlush();
+    for (int Y = std::max(0, pt); Y < std::min(H, pt + ph); Y++) for (int X = std::max(0, pl); X < std::min(W, pl + pw); X++) MixPx(bits[(size_t)Y * W + X], 0xFF0C0A08u, 0.72f);
+    GoldFrame(pl, pt, pl + pw, pt + ph, std::max(1, (int)(3 * u)));
+    const char* face = HasFont("Palatino Linotype") ? "Palatino Linotype" : "Georgia";
+    int uu = std::max(1, (int)(2 * u)), y = pt + (int)(40 * u);
+    auto line = [&](const std::string& t, int h, bool bold, bool it, bool gold, COLORREF c) {
+        HFONT f = MakeFont(face, h, bold, it); RECT r = {pl + (int)(30 * u), y, pl + pw - (int)(30 * u), y + (int)(h * 1.35)};
+        if (gold) GoldText(t, r, f, false, uu); else { SelectObject(dc, f); SetTextColor(dc, c); DrawTextA(dc, t.c_str(), -1, &r, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX); }
+        DeleteObject(f); y += (int)(h * 1.35);
+    };
+    line("CREDITS", (int)(64 * u), true, false, true, 0);
+    y += (int)(18 * u);
+    line("Title picture", (int)(30 * u), false, true, false, RGB(200, 186, 150));
+    for (auto& w2 : who) line(w2, (int)(40 * u), true, false, true, 0);
+    y += (int)(26 * u);
+    const char* v = strstr(g_marker, " v");
+    line(std::string("MM6 Enhanced") + (v ? v : ""), (int)(34 * u), true, true, true, 0);
+    line("Might and Magic VI: The Mandate of Heaven - New World Computing", (int)(24 * u), false, false, false, RGB(176, 166, 140));
+    y += (int)(22 * u);
+    line("Click, Enter, Space or Esc: back to the title", (int)(22 * u), false, true, false, RGB(140, 132, 112));
+}
 void DrawLD(int W, int H, const uint16_t* fr) {
     int cur = 0, mx = 20; LoadingUp(cur, mx);
     double f = (double)cur / mx;
@@ -2408,7 +2467,7 @@ void WideMenu_NoteGame(const uint16_t* f, int w, int h) {
     gameSnapLit = lit > 20; gameSnapAt = now;
 }
 
-static bool Wanted(int s) { return s == 900 || s == 901 || s == 902 || s == 1 || s == 2 || s == 21 || s == 104 || s == 11 || s == 12 || SplitScreen(s) || HouseScreen(s); }
+static bool Wanted(int s) { return s == 900 || s == 901 || s == 902 || s == 903 || s == 1 || s == 2 || s == 21 || s == 104 || s == 11 || s == 12 || SplitScreen(s) || HouseScreen(s); }
 // 8.17: MM6 shows the game view for a frame or two between a house's pages and when it opens one (its screen 0 while
 //  the house is still up): the last redrawn picture stays for up to 0.25 s instead of the world flashing through
 bool WideMenu_Hold() {
@@ -2514,6 +2573,13 @@ const uint32_t* WideMenu_Frame(int W, int H, const uint16_t* fr) {
         shownAt = GetTickCount(); shownScreen = s; lastKey = ~0ull;
         return bits;
     }
+    if (s == 903) {                                          // (9.52: MM6 DX9's credits page)
+        static uint64_t ck = 0; uint64_t key = (uint64_t)W << 32 | (uint64_t)H;
+        if (key != ck || shownScreen != 903 || lastW != W || lastH != H) { DrawCR(W, H); GdiFlush(); for (size_t i = 0, n = (size_t)W * H; i < n; i++) bits[i] |= 0xFF000000u; ck = key; }
+        lastKey = ~0ull; lastW = W; lastH = H; shownAt = GetTickCount(); shownScreen = s;
+        static int said = 0; if (!said) { said = 1; Diag("Wide menus: MM6 DX9's credits page (the title picture's makers) before MM6's credits"); }
+        return bits;
+    }
     if (s == 902) {                                          // (9.48: the loading screen, drawn anew at every step MM6 shows)
         DrawLD(W, H, fr);
         GdiFlush(); for (size_t i = 0, n = (size_t)W * H; i < n; i++) bits[i] |= 0xFF000000u;
@@ -2562,9 +2628,10 @@ bool WideMenu_Map(POINT c, double& mx, double& my) {
     InterlockedExchange(&hoverX, c.x); InterlockedExchange(&hoverY, c.y);
     int fx, fy; Mm6FreeSpot(fx, fy);
     mx = fx; my = fy;
-    if (shownScreen == 902) return true;                  // (9.48: loading - nothing to click)
+    if (shownScreen == 902 || shownScreen == 903) return true;                  // (9.48: loading - nothing to click)
     if (shownScreen == 900 || shownScreen == 901) {      // (8.66: a new button - MM6's own under it; elsewhere a spot with none)
-        int i = HoverTT(); if (i >= 0) { mx = (ttlB[i].src.left + ttlB[i].src.right) / 2; my = (ttlB[i].src.top + ttlB[i].src.bottom) / 2; } else { mx = 320; my = 300; }
+        int i = HoverTT(); if (i >= 0 && ttlB[i].src.left < 0) i = -1;   // (9.52: MM6 DX9's own button - no MM6 button under it)
+        if (i >= 0) { mx = (ttlB[i].src.left + ttlB[i].src.right) / 2; my = (ttlB[i].src.top + ttlB[i].src.bottom) / 2; } else { mx = 320; my = 300; }
         return true;
     }
     if (shownScreen == 1) { for (int i = 0; i < 6; i++) if (PtInRect(&gm[i].r, c)) { mx = gm[i].mx; my = gm[i].my; } return true; }   // (Settings: the title spot - no MM6 button)
@@ -2611,6 +2678,8 @@ bool WideMenu_Map(POINT c, double& mx, double& my) {
 // a click (button down) on a redrawn screen that is handled here (true: not passed on)
 void Menu_OpenWideSettings();
 bool WideMenu_Click(POINT c, bool down) {
+    if (WideMenu_Active() && shownScreen == 903) { if (down && GetTickCount() - crStart > 300) crOpen = false; return true; }   // (9.52: back to the title)
+    if (WideMenu_Active() && shownScreen == 900) { int i = HoverTT(); if (i >= 0 && i < (int)ttlB.size() && ttlB[i].src.left < 0) { if (down) { crOpen = true; crStart = GetTickCount(); } return true; } }
     if (WideMenu_Active() && shownScreen == 1 && PtInRect(&gmSet, c)) { if (down) Menu_OpenWideSettings(); return true; }   // (8.53)
     if (WideMenu_Active() && HouseScreen(shownScreen)) { int cmd = -1; AcquireSRWLockShared(&hsLock); for (auto& p : hsPlates) if (p.cmd >= 0 && PtInRect(&p.dst, c)) cmd = p.cmd; ReleaseSRWLockShared(&hsLock); if (cmd >= 0) { if (down) Gfx_Command(16, 0, cmd, 0, 0, nullptr); return true; } }   // (8.26: a school of the spell book)
     if (WideMenu_Active() && HouseScreen(shownScreen)) { bool e = false; AcquireSRWLockShared(&hsLock); for (auto& p : hsPlates) if (p.esc && PtInRect(&p.dst, c)) e = true; ReleaseSRWLockShared(&hsLock); if (e) { if (down) Pad_TapKey(BC_RAWKEY | VK_ESCAPE); return true; } }

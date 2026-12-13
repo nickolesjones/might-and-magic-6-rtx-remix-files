@@ -1,4 +1,4 @@
-MM6 DX9 v9.51 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v9.52 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -5380,6 +5380,16 @@ BUILDING FROM SOURCE
     src/forward.cpp    pass-through of ddraw.dll's internal exports
     lua/MM6DX9Bridge.lua  MMExtension script for the Graphics tab
     launcher/       launch.exe (embeds bin/ddraw.dll and the bridge script)
+==== v9.52 - the new title picture comes with MM6 DX9; an ART CREDITS page ====
+- The title picture (MMGNEXT v5.0, for Alice - its own credit line cleaned off the ground, "MM6 Enhanced" and the
+  build drawn there instead) is now part of MM6 DX9: MM6_DX9_Assets\Menus\Title.png, its makers in Title.txt
+  beside it. Copy MM6_DX9_Assets into the game's folder as always; no separate file is needed any more
+  (MM6_DX9_Title.png in the game's folder still takes its place if you want another picture - its makers in
+  MM6_DX9_Title.txt).
+- ART CREDITS, a stone plaque at the title screen's top right, opens a page of MM6 DX9's own naming who made the
+  title picture, with MM6 Enhanced's build. A click, Enter, Space or Esc goes back. [Display] CreditsPage = 0: no
+  button.
+
 ==== v9.51 - "MM6 Enhanced" and the build on the title picture ====
 - With your own title picture the bottom left of the ground reads "MM6 Enhanced v9.51" (always this build's
   number) in gold, where the picture's own line was; the revision is no longer repeated at the bottom right.
