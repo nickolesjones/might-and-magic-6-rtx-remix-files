@@ -1,4 +1,4 @@
-MM6 DX9 v9.45 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v9.46 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -5380,6 +5380,11 @@ BUILDING FROM SOURCE
     src/forward.cpp    pass-through of ddraw.dll's internal exports
     lua/MM6DX9Bridge.lua  MMExtension script for the Graphics tab
     launcher/       launch.exe (embeds bin/ddraw.dll and the bridge script)
+==== v9.46 - PlaceItemsVertically rebuilt ====
+- PlaceItemsVertically (GrayFace's, MM6.ini, 1 by default; from his read-me and MM6.exe): what the game puts into a
+  backpack (picked up, bought, given) goes into the first place that fits down the columns, left to right - the
+  backpack fills like MM7's and MM8's, small things stacking up in a column - instead of along the rows.
+
 ==== v9.45 - FixMovement rebuilt; the title screen without mirrored copies ====
 - FixMovement (GrayFace's, MM6.ini, 1 by default; from his read-me and MM6.exe, not his code): each frame MM6 moves
   the party by its direction times the frame's distance, rounded down to whole units per axis - the part below a

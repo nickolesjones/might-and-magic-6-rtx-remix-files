@@ -20,7 +20,7 @@
 #include <algorithm>
 #include <cctype>
 
-#define PATCH_VERSION 945                                         // (9.30: told in the log and to ddraw.dll - an old copy shows up)
+#define PATCH_VERSION 946                                         // (9.30: told in the log and to ddraw.dll - an old copy shows up)
 static const char* MARK = "MM6DX9-OWNPATCH 1";   // (9.00: music, archives, strafing)   // (launch.exe tells this DLL from GrayFace's by this text)
 
 static std::string Dir() {
@@ -726,6 +726,35 @@ static int FixMovement() {
         for (int k = 0; k < 4; k++) { int32_t r = (int32_t)((uintptr_t)fns[k] - (set[k] + 5)); if (Patch(set[k] + 1, &r, 4)) n++; }
     }
     return n;
+}
+
+// ---- 9.46: PlaceItemsVertically (GrayFace's, MM6.ini, 1 by default): an item put into a character's backpack by the
+//  game (picked up, bought, given) goes into the first place that fits down the columns, left to right - the backpack
+//  fills like MM7's and MM8's, small things stacking in a column - instead of along the rows. MM6's "add item" (0x486F80,
+//  thiscall player, slot or -1, item) looks along the rows when the slot is -1 (0x486F8E); that search is done here.
+typedef int (__attribute__((thiscall)) *InvFn_t)(void*, int, int);
+extern "C" int __cdecl MM6DX9_AddVert(void* pl, int item) {
+    InvFn_t canTake = (InvFn_t)0x486CF0, put = (InvFn_t)0x486DF0;
+    for (int col = 0; col < 14; col++) for (int row = 0; row < 9; row++) {
+        int slot = row * 14 + col;
+        if (canTake(pl, slot, item)) return put(pl, slot, item);
+    }
+    return 0;
+}
+extern "C" void MM6DX9_AddVertStub();
+asm(".globl _MM6DX9_AddVertStub\n"
+    "_MM6DX9_AddVertStub:\n"            // (edi = the player; [esp] edi, esi, ebx, return, slot, item)
+    "  pushl 0x14(%esp)\n"
+    "  pushl %edi\n"
+    "  call _MM6DX9_AddVert\n"
+    "  addl $8, %esp\n"
+    "  popl %edi\n  popl %esi\n  popl %ebx\n"
+    "  ret $8\n");
+static bool FixPlaceItemsVertically() {
+    if (!Ini("PlaceItemsVertically", 1)) return false;
+    const uint8_t want[6] = {0x8B, 0x5C, 0x24, 0x14, 0x33, 0xF6};
+    if (IsBadReadPtr((void*)0x486F8E, 6) || memcmp((void*)0x486F8E, want, 6) || *(uint8_t*)0x486F98 != 0xE8) return false;
+    return JmpAt(0x486F8E, (void*)MM6DX9_AddVertStub, 6);
 }
 
 // ---- 9.00: AlwaysStrafe = 1 - the left / right keys step sideways, Ctrl with them turns (MM6: the other way round).
@@ -1623,6 +1652,7 @@ BOOL WINAPI DllMain(HINSTANCE, DWORD why, LPVOID) {
         Log(FixWinScreenDelay() ? "the winning screen takes input after %d ms (WinScreenDelay; MM6: 5000)" : "winning screen delay as MM6 has it", Ini("WinScreenDelay", 500));
         Log(FixNoPlayerSwap() ? "fix: Ctrl + click no longer swaps characters (NoPlayerSwap)" : "Ctrl + click swaps characters as MM6 has it");
         { int n = FixMovement(); Log(n ? "fix: the party's movement keeps what is below a unit from frame to frame - no lost or lopsided steps (FixMovement, %d of 8 places)" : "fix: movement rounding left as MM6 has it (FixMovement = 0, or not as expected)", n); }
+        Log(FixPlaceItemsVertically() ? "items go into the backpack down the columns (PlaceItemsVertically)" : "items go into the backpack along the rows, as MM6 has it");
         Log(FixSmoothTurn() ? "turning: smooth (keys, controller, mouse look - SmoothTurn)" : "turning: MM6's own turn steps (SmoothTurn = 0, or MM6 not as expected)");
         Log(HookStrafe() ? "AlwaysStrafe: left / right step sideways, Ctrl turns" : "AlwaysStrafe: off (or MM6's key handler not as expected)");
         if (HookAfterLoad()) Log("MM6.exe 1.2 as expected - ExeMods loaded right after this patch");
