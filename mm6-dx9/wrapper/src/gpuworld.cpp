@@ -8703,7 +8703,7 @@ static bool DrawImpl(IDirect3DDevice9* d, int vx, int vy, int vw, int vh, int fw
         LARGE_INTEGER qn, qf; QueryPerformanceCounter(&qn); QueryPerformanceFrequency(&qf); double now = (double)qn.QuadPart * 1000.0 / qf.QuadPart;
         int32_t X = Rd<int32_t>(mm::PARTY_X), Y = Rd<int32_t>(mm::PARTY_X + 4), Dd = Rd<int32_t>(mm::PARTY_DIR);
         bool moving = X != lx || Y != ly || Dd != ld || handLook;
-        if (ml == 1 && moving && !mf) { mf = fopen((ExeDirPath() + "MM6_DX9_motion.log").c_str(), "w"); if (mf) { t0 = tPrev = now; fprintf(mf, "MM6 DX9 motion log (%s) - one line a drawn frame\nms\tframe_ms\tparty_x\tparty_y\tparty_z\tmove\tdir\tlook\tdrawn_yaw\tdrawn_pitch\thand\tmm6_dt_ticks\tmm6_dtfix\teye_x\teye_y\n", g_marker); } }
+        if (ml == 1 && moving && !mf) { mf = fopen((ExeDirPath() + "MM6_DX9_motion.log").c_str(), "w"); if (mf) { t0 = tPrev = now; fprintf(mf, "MM6 DX9 motion log (%s, patch: %s) - one line a drawn frame\nms\tframe_ms\tparty_x\tparty_y\tparty_z\tmove\tdir\tlook\tdrawn_yaw\tdrawn_pitch\thand\tmm6_dt_ticks\tmm6_dtfix\teye_x\teye_y\n", g_marker, GetModuleHandleA("MM6DX9.dll") ? "MM6 DX9's own" : GetModuleHandleA("MM6patch.dll") ? "GrayFace's MM6patch.dll" : "none"); } }
         if (mf && rows < 1500) {
             double mv = sqrt((double)(X - lx) * (X - lx) + (double)(Y - ly) * (Y - ly));
             fprintf(mf, "%.1f\t%.1f\t%d\t%d\t%d\t%.1f\t%d\t%d\t%.2f\t%.2f\t%d\t%d\t%d\t%.0f\t%.0f\n", now - t0, now - tPrev, X, Y, Rd<int32_t>(mm::PARTY_X + 8), mv, Dd, Rd<int32_t>(mm::PARTY_LOOK),

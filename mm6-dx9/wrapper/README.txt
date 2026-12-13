@@ -1,4 +1,4 @@
-MM6 DX9 v9.57 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v9.58 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -5380,6 +5380,10 @@ BUILDING FROM SOURCE
     src/forward.cpp    pass-through of ddraw.dll's internal exports
     lua/MM6DX9Bridge.lua  MMExtension script for the Graphics tab
     launcher/       launch.exe (embeds bin/ddraw.dll and the bridge script)
+==== v9.58 - the motion log names the patch in use ====
+- MM6_DX9_motion.log's first line now says which patch ran (MM6 DX9's own or GrayFace's), so two logs can be told
+  apart.
+
 ==== v9.57 - looking around and walking agree, as with GrayFace's patch ====
 - Found in the motion log of GrayFace's patch: there the view drawn is always MM6's own facing of that frame - the
   facing the party walked by. MM6 DX9 (since 9.40) drew the facing with the mouse / stick movement that had come in
