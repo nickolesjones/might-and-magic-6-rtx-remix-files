@@ -1,4 +1,4 @@
-MM6 DX9 v9.53 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v9.54 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -5380,6 +5380,23 @@ BUILDING FROM SOURCE
     src/forward.cpp    pass-through of ddraw.dll's internal exports
     lua/MM6DX9Bridge.lua  MMExtension script for the Graphics tab
     launcher/       launch.exe (embeds bin/ddraw.dll and the bridge script)
+==== v9.54 - the title picture fills the screen and is sharper; the black line gone; more of GrayFace's patch ====
+- Title picture: made for a 16:9 screen at 2560x1440 - it fills the whole window, no blurred bars at the sides (a
+  little of its sky and ground left out, drawn a little wider). It is enlarged from its 640x480 original with a
+  careful (Lanczos) enlargement and sharpening instead of the soft one on the fly; it cannot be truly sharp - there
+  is only 640x480 of picture in it - but it is much crisper. "MM6 Enhanced" and the build at its bottom left.
+- The thin black line across the title screen is gone (the first row of the darkened ground was worked out as "not
+  a number" and drawn black).
+- Your own picture: MM6_DX9_MyTitle.png / .jpg / .bmp in the game's folder (the old MM6_DX9_Title.png is no longer
+  looked at - it was the 640x480 copy; it can be deleted).
+- GrayFace's patch, rebuilt clean-room (MM6.ini [Settings]):
+  FixSFT (1) - sprite animations: each frame gets its own time (the first was a step too long, the last too short).
+  FixHouseAnimationRestart (1) - a house's animation keeps playing when a topic is clicked.
+  FixBlackPotion (1) - a black potion a character already drank is not used up ("can not be used that way").
+  FixDeadPlayerIdentifyItem (1) - asleep, paralyzed, unconscious, dead, stoned or eradicated characters can't
+    identify or repair in shops.
+  NormalStrafe (0) - in mouse look the arrows always step sideways (Ctrl turns); 1: as AlwaysStrafe says.
+
 ==== v9.53 - the new title picture always shows ====
 - v9.52 looked for the picture only as a file (MM6_DX9_Assets\Menus\Title.png or MM6_DX9_Title.png); when it was
   not there, or Windows' decoder would not read it, MM6's old title stayed. The picture and its makers now travel

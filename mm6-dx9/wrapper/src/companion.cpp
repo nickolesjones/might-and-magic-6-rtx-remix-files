@@ -957,6 +957,7 @@ bool Look_Add(float dDir, float dLook, int maxP) { if (!LookResolve()) return fa
 bool Look_Fine(float& dir, float& look) { if (!LookResolve()) return false; pLookFine(&dir, &look); return true; }
 void Look_Clear() { if (LookResolve() && pClearLook) pClearLook(); }
 volatile float g_mlYawF = 0, g_mlPitchF = 0; volatile DWORD g_mlStamp = 0;   // (9.32)
+extern "C" { volatile long MM6DX9_MouseLookOn = 0; }
 static void MouseLook_Tick() {
     static int on = -1, speed = 100, invert = 0, maxP = 128; static bool active = false, wasActive = false; static LONG togSeen = 0;
     if (on < 0) { on = MlIni("MouseLook", 1) ? 1 : 0; speed = std::max(10, std::min(400, MlIni("MouseLookSpeed", 100))); invert = MlIni("MouseLookInvert", 0); maxP = std::max(32, std::min(500, MlIni("MouseLookMaxPitch", 460))); }   // (9.39: 460 = 81 degrees up / down - was 200, 35 degrees: a narrow band to look in)
@@ -991,6 +992,7 @@ static void MouseLook_Tick() {
     bool use = (active != tempHeld) && (!mlRight || gfRight) && g_hwnd && Win_AppActive() && !Menu_IsOpen() && scr == 0 && mm == -1 && (where == 1 || where == 2);
     void Hud_Crosshair(bool on); Hud_Crosshair(use);
     if (use != mlHideNow) { mlHideNow = use; if (g_hwnd) PostMessageA(g_hwnd, WM_APP + 77, use ? 1 : 0, 0); }
+    MM6DX9_MouseLookOn = use ? 1 : 0;   // (9.54: for the patch's NormalStrafe)
     if (use != wasActive) { wasActive = use; Diag("Mouse look: %s", use ? "on (the mouse turns the view, a crosshair in the middle; P, the middle button or Caps Lock for a free cursor)" : "free cursor"); }
     if (!use) return;
     const uint32_t DIR = 0x908CA4, LOOK = 0x908CA8;

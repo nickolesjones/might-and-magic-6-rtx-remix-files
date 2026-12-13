@@ -20,7 +20,7 @@
 #include <algorithm>
 #include <cctype>
 
-#define PATCH_VERSION 953                                         // (9.30: told in the log and to ddraw.dll - an old copy shows up)
+#define PATCH_VERSION 954                                         // (9.30: told in the log and to ddraw.dll - an old copy shows up)
 static const char* MARK = "MM6DX9-OWNPATCH 1";   // (9.00: music, archives, strafing)   // (launch.exe tells this DLL from GrayFace's by this text)
 
 static std::string Dir() {
@@ -783,10 +783,34 @@ static bool FixPlaceItemsVertically() {
 
 // ---- 9.00: AlwaysStrafe = 1 - the left / right keys step sideways, Ctrl with them turns (MM6: the other way round).
 //  MM6's key handler asks for Ctrl at 0x42AF20 (left) and 0x42AF87 (right) and turns when it is up (je); jne swaps it.
+// 9.54: AlwaysStrafe (1) and NormalStrafe (0) together. MM6 asks at 0x42AF20 / 0x42AF87 whether Ctrl is held with
+//  left / right (push 0x11, call GetAsyncKeyState, test ax,ax - held: step sideways). Here: AlwaysStrafe steps
+//  sideways unless Ctrl is held; in mouse look (ddraw.dll's MM6DX9_MouseLookOn) the arrows always step sideways (Ctrl
+//  turns) unless NormalStrafe = 1. GetAsyncKeyState is called through MM6's import (moved keys still count).
+static int strafeAlways = 1, strafeNormal = 0;
+extern "C" int __cdecl MM6DX9_Strafe() {
+    typedef SHORT (WINAPI* G_t)(int); G_t g = *(G_t*)0x4B916C;
+    bool ctrl = (g(VK_CONTROL) & 0x8000) != 0;
+    static volatile long* ml = nullptr; static bool tried = false;
+    if (!tried) { tried = true; HMODULE d = GetModuleHandleA("ddraw.dll"); if (d) ml = (volatile long*)GetProcAddress(d, "MM6DX9_MouseLookOn"); }
+    bool look = ml && *ml;
+    bool strafe = (strafeAlways || (look && !strafeNormal)) ? !ctrl : ctrl;
+    return strafe ? 1 : 0;
+}
+extern "C" void MM6DX9_StrafeStub();
+asm(".globl _MM6DX9_StrafeStub\n"
+    "_MM6DX9_StrafeStub:\n"
+    "  pushl %ecx\n  pushl %edx\n"
+    "  call _MM6DX9_Strafe\n"
+    "  popl %edx\n  popl %ecx\n"
+    "  testw %ax,%ax\n"
+    "  ret\n");
 static bool HookStrafe() {
-    if (!Ini("AlwaysStrafe", 1)) return false;          // (9.31: on unless switched off - as the settings page shows it)
-    if (IsBadReadPtr((void*)0x42AF27, 2) || *(uint8_t*)0x42AF27 != 0x74 || *(uint8_t*)0x42AF8E != 0x74 || *(uint8_t*)0x42AF20 != 0x6A || *(uint8_t*)0x42AF87 != 0x6A) return false;
-    const uint8_t jne = 0x75; return Patch(0x42AF27, &jne, 1) && Patch(0x42AF8E, &jne, 1);
+    strafeAlways = Ini("AlwaysStrafe", 1); strafeNormal = Ini("NormalStrafe", 0);
+    const uint8_t want[7] = {0x6A, 0x11, 0xFF, 0xD3, 0x66, 0x85, 0xC0};
+    for (uintptr_t a : {(uintptr_t)0x42AF20, (uintptr_t)0x42AF87}) if (IsBadReadPtr((void*)a, 9) || memcmp((void*)a, want, 7) || *(uint8_t*)(a + 7) != 0x74) return false;
+    for (uintptr_t a : {(uintptr_t)0x42AF20, (uintptr_t)0x42AF87}) { uint8_t b[7] = {0xE8, 0, 0, 0, 0, 0x90, 0x90}; *(int32_t*)(b + 1) = (int32_t)((uintptr_t)MM6DX9_StrafeStub - (a + 5)); if (!Patch(a, b, 7)) return false; }
+    return true;
 }
 
 // ---- 9.05: game fixes (behaviour as GrayFace's readme describes it; found in MM6.exe, written here from scratch)
@@ -1521,6 +1545,17 @@ static bool FixMovieSkip() {
 //  FixShopNoPlayer (default 1): clicking in a shop's identify / repair / sell screen with no character selected made
 //  MM6 (0x4A4CA0) read the player pointer for "character 0", past the start of its list (0x944C64[0]), and use it.
 //  Now that click does nothing until a character is selected.
+// 9.54 FixDeadPlayerIdentifyItem (1 by default): an asleep, paralyzed, unconscious, dead, stoned or eradicated
+//  character could identify and repair items in shops (house screens 4 and 5 - 0x9DDD8C). Not any more: the click
+//  does nothing for them (conditions: int64 each at +0x1380 of the character, 0x944C64 the four).
+extern "C" int __cdecl MM6DX9_ShopActor() {
+    static int on = -1; if (on < 0) on = Ini("FixDeadPlayerIdentifyItem", 1); if (!on) return 1;
+    int hs = *(volatile int32_t*)0x9DDD8C; if (hs != 4 && hs != 5) return 1;
+    int cur = *(volatile int32_t*)0x4D50E8; if (cur < 1 || cur > 4) return 1;
+    const uint8_t* pl = *(const uint8_t**)(uintptr_t)(0x944C64 + cur * 4); if (!pl || IsBadReadPtr(pl, 0x1400)) return 1;
+    for (int c : {2, 12, 13, 14, 15, 16}) if (*(const int64_t*)(pl + 0x1380 + c * 8)) return 0;
+    return 1;
+}
 extern "C" void MM6DX9_ShopStub();
 asm(".globl _MM6DX9_ShopStub\n"
     "_MM6DX9_ShopStub:\n"
@@ -1529,6 +1564,8 @@ asm(".globl _MM6DX9_ShopStub\n"
     "  jnz 1f\n"
     "  ret\n"
     "1:\n"
+    "  pushl %ecx\n  pushl %edx\n  call _MM6DX9_ShopActor\n  popl %edx\n  popl %ecx\n"
+    "  testl %eax, %eax\n  jnz 2f\n  ret\n2:\n"
     "  pushl $0x4A4CA5\n"
     "  ret\n");
 static bool FixShopNoPlayer() {
@@ -1798,6 +1835,53 @@ static bool FixPostponeIntro() {
     return JmpAt(0x42FE4D, (void*)MM6DX9_NewGameStub, 5);
 }
 
+
+// FixSFT (1 by default): sprite animations - a frame's time is counted in MM6's frame table (0x444130: the time into
+//  the group, then "while t > frame time: next") with > where >= belongs, so the first frame was shown a step longer
+//  and the last a step shorter. 0x44416E jle -> jl, 0x44417B jg -> jge.
+static bool FixSFT() {
+    if (!Ini("FixSFT", 1) || IsBadReadPtr((void*)0x44416E, 16) || *(uint16_t*)0x44416E != 0x0D7E || *(uint16_t*)0x44417B != 0xF37F) return false;
+    const uint8_t a = 0x7C, b = 0x7D; return Patch(0x44416E, &a, 1) && Patch(0x44417B, &b, 1);
+}
+// FixHouseAnimationRestart (1 by default): clicking a topic in a house started its animation again from the start
+//  (the topic code 0x4966xx-0x496Cxx calls RestartHouseMovie 0x4A68B0, ecx 0x9DE330). While the house's movie is
+//  running (+0x34, its Smacker handle, set) those calls leave it playing.
+extern "C" void MM6DX9_HouseMovieStub();
+asm(".globl _MM6DX9_HouseMovieStub\n"
+    "_MM6DX9_HouseMovieStub:\n"
+    "  movl (%esp),%eax\n"
+    "  cmpl $0x496000,%eax\n  jb 1f\n"
+    "  cmpl $0x497000,%eax\n  jae 1f\n"
+    "  movl 0x34(%ecx),%eax\n  testl %eax,%eax\n  jz 1f\n"
+    "  ret\n"
+    "1:\n  pushl %esi\n  movl %ecx,%esi\n  pushl $1\n"   // (MM6's own 5 bytes)
+    "  pushl $0x4A68B5\n  ret\n");
+static bool FixHouseAnimationRestart() {
+    const uint8_t want[5] = {0x56, 0x8B, 0xF1, 0x6A, 0x01};
+    if (!Ini("FixHouseAnimationRestart", 1) || IsBadReadPtr((void*)0x4A68B0, 5) || memcmp((void*)0x4A68B0, want, 5)) return false;
+    return JmpAt(0x4A68B0, (void*)MM6DX9_HouseMovieStub, 5);
+}
+// Black potions (FixBlackPotion, 1 by default): a black potion a character had already drunk (its flag in the
+//  character, +0x128..+0x140) did nothing and was gone. Now it is not used up: MM6's "can not be used that way"
+//  (0x459A65 - its status line and face, the potion stays in the hand).
+#define BP_STUB(name, off, cont) \
+    "  .globl _" name "\n_" name ":\n  cmpl %ebp," off "(%esi)\n  je 1f\n  pushl $0x459A65\n  ret\n1:\n  pushl $" cont "\n  ret\n"
+extern "C" { void MM6DX9_Bp0(); void MM6DX9_Bp1(); void MM6DX9_Bp2(); void MM6DX9_Bp3(); void MM6DX9_Bp4(); void MM6DX9_Bp5(); void MM6DX9_Bp6(); }
+asm(BP_STUB("MM6DX9_Bp0", "0x128", "0x459565") BP_STUB("MM6DX9_Bp1", "0x12C", "0x459590") BP_STUB("MM6DX9_Bp2", "0x130", "0x4595BB")
+    BP_STUB("MM6DX9_Bp3", "0x134", "0x4595E6") BP_STUB("MM6DX9_Bp4", "0x138", "0x459638") BP_STUB("MM6DX9_Bp5", "0x13C", "0x45964F")
+    BP_STUB("MM6DX9_Bp6", "0x140", "0x45967A"));
+static int FixBlackPotion() {
+    if (!Ini("FixBlackPotion", 1)) return 0;
+    struct S { uintptr_t at; uint32_t off; void (*fn)(); } s[7] = {{0x45955D, 0x128, MM6DX9_Bp0}, {0x459588, 0x12C, MM6DX9_Bp1}, {0x4595B3, 0x130, MM6DX9_Bp2},
+        {0x4595DE, 0x134, MM6DX9_Bp3}, {0x459630, 0x138, MM6DX9_Bp4}, {0x459647, 0x13C, MM6DX9_Bp5}, {0x459672, 0x140, MM6DX9_Bp6}};
+    int n = 0;
+    for (auto& x : s) {
+        if (IsBadReadPtr((void*)x.at, 8) || *(uint16_t*)x.at != 0xAE39 || *(uint32_t*)(x.at + 2) != x.off || *(uint8_t*)(x.at + 6) != 0x75) continue;
+        if (JmpAt(x.at, (void*)x.fn, 8)) n++;
+    }
+    return n;
+}
+
 BOOL WINAPI DllMain(HINSTANCE, DWORD why, LPVOID) {
     if (why == DLL_PROCESS_ATTACH) {
         volatile const char* keep = MARK; (void)keep;
@@ -1808,6 +1892,9 @@ BOOL WINAPI DllMain(HINSTANCE, DWORD why, LPVOID) {
         Log(HookCursors() ? "cursors: Data\\MouseCursorArrow.cur / MouseCursorTarget.cur used" : "cursors: MM6's own (no Data\\MouseCursor*.cur)");
         Log(FixChestVertical() ? "items go into chests down the columns (PlaceChestItemsVertically)" : "items go into chests along the rows, as MM6 has it");
         Log(FixPostponeIntro() ? "the intro movie is shown on New Game (NoIntro + PostponeIntro)" : "intro movie: not moved to New Game (NoIntro = 0 or PostponeIntro = 0)");
+        Log(FixSFT() ? "fix: sprite animation frames each get their own time (FixSFT)" : "sprite animation timing as MM6 has it");
+        Log(FixHouseAnimationRestart() ? "fix: a house's animation keeps playing when a topic is clicked (FixHouseAnimationRestart)" : "house animations restart on topics, as MM6 has it");
+        Log("fix: a black potion already drunk is not used up - %d of 7 (FixBlackPotion)", FixBlackPotion());
         Log(FixCheckFreeSpace() ? "saving checks the free disk space first (CheckFreeSpace)" : "saving without a disk space check (CheckFreeSpace = 0, or not as expected)");
         Log(HookEvtRunner() ? "MM6's map-script runner (0x43C7C0): a proper call in place for MMExtension" : "MM6's map-script runner (0x43C7C0) not as expected - left alone");
         Log(HookTimers() ? "MM6's clock taken - precise to the microsecond instead of 15.6 ms steps (double speed on F2 possible)" : "MM6's clock imports not as expected - no double speed");
@@ -1862,7 +1949,7 @@ BOOL WINAPI DllMain(HINSTANCE, DWORD why, LPVOID) {
         { int n = FixMovement(); Log(n ? "fix: the party's movement keeps what is below a unit from frame to frame - no lost or lopsided steps (FixMovement, %d of 8 places)" : "fix: movement rounding left as MM6 has it (FixMovement = 0, or not as expected)", n); }
         Log(FixPlaceItemsVertically() ? "items go into the backpack down the columns (PlaceItemsVertically)" : "items go into the backpack along the rows, as MM6 has it");
         Log(FixSmoothTurn() ? "turning: smooth (keys, controller, mouse look - SmoothTurn)" : "turning: MM6's own turn steps (SmoothTurn = 0, or MM6 not as expected)");
-        Log(HookStrafe() ? "AlwaysStrafe: left / right step sideways, Ctrl turns" : "AlwaysStrafe: off (or MM6's key handler not as expected)");
+        Log(HookStrafe() ? "strafing: %s; in mouse look %s (AlwaysStrafe / NormalStrafe)" : "strafing: MM6's key handler not as expected - as MM6 has it%s%s", strafeAlways ? "left / right step sideways, Ctrl turns" : "left / right turn, Ctrl steps sideways", strafeAlways || !strafeNormal ? "always sideways" : "as the keys");
         if (HookAfterLoad()) Log("MM6.exe 1.2 as expected - ExeMods loaded right after this patch");
         else Log("MM6.exe not as expected at 0x4B8DEA - ExeMods not loaded by this patch");
     }

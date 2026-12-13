@@ -336,7 +336,9 @@ std::string ownTtlText;
 bool LoadOwnTitle() {
     if (ownTtl.tried) return !ownTtl.px.empty(); ownTtl.tried = true;
     static int on = -1; if (on < 0) on = Ini("OwnTitlePicture", 1); if (!on) { Diag("Title screen: MM6's own (OwnTitlePicture = 0)"); return false; }
-    const char* names[] = {"MM6_DX9_Title.png", "MM6_DX9_Title.jpg", "MM6_DX9_Title.jpeg", "MM6_DX9_Title.bmp", "MM6_DX9_Assets\\Menus\\Title.png", "MM6_DX9_Assets\\Menus\\Title.jpg"};
+    // 9.54: a picture of the player's own as MM6_DX9_MyTitle.* (the old MM6_DX9_Title.png copies are the 640x480 one
+    //  the picture in ddraw.dll replaces - no longer looked for)
+    const char* names[] = {"MM6_DX9_MyTitle.png", "MM6_DX9_MyTitle.jpg", "MM6_DX9_MyTitle.jpeg", "MM6_DX9_MyTitle.bmp"};
     for (auto nm : names) {
         std::string path = ExeDirPath() + nm; if (GetFileAttributesA(path.c_str()) == INVALID_FILE_ATTRIBUTES) continue;
         // first the PNG reader of MM6 DX9's own, then Windows' decoder (JPEG, BMP, other PNGs)
@@ -639,7 +641,7 @@ void DrawTT(int W, int H, int kind, const uint16_t* fr) {
     }
     if (W != ttlW || H != ttlH || kind != ttlKind || sk != ttlSrcKey || ttlBg.empty()) {
         if (own) { ttlCropT = ttlCropB = 0; TtlCompose(W, H, ownTtl.px.data(), ownTtl.w, ownTtl.h, 0, ownTtl.w); ttlCropT = 24; ttlCropB = 28;
-            for (int Y = (int)(H * 0.70); Y < H; Y++) { double k = 1.0 - 0.5 * std::pow((Y - H * 0.70) / (H * 0.30), 1.3);   // (the ground under the buttons a little darker)
+            for (int Y = (int)(H * 0.70); Y < H; Y++) { double k = 1.0 - 0.5 * std::pow(std::max(0.0, (Y - H * 0.70) / (H * 0.30)), 1.3);   // (9.54: max - the first row was NaN, a black line)   // (the ground under the buttons a little darker)
                 for (int X = 0; X < W; X++) { uint32_t& c = ttlBg[(size_t)Y * W + X]; c = 0xFF000000u | (uint32_t)(((c >> 16) & 255) * k) << 16 | (uint32_t)(((c >> 8) & 255) * k) << 8 | (uint32_t)((c & 255) * k); } } }
         else if (painted) TtlCompose(W, H, ttl::art[kind].px.data(), 1920, 1080, 240, 1680);
         else if (!live.empty()) TtlCompose(W, H, live.data(), 640, 480, 0, 640);
@@ -689,8 +691,8 @@ void DrawTT(int W, int H, int kind, const uint16_t* fr) {
         HFONT f = MakeFont(HasFont("Palatino Linotype") ? "Palatino Linotype" : "Georgia", fh, true, true);
         const char* v = strstr(g_marker, " v"); std::string txt = std::string("MM6 Enhanced") + (v ? v : "");
         SelectObject(dc, f); SIZE sz; GetTextExtentPoint32A(dc, txt.c_str(), (int)txt.size(), &sz);
-        int x = (int)(ttlCoreL + 50 * ttlKx * ownTtl.w / 640.0); if (x < fh) x = fh;
-        int yc = (int)(ttlOy + 463 * ttlKy * ownTtl.h / 480.0); if (yc > H - fh) yc = H - fh;
+        int x = (int)std::max((double)fh, ttlCoreL + ownTtl.w * ttlKx * 0.045);   // (9.54: by the picture's own size)
+        int yc = (int)std::min((double)(H - fh), ttlOy + ownTtl.h * ttlKy * 0.955);
         RECT r = {x, yc - fh, x + sz.cx + fh / 2, yc + fh};
         GoldText(txt, r, f, false, uu2); DeleteObject(f);
     } else if (kind == 0) {                                   // (9.46: MM6 DX9's revision, bottom right of the title screen)
