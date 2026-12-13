@@ -1,4 +1,4 @@
-MM6 DX9 v9.19 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v9.20 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -5380,6 +5380,10 @@ BUILDING FROM SOURCE
     src/forward.cpp    pass-through of ddraw.dll's internal exports
     lua/MM6DX9Bridge.lua  MMExtension script for the Graphics tab
     launcher/       launch.exe (embeds bin/ddraw.dll and the bridge script)
+==== v9.20 - MM6 DX9's own patch, part 19: the game pauses for the Town Portal list ====
+- The game is paused while the Town Portal town list is open - MM6 let monsters keep attacking while you chose.
+  It resumes when a town is picked or the list is closed. MM6.ini [Settings] FixTownPortalPause = 0: as MM6 had it.
+
 ==== v9.19 - MM6 DX9's own patch, part 18: selection on hits, video volume ====
 - A character hit by a monster no longer loses the selection when its Endurance took the hit recovery away
   completely - MM6 moved the selection to the next character on every hit. MM6.ini [Settings] FixHitSwitch = 0: as

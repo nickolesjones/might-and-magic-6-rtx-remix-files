@@ -910,6 +910,67 @@ static bool FixSmackVolume() {
     if (!smkVol || cur != (void*)GetProcAddress(h, "_SmackOpen@12")) return false;
     return SetIat(0x4B92C0, (void*)SmkOpen, (void**)&smkOpen);
 }
+//  FixTownPortalPause (default 1): the game ran on while the Town Portal town list was open - monsters kept
+//  attacking. Now opening it (message 0xC3, 0x42F138) pauses the game logic with MM6's own PauseTime (0x420DB0 on
+//  0x4D5180), if it wasn't paused already, and closing that window (MM6's window close 0x4190D0, window id 0xC3 at
+//  +0x1C) resumes it (0x420DF0).
+extern "C" { int32_t MM6DX9_tpPaused = 0; void MM6DX9_TpOpenStub(); void MM6DX9_WinCloseStub(); void MM6DX9_TpPickStub(); }
+asm(".globl _MM6DX9_TpOpenStub\n"
+    "_MM6DX9_TpOpenStub:\n"
+    "  cmpl $0, 0x4D5184\n"                 // (already paused)
+    "  jne 1f\n"
+    "  pushal\n"
+    "  movl $0x4D5180, %ecx\n"
+    "  movl $0x420DB0, %eax\n"
+    "  call *%eax\n"
+    "  popal\n"
+    "  movl $1, _MM6DX9_tpPaused\n"
+    "1:\n"
+    "  pushl $0xC3\n"                       // (MM6's own: push 0xC3; jmp 0x42DFE3)
+    "  pushl $0x42DFE3\n"
+    "  ret\n"
+    ".globl _MM6DX9_WinCloseStub\n"
+    "_MM6DX9_WinCloseStub:\n"
+    "  cmpl $0, _MM6DX9_tpPaused\n"
+    "  je 1f\n"
+    "  testl %ecx, %ecx\n"
+    "  jz 1f\n"
+    "  cmpl $0xC3, 0x1C(%ecx)\n"
+    "  jne 1f\n"
+    "  movl $0, _MM6DX9_tpPaused\n"
+    "  pushal\n"
+    "  movl $0x4D5180, %ecx\n"
+    "  movl $0x420DF0, %eax\n"
+    "  call *%eax\n"
+    "  popal\n"
+    "1:\n"
+    "  pushl %ebx\n  pushl %ebp\n  movl %ecx, %ebx\n  xorl %ebp, %ebp\n"      // (MM6's own)
+    "  pushl $0x4190D6\n"
+    "  ret\n"
+    ".globl _MM6DX9_TpPickStub\n"           // (a town picked, 0x42E5E3: resume now too, whatever closes the list later)
+    "_MM6DX9_TpPickStub:\n"
+    "  cmpl $0, _MM6DX9_tpPaused\n"
+    "  je 1f\n"
+    "  movl $0, _MM6DX9_tpPaused\n"
+    "  pushal\n"
+    "  movl $0x4D5180, %ecx\n"
+    "  movl $0x420DF0, %eax\n"
+    "  call *%eax\n"
+    "  popal\n"
+    "1:\n"
+    "  movl 0x10(%esp), %eax\n  cmpl $5, %eax\n"           // (MM6's own)
+    "  pushl $0x42E5EA\n"
+    "  ret\n");
+static bool FixTownPortalPause() {
+    if (!Ini("FixTownPortalPause", 1)) return false;
+    const uint8_t a[10] = {0x68, 0xC3, 0x00, 0x00, 0x00, 0xE9, 0xA1, 0xEE, 0xFF, 0xFF}, b[6] = {0x53, 0x55, 0x8B, 0xD9, 0x33, 0xED}, wid[3] = {0x89, 0x5E, 0x1C},
+                  pz[6] = {0x56, 0x8B, 0xF1, 0x57, 0x33, 0xFF};
+    if (IsBadReadPtr((void*)0x42F138, 10) || memcmp((void*)0x42F138, a, 10) || memcmp((void*)0x4190D0, b, 6) ||
+        memcmp((void*)0x420DB0, pz, 6) || memcmp((void*)0x420DF0, pz, 6) || memcmp((void*)0x4193C7, wid, 3)) return false;
+    const uint8_t pk[7] = {0x8B, 0x44, 0x24, 0x10, 0x83, 0xF8, 0x05};
+    if (memcmp((void*)0x42E5E3, pk, 7)) return false;
+    return JmpAt(0x42F138, (void*)MM6DX9_TpOpenStub, 5) && JmpAt(0x4190D0, (void*)MM6DX9_WinCloseStub, 6) && JmpAt(0x42E5E3, (void*)MM6DX9_TpPickStub, 7);
+}
 BOOL WINAPI DllMain(HINSTANCE, DWORD why, LPVOID) {
     if (why == DLL_PROCESS_ATTACH) {
         volatile const char* keep = MARK; (void)keep;
@@ -936,6 +997,7 @@ BOOL WINAPI DllMain(HINSTANCE, DWORD why, LPVOID) {
         Log(FixChestNoPlayer() ? "fix: chests open with no one ready (FixChestNoPlayer)" : "fix: chests left as MM6 has them");
         Log(FixHitSwitch() ? "fix: a hit with no recovery doesn't move the selection (FixHitSwitch)" : "fix: hit selection left as MM6 has it");
         Log(FixSmackVolume() ? "fix: videos play at the Sound volume (FixSmackVolume)" : "fix: video volume left as MM6 has it (or smackw32.dll not loaded yet)");
+        Log(FixTownPortalPause() ? "fix: the game is paused while the Town Portal list is open (FixTownPortalPause)" : "fix: Town Portal pause left as MM6 has it");
         if (!FixSpellCosts()) Log("fix: spell costs left as MM6.exe has them");
         Log(HookStrafe() ? "AlwaysStrafe: left / right step sideways, Ctrl turns" : "AlwaysStrafe: off (or MM6's key handler not as expected)");
         if (HookAfterLoad()) Log("MM6.exe 1.2 as expected - ExeMods loaded right after this patch");
