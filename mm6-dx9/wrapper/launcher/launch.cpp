@@ -1962,6 +1962,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmdIn, int) {
     }
 
     std::string err;
+    SetOwnPatch(dir);                                                  // (8.87; 9.33: first of all - before anything asks whether the patch is there)
     int r = Install(dir, err);
     if (installOnly) return r;
     if (r == 1) {
@@ -1983,7 +1984,6 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmdIn, int) {
     if (GetPrivateProfileIntA("General", "SkipIntro", 1, (dir + "MM6_DX9.ini").c_str()) && !strstr(cmd, "-nomovie")) cl += " -nomovie";
     if (*cmd) { cl += " "; cl += cmd; }
     std::vector<char> clbuf(cl.begin(), cl.end()); clbuf.push_back(0);
-    SetOwnPatch(dir);                                                  // (8.87; 9.32: before anything asks whether the patch is there)
     bool companion = PatchPresent(dir) && GetPrivateProfileIntA("General", "Mode", 0, (dir + "MM6_DX9.ini").c_str()) != 1;
     SyncIniFiles(dir, companion);
     MakeAssetsFolder(dir); ExtractOwnData(dir);

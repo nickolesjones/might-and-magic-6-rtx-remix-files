@@ -1,4 +1,4 @@
-MM6 DX9 v9.32 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v9.33 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -5380,6 +5380,15 @@ BUILDING FROM SOURCE
     src/forward.cpp    pass-through of ddraw.dll's internal exports
     lua/MM6DX9Bridge.lua  MMExtension script for the Graphics tab
     launcher/       launch.exe (embeds bin/ddraw.dll and the bridge script)
+==== v9.33 - MM6DX9.dll put in place by ddraw.dll itself, however the game is started ====
+- v9.32 only made MM6DX9.dll when the game was started with launch.exe - started from MM6.exe, GOG Galaxy or a
+  shortcut, it never appeared. Now ddraw.dll carries MM6 DX9's patch inside itself and, before MM6.exe's own start
+  code runs, writes MM6DX9.dll next to MM6.exe (when it is missing or different), points MM6.exe at it, and moves
+  GrayFace's MM6patch.dll aside (MM6patch.dll.grayface - MMExtension would otherwise load it by name and run its
+  code). launch.exe does the same at its very start, and also changes MM6.exe's file so it loads MM6DX9.dll.
+  MM6_DX9_render.log says what was done ("MM6 DX9 Patch: version 9.33 in use (MM6DX9.dll ...)").
+- Start launch.exe once after unpacking (it puts the new ddraw.dll in); after that any way of starting works.
+
 ==== v9.32 - no MM6patch.dll at all any more; looking around smooth; more memory; two fixes that never went in ====
 - MM6 DX9's own patch was a rebuild, but it still had GrayFace's file name, MM6patch.dll (MM6.exe loads a DLL by
   that name at its start). So deleting "the GrayFace patch" deleted MM6 DX9's own patch, MMExtension and the whole

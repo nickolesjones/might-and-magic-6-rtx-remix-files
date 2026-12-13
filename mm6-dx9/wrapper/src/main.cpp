@@ -480,7 +480,7 @@ void Hooks_Install() {
     PatchImport(exe, "GDI32.dll", "SetDIBitsToDevice", (void*)Hk_SetDIBitsToDevice);
 }
 
-extern "C" __attribute__((used)) const char g_marker[] = "MM6DX9-WRAPPER v9.32";
+extern "C" __attribute__((used)) const char g_marker[] = "MM6DX9-WRAPPER v9.33";
 
 // MM6 reads its "-nomovie" flag (skip 3DO, JVC and intro videos) at 0x4A6B1F: mov eax,[0x6A5F64].
 // Only touch it if this is exactly that exe.
@@ -511,10 +511,61 @@ static void MakeDpiAware(bool systemAware = false) {
     if (Aware_t f = (Aware_t)GetProcAddress(u, "SetProcessDPIAware")) f();
 }
 
+
+// 9.33: MM6 DX9's own patch made sure of by ddraw.dll itself - however the game is started (launch.exe, MM6.exe straight,
+//  GOG Galaxy, a shortcut). ddraw.dll is loaded by MM6.exe before MM6.exe's own start code runs, and that code loads
+//  the patch DLL named at 0x4C0E60 ("MM6patch.dll" in GrayFace's / GOG's MM6.exe). Here, before that:
+//   - MM6DX9.dll (MM6 DX9's patch, carried inside ddraw.dll) is written next to MM6.exe when it is missing or different
+//   - the name MM6.exe is about to load is turned into "MM6DX9.dll" in memory (launch.exe also changes it in the file)
+//   - a GrayFace MM6patch.dll is moved aside (MM6patch.dll.grayface): MMExtension would otherwise load it by name and
+//     its code would run in the game; an old MM6 DX9 copy under that name is deleted
+const char* g_ownPatchNote = "not checked";
+static void EnsureOwnPatch(HINSTANCE inst) {
+    char* nm = (char*)0x4C0E60;
+    if (IsBadReadPtr(nm, 13)) { g_ownPatchNote = "MM6.exe not as expected (no patch name at 0x4C0E60)"; return; }
+    bool wantsGf = !memcmp(nm, "MM6patch.dll", 13), wantsOwn = !memcmp(nm, "MM6DX9.dll", 11);
+    if (!wantsGf && !wantsOwn) { g_ownPatchNote = "MM6.exe not as expected (another patch name at 0x4C0E60)"; return; }
+    char exe[MAX_PATH]; GetModuleFileNameA(NULL, exe, MAX_PATH); char* sl = strrchr(exe, '\\'); if (sl) sl[1] = 0; else exe[0] = 0;
+    std::string dir = exe, own = dir + "MM6DX9.dll", gf = dir + "MM6patch.dll";
+    HRSRC r = FindResourceA(inst, MAKEINTRESOURCEA(201), MAKEINTRESOURCEA(10)); HGLOBAL g = r ? LoadResource(inst, r) : NULL;
+    const char* data = g ? (const char*)LockResource(g) : nullptr; DWORD size = r ? SizeofResource(inst, r) : 0;
+    bool have = false, wrote = false;
+    if (data && size) {
+        HANDLE h = CreateFileA(own.c_str(), GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+        if (h != INVALID_HANDLE_VALUE) {
+            DWORD sz = GetFileSize(h, NULL), got = 0;
+            if (sz == size) { std::vector<char> b(sz); have = ReadFile(h, b.data(), sz, &got, NULL) && got == sz && !memcmp(b.data(), data, sz); }
+            CloseHandle(h);
+        }
+        if (!have) {
+            std::string tmp = own + ".new";
+            HANDLE w = CreateFileA(tmp.c_str(), GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+            if (w != INVALID_HANDLE_VALUE) {
+                DWORD put = 0; BOOL ok = WriteFile(w, data, size, &put, NULL) && put == size; CloseHandle(w);
+                SetFileAttributesA(own.c_str(), FILE_ATTRIBUTE_NORMAL);
+                if (ok && MoveFileExA(tmp.c_str(), own.c_str(), MOVEFILE_REPLACE_EXISTING)) have = wrote = true; else DeleteFileA(tmp.c_str());
+            }
+        }
+    } else have = GetFileAttributesA(own.c_str()) != INVALID_FILE_ATTRIBUTES;
+    if (!have) { g_ownPatchNote = "MM6DX9.dll could not be written next to MM6.exe (protected folder? run launch.exe once)"; return; }
+    if (wantsGf) { DWORD old; if (VirtualProtect(nm, 13, PAGE_READWRITE, &old)) { memcpy(nm, "MM6DX9.dll\0\0", 13); VirtualProtect(nm, 13, old, &old); } }
+    const char* gfWhat = "";
+    if (GetFileAttributesA(gf.c_str()) != INVALID_FILE_ATTRIBUTES) {
+        bool ours = false; HANDLE h = CreateFileA(gf.c_str(), GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+        if (h != INVALID_HANDLE_VALUE) { DWORD sz = GetFileSize(h, NULL), got = 0; if (sz && sz < (64u << 20)) { std::vector<char> b(sz); if (ReadFile(h, b.data(), sz, &got, NULL) && got == sz) { static const char m[] = "MM6DX9-OWNPATCH"; ours = std::search(b.begin(), b.end(), m, m + sizeof m - 1) != b.end(); } } CloseHandle(h); }
+        SetFileAttributesA(gf.c_str(), FILE_ATTRIBUTE_NORMAL);
+        if (ours) gfWhat = DeleteFileA(gf.c_str()) ? "; the old MM6patch.dll (MM6 DX9's, from before) removed" : "; an old MM6patch.dll could not be removed";
+        else gfWhat = MoveFileExA(gf.c_str(), (gf + ".grayface").c_str(), MOVEFILE_REPLACE_EXISTING) ? "; GrayFace's MM6patch.dll moved aside (MM6patch.dll.grayface)" : "; GrayFace's MM6patch.dll could NOT be moved aside";
+    }
+    static char note[300];
+    snprintf(note, sizeof note, "MM6DX9.dll %s; MM6.exe %s%s", wrote ? "written next to MM6.exe" : "in place", wantsGf ? "pointed at it (in memory - launch.exe changes the file too)" : "loads it", gfWhat);
+    g_ownPatchNote = note;
+}
 BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID) {
     if (reason == DLL_PROCESS_ATTACH) {
         DisableThreadLibraryCalls(inst);
         Crash_Install();                                  // 4.79: MM6_DX9_crash.log
+        EnsureOwnPatch(inst);                             // (9.33)
         g_companion = Companion_Detect();
         Log("%s - %s mode", g_marker, g_companion ? "companion (GrayFace patch found: its rendering is kept)" : "DX9 renderer");
         Cfg_Load();
@@ -527,6 +578,7 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID) {
             if (g_cfg.skipIntro) SkipIntroFlag();
             Hooks_Install();
         }
+        Log("MM6 DX9 patch: %s", g_ownPatchNote);
         Log("MM6 DX9 loaded");
     } else if (reason == DLL_PROCESS_DETACH) {
         ClipCursor(NULL);

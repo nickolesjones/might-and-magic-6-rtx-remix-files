@@ -1,0 +1,2 @@
+// 9.33: MM6 DX9's own patch, carried inside ddraw.dll (written as MM6DX9.dll when missing)
+201 RCDATA "../bin/MM6DX9.dll"
