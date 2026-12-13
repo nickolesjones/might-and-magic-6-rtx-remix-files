@@ -590,6 +590,8 @@ void Pad_Poll() {
         if (padLook && inGame && !inGm && gmScr == 0 && (where == 1 || where == 2) && !Menu_IsOpen() && (rx != 0 || ry != 0) && !IsBadWritePtr((void*)0x908CA4, 8)) {
             static float ax = 0, ay = 0;
             float mag = sqrtf(rx * rx + ry * ry); if (mag > 1) mag = 1; float curve = mag > 0 ? (mag * mag) / mag : 0;
+            bool Look_Add(float, float, int); extern volatile DWORD g_mlStamp;
+            if (Look_Add(-rx * curve * 900.0f * dt, ry * curve * 420.0f * dt, 460)) { g_mlStamp = GetTickCount(); rx = ry = 0; goto padLookDone; }   // (9.40: into MM6's facing on its own thread)
             ax += rx * curve * 900.0f * dt; ay += ry * curve * 420.0f * dt;      // (full tilt: ~160 degrees / s turning)
             int ix = (int)ax, iy = (int)ay; ax -= ix; ay -= iy;
             volatile int32_t* d = (volatile int32_t*)0x908CA4; volatile int32_t* lk = (volatile int32_t*)0x908CA8;
@@ -599,6 +601,7 @@ void Pad_Poll() {
               g_mlYawF = (float)*d - ax; g_mlPitchF = std::max(-460.0f, std::min(460.0f, (float)*lk + ay)); g_mlStamp = GetTickCount(); }
             rx = ry = 0;
         }
+        padLookDone:;
     }
     // right stick moves the mouse cursor; when it lets go, the cursor settles onto a nearby button
     static bool rsMoving = false; static DWORD rsStopped = 0;

@@ -928,6 +928,22 @@ static void MouseLook_Init() {
     RAWINPUTDEVICE rid = {0x01, 0x02, RIDEV_INPUTSINK, h};
     Log("mouse look: %s", h && RegisterRawInputDevices(&rid, 1, sizeof rid) ? "raw mouse input on" : "raw mouse input could not be registered");
 }
+// 9.40: the look (mouse / right stick) handed to MM6 DX9's patch, which puts it into MM6's facing on MM6's own thread
+//  right before MM6's movement runs - written from here, MM6's movement threw away what came between its read and write
+typedef void (*AddLook_t)(float, float, int); typedef void (*LookFine_t)(float*, float*); typedef void (*ClearLook_t)();
+static AddLook_t pAddLook = nullptr; static LookFine_t pLookFine = nullptr; static ClearLook_t pClearLook = nullptr; static int lookRes = -1;
+static bool LookResolve() {
+    if (lookRes >= 0) return lookRes == 1;
+    HMODULE m = GetModuleHandleA("MM6DX9.dll"); if (!m) m = GetModuleHandleA("MM6patch.dll");
+    typedef int (*R_t)(); R_t r = m ? (R_t)GetProcAddress(m, "MM6DX9_LookReady") : nullptr;
+    if (r && r()) { pAddLook = (AddLook_t)GetProcAddress(m, "MM6DX9_AddLook"); pLookFine = (LookFine_t)GetProcAddress(m, "MM6DX9_LookFine"); pClearLook = (ClearLook_t)GetProcAddress(m, "MM6DX9_ClearLook"); }
+    lookRes = pAddLook && pLookFine ? 1 : 0;
+    Diag("Look: %s", lookRes ? "the mouse / stick look goes into MM6's facing on MM6's own thread (MM6 DX9's patch)" : "written straight into MM6's facing (the patch can't take it)");
+    return lookRes == 1;
+}
+bool Look_Add(float dDir, float dLook, int maxP) { if (!LookResolve()) return false; pAddLook(dDir, dLook, maxP); return true; }
+bool Look_Fine(float& dir, float& look) { if (!LookResolve()) return false; pLookFine(&dir, &look); return true; }
+void Look_Clear() { if (LookResolve() && pClearLook) pClearLook(); }
 volatile float g_mlYawF = 0, g_mlPitchF = 0; volatile DWORD g_mlStamp = 0;   // (9.32)
 static void MouseLook_Tick() {
     static int on = -1, speed = 100, invert = 0, maxP = 128; static bool active = false, wasActive = false; static LONG togSeen = 0;
@@ -952,7 +968,9 @@ static void MouseLook_Tick() {
     if (use != wasActive) { wasActive = use; Diag("Mouse look: %s", use ? "on (the mouse turns the view, a crosshair in the middle; P, the middle button or Caps Lock for a free cursor)" : "free cursor"); }
     if (!use) return;
     const uint32_t DIR = 0x908CA4, LOOK = 0x908CA8;
-    if ((dx || dy) && !IsBadWritePtr((void*)(uintptr_t)DIR, 8)) {
+    if ((dx || dy) && !IsBadWritePtr((void*)(uintptr_t)DIR, 8) && Look_Add(-dx * 0.32f * speed / 100.0f, -dy * 0.32f * speed / 100.0f * (invert ? -1.0f : 1.0f), maxP)) {
+        g_mlStamp = GetTickCount();                                // (9.40: handed to the patch - MM6's thread puts it in)
+    } else if ((dx || dy) && !IsBadWritePtr((void*)(uintptr_t)DIR, 8)) {
         static float ax = 0, ay = 0;
         float k = 0.32f * speed / 100.0f;
         ax += dx * k; ay += dy * k * (invert ? -1.0f : 1.0f);

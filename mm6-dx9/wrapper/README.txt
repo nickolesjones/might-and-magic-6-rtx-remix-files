@@ -1,4 +1,4 @@
-MM6 DX9 v9.39 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v9.40 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -5380,6 +5380,17 @@ BUILDING FROM SOURCE
     src/forward.cpp    pass-through of ddraw.dll's internal exports
     lua/MM6DX9Bridge.lua  MMExtension script for the Graphics tab
     launcher/       launch.exe (embeds bin/ddraw.dll and the bridge script)
+==== v9.40 - looking around no longer loses part of every mouse / stick movement ====
+- The real cause of the stuck, held-back looking around: MM6's party movement reads the party's facing and look angle
+  at the start of each frame and writes them back at its end. MM6 DX9's mouse look (and the controller's right stick)
+  wrote the facing from its own thread at any moment - every bit of movement that came between MM6's read and MM6's
+  write was thrown away by MM6's write. A changing share of each movement was lost, frame by frame: the view lagged,
+  stuck and jumped, as if held in place. (GrayFace's mouse look worked inside MM6's own frame, so it never had this.)
+  Now the mouse and the stick only hand their movement to MM6 DX9's patch, which puts it into MM6's facing on MM6's
+  own thread right before MM6's movement runs: nothing is lost, the part smaller than one of MM6's steps is kept for
+  the next frame, and the 3D world shows the exact view. MM6_DX9_patch.log: "mouse / controller look: put into MM6's
+  facing on MM6's own thread".
+
 ==== v9.39 - looking around freely: a real camera turn up and down, and much further ====
 - Looking up and down only slid the picture up and down (the horizon moved, the camera never tilted) and stopped at
   35 degrees - looking around felt held inside a flat picture, not free. Now, in the game view over the whole window,

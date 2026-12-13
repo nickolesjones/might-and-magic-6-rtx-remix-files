@@ -20,7 +20,7 @@
 #include <algorithm>
 #include <cctype>
 
-#define PATCH_VERSION 939                                         // (9.30: told in the log and to ddraw.dll - an old copy shows up)
+#define PATCH_VERSION 940                                         // (9.30: told in the log and to ddraw.dll - an old copy shows up)
 static const char* MARK = "MM6DX9-OWNPATCH 1";   // (9.00: music, archives, strafing)   // (launch.exe tells this DLL from GrayFace's by this text)
 
 static std::string Dir() {
@@ -509,6 +509,57 @@ static void MoreMemoryHacks() {
     Log("memory: low-fragmentation heap on %ld heap(s)%s; %s", (long)lfhCount, hooked ? " (and on MM6's own, when it makes them)" : "",
         keep <= 0 ? "working set left to Windows (KeepInRamMB = 0)" : ws ? "up to the first KeepInRamMB of MM6's memory kept in RAM" : "working set floor refused by Windows");
 }
+
+// ---- 9.40: mouse look / controller look given to MM6 on its own thread. MM6's party movement (indoors 0x463A20,
+//  outdoors 0x464E40) reads the party's facing and look angle (0x908CA4 / 0x908CA8) at its start and writes them back
+//  at its end. MM DX9's mouse look wrote them from its own thread, any moment: every mouse movement that fell between
+//  that read and that write was thrown away by MM6's write - a good part of each movement lost, unevenly, frame by
+//  frame. Looking around felt held back, sticking, "in a locked space". Now ddraw.dll only adds the movement here
+//  (MM6DX9_AddLook) and it is put into MM6's facing right before MM6's movement runs, in MM6's own thread, nothing
+//  lost; the part smaller than MM6's step is kept for the next frame (and shown by the 3D world - MM6DX9_LookFine).
+static CRITICAL_SECTION lookCs; static double lookDir = 0, lookPitch = 0; static int lookMax = 460; static volatile LONG lookUsed = 0;
+extern "C" __declspec(dllexport) void MM6DX9_AddLook(float dDir, float dLook, int maxPitch) {
+    EnterCriticalSection(&lookCs);
+    lookDir += dDir; lookPitch += dLook; if (maxPitch > 0) lookMax = maxPitch;
+    if (lookDir > 1024) lookDir = 1024; if (lookDir < -1024) lookDir = -1024; if (lookPitch > 1024) lookPitch = 1024; if (lookPitch < -1024) lookPitch = -1024;
+    LeaveCriticalSection(&lookCs);
+    InterlockedExchange(&lookUsed, 1);
+}
+extern "C" __declspec(dllexport) void MM6DX9_ClearLook() { EnterCriticalSection(&lookCs); lookDir = lookPitch = 0; LeaveCriticalSection(&lookCs); }
+extern "C" __declspec(dllexport) void MM6DX9_LookFine(float* dir, float* look) {   // (MM6's facing with what is still to come)
+    EnterCriticalSection(&lookCs);
+    int32_t d = *(volatile int32_t*)0x908CA4, l = *(volatile int32_t*)0x908CA8;
+    if (dir) *dir = (float)(d + lookDir); if (look) *look = (float)std::max<double>(-lookMax, std::min<double>(lookMax, l + lookPitch));
+    LeaveCriticalSection(&lookCs);
+}
+extern "C" void __cdecl MM6DX9_ApplyLook() {
+    if (!lookUsed) return;
+    EnterCriticalSection(&lookCs);
+    int id = (int)lookDir, ip = (int)lookPitch;                    // (whole steps now; the rest stays)
+    lookDir -= id; lookPitch -= ip;
+    volatile int32_t* d = (volatile int32_t*)0x908CA4; volatile int32_t* l = (volatile int32_t*)0x908CA8;
+    if (id) *d = ((*d + id) % 2048 + 2048) % 2048;
+    if (ip) *l = std::max(-lookMax, std::min(lookMax, (int)*l + ip));
+    LeaveCriticalSection(&lookCs);
+}
+extern "C" void MM6DX9_LookIn(); extern "C" void MM6DX9_LookOut();
+asm(".globl _MM6DX9_LookIn\n"
+    "_MM6DX9_LookIn:\n"
+    "  pushal\n  call _MM6DX9_ApplyLook\n  popal\n"
+    "  pushl $0x463A20\n  ret\n"
+    ".globl _MM6DX9_LookOut\n"
+    "_MM6DX9_LookOut:\n"
+    "  pushal\n  call _MM6DX9_ApplyLook\n  popal\n"
+    "  pushl $0x464E40\n  ret\n");
+static bool HookLook() {
+    InitializeCriticalSection(&lookCs);
+    if (IsBadReadPtr((void*)0x45C535, 5) || *(uint8_t*)0x45C535 != 0xE8 || *(int32_t*)0x45C536 != 0x463A20 - 0x45C53A ||
+        *(uint8_t*)0x45C569 != 0xE8 || *(int32_t*)0x45C56A != 0x464E40 - 0x45C56E) return false;
+    int32_t r1 = (int32_t)((uintptr_t)MM6DX9_LookIn - 0x45C53A), r2 = (int32_t)((uintptr_t)MM6DX9_LookOut - 0x45C56E);
+    return Patch(0x45C536, &r1, 4) && Patch(0x45C56A, &r2, 4);
+}
+static bool lookHooked = false;
+extern "C" __declspec(dllexport) int MM6DX9_LookReady() { return lookHooked ? 1 : 0; }
 
 // ---- 9.00: AlwaysStrafe = 1 - the left / right keys step sideways, Ctrl with them turns (MM6: the other way round).
 //  MM6's key handler asks for Ctrl at 0x42AF20 (left) and 0x42AF87 (right) and turns when it is up (je); jne swaps it.
@@ -1393,6 +1444,7 @@ BOOL WINAPI DllMain(HINSTANCE, DWORD why, LPVOID) {
         { int k = HookKeys(); Log(k > 0 ? "keys: %d moved key(s) from MM6.ini [Controls] in use (movement, controller buttons)" : k == 0 ? "keys: MM6's own keys (no moved keys in MM6.ini [Controls])" : "keys: MM6's key imports not as expected - moved keys not used", k); }
         { int mb = MorePoolMemory(); if (mb > 0) Log("memory: MM6's memory block %d MB instead of 25 MB (MemoryPoolMB)", mb); else Log(mb == 0 ? "memory: MM6's own 25 MB block (MemoryPoolMB)" : "memory: MM6's memory block not as expected (or no room) - left at 25 MB"); }
         MoreMemoryHacks();
+        lookHooked = HookLook(); Log(lookHooked ? "mouse / controller look: put into MM6's facing on MM6's own thread, right before its movement (nothing lost)" : "mouse / controller look: MM6's movement calls not as expected - written from outside as before");
         Log(FixSmoothTurn() ? "turning: smooth (keys, controller, mouse look - SmoothTurn)" : "turning: MM6's own turn steps (SmoothTurn = 0, or MM6 not as expected)");
         Log(HookStrafe() ? "AlwaysStrafe: left / right step sideways, Ctrl turns" : "AlwaysStrafe: off (or MM6's key handler not as expected)");
         if (HookAfterLoad()) Log("MM6.exe 1.2 as expected - ExeMods loaded right after this patch");

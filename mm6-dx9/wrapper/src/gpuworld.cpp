@@ -8648,7 +8648,9 @@ static bool DrawImpl(IDirect3DDevice9* d, int vx, int vy, int vw, int vh, int fw
     {   // 9.32: mouse look - the finer view the mouse asked for (MM6 keeps whole steps of 1/2048 turn: small mouse moves
         //  went in visible ticks) while it still agrees with MM6's own
         extern volatile float g_mlYawF, g_mlPitchF; extern volatile DWORD g_mlStamp;
-        if (GetTickCount() - g_mlStamp < 250) {
+        bool Look_Fine(float& dir, float& look); float lfD = 0, lfL = 0;
+        if (GetTickCount() - g_mlStamp < 250 && Look_Fine(lfD, lfL)) { yaw = lfD * 3.14159265f / 1024; pitch = lfL * 3.14159265f / 1024; }   // (9.40: MM6's facing with what is still to come)
+        else if (GetTickCount() - g_mlStamp < 250) {
             float yu = (float)Rd<int32_t>(mm::PARTY_DIR), pu = (float)Rd<int32_t>(mm::PARTY_LOOK), yf = g_mlYawF, pf = g_mlPitchF;
             float dy = yf - yu; while (dy > 1024) dy -= 2048; while (dy < -1024) dy += 2048;
             if (fabsf(dy) <= 1.5f) yaw = (yu + dy) * 3.14159265f / 1024;
