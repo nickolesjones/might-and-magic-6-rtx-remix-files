@@ -1143,6 +1143,33 @@ static bool FixEnchantItemPause() {
     if (!HookWinClose()) return false;
     return JmpAt(0x4194E3, (void*)MM6DX9_ItemSpellStub, 5);
 }
+//  FixRestWaitRecovery (default 1): waiting on the Rest screen (Wait 5 minutes / 1 hour / until dawn) moved the clock
+//  but left every character's recovery where it was. MM6's wait (0x41D330) moves time in 6-minute steps with AddTime
+//  (0x487980, minutes in ecx; calls at 0x41D345 and 0x41D40B), while recovery only runs down with the game's
+//  real-time ticks, which stand still on the Rest screen. Now each step also takes the time waited off every
+//  character's recovery (60 recovery points a minute - MM6's own scale: a turn-based round of 100 points is 1 2/3
+//  game minutes, 0x4B9370).
+static void __attribute__((thiscall)) RestAddTime(int minutes) {
+    ((void (__attribute__((thiscall)) *)(int))0x487980)(minutes);
+    if (minutes <= 0) return;
+    int d = minutes * 60;
+    for (int i = 0; i < 4; i++) {
+        uint16_t* r = (uint16_t*)(0x908F34 + i * 0x161C + 0x137C);
+        *r = *r > d ? (uint16_t)(*r - d) : 0;
+    }
+}
+static bool FixRestWaitRecovery() {
+    if (!Ini("FixRestWaitRecovery", 1)) return false;
+    const uintptr_t at[2] = {0x41D345, 0x41D40B};
+    for (uintptr_t a : at)
+        if (IsBadReadPtr((void*)a, 5) || *(uint8_t*)a != 0xE8 || a + 5 + *(int32_t*)(a + 1) != 0x487980) return false;
+    if (*(uint32_t*)0x41D332 != 0x004CB684) return false;
+    for (uintptr_t a : at) {
+        uint8_t call[5]; call[0] = 0xE8; *(int32_t*)(call + 1) = (int32_t)((uintptr_t)(void*)RestAddTime - (a + 5));
+        if (!Patch(a, call, 5)) return false;
+    }
+    return true;
+}
 BOOL WINAPI DllMain(HINSTANCE, DWORD why, LPVOID) {
     if (why == DLL_PROCESS_ATTACH) {
         volatile const char* keep = MARK; (void)keep;
@@ -1177,6 +1204,7 @@ BOOL WINAPI DllMain(HINSTANCE, DWORD why, LPVOID) {
         Log(FixShopNoPlayer() ? "fix: shop item screens need a selected character (FixShopNoPlayer)" : "fix: shop item screens left as MM6 has them");
         Log(FixBuffTimeText() ? "fix: durations with days leave seconds out (FixBuffTimeText)" : "fix: duration text left as MM6 has it");
         Log(FixEnchantItemPause() ? "fix: the game pauses on the item spell screen (FixEnchantItemPause)" : "fix: item spell screen left as MM6 has it");
+        Log(FixRestWaitRecovery() ? "fix: waiting on the Rest screen lets characters recover (FixRestWaitRecovery)" : "fix: Rest screen waiting left as MM6 has it");
         if (!FixSpellCosts()) Log("fix: spell costs left as MM6.exe has them");
         Log(HookStrafe() ? "AlwaysStrafe: left / right step sideways, Ctrl turns" : "AlwaysStrafe: off (or MM6's key handler not as expected)");
         if (HookAfterLoad()) Log("MM6.exe 1.2 as expected - ExeMods loaded right after this patch");

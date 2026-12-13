@@ -1,4 +1,4 @@
-MM6 DX9 v9.24 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v9.25 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -5380,6 +5380,12 @@ BUILDING FROM SOURCE
     src/forward.cpp    pass-through of ddraw.dll's internal exports
     lua/MM6DX9Bridge.lua  MMExtension script for the Graphics tab
     launcher/       launch.exe (embeds bin/ddraw.dll and the bridge script)
+==== v9.25 - MM6 DX9's own patch, part 24: waiting lets characters recover ====
+- Waiting on the Rest screen (Wait 5 minutes, Wait 1 hour, Wait until dawn) now lets characters recover - MM6 moved
+  the clock but left everyone's recovery where it was, so after waiting an hour a character could still be "not
+  ready". Each 6-minute step of the wait now takes the time off every character's recovery too. MM6.ini [Settings]
+  FixRestWaitRecovery = 0: as MM6 had it.
+
 ==== v9.24 - MM6 DX9's own patch, part 23: the item spell screen pauses ====
 - The game is paused while the item screen of Enchant Item (and the other spells cast on an item) is open - MM6
   let monsters keep attacking while you chose the item. It resumes when that screen closes. MM6.ini [Settings]
