@@ -1,4 +1,4 @@
-MM6 DX9 v9.34 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v9.35 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -5380,6 +5380,13 @@ BUILDING FROM SOURCE
     src/forward.cpp    pass-through of ddraw.dll's internal exports
     lua/MM6DX9Bridge.lua  MMExtension script for the Graphics tab
     launcher/       launch.exe (embeds bin/ddraw.dll and the bridge script)
+==== v9.35 - turning no longer rebuilds the meadow ====
+- The real grass far around you (up to a million triangles with Grass distance "Very far") is made once and kept on
+  the graphics card - but it was made again whenever the eye crossed a 128-unit line. MM6's eye sits a little behind
+  the party, so just turning on the spot swung it over those lines: the whole meadow was rebuilt and sent to the card
+  several times a second while looking around, and the game dropped to about 12 - 27 frames a second (your v9.33 render
+  log). Now it is made again only when the party has walked 512 units, by where the party stands.
+
 ==== v9.34 - no more "GrayFace" in the logs and settings ====
 - Your v9.33 logs show MM6 DX9's own patch running as MM6DX9.dll (MM6.exe loads it; no MM6patch.dll used). The render
   log still said things like "GrayFace takes the mouse" and "GrayFace's 4:3 box" - old wording from when GrayFace's

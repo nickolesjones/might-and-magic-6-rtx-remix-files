@@ -6719,7 +6719,13 @@ static void DrawGrass(IDirect3DDevice9* d, float ex, float ey, float yaw) {
     const bool useCache = (real && drawLit && g_cfg.rtxStillGrass && C == &ctxMain) || dx9Cache;
     if (useCache) cacheCtx = (void*)C;
     static int ckX = INT_MIN, ckY = 0; static uint32_t ckSig = 0; static size_t ckDecs = 0, ckCount = 0; static int ckRange = 0;
-    int ix = (int)floorf(ex / 128.0f), iy = (int)floorf(ey / 128.0f);
+    // 9.35: the kept meadow (up to a million triangles on "Very far") was made again whenever the EYE crossed a 128-unit
+    //  line - and the eye sits a little behind the party, so only turning on the spot moved it over those lines: the
+    //  whole meadow rebuilt and sent to the card again several times a second while looking around (the choppy turning).
+    //  Now by where the party stands, every 512 units walked.
+    float pxg = (float)Rd<int32_t>(mm::PARTY_X), pyg = (float)Rd<int32_t>(mm::PARTY_X + 4);
+    if (fabsf(pxg - ex) > 800 || fabsf(pyg - ey) > 800) { pxg = ex; pyg = ey; }
+    int ix = (int)floorf(pxg / 512.0f), iy = (int)floorf(pyg / 512.0f);
     // 6.85: RTX - the grass near the eye (within 1400) sways in the wind again: made anew each frame (a small part of the
     //  meadow), the rest stays still and kept on the card as before. [Display] RtxGrassSway = 0: all still.
     static int swayCfg = -1; if (swayCfg < 0) swayCfg = GetPrivateProfileIntA("Display", "RtxGrassSway", 1, (ExeDirPath() + "MM6_DX9.ini").c_str()) ? 1 : 0;
