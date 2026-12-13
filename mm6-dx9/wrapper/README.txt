@@ -1,4 +1,4 @@
-MM6 DX9 v9.60 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v9.61 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -5380,6 +5380,15 @@ BUILDING FROM SOURCE
     src/forward.cpp    pass-through of ddraw.dll's internal exports
     lua/MM6DX9Bridge.lua  MMExtension script for the Graphics tab
     launcher/       launch.exe (embeds bin/ddraw.dll and the bridge script)
+==== v9.61 - the world no longer stops and jumps when you start walking ====
+- In MM6 DX9's motion log the picture's eye stood still for 4 frames (130 ms) while the party already walked 72
+  units, then jumped after it - at every start of walking - and sat 25 units behind the party when standing but on it
+  when walking: a jolt at each start and stop. The eye came from MM6's camera block, which MM6 writes only when it sets
+  up its own 3D view - not every frame now that the world is drawn on the graphics card. Now the eye is worked out from
+  the party itself every frame (its place, MM6's eye level, MM6's step back along the facing), outdoors and indoors -
+  it moves exactly with the party, smoothly from the first frame. [Display] EyeFromCamera = 1: the old way.
+- The motion log has the eye's height too.
+
 ==== v9.60 - mouse look turns every frame, as with GrayFace's patch ====
 - From the two motion logs (MM6 DX9's own and GrayFace's): with GrayFace's patch the facing changed a little every
   frame while the mouse moved; with MM6 DX9's it changed only every 3 - 4 frames, in jumps of 80 - 90 steps, and stood

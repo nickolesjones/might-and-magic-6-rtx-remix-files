@@ -8648,6 +8648,20 @@ static bool DrawImpl(IDirect3DDevice9* d, int vx, int vy, int vw, int vh, int fw
     float px = (float)Rd<int32_t>(mm::PARTY_X), py = (float)Rd<int32_t>(mm::PARTY_X + 4), pz = (float)Rd<int32_t>(mm::PARTY_X + 8);
     float ex = (float)Rd<int32_t>(mm::CAMERA_X), ey = (float)Rd<int32_t>(mm::CAMERA_X + 4), ez = (float)Rd<int32_t>(mm::CAMERA_X + 8);
     if (fabsf(ex - px) > 200 || fabsf(ey - py) > 200 || fabsf(ez - pz - 160) > 200) { ex = px; ey = py; ez = pz + 160; }
+    // 9.61: the eye from the party itself, every frame. MM6's camera block (read above) is written only when MM6 sets
+    //  up its own 3D view - with the world drawn here, not every frame: the motion log of MM6 DX9 showed the eye standing
+    //  still for 4 frames (130 ms) while the party already walked 72 units, then jumping after it, at every start of
+    //  walking; and 25 units behind the party when standing, on it when walking - a jolt at each start and stop. Now:
+    //  the party's place, MM6's eye level above it (0x908C78) and its constant step back along the facing (0x908C84).
+    //  [Display] EyeFromCamera = 1: MM6's camera block as before.
+    static int eyeCam = -1; if (eyeCam < 0) eyeCam = GetPrivateProfileIntA("Display", "EyeFromCamera", 0, (ExeDirPath() + "MM6_DX9.ini").c_str()) ? 1 : 0;
+    if (!eyeCam) {
+        float back = (float)Rd<int32_t>(0x908C84), lvl = (float)Rd<int32_t>(0x908C78);
+        if (back < 0 || back > 400) back = 0;
+        if (lvl <= 0 || lvl > 400) lvl = 160;
+        float yw = Rd<int32_t>(mm::PARTY_DIR) * 3.14159265f / 1024;
+        ex = px - cosf(yw) * back; ey = py - sinf(yw) * back; ez = pz + lvl;
+    }
     float yaw = Rd<int32_t>(mm::PARTY_DIR) * 3.14159265f / 1024, pitch = Rd<int32_t>(mm::PARTY_LOOK) * 3.14159265f / 1024;
     {   // 9.32: mouse look - the finer view the mouse asked for (MM6 keeps whole steps of 1/2048 turn: small mouse moves
         //  went in visible ticks) while it still agrees with MM6's own
@@ -8703,11 +8717,11 @@ static bool DrawImpl(IDirect3DDevice9* d, int vx, int vy, int vw, int vh, int fw
         LARGE_INTEGER qn, qf; QueryPerformanceCounter(&qn); QueryPerformanceFrequency(&qf); double now = (double)qn.QuadPart * 1000.0 / qf.QuadPart;
         int32_t X = Rd<int32_t>(mm::PARTY_X), Y = Rd<int32_t>(mm::PARTY_X + 4), Dd = Rd<int32_t>(mm::PARTY_DIR);
         bool moving = X != lx || Y != ly || Dd != ld || handLook;
-        if (ml == 1 && moving && !mf) { mf = fopen((ExeDirPath() + "MM6_DX9_motion.log").c_str(), "w"); if (mf) { t0 = tPrev = now; fprintf(mf, "MM6 DX9 motion log (%s, patch: %s) - one line a drawn frame\nms\tframe_ms\tparty_x\tparty_y\tparty_z\tmove\tdir\tlook\tdrawn_yaw\tdrawn_pitch\thand\tmm6_dt_ticks\tmm6_dtfix\teye_x\teye_y\n", g_marker, GetModuleHandleA("MM6DX9.dll") ? "MM6 DX9's own" : GetModuleHandleA("MM6patch.dll") ? "GrayFace's MM6patch.dll" : "none"); } }
+        if (ml == 1 && moving && !mf) { mf = fopen((ExeDirPath() + "MM6_DX9_motion.log").c_str(), "w"); if (mf) { t0 = tPrev = now; fprintf(mf, "MM6 DX9 motion log (%s, patch: %s) - one line a drawn frame\nms\tframe_ms\tparty_x\tparty_y\tparty_z\tmove\tdir\tlook\tdrawn_yaw\tdrawn_pitch\thand\tmm6_dt_ticks\tmm6_dtfix\teye_x\teye_y\teye_z\n", g_marker, GetModuleHandleA("MM6DX9.dll") ? "MM6 DX9's own" : GetModuleHandleA("MM6patch.dll") ? "GrayFace's MM6patch.dll" : "none"); } }
         if (mf && rows < 1500) {
             double mv = sqrt((double)(X - lx) * (X - lx) + (double)(Y - ly) * (Y - ly));
-            fprintf(mf, "%.1f\t%.1f\t%d\t%d\t%d\t%.1f\t%d\t%d\t%.2f\t%.2f\t%d\t%d\t%d\t%.0f\t%.0f\n", now - t0, now - tPrev, X, Y, Rd<int32_t>(mm::PARTY_X + 8), mv, Dd, Rd<int32_t>(mm::PARTY_LOOK),
-                yaw * 1024 / 3.14159265f, pitch * 1024 / 3.14159265f, handLook ? 1 : 0, Rd<int32_t>(0x4D5180 + 0x1C), Rd<int32_t>(0x4D5180 + 0x20), ex, ey);
+            fprintf(mf, "%.1f\t%.1f\t%d\t%d\t%d\t%.1f\t%d\t%d\t%.2f\t%.2f\t%d\t%d\t%d\t%.0f\t%.0f\t%.0f\n", now - t0, now - tPrev, X, Y, Rd<int32_t>(mm::PARTY_X + 8), mv, Dd, Rd<int32_t>(mm::PARTY_LOOK),
+                yaw * 1024 / 3.14159265f, pitch * 1024 / 3.14159265f, handLook ? 1 : 0, Rd<int32_t>(0x4D5180 + 0x1C), Rd<int32_t>(0x4D5180 + 0x20), ex, ey, ez);
             if (++rows == 1500 || now - t0 > 20000) { fclose(mf); mf = nullptr; ml = 2; rows = 1500; }
         }
         tPrev = now; lx = X; ly = Y; ld = Dd;
@@ -8749,7 +8763,7 @@ static bool DrawImpl(IDirect3DDevice9* d, int vx, int vy, int vw, int vh, int fw
         }
         const uint32_t IC = 0x524720;
         float ix = (float)Rd<int32_t>(IC + 8), iy = (float)Rd<int32_t>(IC + 0xC), iz = (float)Rd<int32_t>(IC + 0x10);
-        bool eyeOk = fabsf(ix - px) < 400 && fabsf(iy - py) < 400 && iz - pz > 0 && iz - pz < 400;
+        bool eyeOk = !eyeCam ? false : (fabsf(ix - px) < 400 && fabsf(iy - py) < 400 && iz - pz > 0 && iz - pz < 400);   // (9.61: from the party, every frame)
         if (!eyeOk) {
             float back = (float)Rd<int32_t>(0x908C84), lvl = (float)Rd<int32_t>(0x908C78);
             if (back < 0 || back > 400) back = 0;
