@@ -166,6 +166,31 @@ def rope(n, seed):
     return colorize(v, (98, 76, 44), (200, 170, 112))
 
 
+
+def granite(n, seed):
+    v = noise(n, 4, seed, 6, ) * 0.6 + noise(n, 24, seed + 1, 3) * 0.4
+    img = colorize(v, (78, 72, 66), (168, 160, 148))
+    speck = np.random.default_rng(seed).random((n, n)) > 0.97
+    img[speck] *= 0.6
+    lichen = noise(n, 6, seed + 2, 4) > 0.66
+    img[lichen] = img[lichen] * 0.55 + np.array((118, 128, 70)) * 0.45
+    return img
+
+
+def coals(n, seed):
+    v = noise(n, 12, seed, 4)
+    img = colorize(v, (14, 12, 12), (60, 52, 48))
+    hot = noise(n, 20, seed + 1, 2) > 0.7
+    img[hot] = img[hot] * 0.4 + np.array((200, 70, 20)) * 0.6
+    return img
+
+
+def buoypaint(n, seed):
+    y = np.arange(n)[:, None].repeat(n, 1)
+    img = np.where(((y * 4 // n) % 2 == 0)[..., None], np.array((190, 40, 30), float), np.array((230, 226, 214), float))
+    return img * (0.85 + 0.15 * noise(n, 8, seed, 3))[..., None]
+
+
 TEX = {
     "dx9hull": lambda: planks(N, 8, (34, 22, 14), (112, 74, 42), 11),
     "dx9deck": lambda: planks(N, 6, (92, 66, 40), (190, 150, 104), 12, grain=30),
@@ -184,6 +209,9 @@ TEX = {
     "dx9wickr": lambda: wicker(256, 25),
     "dx9brew": lambda: brew(128, 26),
     "dx9rope": lambda: rope(128, 27),
+    "dx9rock": lambda: granite(N, 28),
+    "dx9coals": lambda: coals(128, 29),
+    "dx9buoy": lambda: buoypaint(128, 30),
 }
 
 

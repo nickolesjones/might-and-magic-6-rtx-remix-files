@@ -1,4 +1,4 @@
-MM6 DX9 v9.28 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v9.29 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -5380,6 +5380,14 @@ BUILDING FROM SOURCE
     src/forward.cpp    pass-through of ddraw.dll's internal exports
     lua/MM6DX9Bridge.lua  MMExtension script for the Graphics tab
     launcher/       launch.exe (embeds bin/ddraw.dll and the bridge script)
+==== v9.29 - MM6 DX9's own 3D boulders and more props ====
+- MM6's 14 flat rock pictures and both sea rocks are real 3D boulders now - each its own lumpy shape (made from its
+  own seed, so no two match), sized from its picture, sunk a little into the ground (sea rocks deeper, into the
+  water), with a new granite texture with lichen patches.
+- More props in 3D: the Corinthian column, the unlit brazier (with embers), the bone cage (an iron cage), the sword in
+  the stone (and the stone after the sword is taken), and the buoy (red and white, on the water).
+  MM6_DX9.ini [Display] Objects3D = 0: MM6's flat pictures again.
+
 ==== v9.28 - MM6 DX9's own 3D props ====
 - 17 more of MM6's flat pictures are real 3D objects now, modelled for MM6 DX9 (free to share): the bucket (with
   water in it), the flour sack and both bags, the cauldron on its legs, the three urns, both groups of pottery, the

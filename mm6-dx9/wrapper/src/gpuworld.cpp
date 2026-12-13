@@ -3947,7 +3947,12 @@ static Kind kinds[] = {{"shp", "Ship3DData", true, true, {}}, {"barrel", "Barrel
                        {"urn2", "Urn23DData", false, false, {}}, {"tcurn", "TcUrn3DData", false, false, {}}, {"potery1", "Pottery13DData", false, true, {}},
                        {"potery2", "Pottery23DData", false, true, {}}, {"basket1", "Basket3DData", false, true, {}}, {"haybale2", "HayBales3DData", false, true, {}},
                        {"cstump3a", "Stump33DData", false, true, {}}, {"stump5a", "Stump53DData", false, true, {}}, {"foodbowl", "FoodBowl3DData", false, false, {}},
-                       {"goblet", "Goblet3DData", false, false, {}}, {"coilofrope", "RopeCoil3DData", false, true, {}}};
+                       {"goblet", "Goblet3DData", false, false, {}}, {"coilofrope", "RopeCoil3DData", false, true, {}},
+                       // 9.29: boulders, sea rocks and more props
+                       {"rock01", "Rock013DData", false, true, {}}, {"rock02", "Rock023DData", false, true, {}}, {"rock03", "Rock033DData", false, true, {}}, {"rock04", "Rock043DData", false, true, {}}, {"rock05", "Rock053DData", false, true, {}}, {"rock06", "Rock063DData", false, true, {}}, {"rock07", "Rock073DData", false, true, {}}, {"rock08", "Rock083DData", false, true, {}}, {"rock09", "Rock093DData", false, true, {}}, {"rock10", "Rock103DData", false, true, {}}, {"rock11", "Rock113DData", false, true, {}}, {"rock12", "Rock123DData", false, true, {}}, {"rock13", "Rock133DData", false, true, {}}, {"rock14", "Rock143DData", false, true, {}},
+                       {"searka01", "SeaRockA3DData", false, true, {}}, {"searkb01", "SeaRockB3DData", false, true, {}}, {"collumn01", "Column3DData", false, false, {}},
+                       {"brazieroff", "Brazier3DData", false, false, {}}, {"bonecage", "Cage3DData", false, true, {}}, {"swrdstn", "SwordStone3DData", false, true, {}},
+                       {"swrdstx", "SwordStoneX3DData", false, true, {}}, {"bouy0", "Buoy3DData", true, false, {}}};
 struct Place { int si; float x, y, z; int q; Kind* k; float nx = 1, ny = 0; int arm = 0; };
 static std::vector<Place> places;
 static bool On() {

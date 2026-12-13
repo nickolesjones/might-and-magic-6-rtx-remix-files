@@ -271,10 +271,83 @@ def ropecoil():
     for k, (R, z) in enumerate([(26, 3), (20, 3), (14, 3), (23, 8.5), (17, 8.5)]): torus(m, 0, 0, z, R, 3, 20, 6, "dx9rope")
     return m
 
+# ---- 9.29: boulders and more props ---------------------------------------------------------------------------------
+
+def boulder(w, h, seed, depth=0.8, bury=8):
+    import random
+    rnd = random.Random(seed); m = Model()
+    ph = [rnd.uniform(0, 6.3) for _ in range(9)]; fr = [rnd.randint(1, 4) for _ in range(9)]
+    def bump(a, b):
+        return 1 + sum(0.17 / (1 + k * 0.5) * math.sin(fr[k] * a + ph[k]) * math.cos(fr[(k + 3) % 9] * b + ph[(k + 5) % 9]) for k in range(9))
+    rows = 6; seg = 11; rx, ry, rz = w / 2, w / 2 * depth, h + bury
+    rs = []
+    for j in range(rows + 1):
+        b = -0.15 + 1.4 * j / rows                                       # from just under the ground up to the shoulder
+        row = []
+        for i in range(seg):
+            a = 2 * math.pi * (i + 0.3 * rnd.random()) / seg; k = bump(a, b)
+            top = 1.0
+            row.append(m.vert(math.cos(a) * math.cos(b) * rx * k, math.sin(a) * math.cos(b) * ry * k, max(-bury, math.sin(b) * rz * k * top - bury)))
+        rs.append(row)
+    loft(m, rs, "dx9rock", "dx9rock", "dx9rock")
+    return m
+
+def column():
+    m = Model()
+    box(m, -26, -26, 0, 26, 26, 12, "dx9marbl")
+    turned(m, 0, 0, [(24, 12), (22, 18), (19, 22)], 16, "dx9marbl")
+    rs = []                                                              # the shaft, fluted
+    for z in (22, 120, 176):
+        rr = 18 if z < 120 else 16.5
+        rs.append([m.vert(math.cos(2 * math.pi * i / 32) * rr * (0.93 if i % 2 else 1), math.sin(2 * math.pi * i / 32) * rr * (0.93 if i % 2 else 1), z) for i in range(32)])
+    loft(m, rs, "dx9marbl")
+    turned(m, 0, 0, [(16.5, 176), (19, 182), (24, 190), (27, 194)], 16, "dx9marbl")       # the capital
+    box(m, -30, -30, 194, 30, 30, 202, "dx9marbl")
+    return m
+
+def brazier():
+    m = Model()
+    for i in range(3):
+        a = 2 * math.pi * i / 3
+        rod(m, (math.cos(a) * 16, math.sin(a) * 16, 0), (math.cos(a) * 7, math.sin(a) * 7, 70), (2.6, 2), "dx9iron", 5)
+    turned(m, 0, 0, [(6, 66), (8, 72), (6, 78)], 10, "dx9iron")
+    rod(m, (0, 0, 78), (0, 0, 92), 4, "dx9iron", 8)
+    turned(m, 0, 0, [(6, 92), (20, 96), (28, 108), (30, 114)], 14, "dx9iron", "dx9iron")
+    turned(m, 0, 0, [(30, 114), (27, 114), (25, 104)], 14, "dx9iron")
+    turned(m, 0, 0, [(26, 104), (16, 109), (4, 112)], 12, "dx9coals", None, "dx9coals")
+    return m
+
+def cage():
+    m = Model(); R = 52; H = 190
+    turned(m, 0, 0, [(R + 4, 0), (R + 4, 8)], 14, "dx9iron", "dx9iron", "dx9iron")
+    turned(m, 0, 0, [(R + 3, H - 6), (R + 3, H)], 14, "dx9iron", None, None)
+    turned(m, 0, 0, [(R + 3, H), (R * 0.5, H + 26), (5, H + 34)], 14, "dx9iron", None, "dx9iron")
+    for i in range(14):
+        a = 2 * math.pi * i / 14; rod(m, (math.cos(a) * R, math.sin(a) * R, 8), (math.cos(a) * R, math.sin(a) * R, H - 6), 1.8, "dx9iron", 4)
+    torus(m, 0, 0, H / 2, R, 2, 14, 4, "dx9iron")
+    torus(m, 0, 0, H + 40, 9, 2.2, 10, 4, "dx9iron")
+    return m
+
+def swordstone(sword=True):
+    m = boulder(100, 64, 77, 0.75, 6)
+    if sword:
+        rod(m, (0, 0, 40), (0, 0, 104), (4.5, 3.2), "dx9iron", 4)                  # the blade, sunk in the stone
+        box(m, -2.5, -18, 104, 2.5, 18, 110, "dx9iron")                             # the guard
+        rod(m, (0, 0, 110), (0, 0, 132), 2.6, "dx9wood", 6)                         # the grip
+        turned(m, 0, 0, [(2, 131), (5, 134), (4.5, 139), (1, 141)], 8, "dx9iron", None, "dx9iron")
+    return m
+
+def buoy():
+    m = Model()
+    turned(m, 0, 0, [(4, -30), (20, -18), (24, 0), (22, 14), (14, 40), (6, 56), (2, 62)], 12, "dx9buoy", "dx9buoy", "dx9buoy")
+    rod(m, (0, 0, 60), (0, 0, 76), 1.6, "dx9iron", 4)
+    turned(m, 0, 0, [(1, 74), (5, 76), (6, 80), (1, 84)], 8, "dx9iron")
+    return m
+
 TEX = ('{CEDFNCDK = {128, 128}, WOOD012 = {128, 128}, Bemdk1 = {128, 128}, Cedsqrdk = {128, 128}, dx9hull = {256, 256}, dx9deck = {256, 256}, '
        'dx9sail = {256, 256}, dx9flag = {180, 90}, dx9iron = {64, 64}, dx9stone = {96, 96}, dx9marbl = {128, 128}, dx9wood = {128, 128}, WtrTyl = {128, 128}, '
        'dx9clay = {128, 128}, dx9clay2 = {128, 128}, dx9sack = {128, 128}, dx9straw = {128, 128}, dx9bark = {128, 128}, dx9rings = {64, 64}, '
-       'dx9wickr = {96, 96}, dx9brew = {64, 64}, dx9rope = {64, 64}}')
+       'dx9wickr = {96, 96}, dx9brew = {64, 64}, dx9rope = {64, 64}, dx9rock = {256, 256}, dx9coals = {64, 64}, dx9buoy = {64, 64}}')
 
 def write(name, models, extra=""):
     with open(os.path.join(OUT, "MM6DX9_%s3DData.lua" % name), "w") as f:
@@ -300,3 +373,20 @@ if __name__ == "__main__":
                      ("Basket", basket), ("HayBales", haybales), ("Stump3", lambda: stump(62, 24, 5)), ("Stump5", lambda: stump(36, 34, 6)),
                      ("FoodBowl", foodbowl), ("Goblet", goblet), ("RopeCoil", ropecoil)]:
         write(name, [mk()])
+    write("Rock01", [boulder(123*0.8, 99*0.8, 101, 0.75)])
+    write("Rock02", [boulder(175*0.8, 116*0.8, 102, 0.80)])
+    write("Rock03", [boulder(162*0.8, 53*0.8, 103, 0.85)])
+    write("Rock04", [boulder(169*0.8, 111*0.8, 104, 0.90)])
+    write("Rock05", [boulder(209*0.8, 107*0.8, 105, 0.70)])
+    write("Rock06", [boulder(128*0.8, 92*0.8, 106, 0.75)])
+    write("Rock07", [boulder(156*0.8, 113*0.8, 107, 0.80)])
+    write("Rock08", [boulder(128*0.8, 85*0.8, 108, 0.85)])
+    write("Rock09", [boulder(126*0.8, 63*0.8, 109, 0.90)])
+    write("Rock10", [boulder(126*0.8, 89*0.8, 110, 0.70)])
+    write("Rock11", [boulder(111*0.8, 56*0.8, 111, 0.75)])
+    write("Rock12", [boulder(111*0.8, 87*0.8, 112, 0.80)])
+    write("Rock13", [boulder(124*0.8, 52*0.8, 113, 0.85)])
+    write("Rock14", [boulder(140*0.8, 107*0.8, 114, 0.90)])
+    write("SeaRockA", [boulder(128 * 0.8, 67 * 0.8, 131, 0.8, 30)]); write("SeaRockB", [boulder(128 * 0.8, 89 * 0.8, 132, 0.8, 30)])
+    write("Column", [column()]); write("Brazier", [brazier()]); write("Cage", [cage()])
+    write("SwordStone", [swordstone(True)]); write("SwordStoneX", [swordstone(False)]); write("Buoy", [buoy()])
