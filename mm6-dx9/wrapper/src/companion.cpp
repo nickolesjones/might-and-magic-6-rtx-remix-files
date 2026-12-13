@@ -654,13 +654,22 @@ static void PerfBoost() {
 // MouseLookMaxPitch (MM6's look-angle units, 2048 a full turn; 128 = MM6's own keys' limit, 200 by default).
 static bool RenderRect(RECT& r);
 static volatile LONG mlDx = 0, mlDy = 0; static volatile bool mlRight = false; static volatile LONG mlToggles = 0;
+// 9.60: the mouse look straight from the raw mouse, on a thread of its own: the moves were gathered and handed on by the
+//  companion thread's loop, which also does the HUD, the hints and more - the motion log showed the facing changing only
+//  every 3 - 4 frames, in jumps (the loop's turns), where GrayFace's patch turned it a little every frame. Now each raw
+//  mouse message is turned into look at once (MM6's thread puts it into the facing every frame, as before).
+static volatile bool mlDirect = false; static volatile float mlKx = 0, mlKy = 0; static volatile int mlMaxP = 460;
+bool Look_Add(float dDir, float dLook, int maxP); extern volatile DWORD g_mlStamp;
 volatile LONG mlUnlockToggles = 0; volatile bool mlHideNow = false;   // (8.28)
 static LRESULT CALLBACK MlWnd(HWND h, UINT m, WPARAM w, LPARAM l) {
     if (m == WM_INPUT) {
         RAWINPUT ri; UINT sz = sizeof ri;
         if (GetRawInputData((HRAWINPUT)l, RID_INPUT, &ri, &sz, sizeof(RAWINPUTHEADER)) != (UINT)-1 && ri.header.dwType == RIM_TYPEMOUSE) {
             const RAWMOUSE& rm = ri.data.mouse;
-            if (!(rm.usFlags & MOUSE_MOVE_ABSOLUTE)) { InterlockedExchangeAdd(&mlDx, rm.lLastX); InterlockedExchangeAdd(&mlDy, rm.lLastY); }
+            if (!(rm.usFlags & MOUSE_MOVE_ABSOLUTE) && (rm.lLastX || rm.lLastY)) {
+                if (mlDirect && Look_Add(-rm.lLastX * mlKx, -rm.lLastY * mlKy, mlMaxP)) g_mlStamp = GetTickCount();   // (9.60: at once)
+                else { InterlockedExchangeAdd(&mlDx, rm.lLastX); InterlockedExchangeAdd(&mlDy, rm.lLastY); }
+            }
             if (rm.usButtonFlags & RI_MOUSE_MIDDLE_BUTTON_DOWN) InterlockedIncrement(&mlToggles);
             if (rm.usButtonFlags & RI_MOUSE_RIGHT_BUTTON_DOWN) mlRight = true;
             if (rm.usButtonFlags & RI_MOUSE_RIGHT_BUTTON_UP) mlRight = false;
@@ -932,13 +941,19 @@ static bool OwnKeys_Key(int vk, bool down) {              // (true: the key is t
     }
     return false;
 }
-static void MouseLook_Init() {
-    if (!MlIni("MouseLook", 1)) { Log("mouse look: off (MM6_DX9.ini [Controls] MouseLook=0)"); return; }
+static DWORD WINAPI MlThread(LPVOID) {
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
     WNDCLASSA wc = {}; wc.lpfnWndProc = MlWnd; wc.hInstance = GetModuleHandleA(NULL); wc.lpszClassName = "MM6DX9MouseLook";
     RegisterClassA(&wc);
     HWND h = CreateWindowExA(0, wc.lpszClassName, "", 0, 0, 0, 0, 0, HWND_MESSAGE, NULL, wc.hInstance, NULL);
     RAWINPUTDEVICE rid = {0x01, 0x02, RIDEV_INPUTSINK, h};
-    Log("mouse look: %s", h && RegisterRawInputDevices(&rid, 1, sizeof rid) ? "raw mouse input on" : "raw mouse input could not be registered");
+    Log("mouse look: %s (a thread of its own - each mouse move turned into look at once)", h && RegisterRawInputDevices(&rid, 1, sizeof rid) ? "raw mouse input on" : "raw mouse input could not be registered");
+    MSG m; while (GetMessageA(&m, NULL, 0, 0) > 0) { TranslateMessage(&m); DispatchMessageA(&m); }
+    return 0;
+}
+static void MouseLook_Init() {
+    if (!MlIni("MouseLook", 1)) { Log("mouse look: off (MM6_DX9.ini [Controls] MouseLook=0)"); return; }
+    HANDLE t = CreateThread(NULL, 0, MlThread, NULL, 0, NULL); if (t) CloseHandle(t);
 }
 // 9.40: the look (mouse / right stick) handed to MM6 DX9's patch, which puts it into MM6's facing on MM6's own thread
 //  right before MM6's movement runs - written from here, MM6's movement threw away what came between its read and write
@@ -997,6 +1012,7 @@ static void MouseLook_Tick() {
     void Hud_Crosshair(bool on); Hud_Crosshair(use);
     if (use != mlHideNow) { mlHideNow = use; if (g_hwnd) PostMessageA(g_hwnd, WM_APP + 77, use ? 1 : 0, 0); }
     MM6DX9_MouseLookOn = use ? 1 : 0;   // (9.54: for the patch's NormalStrafe)
+    if (!use) mlDirect = false;
     if (use != wasActive) { wasActive = use; Diag("Mouse look: %s", use ? "on (the mouse turns the view, a crosshair in the middle; P, the middle button or Caps Lock for a free cursor)" : "free cursor"); }
     if (!use) return;
     const uint32_t DIR = 0x908CA4, LOOK = 0x908CA8;
@@ -1015,6 +1031,7 @@ static void MouseLook_Tick() {
         Diag("Mouse look: GrayFace's sensitivity - MouseSensitivityX %.1f, Y %.1f, DirectMul %.2f -> %.3f / %.3f of MM6's steps a mouse count (x MouseLookSpeed %d %%)", sx, sy, dm, gfX, gfY, speed);
     }
     float kx = gfX * speed / 100.0f, ky = gfY * speed / 100.0f * (invert ? -1.0f : 1.0f);
+    mlKx = kx; mlKy = ky; mlMaxP = maxP; mlDirect = true;   // (9.60: from now on each raw mouse move goes in at once)
     if ((dx || dy) && !IsBadWritePtr((void*)(uintptr_t)DIR, 8) && Look_Add(-dx * kx, -dy * ky, maxP)) {
         g_mlStamp = GetTickCount();                                // (9.40: handed to the patch - MM6's thread puts it in)
     } else if ((dx || dy) && !IsBadWritePtr((void*)(uintptr_t)DIR, 8)) {
