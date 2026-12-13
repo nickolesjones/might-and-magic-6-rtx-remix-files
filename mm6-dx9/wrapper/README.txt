@@ -1,4 +1,4 @@
-MM6 DX9 v9.21 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v9.22 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -5380,6 +5380,15 @@ BUILDING FROM SOURCE
     src/forward.cpp    pass-through of ddraw.dll's internal exports
     lua/MM6DX9Bridge.lua  MMExtension script for the Graphics tab
     launcher/       launch.exe (embeds bin/ddraw.dll and the bridge script)
+==== v9.22 - MM6 DX9's own patch, part 21: Starburst / Meteor Shower range, skipping movies, shops ====
+- Starburst and Meteor Shower no longer come down on a monster beyond arrow range (5120, the distance MM6's own
+  attack uses to find a target) - MM6 let them hit anything in view. With a monster that far targeted, the spell
+  falls in front of the party, as when nothing is targeted. MM6.ini [Settings] FixStarburst = 0: as MM6 had it.
+- Esc skips the ending movies and the intro on the very first start - MM6 ignored Esc until an options flag it sets
+  later. FixMovieSkip = 0: as MM6 had it.
+- Clicking in a shop's identify / repair / sell screen with no character selected does nothing now - MM6 used a
+  character pointer from before the start of its list (an out-of-bounds read). FixShopNoPlayer = 0: as MM6 had it.
+
 ==== v9.21 - MM6 DX9's own patch, part 20: dual wielding, Armsmaster / Weaponsmaster ====
 - Dual wielding works: a weapon in the second hand no longer slows the character down twice. MM6 took the slower of
   the two weapons and then added the second weapon's recovery again on top, as if it were a shield, so two weapons

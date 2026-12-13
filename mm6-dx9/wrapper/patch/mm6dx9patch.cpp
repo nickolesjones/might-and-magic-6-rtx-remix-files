@@ -330,7 +330,7 @@ asm(".globl _MM6DX9_FindStub\n"
     "  pushl %ebx\n  pushl %ebp\n  pushl %esi\n  movl %ecx,%esi\n  xorl %ebx,%ebx\n"   // (7 bytes)
     "  pushl $0x44CCA7\n  ret\n");
 static bool JmpAt(uintptr_t at, void* to, size_t len) {
-    uint8_t b[8]; b[0] = 0xE9; *(int32_t*)(b + 1) = (int32_t)((uintptr_t)to - (at + 5)); for (size_t i = 5; i < len; i++) b[i] = 0x90;
+    if (len < 5 || len > 8) return false; uint8_t b[8]; b[0] = 0xE9; *(int32_t*)(b + 1) = (int32_t)((uintptr_t)to - (at + 5)); for (size_t i = 5; i < len; i++) b[i] = 0x90;
     return Patch(at, b, len);
 }
 static bool HookArchives() {
@@ -1013,6 +1013,79 @@ static bool FixWeaponNPCDelay() {
     if (IsBadReadPtr((void*)0x481E1B, 7) || memcmp((void*)0x481E1B, want, 7) || memcmp((void*)0x483939, npc, 10)) return false;
     return JmpAt(0x481E1B, (void*)MM6DX9_WeaponNPCStub, 5);
 }
+//  FixStarburst (default 1): Starburst and Meteor Shower came down on the targeted monster however far away it was -
+//  any monster the party could see. Now a monster farther than an arrow reaches (5120, the range MM6's own attack
+//  uses to find a target, 0x42A01A) isn't used as the spot: the spell falls where MM6 puts it with no monster
+//  targeted, in front of the party (Meteor 0x423D9C -> 0x423DDD, Starburst 0x424B16 -> 0x424B57).
+extern "C" int MM6DX9_TooFar(int target) {
+    const uint8_t* m = (const uint8_t*)(0x56F478 + (target >> 3) * 0x224);
+    double dx = *(const int16_t*)(m + 0x7E) - *(const int32_t*)0x908C98, dy = *(const int16_t*)(m + 0x80) - *(const int32_t*)0x908C9C,
+           dz = *(const int16_t*)(m + 0x82) - *(const int32_t*)0x908CA0;
+    return dx * dx + dy * dy + dz * dz > 5120.0 * 5120.0;
+}
+extern "C" void MM6DX9_MeteorStub(); extern "C" void MM6DX9_StarburstStub();
+#define FAR_STUB(name, on, off) \
+    ".globl _" name "\n_" name ":\n" \
+    "  movl %ecx, 0x30(%esp)\n" \
+    "  cmpl $3, %ecx\n" \
+    "  jne 2f\n" \
+    "  pushl %eax\n  pushl %eax\n  call _MM6DX9_TooFar\n  addl $4, %esp\n  testl %eax, %eax\n  popl %eax\n" \
+    "  jnz 3f\n" \
+    "  pushl $" on "\n  ret\n" \
+    "3:\n  movl $0, 0x30(%esp)\n" \
+    "2:\n  pushl $" off "\n  ret\n"
+asm(FAR_STUB("MM6DX9_MeteorStub", "0x423DA5", "0x423DDD") FAR_STUB("MM6DX9_StarburstStub", "0x424B1F", "0x424B57"));
+static bool FixStarburst() {
+    if (!Ini("FixStarburst", 1)) return false;
+    const uint8_t m[9] = {0x83, 0xF9, 0x03, 0x89, 0x4C, 0x24, 0x30, 0x75, 0x38};
+    if (IsBadReadPtr((void*)0x423D9C, 9) || memcmp((void*)0x423D9C, m, 9) || memcmp((void*)0x424B16, m, 9) ||
+        *(uint32_t*)0x423DB8 != 0x0056F4F6 || *(uint32_t*)0x424B32 != 0x0056F4F6 || *(uint32_t*)0x42A01B != 0x1400) return false;
+    return JmpAt(0x423D9C, (void*)MM6DX9_MeteorStub, 5) && JmpAt(0x424B16, (void*)MM6DX9_StarburstStub, 5);
+}
+
+//  FixMovieSkip (default 1): the ending movies, and the intro on the first start, couldn't be skipped - MM6's Esc
+//  (0x430249) does nothing until an options bit (0x6107D8 & 0x4000) is set, which happens only later. Now Esc also
+//  works while a movie is playing (0x9DE364, MM6's playing movie), so it ends the movie as it does after that bit.
+extern "C" void MM6DX9_EscStub();
+asm(".globl _MM6DX9_EscStub\n"
+    "_MM6DX9_EscStub:\n"
+    "  movl 0x6107D8, %eax\n"
+    "  testb $0x40, %ah\n"
+    "  jnz 1f\n"
+    "  cmpl $0, 0x9DE364\n"
+    "  jne 1f\n"
+    "  pushl $0x43058A\n"
+    "  ret\n"
+    "1:\n"
+    "  pushl $0x430257\n"
+    "  ret\n");
+static bool FixMovieSkip() {
+    if (!Ini("FixMovieSkip", 1)) return false;
+    const uint8_t want[14] = {0xA1, 0xD8, 0x07, 0x61, 0x00, 0xF6, 0xC4, 0x40, 0x0F, 0x84, 0x33, 0x03, 0x00, 0x00};
+    const uint8_t set[5] = {0xA3, 0x38, 0xE3, 0x9D, 0x00};
+    if (IsBadReadPtr((void*)0x430249, 24) || memcmp((void*)0x430249, want, 14) || memcmp((void*)0x43025C, set, 5) ||
+        *(uint32_t*)0x4A5A62 != 0x009DE338) return false;
+    return JmpAt(0x430249, (void*)MM6DX9_EscStub, 8);
+}
+//  FixShopNoPlayer (default 1): clicking in a shop's identify / repair / sell screen with no character selected made
+//  MM6 (0x4A4CA0) read the player pointer for "character 0", past the start of its list (0x944C64[0]), and use it.
+//  Now that click does nothing until a character is selected.
+extern "C" void MM6DX9_ShopStub();
+asm(".globl _MM6DX9_ShopStub\n"
+    "_MM6DX9_ShopStub:\n"
+    "  movl 0x4D50E8, %eax\n"
+    "  testl %eax, %eax\n"
+    "  jnz 1f\n"
+    "  ret\n"
+    "1:\n"
+    "  pushl $0x4A4CA5\n"
+    "  ret\n");
+static bool FixShopNoPlayer() {
+    if (!Ini("FixShopNoPlayer", 1)) return false;
+    const uint8_t want[12] = {0xA1, 0xE8, 0x50, 0x4D, 0x00, 0x83, 0xEC, 0x68, 0x53, 0x55, 0x8B, 0x2C};
+    if (IsBadReadPtr((void*)0x4A4CA0, 12) || memcmp((void*)0x4A4CA0, want, 12) || *(uint8_t*)0x4A4CC9 != 0xC3) return false;
+    return JmpAt(0x4A4CA0, (void*)MM6DX9_ShopStub, 5);
+}
 BOOL WINAPI DllMain(HINSTANCE, DWORD why, LPVOID) {
     if (why == DLL_PROCESS_ATTACH) {
         volatile const char* keep = MARK; (void)keep;
@@ -1042,6 +1115,9 @@ BOOL WINAPI DllMain(HINSTANCE, DWORD why, LPVOID) {
         Log(FixTownPortalPause() ? "fix: the game is paused while the Town Portal list is open (FixTownPortalPause)" : "fix: Town Portal pause left as MM6 has it");
         Log(FixDualWield() ? "fix: a second-hand weapon doesn't add its recovery again (FixDualWeaponsRecovery)" : "fix: dual wielding left as MM6 has it");
         Log(FixWeaponNPCDelay() ? "fix: Armsmaster / Weaponsmaster speed up attacks (FixWeaponNPCDelay)" : "fix: weapon NPCs and attack delay left as MM6 has them");
+        Log(FixStarburst() ? "fix: Starburst / Meteor Shower don't target monsters beyond arrow range (FixStarburst)" : "fix: Starburst / Meteor Shower left as MM6 has them");
+        Log(FixMovieSkip() ? "fix: Esc skips the ending movies and the first intro (FixMovieSkip)" : "fix: movie skipping left as MM6 has it");
+        Log(FixShopNoPlayer() ? "fix: shop item screens need a selected character (FixShopNoPlayer)" : "fix: shop item screens left as MM6 has them");
         if (!FixSpellCosts()) Log("fix: spell costs left as MM6.exe has them");
         Log(HookStrafe() ? "AlwaysStrafe: left / right step sideways, Ctrl turns" : "AlwaysStrafe: off (or MM6's key handler not as expected)");
         if (HookAfterLoad()) Log("MM6.exe 1.2 as expected - ExeMods loaded right after this patch");
