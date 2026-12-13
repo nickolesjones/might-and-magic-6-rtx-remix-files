@@ -8653,8 +8653,15 @@ static bool DrawImpl(IDirect3DDevice9* d, int vx, int vy, int vw, int vh, int fw
         //  went in visible ticks) while it still agrees with MM6's own
         extern volatile float g_mlYawF, g_mlPitchF; extern volatile DWORD g_mlStamp;
         bool Look_Fine(float& dir, float& look); float lfD = 0, lfL = 0;
-        if (GetTickCount() - g_mlStamp < 250 && Look_Fine(lfD, lfL)) { yaw = lfD * 3.14159265f / 1024; pitch = lfL * 3.14159265f / 1024; }   // (9.40: MM6's facing with what is still to come)
-        else if (GetTickCount() - g_mlStamp < 250) {
+        // 9.57: as GrayFace's patch - the view drawn is MM6's own facing of this frame, the one the party moved by, not
+        //  the facing with the mouse / stick movement still to come (9.40). The motion log of GrayFace's patch showed
+        //  it: there the view and the walking always agree; here the view ran up to a whole frame ahead of the direction
+        //  the party was walking (at 13 - 28 frames a second a large turn), so turning while walking or strafing felt
+        //  like looking one way and being pushed another. [Display] LookAhead = 1: the 9.40 way.
+        static int lookAhead = -1; if (lookAhead < 0) lookAhead = GetPrivateProfileIntA("Display", "LookAhead", 0, (ExeDirPath() + "MM6_DX9.ini").c_str()) ? 1 : 0;
+        if (!lookAhead) { /* MM6's own facing, as read above */ }
+        else if (GetTickCount() - g_mlStamp < 250 && Look_Fine(lfD, lfL)) { yaw = lfD * 3.14159265f / 1024; pitch = lfL * 3.14159265f / 1024; }   // (9.40: MM6's facing with what is still to come)
+        else if (lookAhead && GetTickCount() - g_mlStamp < 250) {
             float yu = (float)Rd<int32_t>(mm::PARTY_DIR), pu = (float)Rd<int32_t>(mm::PARTY_LOOK), yf = g_mlYawF, pf = g_mlPitchF;
             float dy = yf - yu; while (dy > 1024) dy -= 2048; while (dy < -1024) dy += 2048;
             if (fabsf(dy) <= 1.5f) yaw = (yu + dy) * 3.14159265f / 1024;

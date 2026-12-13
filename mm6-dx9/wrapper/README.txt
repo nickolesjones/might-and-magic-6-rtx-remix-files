@@ -1,4 +1,4 @@
-MM6 DX9 v9.56 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v9.57 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -5380,6 +5380,14 @@ BUILDING FROM SOURCE
     src/forward.cpp    pass-through of ddraw.dll's internal exports
     lua/MM6DX9Bridge.lua  MMExtension script for the Graphics tab
     launcher/       launch.exe (embeds bin/ddraw.dll and the bridge script)
+==== v9.57 - looking around and walking agree, as with GrayFace's patch ====
+- Found in the motion log of GrayFace's patch: there the view drawn is always MM6's own facing of that frame - the
+  facing the party walked by. MM6 DX9 (since 9.40) drew the facing with the mouse / stick movement that had come in
+  after MM6's frame - the view ran ahead of the walking direction by up to a whole frame (at 13 - 28 frames a second a
+  large turn), so turning while walking or strafing felt like looking one way and being pushed another, and turning
+  alone felt detached. Now the view is MM6's facing, exactly as with GrayFace's patch.
+  ([Display] LookAhead = 1 in MM6_DX9.ini: the 9.40 way.)
+
 ==== v9.56 - GrayFace's patch switchable in the game; the view no longer drifts from the walking; a motion log ====
 - MM6 DX9's settings (Esc / Start -> Settings, Display page): "Game patch (for comparing)" switches between MM6 DX9's
   own patch and GrayFace's MM6patch.dll and restarts the game at once (save first). GrayFace's DLL is the one kept as
