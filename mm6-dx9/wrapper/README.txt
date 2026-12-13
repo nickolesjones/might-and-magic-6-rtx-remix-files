@@ -1,4 +1,4 @@
-MM6 DX9 v9.04 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v9.05 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -5380,6 +5380,12 @@ BUILDING FROM SOURCE
     src/forward.cpp    pass-through of ddraw.dll's internal exports
     lua/MM6DX9Bridge.lua  MMExtension script for the Graphics tab
     launcher/       launch.exe (embeds bin/ddraw.dll and the bridge script)
+==== v9.05 - MM6 DX9's own patch, part 5: game fixes begin ====
+- Water Walk took its caster's spell point every 5 minutes instead of every 20 (MM6's regeneration runs every 5
+  minutes and charged it each time). Now every 20. MM6.ini [Settings] FixWaterWalkManaDrain = 0: as MM6 had it.
+- Map fixes: GrayFace's "00 patch.games.lod" (chests, doors, events of many maps) is read by MM6 DX9's own patch
+  since 9.00 - those fixes are in.
+
 ==== v9.04 - MM6 DX9's own look, part 4: wall torches ====
 - The wall torches in dungeons and castles as MM6 DX9's own 3D models: an iron plate on the wall, a bracket with its
   brace out to an iron ring, the torch's wooden handle leaning out a little and its pitch-soaked wrap - the bracket as

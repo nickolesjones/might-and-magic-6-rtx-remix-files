@@ -346,6 +346,27 @@ static bool HookStrafe() {
     if (IsBadReadPtr((void*)0x42AF27, 2) || *(uint8_t*)0x42AF27 != 0x74 || *(uint8_t*)0x42AF8E != 0x74 || *(uint8_t*)0x42AF20 != 0x6A || *(uint8_t*)0x42AF87 != 0x6A) return false;
     const uint8_t jne = 0x75; return Patch(0x42AF27, &jne, 1) && Patch(0x42AF8E, &jne, 1);
 }
+
+// ---- 9.05: game fixes (behaviour as GrayFace's readme describes it; found in MM6.exe, written here from scratch)
+//  FixWaterWalkManaDrain (default 1): Water Walk took its caster's spell point every 5 minutes instead of every 20.
+//  MM6's regeneration (every 5 minutes) takes the periods gone by (edx) from the caster at 0x487B22; here only every
+//  fourth period is taken (the rest carried over to the next time).
+extern "C" { uint32_t MM6DX9_wwAcc = 0; void MM6DX9_WaterWalkStub(); }
+asm(".globl _MM6DX9_WaterWalkStub\n"
+    "_MM6DX9_WaterWalkStub:\n"
+    "  addl %edx, _MM6DX9_wwAcc\n"
+    "  movl _MM6DX9_wwAcc, %edx\n"
+    "  shrl $2, %edx\n"
+    "  andl $3, _MM6DX9_wwAcc\n"
+    "  movl 0x908D30(,%ecx,4), %ecx\n"       // (MM6's own instruction: the caster's spell points)
+    "  pushl $0x487B29\n"
+    "  ret\n");
+static bool FixWaterWalk() {
+    if (!Ini("FixWaterWalkManaDrain", 1)) return false;
+    const uint8_t want[7] = {0x8B, 0x0C, 0x8D, 0x30, 0x8D, 0x90, 0x00};
+    if (IsBadReadPtr((void*)0x487B22, 7) || memcmp((void*)0x487B22, want, 7)) return false;
+    return JmpAt(0x487B22, (void*)MM6DX9_WaterWalkStub, 7);
+}
 BOOL WINAPI DllMain(HINSTANCE, DWORD why, LPVOID) {
     if (why == DLL_PROCESS_ATTACH) {
         volatile const char* keep = MARK; (void)keep;
@@ -354,6 +375,7 @@ BOOL WINAPI DllMain(HINSTANCE, DWORD why, LPVOID) {
         Log(HookTimers() ? "MM6's clock taken (double speed on F2 possible)" : "MM6's clock imports not as expected - no double speed");
         Log(HookMusic() ? "music: from files (Music\\N.mp3 / Sounds\\N.mp3) instead of the CD" : "music: the CD calls left as MM6 has them");
         Log(HookArchives() ? "archives: Data\\*.<archive>.lod looked in first (mods, map fixes)" : "archives: MM6's archive lookup not as expected - extra archives not used");
+        Log(FixWaterWalk() ? "fix: Water Walk takes its spell point every 20 minutes (FixWaterWalkManaDrain)" : "fix: Water Walk drain left as MM6 has it");
         Log(HookStrafe() ? "AlwaysStrafe: left / right step sideways, Ctrl turns" : "AlwaysStrafe: off (or MM6's key handler not as expected)");
         if (HookAfterLoad()) Log("MM6.exe 1.2 as expected - ExeMods loaded right after this patch");
         else Log("MM6.exe not as expected at 0x4B8DEA - ExeMods not loaded by this patch");
