@@ -482,9 +482,11 @@ int BedVBRefs(IDirect3DDevice9* d);
 static bool OwCompile(const char* src, const char* prof, std::vector<char>& out);
 namespace fx { static void ShadowRelease(IDirect3DDevice9* d); static int ShadowRefs(IDirect3DDevice9* d); }
 static IDirect3DSurface9* ownDS = nullptr; static IDirect3DDevice9* ownDSDev = nullptr; static UINT ownDSW = 0, ownDSH = 0;   // (8.75: the world's own depth buffer)
-int GpuWorld_HeldRefs(IDirect3DDevice9* d) { return (ownDS && ownDSDev == d ? 1 : 0) + (d == ctxMain.m_texDev ? ctxMain.m_texRefs + (ctxMain.m_outVB ? 1 : 0) + (ctxMain.m_inVB ? 1 : 0) : 0) + ShotRefs(d) + (d ? BedVBRefs(d) : 0) + fx::ShadowRefs(d); }
+int AutoVBRefs(IDirect3DDevice9* d); void AutoVBReleaseFor(IDirect3DDevice9* d);   // (9.37)
+int GpuWorld_HeldRefs(IDirect3DDevice9* d) { return AutoVBRefs(d) + (ownDS && ownDSDev == d ? 1 : 0) + (d == ctxMain.m_texDev ? ctxMain.m_texRefs + (ctxMain.m_outVB ? 1 : 0) + (ctxMain.m_inVB ? 1 : 0) : 0) + ShotRefs(d) + (d ? BedVBRefs(d) : 0) + fx::ShadowRefs(d); }
 static void SkyCubeReleaseFor(IDirect3DDevice9* d);
 void GpuWorld_ReleaseFor(IDirect3DDevice9* d) {
+    AutoVBReleaseFor(d);
     if (ownDS && ownDSDev == d) { IDirect3DSurface9* x = ownDS; ownDS = nullptr; ownDSDev = nullptr; if (!g_gwForget) { d->SetDepthStencilSurface(NULL); x->Release(); } }
     SkyCubeReleaseFor(d); fx::ShadowRelease(d);
     if (d == shotDev) GpuWorld_ReleaseShot();
@@ -639,6 +641,7 @@ static std::string DxcDir() {
 //  calls and triangles, the process's processor use (all threads and the drawing thread), its memory (working set,
 //  private, page faults), disk reads / writes and the card's free memory - and, from them, what is the limit (the
 //  processor, the card, RTX Remix) and suggestions that keep the look. [Display] PerfLog = 1 (0 = off).
+static size_t g_autoHits = 0, g_autoMiss = 0;   // (9.37: lists kept on the card by themselves / still sent from memory)
 namespace perf {
 enum { S_COLLECT, S_SETUP, S_TERRAIN, S_WATER, S_WAVES, S_SPRITES, S_GRASS, S_REEDS, S_SKY, S_REST, S_HDWORLD, S_PICK, S_N };
 static const char* NAMES[S_N] = {"sprites gathered", "map / camera setup", "terrain & buildings", "water (all)", "  of it: moving waves", "sprites, trees, 3D objects", "grass", "reeds", "sky, clouds, weather", "the rest", "Full HD world (private device)", "menu picture (small copy of the world)"};
@@ -719,6 +722,8 @@ static void FrameEnd(IDirect3DDevice9* d, double drawMs) {
     L("the limit: %s", limit);
     L("memory -> card each frame: %.2f MB of vertices drawn from memory in %.0f draws; %.0f draws from the card (kept vertex buffers); %.0f draw calls, %.2f M triangles a frame",
       upMB, upCalls / F, dpCalls / F, (upCalls + dpCalls) / F, prims / F / 1e6);
+    L("kept on the card by themselves (AutoKeep): %.0f draws a frame; still sent from memory because they changed: %.0f a frame", g_autoHits / F, g_autoMiss / F);
+    g_autoHits = g_autoMiss = 0;
     L("textures uploaded: %.0f (%.1f MB) in these %.0f s", texCount, texBytes / 1048576.0, secs);
     L("processor use: the whole game %.0f%% of the machine (%.1f of %d threads busy), the drawing thread %.0f%% busy", wall > 0 ? 100.0 * procCpu / wall / cores : 0, wall > 0 ? procCpu / wall : 0, cores, wall > 0 ? 100.0 * thrCpu / wall : 0);
     if (memOk) L("memory: working set %lu MB, private %lu MB, page faults %.0f a second", (unsigned long)(pm.WorkingSetSize >> 20), (unsigned long)(pm.PrivateUsage >> 20), (pm.PageFaultCount - lastFaults) / secs);
@@ -4832,7 +4837,59 @@ void GpuWorld_ConvertRow(const void* src, int bpp, uint32_t* d, int n) {
 
 // ---------------------------------------------------------------- drawing
 static void SetMat(IDirect3DDevice9* d, D3DTRANSFORMSTATETYPE t, const wl::Mat& m) { d->SetTransform(t, (const D3DMATRIX*)&m); }
+// 9.37: geometry drawn from memory the same frame after frame is kept on the card by itself. The performance log of
+//  v9.36: 45 MB of vertices sent from memory every frame (buildings, 3D objects, billboards, ...) - with RTX Remix each
+//  of those draws is copied across to Remix's renderer and looked at as new geometry every frame. Now every list of
+//  3000+ vertices is fingerprinted (XXH3 of all of it - a few ms for all of them) and, while it stays the same, drawn
+//  from a vertex buffer on the card; only lists that change from frame to frame are still sent from memory.
+//  [Display] AutoKeep = 0: as before.
+struct AutoVB { IDirect3DVertexBuffer9* vb = nullptr; IDirect3DDevice9* dev = nullptr; size_t n = 0; uint64_t fp = 0; uint32_t used = 0, same = 0; };
+static std::unordered_map<uint64_t, AutoVB> g_autoVB; static uint32_t g_autoFrame = 0;
+static bool AutoKeepOn() { static int v = -1; if (v < 0) v = GetPrivateProfileIntA("Display", "AutoKeep", 1, (ExeDirPath() + "MM6_DX9.ini").c_str()) != 0; return v != 0; }
+int AutoVBRefs(IDirect3DDevice9* d) { int n = 0; for (auto& kv : g_autoVB) if (kv.second.vb && kv.second.dev == d) n++; return n; }
+void AutoVBReleaseFor(IDirect3DDevice9* d) {
+    for (auto it = g_autoVB.begin(); it != g_autoVB.end();) {
+        if (it->second.dev == d) { if (it->second.vb && !g_gwForget) it->second.vb->Release(); it = g_autoVB.erase(it); } else ++it;
+    }
+}
+static void AutoKeepFrame() {                     // (once a frame, main picture: old entries let go)
+    g_autoFrame++;
+    if (g_autoFrame % 300) return;
+    for (auto it = g_autoVB.begin(); it != g_autoVB.end();) {
+        if (g_autoFrame - it->second.used > 600) { if (it->second.vb) GWREL(it->second.vb); it = g_autoVB.erase(it); } else ++it;
+    }
+}
+static bool AutoKeepDraw(IDirect3DDevice9* d, const std::vector<wl::Vtx>& v) {
+    if (v.size() < 3000 || !AutoKeepOn()) return false;
+    uint64_t key = (uint64_t)(uintptr_t)v.data() * 0x9E3779B97F4A7C15ull ^ (uint64_t)(uintptr_t)d;
+    AutoVB& e = g_autoVB[key];
+    uint64_t fp = XXH3_64bits(v.data(), v.size() * sizeof(wl::Vtx));
+    e.used = g_autoFrame;
+    if (e.dev != d) { e.vb = nullptr; e.dev = d; e.fp = 0; e.same = 0; }   // (a key is per device; the old device's are let go by AutoVBReleaseFor)
+    if (e.vb && e.n == v.size() && e.fp == fp) {
+        g_autoHits++;
+        d->SetStreamSource(0, e.vb, 0, sizeof(wl::Vtx));
+        UINT tris = (UINT)(v.size() / 3);
+        for (UINT k = 0; k < tris; k += 20000) PerfDP(d, D3DPT_TRIANGLELIST, k * 3, std::min<UINT>(20000, tris - k));
+        d->SetStreamSource(0, NULL, 0, 0);
+        return true;
+    }
+    // changed (or new): kept only once it has stayed the same for a second frame - what changes every frame goes on
+    //  from memory as before (a buffer refilled every frame would only cost more)
+    bool wasSame = e.fp == fp && e.n == v.size();
+    e.fp = fp; e.n = v.size(); g_autoMiss++;
+    if (!wasSame) { e.same = 0; return false; }
+    if (++e.same < 1) return false;
+    UINT bytes = (UINT)(v.size() * sizeof(wl::Vtx));
+    if (e.vb) { GWREL(e.vb); e.vb = nullptr; }
+    if (FAILED(d->CreateVertexBuffer(bytes, D3DUSAGE_WRITEONLY, 0, D3DPOOL_MANAGED, &e.vb, NULL))) { e.vb = nullptr; return false; }
+    void* p = nullptr;
+    if (FAILED(e.vb->Lock(0, 0, &p, 0))) { e.vb->Release(); e.vb = nullptr; return false; }
+    memcpy(p, v.data(), bytes); e.vb->Unlock();
+    return false;                                  // (this frame from memory; from the next from the card)
+}
 static void DrawTris(IDirect3DDevice9* d, const std::vector<wl::Vtx>& v) {
+    if (AutoKeepDraw(d, v)) return;
     for (size_t i = 0; i + 2 < v.size(); i += 3 * 20000) {
         UINT n = (UINT)std::min<size_t>(20000, (v.size() - i) / 3);
         PerfUP(d, D3DPT_TRIANGLELIST, n, &v[i], sizeof(wl::Vtx));
@@ -8544,6 +8601,7 @@ static void FillMM6Screen() {
 }
 bool GpuWorld_Draw(IDirect3DDevice9* d, int vx, int vy, int vw, int vh, int fw, int fh) {
     C = &ctxMain; drawLit = g_cfg.dx9Output == 2;
+    AutoKeepFrame();                                                   // (9.37)
     perf::Begin(); double perfT0 = perf::on ? perf::Now() : 0; perf::GpuBegin(d);
     bool ok = DrawImpl(d, vx, vy, vw, vh, fw, fh);
     perf::Lap(perf::S_REST); perf::GpuEnd(); if (perf::on) perf::FrameEnd(d, perf::Now() - perfT0);

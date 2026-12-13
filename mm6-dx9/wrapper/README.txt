@@ -1,4 +1,4 @@
-MM6 DX9 v9.36 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v9.37 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -5380,6 +5380,13 @@ BUILDING FROM SOURCE
     src/forward.cpp    pass-through of ddraw.dll's internal exports
     lua/MM6DX9Bridge.lua  MMExtension script for the Graphics tab
     launcher/       launch.exe (embeds bin/ddraw.dll and the bridge script)
+==== v9.37 - what doesn't change is no longer sent to RTX Remix every frame ====
+- Your v9.36 MM6_DX9_perf.log: still 45 MB of vertices sent from memory every frame (about 900 MB a second through
+  RTX Remix's bridge at 20 frames a second) - buildings, 3D objects and other lists drawn straight from memory, the
+  same every frame. Now every list of 3000 vertices or more is fingerprinted each frame and, while it stays the same,
+  drawn from a vertex buffer kept on the graphics card; only what really changes from frame to frame is still sent.
+  The performance log has a new line counting both. [Display] AutoKeep = 0 in MM6_DX9.ini: as before.
+
 ==== v9.36 - looking around no longer rebuilds the waves, reeds, fish and swaying grass every frame ====
 - Your MM6_DX9_perf.log: 17 - 26 frames a second, almost all of each frame RTX Remix's, and 40 - 53 MB of new
   geometry handed to it every frame. The moving things - the waves, the reeds, the fish and the swaying grass near you -
