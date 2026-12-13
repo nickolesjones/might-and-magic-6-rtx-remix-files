@@ -950,25 +950,54 @@ static void MouseLook_Tick() {
     if (on < 0) { on = MlIni("MouseLook", 1) ? 1 : 0; speed = std::max(10, std::min(400, MlIni("MouseLookSpeed", 100))); invert = MlIni("MouseLookInvert", 0); maxP = std::max(32, std::min(500, MlIni("MouseLookMaxPitch", 460))); }   // (9.39: 460 = 81 degrees up / down - was 200, 35 degrees: a narrow band to look in)
     LONG dx = InterlockedExchange(&mlDx, 0), dy = InterlockedExchange(&mlDy, 0);
     if (!on) return;
-    LONG tg = mlToggles; if (tg != togSeen) { if (Win_AppActive()) active = !active ? true : false; togSeen = tg; }
+    // 9.41: GrayFace's mouse look keys (MM6.ini, his names and defaults): MouseLookChangeKey (4 = the middle button; 0 =
+    //  none) toggles it, MouseLookTempKey held turns it the other way while held, MouseLookPermKey toggles it too,
+    //  CapsLockToggleMouseLook (1), MouseLookUseAltMode (1: off at the start, the keys turn it on),
+    //  MouseLookWhileRightClick (1: the right button held keeps looking around)
+    static int gfChange = -1, gfTemp = 0, gfPerm = 0, gfCaps = 1, gfAlt = 0, gfRight = 0;
+    if (gfChange < 0) { std::string mi = ExeDirPath() + "MM6.ini";
+        gfChange = GetPrivateProfileIntA("Settings", "MouseLookChangeKey", 4, mi.c_str()); gfTemp = GetPrivateProfileIntA("Settings", "MouseLookTempKey", 0, mi.c_str());
+        gfPerm = GetPrivateProfileIntA("Settings", "MouseLookPermKey", 0, mi.c_str()); gfCaps = GetPrivateProfileIntA("Settings", "CapsLockToggleMouseLook", 1, mi.c_str());
+        gfAlt = GetPrivateProfileIntA("Settings", "MouseLookUseAltMode", 0, mi.c_str()); gfRight = GetPrivateProfileIntA("Settings", "MouseLookWhileRightClick", 0, mi.c_str()); }
+    LONG tg = mlToggles; if (tg != togSeen) { if (Win_AppActive() && gfChange == 4) active = !active ? true : false; togSeen = tg; }
+    auto edge = [](int vk, bool& was) { bool now = vk > 0 && vk < 256 && (GetAsyncKeyState(vk) & 0x8000); bool e = now && !was; was = now; return e; };
+    static bool chWas = false, pmWas = false;
+    if (gfChange > 0 && gfChange != 4 && edge(gfChange, chWas) && Win_AppActive()) active = !active;
+    if (gfPerm > 0 && edge(gfPerm, pmWas) && Win_AppActive()) active = !active;
     static LONG unSeen = 0; LONG un = mlUnlockToggles; if (un != unSeen) { unSeen = un; if (Win_AppActive()) { active = !active; Diag("Mouse look: P - cursor %s", active ? "locked (hidden, crosshair)" : "unlocked"); } }
     static bool capsWas = false; bool caps = (GetKeyState(VK_CAPITAL) & 1) != 0;
     static bool capsInit = false; if (!capsInit) { capsInit = true; capsWas = caps; }
-    if (caps != capsWas) { capsWas = caps; if (Win_AppActive()) active = !active; }
-    static bool first = true; if (first) { first = false; active = true; }
+    if (caps != capsWas) { capsWas = caps; if (Win_AppActive() && gfCaps) active = !active; }
+    static bool first = true; if (first) { first = false; active = !gfAlt; }
+    bool tempHeld = gfTemp > 0 && gfTemp < 256 && (GetAsyncKeyState(gfTemp) & 0x8000) && Win_AppActive();
     auto rdI = [](uint32_t a) { return IsBadReadPtr((void*)(uintptr_t)a, 4) ? INT32_MIN : *(volatile int32_t*)(uintptr_t)a; };
     int scr = rdI(0x4BCDD8), mm = rdI(0x5F811C), where = rdI(0x6107D4);
     CURSORINFO ci = {sizeof ci}; bool cursorShown = GetCursorInfo(&ci) && (ci.flags & CURSOR_SHOWING);
     (void)cursorShown;
     // (8.28: the controller too - the cursor kept on the middle for it, the right stick looks; the cursor hidden, a
     //  crosshair instead, unless unlocked with P / middle button / Caps Lock)
-    bool use = active && !mlRight && g_hwnd && Win_AppActive() && !Menu_IsOpen() && scr == 0 && mm == -1 && (where == 1 || where == 2);
+    bool use = (active != tempHeld) && (!mlRight || gfRight) && g_hwnd && Win_AppActive() && !Menu_IsOpen() && scr == 0 && mm == -1 && (where == 1 || where == 2);
     void Hud_Crosshair(bool on); Hud_Crosshair(use);
     if (use != mlHideNow) { mlHideNow = use; if (g_hwnd) PostMessageA(g_hwnd, WM_APP + 77, use ? 1 : 0, 0); }
     if (use != wasActive) { wasActive = use; Diag("Mouse look: %s", use ? "on (the mouse turns the view, a crosshair in the middle; P, the middle button or Caps Lock for a free cursor)" : "free cursor"); }
     if (!use) return;
     const uint32_t DIR = 0x908CA4, LOOK = 0x908CA8;
-    if ((dx || dy) && !IsBadWritePtr((void*)(uintptr_t)DIR, 8) && Look_Add(-dx * 0.32f * speed / 100.0f, -dy * 0.32f * speed / 100.0f * (invert ? -1.0f : 1.0f), maxP)) {
+    // 9.41: GrayFace's mouse look sensitivity, rebuilt from his read-me: MM6.ini MouseSensitivityX / MouseSensitivityY
+    //  (35 by default; Y = X when not set; a negative Y turns up / down round), MouseSensitivityDirectMul (raw input
+    //  multiplier, 0 = 1 here - MM6 DX9 always reads the raw mouse). His formula ties it to Valorant's: degrees per mouse
+    //  count = Valorant sensitivity x 0.07, Valorant sensitivity = MouseSensitivityX x DirectMul / 25.486222 - which is
+    //  MouseSensitivityX x DirectMul / 64 of MM6's steps (2048 a turn) per count. MM6_DX9.ini MouseLookSpeed (100) on top.
+    static float gfX = -1, gfY = 0;
+    if (gfX < 0) {
+        std::string mi = ExeDirPath() + "MM6.ini"; char b[32];
+        GetPrivateProfileStringA("Settings", "MouseSensitivityX", "35", b, sizeof b, mi.c_str()); float sx = (float)atof(b); if (sx == 0) sx = 35;
+        GetPrivateProfileStringA("Settings", "MouseSensitivityY", "", b, sizeof b, mi.c_str()); float sy = b[0] ? (float)atof(b) : sx;
+        GetPrivateProfileStringA("Settings", "MouseSensitivityDirectMul", "0", b, sizeof b, mi.c_str()); float dm = (float)atof(b); if (dm <= 0) dm = 1;
+        gfX = sx * dm / 64.0f; gfY = sy * dm / 64.0f;
+        Diag("Mouse look: GrayFace's sensitivity - MouseSensitivityX %.1f, Y %.1f, DirectMul %.2f -> %.3f / %.3f of MM6's steps a mouse count (x MouseLookSpeed %d %%)", sx, sy, dm, gfX, gfY, speed);
+    }
+    float kx = gfX * speed / 100.0f, ky = gfY * speed / 100.0f * (invert ? -1.0f : 1.0f);
+    if ((dx || dy) && !IsBadWritePtr((void*)(uintptr_t)DIR, 8) && Look_Add(-dx * kx, -dy * ky, maxP)) {
         g_mlStamp = GetTickCount();                                // (9.40: handed to the patch - MM6's thread puts it in)
     } else if ((dx || dy) && !IsBadWritePtr((void*)(uintptr_t)DIR, 8)) {
         static float ax = 0, ay = 0;

@@ -8661,7 +8661,10 @@ static bool DrawImpl(IDirect3DDevice9* d, int vx, int vy, int vw, int vh, int fw
     // 4.82: RTX Remix's picture - looking around eased a little (MM6 turns the view in steps of its game ticks; the
     // path-traced world followed every step as a jerk): the drawn view follows MM6's in about 1 / 30 s, a big jump
     // (a teleport, a map change, a fast 90 degree turn key) at once. [Display] LookSmoothing = 0 ... 100 ms (0 = off).
-    if (C == &ctxMain && g_cfg.dx9Output == 2 && g_cfg.lookSmooth > 0) {
+    // (9.41: not while the mouse / stick looks around - GrayFace's mouse look puts the view exactly where the mouse is;
+    //  eased after it, the view trailed the hand by a little, a held-back feel)
+    extern volatile DWORD g_mlStamp; const bool handLook = GetTickCount() - g_mlStamp < 250;
+    if (C == &ctxMain && g_cfg.dx9Output == 2 && g_cfg.lookSmooth > 0 && !handLook) {
         static float sYaw = 0, sPitch = 0; static bool have = false; static LARGE_INTEGER qf, ql;
         LARGE_INTEGER qn; QueryPerformanceCounter(&qn); if (!qf.QuadPart) QueryPerformanceFrequency(&qf);
         float dt = have ? (float)((double)(qn.QuadPart - ql.QuadPart) / qf.QuadPart) : 1.0f; ql = qn;

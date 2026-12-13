@@ -1,4 +1,4 @@
-MM6 DX9 v9.40 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v9.41 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -5380,6 +5380,19 @@ BUILDING FROM SOURCE
     src/forward.cpp    pass-through of ddraw.dll's internal exports
     lua/MM6DX9Bridge.lua  MMExtension script for the Graphics tab
     launcher/       launch.exe (embeds bin/ddraw.dll and the bridge script)
+==== v9.41 - GrayFace's mouse look rebuilt: his sensitivity, his keys, no easing behind the hand ====
+- Rebuilt from GrayFace's read-me and MM6.ini descriptions (not his code), on top of v9.40 (the look put into MM6's
+  facing on MM6's own thread, nothing lost):
+  - his sensitivity: MM6.ini MouseSensitivityX / MouseSensitivityY (35 by default, Y = X when not set, negative Y
+    turns up / down round) and MouseSensitivityDirectMul, by his own formula (tied to Valorant's: MouseSensitivityX x
+    DirectMul / 64 of MM6's steps per mouse count) - with the default 35 the view turns about 1.7 times as far per
+    mouse movement as MM6 DX9's own did (it was slow, which felt held back too). MM6_DX9.ini MouseLookSpeed on top.
+  - his keys: MouseLookChangeKey (middle button), MouseLookTempKey (held), MouseLookPermKey, CapsLockToggleMouseLook,
+    MouseLookUseAltMode, MouseLookWhileRightClick - all read from MM6.ini as he named them
+  - no easing: RTX mode eased the view after the mouse (LookSmoothing, 30 ms) - the view trailed the hand. While the
+    mouse or the stick looks around, the view is now exactly where the hand puts it, as in his mouse look.
+  The render log names the sensitivity in use ("Mouse look: GrayFace's sensitivity ...").
+
 ==== v9.40 - looking around no longer loses part of every mouse / stick movement ====
 - The real cause of the stuck, held-back looking around: MM6's party movement reads the party's facing and look angle
   at the start of each frame and writes them back at its end. MM6 DX9's mouse look (and the controller's right stick)
