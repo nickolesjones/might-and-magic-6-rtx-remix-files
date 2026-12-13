@@ -740,6 +740,82 @@ static bool FixFingerOfDeath() {
         *(uint32_t*)0x431A88 != 0x0056C1C0) return false;
     return JmpAt(0x45D659, (void*)MM6DX9_FodStub, 7);
 }
+//  FixEnchantResist (default 1): a weapon's elemental enchantment (of Cold / Frost / Ice, of Sparks / Lightning /
+//  Thunderbolts, of Fire / Flame / Infernos, of Poison / Venom / Acid, of the Dragon) took its damage straight off
+//  the monster's hit points - a fire-proof monster burned like any other. MM6 does it in two switches, melee (0x431032)
+//  and arrows (0x431631), each case taking the damage off HP and noting its effect (5 cold, 6 electricity, 7 poison,
+//  8 fire). Now the hit points before the switch are kept, and after it (0x431237 / 0x431826) the damage the
+//  enchantment did is given back and dealt again through MM6's own CalcDamageToMonster (0x421DC0) with its element -
+//  the monster's resistance (or immunity) to it counts.
+extern "C" { int32_t MM6DX9_encHP = 0, MM6DX9_encN = 0, MM6DX9_encOn = 0;
+             void MM6DX9_EncMeleeA(); void MM6DX9_EncMeleeB(); void MM6DX9_EncArrowA(); void MM6DX9_EncArrowB(); }
+typedef int (__attribute__((thiscall)) *CalcDmgMon_t)(void*, void*, int, int);
+extern "C" void MM6DX9_EncAfter(uint8_t* mon, int n, const int32_t* end) {
+    MM6DX9_encOn = 0;
+    if (n <= MM6DX9_encN || n > 8) return;
+    int kind; switch (end[-1]) { case 5: kind = 4; break; case 6: kind = 3; break; case 7: kind = 5; break; case 8: kind = 2; break; default: return; }
+    int hp = *(int16_t*)(mon + 0x28), d = MM6DX9_encHP - hp;
+    if (d <= 0) return;
+    int r = ((CalcDmgMon_t)0x421DC0)((void*)0x4D51D8, mon, kind, d);
+    if (r < 0) r = 0;
+    *(int16_t*)(mon + 0x28) = (int16_t)(MM6DX9_encHP - r);
+}
+asm(".globl _MM6DX9_EncMeleeA\n"
+    "_MM6DX9_EncMeleeA:\n"
+    "  movswl 0x28(%esi), %eax\n"
+    "  movl %eax, _MM6DX9_encHP\n"
+    "  movl %ebp, _MM6DX9_encN\n"             // (effects noted so far)
+    "  movl $1, _MM6DX9_encOn\n"
+    "  movl 0x134(%ecx), %eax\n"              // (MM6's own: the enchantment)
+    "  pushl $0x431038\n"
+    "  ret\n"
+    ".globl _MM6DX9_EncMeleeB\n"
+    "_MM6DX9_EncMeleeB:\n"
+    "  cmpl $0, _MM6DX9_encOn\n"
+    "  je 1f\n"
+    "  pushal\n"
+    "  pushl %edi\n  pushl %ebp\n  pushl %esi\n"
+    "  call _MM6DX9_EncAfter\n"
+    "  addl $12, %esp\n"
+    "  popal\n"
+    "1:\n"
+    "  movl 0x1C(%esp), %ecx\n  movl 0x24(%esp), %eax\n"    // (MM6's own)
+    "  pushl $0x43123F\n"
+    "  ret\n"
+    ".globl _MM6DX9_EncArrowA\n"
+    "_MM6DX9_EncArrowA:\n"
+    "  movswl 0x28(%esi), %eax\n"
+    "  movl %eax, _MM6DX9_encHP\n"
+    "  movl %edi, _MM6DX9_encN\n"
+    "  movl $1, _MM6DX9_encOn\n"
+    "  movl 0x30(%ebp), %ebp\n  leal -4(%ebp), %eax\n"      // (MM6's own)
+    "  pushl $0x431637\n"
+    "  ret\n"
+    ".globl _MM6DX9_EncArrowB\n"
+    "_MM6DX9_EncArrowB:\n"
+    "  cmpl $0, _MM6DX9_encOn\n"
+    "  je 1f\n"
+    "  leal 0x2C(%esp,%edi,4), %eax\n"        // (just past the last noted effect)
+    "  pushal\n"
+    "  pushl %eax\n  pushl %edi\n  pushl %esi\n"
+    "  call _MM6DX9_EncAfter\n"
+    "  addl $12, %esp\n"
+    "  popal\n"
+    "1:\n"
+    "  movl 0x14(%esp), %eax\n  testl %eax, %eax\n"         // (MM6's own)
+    "  pushl $0x43182C\n"
+    "  ret\n");
+static bool FixEnchantResist() {
+    if (!Ini("FixEnchantResist", 1)) return false;
+    const uint8_t ma[6] = {0x8B, 0x81, 0x34, 0x01, 0x00, 0x00}, mb[8] = {0x8B, 0x4C, 0x24, 0x1C, 0x8B, 0x44, 0x24, 0x24},
+                  aa[6] = {0x8B, 0x6D, 0x30, 0x8D, 0x45, 0xFC}, ab[8] = {0x8B, 0x44, 0x24, 0x14, 0x85, 0xC0, 0x0F, 0x84},
+                  sub[6] = {0x2B, 0xC2, 0x66, 0x01, 0x46, 0x28};
+    if (IsBadReadPtr((void*)0x431032, 8) || memcmp((void*)0x431032, ma, 6) || memcmp((void*)0x431237, mb, 8) ||
+        memcmp((void*)0x431631, aa, 6) || memcmp((void*)0x431826, ab, 8) || memcmp((void*)0x431231, sub, 6) ||
+        memcmp((void*)0x431820, sub, 6) || *(uint8_t*)0x421DC0 == 0xE9) return false;
+    return JmpAt(0x431032, (void*)MM6DX9_EncMeleeA, 6) && JmpAt(0x431237, (void*)MM6DX9_EncMeleeB, 8) &&
+           JmpAt(0x431631, (void*)MM6DX9_EncArrowA, 6) && JmpAt(0x431826, (void*)MM6DX9_EncArrowB, 6);
+}
 BOOL WINAPI DllMain(HINSTANCE, DWORD why, LPVOID) {
     if (why == DLL_PROCESS_ATTACH) {
         volatile const char* keep = MARK; (void)keep;
@@ -761,6 +837,7 @@ BOOL WINAPI DllMain(HINSTANCE, DWORD why, LPVOID) {
         Log(FixQuickSpell() ? "fix: the Quick Spell key checks the spell's own school (FixQuickSpellCost)" : "fix: Quick Spell check left as MM6 has it");
         Log(FixParalyze() ? "fix: monsters' Paralyze works on the party (FixParalyze)" : "fix: monsters' Paralyze left as MM6 has it");
         Log(FixFingerOfDeath() ? "fix: Finger of Death kills give experience (FixFingerOfDeath)" : "fix: Finger of Death left as MM6 has it");
+        Log(FixEnchantResist() ? "fix: weapon enchantments' fire / cold / electricity / poison damage meets monsters' resistances (FixEnchantResist)" : "fix: weapon enchantment damage left as MM6 has it");
         if (!FixSpellCosts()) Log("fix: spell costs left as MM6.exe has them");
         Log(HookStrafe() ? "AlwaysStrafe: left / right step sideways, Ctrl turns" : "AlwaysStrafe: off (or MM6's key handler not as expected)");
         if (HookAfterLoad()) Log("MM6.exe 1.2 as expected - ExeMods loaded right after this patch");

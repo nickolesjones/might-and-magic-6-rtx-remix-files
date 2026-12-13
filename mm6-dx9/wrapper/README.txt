@@ -1,4 +1,4 @@
-MM6 DX9 v9.15 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v9.16 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -5380,6 +5380,13 @@ BUILDING FROM SOURCE
     src/forward.cpp    pass-through of ddraw.dll's internal exports
     lua/MM6DX9Bridge.lua  MMExtension script for the Graphics tab
     launcher/       launch.exe (embeds bin/ddraw.dll and the bridge script)
+==== v9.16 - MM6 DX9's own patch, part 15: weapon enchantments meet resistances ====
+- A weapon's or arrow's elemental enchantment (of Cold / Frost / Ice, of Sparks / Lightning / Thunderbolts, of Fire /
+  Flame / Infernos, of Poison / Venom / Acid, of the Dragon) now goes through the monster's resistance to that
+  element. MM6 took the enchantment's damage straight off the monster's hit points, so a fire-proof monster took full
+  damage from a Sword of Infernos. Monsters that resist an element now take less from it, and immune ones none; the
+  weapon's own physical damage is unchanged. MM6.ini [Settings] FixEnchantResist = 0: as MM6 had it.
+
 ==== v9.15 - MM6 DX9's own patch, part 14: monsters' Paralyze, Finger of Death experience ====
 - Monsters' Paralyze works now. MM6 had two gaps: a monster "casting" Paralyze did nothing at all (its spell switch
   sent spell 86 nowhere), and the spell's bolt only knew what to do when it hit a monster. Now a monster fires it
