@@ -1,4 +1,4 @@
-MM6 DX9 v9.30 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v9.31 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -5380,6 +5380,25 @@ BUILDING FROM SOURCE
     src/forward.cpp    pass-through of ddraw.dll's internal exports
     lua/MM6DX9Bridge.lua  MMExtension script for the Graphics tab
     launcher/       launch.exe (embeds bin/ddraw.dll and the bridge script)
+==== v9.31 - GrayFace's patch completely off; moved keys and controller buttons work; more memory for MM6 ====
+- GrayFace's MM6patch.dll is never used any more. launch.exe always puts MM6 DX9's own MM6patch.dll in; a GrayFace
+  MM6patch.dll found in the game folder (a reinstall, a copy put back by hand) is moved aside to MM6patch.dll.grayface
+  and never loaded. Gone: the "Patch in use" setting, [General] OwnPatch, the switch back to GrayFace's after a crash,
+  and the offer to download GrayFace's patch on a first start. If launch.exe can't write the DLL it now says so in a
+  message box (most often an MM6.exe still running - close it in Task Manager).
+- Moved keys: the keys you set on MM6 DX9's keyboard page (MM6.ini [Controls], e.g. W A S D for moving) did nothing
+  with MM6 DX9's own patch - only GrayFace's patch read them. MM6 DX9's patch now does: the game's held keys (moving,
+  turning, running, looking, flying) and its pressed keys (menus, attack, spells...) both follow them. The controller's
+  buttons press the moved keys too, so they work again as well. A command's old key keeps working unless you put
+  another command on it; typing names is not changed.
+- Arrow keys strafe (AlwaysStrafe) now really is on when the settings page shows it on (the patch had it off until it
+  was set by hand). The settings page also shows the right quick save key (F11).
+- More memory: MM6 keeps its maps, pictures, monsters and sounds in one block of memory it takes at its start - only
+  about 25 MB in the original game; when that block is full MM6 stops with "out of memory". MM6 DX9's patch makes it
+  256 MB (MM6.ini [Settings] MemoryPoolMB, up to 1024; it takes less by itself if Windows can't give that much in one
+  piece). MM6.exe is also still marked "large address aware" by launch.exe (4 GB instead of 2 GB for the whole game).
+  Both are written in MM6_DX9_patch.log.
+
 ==== v9.30 - MM6 DX9's own patch back on (with all its fixes); one buoy ====
 - GrayFace's MM6patch.dll was back in your game: launch.exe puts GrayFace's back by itself when the game crashes with
   MM6 DX9's patch, and one crash at some point (from anything) had done that for good - MM6_DX9_patch.log was left

@@ -20,7 +20,7 @@
 #include <algorithm>
 #include <cctype>
 
-#define PATCH_VERSION 930                                         // (9.30: told in the log and to ddraw.dll - an old copy shows up)
+#define PATCH_VERSION 931                                         // (9.30: told in the log and to ddraw.dll - an old copy shows up)
 static const char* MARK = "MM6DX9-OWNPATCH 1";   // (9.00: music, archives, strafing)   // (launch.exe tells this DLL from GrayFace's by this text)
 
 static std::string Dir() {
@@ -341,10 +341,63 @@ static bool HookArchives() {
     return JmpAt(0x44CBC0, (void*)MM6DX9_FindStub, 6) && JmpAt(0x44CCA0, (void*)MM6DX9_HasStub, 7);
 }
 
+// ---- 9.31: key bindings - MM6.ini [Controls] KeyC=P ("the command on key C is on key P now", the lines MM6 DX9's
+//  settings page writes). GrayFace's patch did this; with MM6 DX9's own patch nothing did, so moved movement keys (and
+//  the controller's buttons, which press the moved keys) did nothing. MM6 asks for its held keys through
+//  GetAsyncKeyState (import 0x4B916C) and gets the rest as window messages (DispatchMessageA, import 0x4B918C): both
+//  are answered here in MM6's own keys. A key not moved keeps its command; a command's old key keeps working unless
+//  another command was put on it. Typed text (WM_CHAR) is left as it is.
+typedef SHORT (WINAPI* GAKS_t)(int); typedef LRESULT (WINAPI* DispM_t)(const MSG*);
+static GAKS_t realGAKS = nullptr; static DispM_t realDisp = nullptr;
+static uint8_t cmdOf[256]; static uint8_t physList[256][4]; static uint8_t physN[256]; static bool keysMoved = false;
+static SHORT WINAPI Hk_GAKS(int vk) {
+    int v = vk & 0xFF;
+    if (!keysMoved || v <= 6 || vk != v) return realGAKS(vk);
+    SHORT r = 0; for (int i = 0; i < physN[v]; i++) r |= realGAKS(physList[v][i]);
+    return r;
+}
+static LRESULT WINAPI Hk_Disp(const MSG* m) {
+    if (keysMoved && m && (m->message == WM_KEYDOWN || m->message == WM_KEYUP || m->message == WM_SYSKEYDOWN || m->message == WM_SYSKEYUP) && m->wParam < 256 && cmdOf[m->wParam] != m->wParam) {
+        MSG c = *m; c.wParam = cmdOf[m->wParam]; return realDisp(&c);
+    }
+    return realDisp(m);
+}
+static int HookKeys() {
+    for (int i = 0; i < 256; i++) cmdOf[i] = (uint8_t)i;
+    std::string ini = Dir() + "MM6.ini"; int n = 0;
+    for (int c = 7; c < 256; c++) {
+        char k[16]; snprintf(k, sizeof k, "Key%d", c);
+        int p = GetPrivateProfileIntA("Controls", k, c, ini.c_str());
+        if (p > 6 && p < 256 && p != c) { cmdOf[p] = (uint8_t)c; n++; }
+    }
+    for (int i = 0; i < 256; i++) physN[i] = 0;
+    for (int p = 1; p < 256; p++) { int c = cmdOf[p]; if (physN[c] < 4) physList[c][physN[c]++] = (uint8_t)p; }
+    if (!n) return 0;
+    if (IsBadReadPtr((void*)0x4B916C, 4) || IsBadReadPtr((void*)0x4B918C, 4)) return -1;
+    if (!SetIat(0x4B916C, (void*)Hk_GAKS, (void**)&realGAKS) || !SetIat(0x4B918C, (void*)Hk_Disp, (void**)&realDisp)) return -1;
+    keysMoved = true; return n;
+}
+
+// ---- 9.31: more memory for MM6 - MM6 keeps its maps, pictures and sounds in one block it takes at its start (0x4574D5:
+//  push 0x6590 = 26,000 KB, ~25 MB, for its allocator at 0x421240); when that is full it stops with "out of memory".
+//  MM6.ini MemoryPoolMB (default 256; 25 = MM6's own) - the largest that Windows can give in one piece is taken.
+static int MorePoolMemory() {
+    int mb = Ini("MemoryPoolMB", 256); if (mb < 26) return 0; if (mb > 1024) mb = 1024;
+    const uint8_t want[5] = {0x68, 0x90, 0x65, 0x00, 0x00};
+    if (IsBadReadPtr((void*)0x4574D5, 5) || memcmp((void*)0x4574D5, want, 5) || *(uint8_t*)0x4574DA != 0xE8) return -1;
+    for (; mb >= 32; mb = mb * 3 / 4) {
+        void* t = VirtualAlloc(NULL, (SIZE_T)mb << 20, MEM_RESERVE, PAGE_NOACCESS);   // (one piece of that size free?)
+        if (t) { VirtualFree(t, 0, MEM_RELEASE); break; }
+    }
+    if (mb < 32) return -1;
+    uint8_t b[5] = {0x68}; *(uint32_t*)(b + 1) = (uint32_t)mb * 1024;   // (KB)
+    return Patch(0x4574D5, b, 5) ? mb : -1;
+}
+
 // ---- 9.00: AlwaysStrafe = 1 - the left / right keys step sideways, Ctrl with them turns (MM6: the other way round).
 //  MM6's key handler asks for Ctrl at 0x42AF20 (left) and 0x42AF87 (right) and turns when it is up (je); jne swaps it.
 static bool HookStrafe() {
-    if (!Ini("AlwaysStrafe", 0)) return false;
+    if (!Ini("AlwaysStrafe", 1)) return false;          // (9.31: on unless switched off - as the settings page shows it)
     if (IsBadReadPtr((void*)0x42AF27, 2) || *(uint8_t*)0x42AF27 != 0x74 || *(uint8_t*)0x42AF8E != 0x74 || *(uint8_t*)0x42AF20 != 0x6A || *(uint8_t*)0x42AF87 != 0x6A) return false;
     const uint8_t jne = 0x75; return Patch(0x42AF27, &jne, 1) && Patch(0x42AF8E, &jne, 1);
 }
@@ -1219,6 +1272,8 @@ BOOL WINAPI DllMain(HINSTANCE, DWORD why, LPVOID) {
         Log(FixRestWaitRecovery() ? "fix: waiting on the Rest screen lets characters recover (FixRestWaitRecovery)" : "fix: Rest screen waiting left as MM6 has it");
         Log(FixTurnBasedTime() ? "fix: a turn-based round moves the clock as far as its recovery takes in real time (FixTurnBasedTime)" : "fix: turn-based time left as MM6 has it");
         if (!FixSpellCosts()) Log("fix: spell costs left as MM6.exe has them");
+        { int k = HookKeys(); Log(k > 0 ? "keys: %d moved key(s) from MM6.ini [Controls] in use (movement, controller buttons)" : k == 0 ? "keys: MM6's own keys (no moved keys in MM6.ini [Controls])" : "keys: MM6's key imports not as expected - moved keys not used", k); }
+        { int mb = MorePoolMemory(); if (mb > 0) Log("memory: MM6's memory block %d MB instead of 25 MB (MemoryPoolMB)", mb); else Log(mb == 0 ? "memory: MM6's own 25 MB block (MemoryPoolMB)" : "memory: MM6's memory block not as expected (or no room) - left at 25 MB"); }
         Log(HookStrafe() ? "AlwaysStrafe: left / right step sideways, Ctrl turns" : "AlwaysStrafe: off (or MM6's key handler not as expected)");
         if (HookAfterLoad()) Log("MM6.exe 1.2 as expected - ExeMods loaded right after this patch");
         else Log("MM6.exe not as expected at 0x4B8DEA - ExeMods not loaded by this patch");

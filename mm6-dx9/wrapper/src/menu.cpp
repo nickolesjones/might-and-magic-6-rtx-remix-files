@@ -35,8 +35,7 @@ static const char* TabName(int t) {
 //  start (window and full screen, stretching, its mouse look and Caps Lock, the intro).
 struct GfRow { const char* key; const char* label; bool isKey; int n; const char* names[6]; int vals[6]; int def; const char* help; };
 static const GfRow gfRows[] = {
-    {"@ownpatch", "Patch in use", false, 2, {"GrayFace's", "MM6 DX9's own (testing)"}, {0, 1}, 0, "Which MM6patch.dll the game starts with. MM6 DX9's own is being built to replace GrayFace's (phase 1: loads MMExtension). If the game crashes with it, launch.exe switches back to GrayFace's by itself."},
-    {"QuickSavesKey", "Quick save key", true, 0, {}, {}, 116, "The key that saves the game to a quick slot."},
+    {"QuickSavesKey", "Quick save key", true, 0, {}, {}, 122, "The key that saves the game to a quick slot."},
     {"QuickLoadKey", "Quick load key", true, 0, {}, {}, 119, "The key that loads the last quick save."},
     {"QuickSavesCount", "Quick saves kept", false, 5, {"1", "2", "3", "5", "10"}, {1, 2, 3, 5, 10}, 3, "This many of the latest quick saves are kept."},
     {"InventoryKey", "Inventory key", true, 0, {}, {}, 73, "The key that opens the inventory at once."},
