@@ -1,4 +1,4 @@
-MM6 DX9 v9.35 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v9.36 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -5380,6 +5380,14 @@ BUILDING FROM SOURCE
     src/forward.cpp    pass-through of ddraw.dll's internal exports
     lua/MM6DX9Bridge.lua  MMExtension script for the Graphics tab
     launcher/       launch.exe (embeds bin/ddraw.dll and the bridge script)
+==== v9.36 - looking around no longer rebuilds the waves, reeds, fish and swaying grass every frame ====
+- Your MM6_DX9_perf.log: 17 - 26 frames a second, almost all of each frame RTX Remix's, and 40 - 53 MB of new
+  geometry handed to it every frame. The moving things - the waves, the reeds, the fish and the swaying grass near you -
+  are only made for what is in view, and were made again as soon as the view had turned 2 degrees: while the mouse
+  moved, every frame, and RTX Remix had to take all of it in as new geometry each time. Now they are made for a wider
+  view than the picture's (about 19 degrees more each side), and made again only 30 times a second or when the view
+  has turned past that margin - looking around costs about what standing still does.
+
 ==== v9.35 - turning no longer rebuilds the meadow ====
 - The real grass far around you (up to a million triangles with Grass distance "Very far") is made once and kept on
   the graphics card - but it was made again whenever the eye crossed a 128-unit line. MM6's eye sits a little behind

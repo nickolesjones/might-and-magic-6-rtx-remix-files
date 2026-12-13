@@ -945,7 +945,12 @@ static bool SmoothSprite(const wl::Image& src, wl::Image& im) { return CpuAvx2()
 //  (a sphere) entirely outside them is not moved, built or drawn this frame. A margin so nothing pops at the edges.
 static bool AnimInViewOnly() { static int v = -1; if (v < 0) v = GetPrivateProfileIntA("Display", "AnimateInViewOnly", 1, (ExeDirPath() + "MM6_DX9.ini").c_str()) != 0; return v != 0; }   // ([Display] AnimateInViewOnly)
 static float g_fr[6][4]; static bool g_frOk = false;
-static void SetFrustum(const wl::Mat& V, const wl::Mat& P) {
+static void SetFrustum(const wl::Mat& V, const wl::Mat& P0) {
+    // 9.35: a wider view than the picture's for the animated things (twice the field of view's tangent, about 19 degrees
+    //  more each side): they are made for a view a little turned already - looking around no longer makes them again
+    //  every frame (it did as soon as the view turned 2 degrees: the waves, reeds, fish and the swaying grass rebuilt -
+    //  and handed to RTX Remix as new geometry - every frame while the mouse moved: the choppy looking around)
+    wl::Mat P = P0; for (int i = 0; i < 4; i++) { P.m[i][0] *= 0.5f; P.m[i][1] *= 0.5f; }
     float M[4][4]; for (int i = 0; i < 4; i++) for (int j = 0; j < 4; j++) { float a = 0; for (int k = 0; k < 4; k++) a += V.m[i][k] * P.m[k][j]; M[i][j] = a; }
     auto col = [&](int j, float* o) { for (int i = 0; i < 4; i++) o[i] = M[i][j]; };
     float c0[4], c1[4], c2[4], c3[4]; col(0, c0); col(1, c1); col(2, c2); col(3, c3);
@@ -966,7 +971,7 @@ static float g_animYaw = 0, g_animX = 0, g_animY = 0;
 static bool AnimDue(AnimClock& c) {
     static int rate = -1; if (rate < 0) rate = std::max(0, std::min(240, (int)GetPrivateProfileIntA("Display", "AnimRate", 30, (ExeDirPath() + "MM6_DX9.ini").c_str())));
     DWORD now = GetTickCount();
-    bool due = rate == 0 || now - c.at >= (DWORD)(1000 / std::max(1, rate)) || fabsf(g_animYaw - c.yaw) > 0.04f || fabsf(g_animX - c.x) + fabsf(g_animY - c.y) > 48.0f;
+    bool due = rate == 0 || now - c.at >= (DWORD)(1000 / std::max(1, rate)) || fabsf(remainderf(g_animYaw - c.yaw, 6.2831853f)) > 0.30f || fabsf(g_animX - c.x) + fabsf(g_animY - c.y) > 48.0f;
     if (due) { c.at = now; c.yaw = g_animYaw; c.x = g_animX; c.y = g_animY; }
     return due;
 }
