@@ -637,6 +637,32 @@ static bool FixScrolls() {
         *(uint32_t*)0x459EFF != 0x5B5D5E5F) return false;
     return JmpAt(0x4596E8, (void*)MM6DX9_ScrollStub, 7);
 }
+//  FixQuickSpellCost (default 1): the Quick Spell key checked the spell points against the wrong school's mastery for
+//  the last spell of each school (Incinerate, Starburst, Lloyd's Beacon, Mass Distortion, Resurrection, Telekinesis,
+//  Power Cure, Divine Intervention, Dark Containment) - MM6 (0x42B18D) worked out the school as spell / 11 instead of
+//  (spell - 1) / 11, so it read the next school's skill: the key could refuse a spell the character had the points
+//  for, or try one it hadn't. Now the school is the spell's own.
+extern "C" void MM6DX9_QuickSpellStub();
+asm(".globl _MM6DX9_QuickSpellStub\n"
+    "_MM6DX9_QuickSpellStub:\n"
+    "  movzbl %bl, %ecx\n"                   // (the quick spell, 1 - 99)
+    "  leal -1(%ecx), %eax\n"
+    "  pushl %ecx\n"
+    "  xorl %edx, %edx\n"
+    "  movl $11, %ecx\n"
+    "  divl %ecx\n"
+    "  popl %ecx\n"
+    "  leal 0xC(%eax), %edx\n"               // (its school's skill: 12 = Fire ...)
+    "  testb %bl, %bl\n"
+    "  pushl $0x42B1A4\n"
+    "  ret\n");
+static bool FixQuickSpell() {
+    if (!Ini("FixQuickSpellCost", 1)) return false;
+    const uint8_t want[23] = {0x8B, 0xCB, 0x81, 0xE1, 0xFF, 0x00, 0x00, 0x00, 0xF7, 0xE9, 0xD1, 0xFA, 0x8B, 0xC2,
+                              0xC1, 0xE8, 0x1F, 0x84, 0xDB, 0x8D, 0x54, 0x02, 0x0C};
+    if (IsBadReadPtr((void*)0x42B18D, 25) || memcmp((void*)0x42B18D, want, 23) || *(uint16_t*)0x42B1A4 != 0x840F) return false;
+    return JmpAt(0x42B18D, (void*)MM6DX9_QuickSpellStub, 8);
+}
 BOOL WINAPI DllMain(HINSTANCE, DWORD why, LPVOID) {
     if (why == DLL_PROCESS_ATTACH) {
         volatile const char* keep = MARK; (void)keep;
@@ -655,6 +681,7 @@ BOOL WINAPI DllMain(HINSTANCE, DWORD why, LPVOID) {
         Log(FixRecoveryEnchant() ? "fix: the \"of Recovery\" enchantment shortens recovery (FixRecoveryEnchant, IncreaseRecoveryRateStrength)" : "fix: \"of Recovery\" left as MM6 has it");
         Log(FixInactiveAttack() ? "fix: a recovering character can't attack - the next ready one does (FixInactivePlayersActing)" : "fix: attack key left as MM6 has it");
         Log(FixScrolls() ? "fix: a recovering character can't read scrolls (FixInfiniteScrolls)" : "fix: scrolls left as MM6 has them");
+        Log(FixQuickSpell() ? "fix: the Quick Spell key checks the spell's own school (FixQuickSpellCost)" : "fix: Quick Spell check left as MM6 has it");
         if (!FixSpellCosts()) Log("fix: spell costs left as MM6.exe has them");
         Log(HookStrafe() ? "AlwaysStrafe: left / right step sideways, Ctrl turns" : "AlwaysStrafe: off (or MM6's key handler not as expected)");
         if (HookAfterLoad()) Log("MM6.exe 1.2 as expected - ExeMods loaded right after this patch");

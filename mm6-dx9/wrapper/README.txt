@@ -1,4 +1,4 @@
-MM6 DX9 v9.13 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v9.14 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -5380,6 +5380,15 @@ BUILDING FROM SOURCE
     src/forward.cpp    pass-through of ddraw.dll's internal exports
     lua/MM6DX9Bridge.lua  MMExtension script for the Graphics tab
     launcher/       launch.exe (embeds bin/ddraw.dll and the bridge script)
+==== v9.14 - MM6 DX9's own patch, part 13: the Quick Spell key's spell point check ====
+- The Quick Spell key checked spell points against the wrong school for the last spell of every school (Incinerate,
+  Starburst, Lloyd's Beacon, Mass Distortion, Resurrection, Telekinesis, Power Cure, Divine Intervention, Dark
+  Containment): MM6 read the next school's mastery, so the key could refuse one of these spells with enough points,
+  or try it without them. Now it checks the spell's own school. MM6.ini [Settings] FixQuickSpellCost = 0: as MM6 had it.
+- Looked at and left for now: Charm's durations - MM6.exe sets 3 / 6 / 12 minutes per skill point, as Spells.txt
+  says, so whatever was wrong is where the duration is used, not yet found; monsters' Paralyze - the code that puts
+  a spell's effect on its target is not yet found.
+
 ==== v9.13 - MM6 DX9's own patch, part 12: recovering characters reading scrolls ====
 - A character still recovering can't read a scroll any more - MM6 let it read one after another, each a free spell.
   It gets MM6's own "can't do that" sound and the scroll stays on the cursor. Turn-based mode is left as MM6 has it.
