@@ -976,7 +976,7 @@ static float g_animYaw = 0, g_animX = 0, g_animY = 0;
 static bool AnimDue(AnimClock& c) {
     static int rate = -1; if (rate < 0) rate = std::max(0, std::min(240, (int)GetPrivateProfileIntA("Display", "AnimRate", 30, (ExeDirPath() + "MM6_DX9.ini").c_str())));
     DWORD now = GetTickCount();
-    bool due = rate == 0 || now - c.at >= (DWORD)(1000 / std::max(1, rate)) || fabsf(remainderf(g_animYaw - c.yaw, 6.2831853f)) > 0.30f || fabsf(g_animX - c.x) + fabsf(g_animY - c.y) > 48.0f;
+    bool due = rate == 0 || now - c.at >= (DWORD)(1000 / std::max(1, rate)) || fabsf(remainderf(g_animYaw - c.yaw, 6.2831853f)) > 0.30f || fabsf(g_animX - c.x) + fabsf(g_animY - c.y) > 320.0f;   // (9.44: 48 -> 320 units: running moves ~40 a frame - the waves, reeds, fish and swaying grass were made again every frame while walking, the stutter of moving; they are made 30 times a second anyway, and reach far past 320)
     if (due) { c.at = now; c.yaw = g_animYaw; c.x = g_animX; c.y = g_animY; }
     return due;
 }
@@ -6766,7 +6766,7 @@ static void DrawGrass(IDirect3DDevice9* d, float ex, float ey, float yaw) {
     }
     // decorations (trees, rocks, statues): a circle around each
     std::vector<float> decs;
-    for (const Bill& b : bills) if ((b.pid & 7) == 5 && fabsf(b.x - ex) < range + 600 && fabsf(b.y - ey) < range + 600) { decs.push_back(b.x); decs.push_back(b.y); decs.push_back(std::max(60.0f, b.w * 0.35f)); }
+    for (const Bill& b : bills) if ((b.pid & 7) == 5 && fabsf(b.x - ex) < range + 2200 && fabsf(b.y - ey) < range + 2200) { decs.push_back(b.x); decs.push_back(b.y); decs.push_back(std::max(60.0f, b.w * 0.35f)); }
     float k = 96.0f / scale;                                      // world units per pixel of the full-size picture (4.42: between 4.38's hip-high and 4.39's ankle-high)
     float rx = sinf(yaw), ry = -cosf(yaw);
     float tsec = GetTickCount() / 1000.0f;
@@ -6787,7 +6787,10 @@ static void DrawGrass(IDirect3DDevice9* d, float ex, float ey, float yaw) {
     //  Now by where the party stands, every 512 units walked.
     float pxg = (float)Rd<int32_t>(mm::PARTY_X), pyg = (float)Rd<int32_t>(mm::PARTY_X + 4);
     if (fabsf(pxg - ex) > 800 || fabsf(pyg - ey) > 800) { pxg = ex; pyg = ey; }
-    int ix = (int)floorf(pxg / 512.0f), iy = (int)floorf(pyg / 512.0f);
+    // 9.44: every 1536 units, not 512 (a run of a second or two): each rebuild of the kept meadow (up to a million
+    //  triangles) was a hitch, and walking hit one every ~0.7 s. The meadow is made out to the range plus the step, so
+    //  it still reaches the full range ahead until the next one.
+    int ix = (int)floorf(pxg / 1536.0f), iy = (int)floorf(pyg / 1536.0f);
     // 6.85: RTX - the grass near the eye (within 1400) sways in the wind again: made anew each frame (a small part of the
     //  meadow), the rest stays still and kept on the card as before. [Display] RtxGrassSway = 0: all still.
     static int swayCfg = -1; if (swayCfg < 0) swayCfg = GetPrivateProfileIntA("Display", "RtxGrassSway", 1, (ExeDirPath() + "MM6_DX9.ini").c_str()) ? 1 : 0;
@@ -6804,6 +6807,7 @@ static void DrawGrass(IDirect3DDevice9* d, float ex, float ey, float yaw) {
     //  way off. Out there only every eighth clump, as tufts (no blades, flowers or leafy plants)
     static int farCfg = -1; if (farCfg < 0) farCfg = std::max(0, (int)GetPrivateProfileIntA("Display", "GrassFarRange", 0, (ExeDirPath() + "MM6_DX9.ini").c_str()));
     float farR = (real && skyPassMode != 1 && swayMode != 2) ? std::max((float)range, (float)farCfg) : (float)range;
+    if (useCache && real && skyPassMode != 1) farR += 1536.0f;   // (9.44: the kept meadow reaches a step further - it is made again only every 1536 units)
     float farR2 = farR * farR;
     size_t count = 0;
     // 7.47: the grass made on all the processor's cores - each tile of the ground on its own (its own lists, joined in
@@ -7009,7 +7013,7 @@ static void DrawGrass(IDirect3DDevice9* d, float ex, float ey, float yaw) {
         for (int i = 0; i < 5; i++) gBlades[i].swap(nBlades[i]); for (int i = 0; i < 6; i++) gFlowers[i].swap(nFlowers[i]); for (int i = 0; i < 4; i++) gTufts[i].swap(nTufts[i]);
         for (auto& v : gBlades) v.clear(); for (auto& v : gFlowers) v.clear(); for (auto& v : gTufts) v.clear();
     };
-    if (useCache && ix == ckX && iy == ckY && ckSig == mapSig && ckDecs == decs.size() && ckRange == range && GrassVBReady(d)) { GrassDraw(d, true, ckCount); drawNear(); return; }
+    if (useCache && ix == ckX && iy == ckY && ckSig == mapSig && ckRange == range && GrassVBReady(d))   /* (9.44: not by how many decorations are near the eye - that changed with nearly every step, and each change rebuilt the whole meadow: the main stutter of walking) */ { GrassDraw(d, true, ckCount); drawNear(); return; }
     if (swayNear) { swayMode = 1; swayAX = ex; swayAY = ey; }
     gen();
     if (!count && !swayNear) return;

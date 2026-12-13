@@ -1,4 +1,4 @@
-MM6 DX9 v9.43 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v9.44 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -5380,6 +5380,17 @@ BUILDING FROM SOURCE
     src/forward.cpp    pass-through of ddraw.dll's internal exports
     lua/MM6DX9Bridge.lua  MMExtension script for the Graphics tab
     launcher/       launch.exe (embeds bin/ddraw.dll and the bridge script)
+==== v9.44 - walking around no longer stutters ====
+- What made moving so much worse than standing still, found in the 3D world's grass and moving things:
+  - the whole kept meadow (up to a million triangles of grass) was made again and sent to the graphics card whenever
+    the NUMBER of decorations near you changed - that happens with nearly every step. Walking through a meadow
+    rebuilt it several times a second. It no longer looks at that.
+  - and it was made again every 512 units walked (about every 0.7 s running): now every 1536 units, made a step wider
+    so it still reaches your full grass distance ahead in between
+  - the waves, reeds, fish and the swaying grass near you were made again every frame once you had moved 48 units
+    (running moves about 40 a frame): now at 320 - they are made 30 times a second anyway and reach far past that
+  Moving should now cost about what standing still does.
+
 ==== v9.43 - more of GrayFace's patch rebuilt (from his read-me and MM6.exe, not his code) ====
 - BlasterRecovery (MM6.ini, 5 by default): the least recovery of a bow shot and of a blaster attack (MM6 let it
   reach 0 - shooting as fast as the frames came)
