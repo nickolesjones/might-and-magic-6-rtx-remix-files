@@ -1,4 +1,4 @@
-MM6 DX9 v9.42 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v9.43 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -5380,6 +5380,25 @@ BUILDING FROM SOURCE
     src/forward.cpp    pass-through of ddraw.dll's internal exports
     lua/MM6DX9Bridge.lua  MMExtension script for the Graphics tab
     launcher/       launch.exe (embeds bin/ddraw.dll and the bridge script)
+==== v9.43 - more of GrayFace's patch rebuilt (from his read-me and MM6.exe, not his code) ====
+- BlasterRecovery (MM6.ini, 5 by default): the least recovery of a bow shot and of a blaster attack (MM6 let it
+  reach 0 - shooting as fast as the frames came)
+- MouseLookFly (MM6.ini, 1): while flying with mouse look, moving forward climbs when you look up and sinks when you
+  look down
+- NoDeathMovie (0): the death movie left out
+- NoIntro (0) / NoIntroLogos (0): the intro movie (and the logos) left out at the start
+- WinScreenDelay (500 ms; MM6: 5 seconds): how long the winning screen ignores input
+- NoPlayerSwap (1): Ctrl + click on a portrait no longer swaps characters between slots
+- ReputationNumber (1): the stats screen shows the reputation's number with its name
+- KeepEmptyWands (1): a wand that runs out breaks and stays instead of disappearing
+- FixConditionPriorities (1): the faces show the most severe condition (Eradicated, Dead, Stoned, Unconscious,
+  Paralyzed, Asleep, Weak, Cursed, diseases and poisons from the worst, Insane, Drunk, Afraid); stats keep MM6's order
+- TurnBasedSpeed / TurnBasedPartySpeed (1): in turn-based combat the monsters' turn / the party's walking runs that many
+  times as fast
+- Load Game: only the marble Delete button - the extra "Delete save (Del)" box under the screen and the "(Del)" under
+  the button are gone (the Del key still deletes)
+  Each is written in MM6_DX9_patch.log.
+
 ==== v9.42 - the party runs again (AlwaysRun) ====
 - Walking and strafing were slow because the party never ran. MM6.exe (1.2, as GOG ships it) has Mok's running code
   built in, but it runs only when a switch in MM6.exe's memory is set - and only GrayFace's MM6patch.dll set it. MM6

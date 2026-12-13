@@ -20,7 +20,7 @@
 #include <algorithm>
 #include <cctype>
 
-#define PATCH_VERSION 942                                         // (9.30: told in the log and to ddraw.dll - an old copy shows up)
+#define PATCH_VERSION 943                                         // (9.30: told in the log and to ddraw.dll - an old copy shows up)
 static const char* MARK = "MM6DX9-OWNPATCH 1";   // (9.00: music, archives, strafing)   // (launch.exe tells this DLL from GrayFace's by this text)
 
 static std::string Dir() {
@@ -200,13 +200,23 @@ extern "C" __attribute__((thiscall)) void MM6DX9_TimerUpdate(MTimer* t) {
         YieldProcessor();
     }
     int32_t dt = t->dt; t->last = (int32_t)tt;
+    // 9.43: TurnBasedSpeed / TurnBasedPartySpeed (GrayFace's, MM6.ini, 1 by default): in turn-based combat the world's
+    //  clock runs that many times as fast while the monsters move and fight (phases 1, 2 at 0x4C7DF4) / while the party
+    //  walks (phase 3) - the monsters' turn over sooner
+    int tbMul = 1;
+    if (t == (MTimer*)0x4D5180 && *(volatile int32_t*)0x908E30) {
+        static int tbs = -1, tbp = 1; if (tbs < 0) { tbs = std::max(1, std::min(8, Ini("TurnBasedSpeed", 1))); tbp = std::max(1, std::min(8, Ini("TurnBasedPartySpeed", 1))); }
+        int ph = *(volatile int32_t*)0x4C7DF4; tbMul = (ph == 1 || ph == 2) ? tbs : ph == 3 ? tbp : 1;
+    }
+    if (tbMul > 1) { dt *= tbMul; t->dt = dt; }
     if (!t->paused && !t->tbPaused) t->total += dt;
     int32_t fix = (int32_t)(((int64_t)dt << 16) / 128);
     if (k >= 0) {
         double exact = ms * 0.128;                         // (ticks)
         if (have[k] && lastBefore == wrote[k]) {
             double ed = exact - prev[k];
-            if (ed > dt - 1.5 && ed < dt + 1.5 && ed > 0) fix = (int32_t)(ed * 512.0 + 0.5);
+            ed *= tbMul;
+            if (ed > dt - 1.5 * tbMul && ed < dt + 1.5 * tbMul && ed > 0) fix = (int32_t)(ed * 512.0 + 0.5);
         }
         prev[k] = exact; wrote[k] = (int32_t)tt; have[k] = true;
     }
@@ -574,6 +584,119 @@ static int FixAlwaysRun() {
     int on = Ini("AlwaysRun", 1) ? 1 : 0;
     void* fn = (void*)CapsRunState;
     return Patch(0x4C0E18, &on, 4) && Patch(0x4C0E4C, &fn, 4) ? on : -1;
+}
+
+// ---- 9.43: more of GrayFace's patch, rebuilt from his read-me and MM6.exe (not his code) ----
+// BlasterRecovery (MM6.ini, 5 by default as his read-me says): the least recovery of a shot with a bow and of an attack
+//  with a blaster - MM6's recovery (0x481A80, thiscall player, shoot flag) can reach 0 there. The function is wrapped:
+//  its first two instructions run in a trampoline, then MM6DX9_RecovMin looks at the result.
+extern "C" int __cdecl MM6DX9_RecovMin(uint8_t* pl, int shoot, int r) {
+    static int mn = -1; if (mn < 0) mn = std::max(0, Ini("BlasterRecovery", 5));
+    if (r >= mn || IsBadReadPtr(pl, 0x1440)) return r;
+    int slot = (shoot & 0xFF) ? *(int32_t*)(pl + 0x1430) : *(int32_t*)(pl + 0x142C);   // (bow slot / main hand)
+    if (slot <= 0 || slot > 140) return r;
+    int num = *(int32_t*)(pl + slot * 28 + 0x128);
+    if (num <= 0 || num > 600) return r;
+    uint8_t skill = *(uint8_t*)(0x560C14 + num * 40 + 0x15);
+    return (skill == 5 || skill == 7) ? mn : r;                 // (5 bow, 7 blaster)
+}
+extern "C" void MM6DX9_RecovWrap(); extern "C" void MM6DX9_RecovTramp();
+asm(".globl _MM6DX9_RecovWrap\n"
+    "_MM6DX9_RecovWrap:\n"
+    "  pushl %ecx\n"                 // player
+    "  pushl 8(%esp)\n"              // the shoot flag again
+    "  call _MM6DX9_RecovTramp\n"    // MM6's own (ret 4)
+    "  popl %ecx\n"
+    "  pushl %eax\n"
+    "  pushl 8(%esp)\n"
+    "  pushl %ecx\n"
+    "  call _MM6DX9_RecovMin\n"
+    "  addl $12, %esp\n"
+    "  ret $4\n"
+    ".globl _MM6DX9_RecovTramp\n"
+    "_MM6DX9_RecovTramp:\n"
+    "  subl $0x18, %esp\n"
+    "  movl 0x4C2750, %edx\n"
+    "  pushl $0x481A89\n  ret\n");
+static bool FixBlasterRecovery() {
+    const uint8_t want[9] = {0x83, 0xEC, 0x18, 0x8B, 0x15, 0x50, 0x27, 0x4C, 0x00};
+    if (IsBadReadPtr((void*)0x481A80, 9) || memcmp((void*)0x481A80, want, 9)) return false;
+    return JmpAt(0x481A80, (void*)MM6DX9_RecovWrap, 5);
+}
+// NoDeathMovie (0 by default): MM6's death movie ("losegame", played by 0x4A6C70) left out
+static bool FixNoDeathMovie() {
+    if (!Ini("NoDeathMovie", 0)) return false;
+    if (IsBadReadPtr((void*)0x4A6C70, 12) || *(uint16_t*)0x4A6C70 != 0xC033 || *(uint32_t*)0x4A6C79 != 0x4C4AE4) return false;
+    const uint8_t r = 0xC3; return Patch(0x4A6C70, &r, 1);
+}
+// NoIntro (0 by default): the intro movie (mm6Intro, 0x4A6B72) left out at the start - the logos still play (unless
+//  NoIntroLogos = 1)
+static int FixNoIntro() {
+    int n = 0;
+    if (Ini("NoIntro", 0) && !IsBadReadPtr((void*)0x4A6B72, 14) && *(uint16_t*)0x4A6B72 == 0x016A && *(uint32_t*)0x4A6B77 == 0x4C4ACC) {
+        const uint8_t j[2] = {0xEB, 0x0C}; if (Patch(0x4A6B72, j, 2)) n |= 1;
+    }
+    if (Ini("NoIntroLogos", 0) && !IsBadReadPtr((void*)0x4A6B42, 4) && *(uint32_t*)0x4A6B46 == 0x4C4ADC) {
+        const uint8_t j[2] = {0xEB, 0x2E}; if (Patch(0x4A6B42, j, 2)) n |= 2;   // (0x4A6B42 -> 0x4A6B72)
+    }
+    return n;
+}
+// WinScreenDelay (500 by default, ms): how long the winning screen ignores all input (MM6: 5 seconds, 0x4A7314)
+static bool FixWinScreenDelay() {
+    if (IsBadReadPtr((void*)0x4A7314, 6) || *(uint16_t*)0x4A7314 != 0xC781 || *(uint32_t*)0x4A7316 != 0x1388) return false;
+    uint32_t v = (uint32_t)std::max(0, Ini("WinScreenDelay", 500)); return Patch(0x4A7316, &v, 4);
+}
+// NoPlayerSwap (1 by default): Ctrl + click on a portrait no longer swaps characters between slots (0x420B2D asks
+//  for Ctrl, 0x420B38 goes on to the swap - now never)
+static bool FixNoPlayerSwap() {
+    if (!Ini("NoPlayerSwap", 1)) return false;
+    if (IsBadReadPtr((void*)0x420B2D, 13) || *(uint16_t*)0x420B2D != 0x116A || *(uint16_t*)0x420B38 != 0x597D) return false;
+    const uint8_t j = 0xEB; return Patch(0x420B38, &j, 1);
+}
+
+// ReputationNumber (1 by default): the party's reputation on the stats screen shows its number with its name (the one
+//  call at 0x4172FD to MM6's reputation-name function 0x489C60 - the others, in houses, keep the bare name)
+typedef const char* (__attribute__((fastcall)) *RepName_t)(int);
+extern "C" __attribute__((fastcall)) const char* MM6DX9_RepName(int rep) {
+    static char buf[96]; const char* n = ((RepName_t)0x489C60)(rep);
+    if (!n || IsBadReadPtr(n, 1)) return n;
+    snprintf(buf, sizeof buf, "%s (%d)", n, rep); return buf;
+}
+static bool FixReputationNumber() {
+    if (!Ini("ReputationNumber", 1)) return false;
+    if (IsBadReadPtr((void*)0x4172FD, 5) || *(uint8_t*)0x4172FD != 0xE8 || *(int32_t*)0x4172FE != 0x489C60 - 0x417302) return false;
+    int32_t r = (int32_t)((uintptr_t)MM6DX9_RepName - 0x417302); return Patch(0x4172FE, &r, 4);
+}
+
+// KeepEmptyWands (1 by default): a wand whose last charge is used breaks and stays (MM6 took it out of the hand and out
+//  of the inventory: 0x42A18A, 0x42A31B) - "or the item's condition, 2 (broken)" instead
+static int FixKeepEmptyWands() {
+    if (!Ini("KeepEmptyWands", 1)) return 0;
+    const uint8_t a[14] = {0x33, 0xC9, 0x89, 0x88, 0x28, 0x01, 0x00, 0x00, 0x89, 0x8E, 0x2C, 0x14, 0x00, 0x00};
+    const uint8_t b[12] = {0x89, 0x98, 0x28, 0x01, 0x00, 0x00, 0x89, 0x9E, 0x2C, 0x14, 0x00, 0x00};
+    int n = 0;
+    if (!IsBadReadPtr((void*)0x42A18A, 14) && !memcmp((void*)0x42A18A, a, 14)) {
+        uint8_t r[14] = {0x83, 0x88, 0x3C, 0x01, 0x00, 0x00, 0x02, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90}; if (Patch(0x42A18A, r, 14)) n++; }
+    for (uintptr_t at : {(uintptr_t)0x42A31B, (uintptr_t)0x429FC3})   // (0x429FC3: an empty one in the hand at the attack's start)
+        if (!IsBadReadPtr((void*)at, 12) && !memcmp((void*)at, b, 12)) {
+            uint8_t r[12] = {0x83, 0x88, 0x3C, 0x01, 0x00, 0x00, 0x02, 0x90, 0x90, 0x90, 0x90, 0x90}; if (Patch(at, r, 12)) n++; }
+    return n;
+}
+
+// FixConditionPriorities (1 by default): the condition shown on a character's face is the most severe one, in GrayFace's
+//  order (Eradicated, Dead, Stoned, Unconscious, Paralyzed, Asleep, Weak, Cursed, Disease 3, Poison 3, Disease 2,
+//  Poison 2, Disease 1, Poison 1, Insane, Drunk, Afraid) - MM6's own order (0x4C276C, used by 0x482D30) puts Asleep
+//  under Stoned / Dead and Weak, Cursed last of all. The stats keep MM6's order (as his read-me says, the stats screen
+//  shows the condition that decides the stats). The faces' call at 0x4145C0 goes here.
+extern "C" __attribute__((thiscall)) int MM6DX9_ShownCondition(uint8_t* pl) {
+    static const int order[17] = {16, 14, 15, 13, 12, 2, 1, 0, 11, 10, 9, 8, 7, 6, 5, 4, 3};
+    for (int c : order) { uint32_t* t = (uint32_t*)(pl + 0x1380 + c * 8); if (t[0] | t[1]) return c; }
+    return 17;
+}
+static bool FixConditionPriorities() {
+    if (!Ini("FixConditionPriorities", 1)) return false;
+    if (IsBadReadPtr((void*)0x4145C0, 5) || *(uint8_t*)0x4145C0 != 0xE8 || *(int32_t*)0x4145C1 != 0x482D30 - 0x4145C5) return false;
+    int32_t r = (int32_t)((uintptr_t)MM6DX9_ShownCondition - 0x4145C5); return Patch(0x4145C1, &r, 4);
 }
 
 // ---- 9.00: AlwaysStrafe = 1 - the left / right keys step sideways, Ctrl with them turns (MM6: the other way round).
@@ -1461,6 +1584,15 @@ BOOL WINAPI DllMain(HINSTANCE, DWORD why, LPVOID) {
         MoreMemoryHacks();
         lookHooked = HookLook(); Log(lookHooked ? "mouse / controller look: put into MM6's facing on MM6's own thread, right before its movement (nothing lost)" : "mouse / controller look: MM6's movement calls not as expected - written from outside as before");
         { int r = FixAlwaysRun(); Log(r == 1 ? "running: the party runs, Shift walks (AlwaysRun%s)" : r == 0 ? "running: the party walks, Shift runs (AlwaysRun = 0)%s" : "running: MM6's running code not as expected - left alone%s", Ini("CapsLockToggleRun", 0) ? "; Caps Lock turns it around (CapsLockToggleRun)" : ""); }
+        Log(FixBlasterRecovery() ? "fix: bows and blasters keep a least recovery of %d (BlasterRecovery)" : "fix: bow / blaster recovery left as MM6 has it", Ini("BlasterRecovery", 5));
+        Log("turn-based: monsters' turn x%d, party's x%d (TurnBasedSpeed / TurnBasedPartySpeed; needs SmoothMotion)", Ini("TurnBasedSpeed", 1), Ini("TurnBasedPartySpeed", 1));
+        Log(FixReputationNumber() ? "the stats screen shows reputation with its number (ReputationNumber)" : "reputation shown as MM6 has it");
+        Log("wands: %d of 3 places - an empty wand breaks and stays (KeepEmptyWands)", FixKeepEmptyWands());
+        Log(FixConditionPriorities() ? "fix: the faces show the most severe condition (FixConditionPriorities)" : "faces show conditions in MM6's order");
+        Log(FixNoDeathMovie() ? "death movie left out (NoDeathMovie)" : "death movie as MM6 has it (NoDeathMovie = 0)");
+        { int n = FixNoIntro(); Log("intro: %s%s", n & 1 ? "the intro movie left out (NoIntro)" : "the intro movie plays (NoIntro = 0)", n & 2 ? ", the logos too (NoIntroLogos)" : ""); }
+        Log(FixWinScreenDelay() ? "the winning screen takes input after %d ms (WinScreenDelay; MM6: 5000)" : "winning screen delay as MM6 has it", Ini("WinScreenDelay", 500));
+        Log(FixNoPlayerSwap() ? "fix: Ctrl + click no longer swaps characters (NoPlayerSwap)" : "Ctrl + click swaps characters as MM6 has it");
         Log(FixSmoothTurn() ? "turning: smooth (keys, controller, mouse look - SmoothTurn)" : "turning: MM6's own turn steps (SmoothTurn = 0, or MM6 not as expected)");
         Log(HookStrafe() ? "AlwaysStrafe: left / right step sideways, Ctrl turns" : "AlwaysStrafe: off (or MM6's key handler not as expected)");
         if (HookAfterLoad()) Log("MM6.exe 1.2 as expected - ExeMods loaded right after this patch");

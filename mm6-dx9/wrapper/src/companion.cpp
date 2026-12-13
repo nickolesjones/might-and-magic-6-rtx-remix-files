@@ -823,6 +823,18 @@ static void OwnKeys_Tick() {
         if (!OwnPatch() || !Win_AppActive() || Menu_IsOpen() || scr != 0) Autorun_Set(false);
     }
     if (wheelKey && (int)(GetTickCount() - wheelUpTo) >= 0) { Out_Key(wheelKey, false); wheelKey = 0; }
+    // 9.43: MouseLookFly (GrayFace's, MM6.ini, 1 here): while flying in mouse look, moving forward climbs when you look
+    //  up and sinks when you look down - MM6's own fly up / fly down keys held for it (the same ones the wheel uses)
+    static int mlFly = -1; static int flyKey = 0;
+    if (mlFly < 0) mlFly = GetPrivateProfileIntA("Settings", "MouseLookFly", 1, (ExeDirPath() + "MM6.ini").c_str()) ? 1 : 0;
+    int want = 0;
+    if (mlFly && mlHideNow && OwnPatch() && !IsBadReadPtr((void*)0x908CA8, 0x44)) {
+        bool flying = *(volatile int32_t*)0x908CE8 != 0;
+        bool fwd = autorun || (GetAsyncKeyState(GF_Physical(VK_UP)) & 0x8000) || (GetAsyncKeyState(VK_UP) & 0x8000);
+        int look = *(volatile int32_t*)0x908CA8;
+        if (flying && fwd && look > 48) want = VK_INSERT; else if (flying && fwd && look < -48) want = VK_DELETE;
+    }
+    if (want != flyKey && !wheelKey) { if (flyKey) Out_Key(flyKey, false); if (want) Out_Key(want, true); flyKey = want; }
 }
 static bool OwnKeys_Wheel(int delta) {                    // (true: taken - flying up / down)
     if (!OwnPatch() || Menu_IsOpen() || !GetPrivateProfileIntA("Settings", "MouseWheelFly", 1, (ExeDirPath() + "MM6.ini").c_str())) return false;
@@ -1915,10 +1927,8 @@ static void SaveDel_Tick() {
     if (p.y + hgt > c.bottom - 2) p.y = v.bottom - hgt - 4;           // (no room under it: inside its bottom edge)
     ClientToScreen(g_hwnd, &p);
     static RECT last = {};
-    if (!sdBtn) { sdBtn = SdMake(p.x, p.y, w, hgt, 230); last = RECT{p.x, p.y, w, hgt}; }
-    else if (last.left != p.x || last.top != p.y || last.right != w || last.bottom != hgt) {
-        SetWindowPos(sdBtn, HWND_TOPMOST, p.x, p.y, w, hgt, SWP_NOACTIVATE); last = RECT{p.x, p.y, w, hgt}; InvalidateRect(sdBtn, NULL, FALSE);
-    }
+    (void)last; if (sdBtn) { DestroyWindow(sdBtn); sdBtn = 0; }   // (9.43: no extra "Delete save" window under the screen - only the marble Delete button (and the Del key))
+    return;
     static bool lastPad = false; bool pad = Pad_InUse();
     if (pad != lastPad) { lastPad = pad; InvalidateRect(sdBtn, NULL, FALSE); if (sdAsk) InvalidateRect(sdAsk, NULL, FALSE); }
 }

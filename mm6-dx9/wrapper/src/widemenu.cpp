@@ -713,9 +713,7 @@ void DrawLS(int W, int H, bool save) {
     bool canDel = !save && lsDel.right > lsDel.left && n > 0 && sel >= 0 && sel < n;
     if (lsDel.right > lsDel.left && !save) {
         Plate(lsDel.left, lsDel.top, lsDel.right, lsDel.bottom, !canDel ? 0.7f : PtInRect(&lsDel, hp) ? 1.12f : 0.94f, uu); GoldText("Delete", lsDel, fb, canDel && PtInRect(&lsDel, hp), uu);
-        HFONT fk = MakeFont("Georgia", (int)(15 * u), true);
-        RECT kr = {lsDel.left, lsDel.bottom + (int)(2 * u), lsDel.right, lsDel.bottom + (int)(22 * u)};
-        GoldText(Pad_InUse() ? "(X)" : "(Del)", kr, fk, false, uu); DeleteObject(fk);
+        // (9.43: no "(Del)" under it - just the marble button)
     }
     DeleteObject(fb);
     std::string askName;
