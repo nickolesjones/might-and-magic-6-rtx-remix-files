@@ -816,6 +816,30 @@ static bool FixEnchantResist() {
     return JmpAt(0x431032, (void*)MM6DX9_EncMeleeA, 6) && JmpAt(0x431237, (void*)MM6DX9_EncMeleeB, 8) &&
            JmpAt(0x431631, (void*)MM6DX9_EncArrowA, 6) && JmpAt(0x431826, (void*)MM6DX9_EncArrowB, 6);
 }
+//  FixEvtNoPlayer (default 1): with no character ready, an event (a fountain, a well, a barrel...) used a random
+//  character - but MM6 picked a new one for every command (Compare 0x43D12B, Set 0x43D238, Add 0x43D320, Subtract
+//  0x43D408). A fountain asked one character whether it had drunk and gave the drink, and its "has drunk" mark, to
+//  another - so it could be drunk from over and over. Now one random character is picked per event (the pick holds for
+//  the commands that follow it within half a second, the time an event takes to run).
+extern "C" int MM6DX9_EvtRand() {
+    static int pick = 0; static DWORD at = 0;
+    DWORD now = GetTickCount();
+    if (!at || now - at > 500) pick = ((int (*)())0x4AE22B)();
+    at = now ? now : 1;
+    return pick;
+}
+static bool FixEvtNoPlayer() {
+    if (!Ini("FixEvtNoPlayer", 1)) return false;
+    const uintptr_t at[4] = {0x43D12B, 0x43D238, 0x43D320, 0x43D408};
+    for (uintptr_t a : at)
+        if (IsBadReadPtr((void*)a, 10) || *(uint8_t*)a != 0xE8 || a + 5 + *(int32_t*)(a + 1) != 0x4AE22B ||
+            *(uint32_t*)(a + 5) != 0x00000325) return false;
+    for (uintptr_t a : at) {
+        uint8_t call[5]; call[0] = 0xE8; *(int32_t*)(call + 1) = (int32_t)((uintptr_t)(void*)MM6DX9_EvtRand - (a + 5));
+        if (!Patch(a, call, 5)) return false;
+    }
+    return true;
+}
 BOOL WINAPI DllMain(HINSTANCE, DWORD why, LPVOID) {
     if (why == DLL_PROCESS_ATTACH) {
         volatile const char* keep = MARK; (void)keep;
@@ -838,6 +862,7 @@ BOOL WINAPI DllMain(HINSTANCE, DWORD why, LPVOID) {
         Log(FixParalyze() ? "fix: monsters' Paralyze works on the party (FixParalyze)" : "fix: monsters' Paralyze left as MM6 has it");
         Log(FixFingerOfDeath() ? "fix: Finger of Death kills give experience (FixFingerOfDeath)" : "fix: Finger of Death left as MM6 has it");
         Log(FixEnchantResist() ? "fix: weapon enchantments' fire / cold / electricity / poison damage meets monsters' resistances (FixEnchantResist)" : "fix: weapon enchantment damage left as MM6 has it");
+        Log(FixEvtNoPlayer() ? "fix: with no one ready, an event uses one character throughout (FixEvtNoPlayer)" : "fix: events with no one ready left as MM6 has them");
         if (!FixSpellCosts()) Log("fix: spell costs left as MM6.exe has them");
         Log(HookStrafe() ? "AlwaysStrafe: left / right step sideways, Ctrl turns" : "AlwaysStrafe: off (or MM6's key handler not as expected)");
         if (HookAfterLoad()) Log("MM6.exe 1.2 as expected - ExeMods loaded right after this patch");

@@ -1,4 +1,4 @@
-MM6 DX9 v9.16 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v9.17 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -5380,6 +5380,12 @@ BUILDING FROM SOURCE
     src/forward.cpp    pass-through of ddraw.dll's internal exports
     lua/MM6DX9Bridge.lua  MMExtension script for the Graphics tab
     launcher/       launch.exe (embeds bin/ddraw.dll and the bridge script)
+==== v9.17 - MM6 DX9's own patch, part 16: fountains with no one ready ====
+- With no character ready (everyone recovering), fountains, wells and other events could be used over and over.
+  MM6 picks a random character for such an event, but picked a new one for every step: it asked one character
+  whether it had already drunk and gave the drink, and the "has drunk" mark, to another. Now one random character
+  is picked for the whole event. MM6.ini [Settings] FixEvtNoPlayer = 0: as MM6 had it.
+
 ==== v9.16 - MM6 DX9's own patch, part 15: weapon enchantments meet resistances ====
 - A weapon's or arrow's elemental enchantment (of Cold / Frost / Ice, of Sparks / Lightning / Thunderbolts, of Fire /
   Flame / Infernos, of Poison / Venom / Acid, of the Dragon) now goes through the monster's resistance to that
