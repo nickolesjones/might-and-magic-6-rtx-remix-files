@@ -9,6 +9,7 @@
 // working). Anywhere else the mouse is handed to MM6 on a spot of the old screen with no button.
 // [Display] WideMenus = 0: MM6's own screens (at 4:3, 7.91).
 #include "common.h"
+#include <wincodec.h>
 #include "geart.h"
 #include <vector>
 #include <cmath>
@@ -276,7 +277,38 @@ static void TtlBackdrop(int W, int H, const uint32_t* src, int sw, int sh, doubl
                     o |= (uint32_t)std::min(255.0, v * k) << (16 - 8 * c); }
                 ttlBg[(size_t)Y * W + X] = o; } }
     }
-double ttlKx = 1, ttlKy = 1;                                  // (9.46: window px per MM6 px, across and down)
+
+// 9.49: the player's own title picture - MM6_DX9_Title.png (or .jpg / .bmp) in the game's folder, or
+//  MM6_DX9_Assets\Menus\Title.png - used instead of MM6's title screen behind the new buttons. Read with Windows'
+//  own image decoder (WIC), any size; shown whole, filling the window's height.
+struct OwnTitle { std::vector<uint32_t> px; int w = 0, h = 0; bool tried = false; std::string from; };
+OwnTitle ownTtl;
+bool LoadOwnTitle() {
+    if (ownTtl.tried) return !ownTtl.px.empty(); ownTtl.tried = true;
+    static int on = -1; if (on < 0) on = Ini("OwnTitlePicture", 1); if (!on) return false;
+    const char* names[] = {"MM6_DX9_Title.png", "MM6_DX9_Title.jpg", "MM6_DX9_Title.jpeg", "MM6_DX9_Title.bmp", "MM6_DX9_Assets\\Menus\\Title.png", "MM6_DX9_Assets\\Menus\\Title.jpg"};
+    std::string path; for (auto n : names) { std::string p = ExeDirPath() + n; if (GetFileAttributesA(p.c_str()) != INVALID_FILE_ATTRIBUTES) { path = p; break; } }
+    if (path.empty()) return false;
+    HRESULT ci = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+    IWICImagingFactory* fac = nullptr; IWICBitmapDecoder* dec = nullptr; IWICBitmapFrameDecode* fr = nullptr; IWICFormatConverter* cv = nullptr;
+    wchar_t wp[MAX_PATH * 2]; MultiByteToWideChar(CP_ACP, 0, path.c_str(), -1, wp, MAX_PATH * 2);
+    UINT w = 0, h = 0; bool ok = false;
+    if (SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory, NULL, CLSCTX_INPROC_SERVER, IID_IWICImagingFactory, (void**)&fac)) &&
+        SUCCEEDED(fac->CreateDecoderFromFilename(wp, NULL, GENERIC_READ, WICDecodeMetadataCacheOnDemand, &dec)) &&
+        SUCCEEDED(dec->GetFrame(0, &fr)) && SUCCEEDED(fac->CreateFormatConverter(&cv)) &&
+        SUCCEEDED(cv->Initialize(fr, GUID_WICPixelFormat32bppBGRA, WICBitmapDitherTypeNone, NULL, 0.0, WICBitmapPaletteTypeCustom)) &&
+        SUCCEEDED(cv->GetSize(&w, &h)) && w >= 64 && h >= 48 && w <= 8192 && h <= 8192) {
+        ownTtl.px.resize((size_t)w * h);
+        ok = SUCCEEDED(cv->CopyPixels(NULL, w * 4, w * h * 4, (BYTE*)ownTtl.px.data()));
+        for (auto& c : ownTtl.px) c |= 0xFF000000u;
+    }
+    if (cv) cv->Release(); if (fr) fr->Release(); if (dec) dec->Release(); if (fac) fac->Release();
+    if (SUCCEEDED(ci)) CoUninitialize();
+    if (!ok) { ownTtl.px.clear(); Diag("Title screen: %s could not be read", path.c_str()); return false; }
+    ownTtl.w = (int)w; ownTtl.h = (int)h; ownTtl.from = path;
+    Diag("Title screen: the player's own picture %s (%ux%u)", path.c_str(), w, h); return true;
+}
+double ttlKx = 1, ttlKy = 1; double ttlCropT = 24, ttlCropB = 28;   // (9.49: an own picture is not cut)                                  // (9.46: window px per MM6 px, across and down)
 void TtlCompose(int W, int H, const uint32_t* src, int sw, int sh, int cl, int cr) {
     ttlBg.assign((size_t)W * H, 0xFF101010u);
     double coreW = cr - cl, sc = (double)H / sh;
@@ -288,7 +320,7 @@ void TtlCompose(int W, int H, const uint32_t* src, int sw, int sh, int cl, int c
     //  logo and the figures stay whole), and it is drawn a little wider (16:9: x1.19, hardly seen on a painting); only a
     //  window wider than that gets the soft backdrop at its far sides.
     if (cl == 0 && sw - cr == 0 && W > sw * (double)H / sh + 0.5) {
-        const double cropT = 24, cropB = 28, visH = sh - cropT - cropB, sy = H / visH;
+        const double cropT = ttlCropT * sh / 480.0, cropB = ttlCropB * sh / 480.0, visH = sh - cropT - cropB, sy = H / visH;
         double sx = std::min(W / (double)sw, sy * 1.25);      // (at most a quarter wider than tall)
         double cL2 = (W - sw * sx) * 0.5;
         ttlCoreL = cL2; ttlOy = -cropT * sy; ttlSc = 1; ttlK640 = 1; ttlKx = sx; ttlKy = sy;
@@ -482,10 +514,11 @@ void DrawTT(int W, int H, int kind, const uint16_t* fr) {
     //  "T" left of the logo, the riders and the gems twice on the right): MM6's own title in the middle, the soft
     //  backdrop beside it. [Display] TitlePainting = 1: the painting as before
     static int usePaint = -1; if (usePaint < 0) usePaint = GetPrivateProfileIntA("Display", "TitlePainting", 0, (ExeDirPath() + "MM6_DX9.ini").c_str());
-    bool painted = usePaint && ttl::Load(kind);
-    uint64_t sk = painted ? 1 : 0;
+    bool own = kind == 0 && LoadOwnTitle();
+    bool painted = !own && usePaint && ttl::Load(kind);
+    uint64_t sk = own ? 2 : painted ? 1 : 0;
     std::vector<uint32_t> live;
-    if (!painted) {
+    if (!painted && !own) {
         int mp = 640; const uint16_t* scr = fr; if (!scr) scr = ttl::Mm6Screen(mp);
         if (scr) { live.resize(640 * 480); sk = 1469598103934665603ull;
             for (int y = 0; y < 480; y++) for (int x = 0; x < 640; x++) { uint16_t v = scr[(size_t)y * mp + x]; live[(size_t)y * 640 + x] = 0xFF000000u | (uint32_t)((v >> 11) * 255 / 31) << 16 | (uint32_t)(((v >> 5) & 63) * 255 / 63) << 8 | (uint32_t)((v & 31) * 255 / 31);
@@ -494,13 +527,18 @@ void DrawTT(int W, int H, int kind, const uint16_t* fr) {
         }
     }
     if (W != ttlW || H != ttlH || kind != ttlKind || sk != ttlSrcKey || ttlBg.empty()) {
-        if (painted) TtlCompose(W, H, ttl::art[kind].px.data(), 1920, 1080, 240, 1680);
+        if (own) { ttlCropT = ttlCropB = 0; TtlCompose(W, H, ownTtl.px.data(), ownTtl.w, ownTtl.h, 0, ownTtl.w); ttlCropT = 24; ttlCropB = 28; }
+        else if (painted) TtlCompose(W, H, ttl::art[kind].px.data(), 1920, 1080, 240, 1680);
         else if (!live.empty()) TtlCompose(W, H, live.data(), 640, 480, 0, 640);
         else { MakeBg(W, H); ttlBg = bg; }
         ttlW = W; ttlH = H; ttlKind = kind; ttlSrcKey = sk;
         ttlB.clear();
         if (kind == 0) { const char* L[4] = {"NEW", "LOAD", "CREDITS", "EXIT"}; int ys[4] = {9, 72, 135, 197};
-            for (int i = 0; i < 4; i++) { TtlBtn b; b.src = RECT{484, ys[i], 614, ys[i] + 42}; b.r = TtlRect(b.src, 3); b.label = L[i]; b.oval = true; ttlB.push_back(b); } }
+            for (int i = 0; i < 4; i++) { TtlBtn b; b.src = RECT{484, ys[i], 614, ys[i] + 42}; b.r = TtlRect(b.src, 3); b.label = L[i]; b.oval = true; ttlB.push_back(b); }
+            if (own) {   // (9.49: an own picture has no buttons painted on it - the four in a row near the bottom, clear of its middle)
+                int bh = std::max(24, (int)(H * 0.072)), bw = (int)(bh * 3.1), gap = bh / 2, tot = 4 * bw + 3 * gap, x0 = (W - tot) / 2, y0 = (int)(H * 0.855) - bh / 2;
+                for (int i = 0; i < 4; i++) ttlB[i].r = RECT{x0 + i * (bw + gap), y0, x0 + i * (bw + gap) + bw, y0 + bh};
+            } }
         else { TtlBtn b; b.src = RECT{72, 432, 292, 474}; b.r = TtlRect(b.src, 2); b.label = "Create Party"; b.oval = false; ttlB.push_back(b);
             b.src = RECT{349, 432, 567, 474}; b.r = TtlRect(b.src, 2); b.label = "Quick Start"; ttlB.push_back(b); }
     }

@@ -1,4 +1,4 @@
-MM6 DX9 v9.48 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v9.49 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -5380,6 +5380,25 @@ BUILDING FROM SOURCE
     src/forward.cpp    pass-through of ddraw.dll's internal exports
     lua/MM6DX9Bridge.lua  MMExtension script for the Graphics tab
     launcher/       launch.exe (embeds bin/ddraw.dll and the bridge script)
+==== v9.49 - your own title picture; more of GrayFace's patch rebuilt ====
+- Title screen: put a picture named MM6_DX9_Title.png (or .jpg / .bmp) in the game's folder and it is used as the
+  title screen instead of MM6's - whole, as tall as the window (a 4:3 picture is drawn up to a quarter wider to fill a
+  wide window, a soft backdrop beside it past that). The four buttons (New, Load, Credits, Exit) sit in a row near the
+  bottom, each still clicking MM6's own. [Display] OwnTitlePicture = 0 in MM6_DX9.ini: MM6's title as before.
+  (MM6_DX9_Assets\Menus\Title.png works too.)
+- Rebuilt from GrayFace's read-me (clean-room, MM6.exe's own code read, nothing of his), MM6.ini [Settings]:
+  KeepCurrentDirectory (0) - the game's folder is made the current folder, so starting it from elsewhere works.
+  NoCD (1) - with Anims\Anims2.vid in the game's folder MM6's CD check passes at once.
+  DataFiles (1) - a file in DataFiles\ is used instead of icons.lod's (text tables, .evt / .str, other data).
+  CheckFreeSpace (1) - saving checks the disk first; with too little room nothing is overwritten and MM6 says so.
+  Data\MouseCursorArrow.cur / Data\MouseCursorTarget.cur - used for MM6's cursors if present.
+  ExitDialogsWithRightButton (0) - the right button acts as Esc in houses, NPC talks, map entrances and messages
+    (not on a shop's item pages).
+  DontSkipSimpleMessage (1) - an obelisk's (or other simple) message is no longer closed by just any key.
+  FreeTabInInventory (1) - Tab on the character screen reaches unconscious and dead characters too.
+  PlaceChestItemsVertically (1) - items put into a chest fill it down the columns.
+  PostponeIntro (1) - with NoIntro = 1 the intro movie is shown when New Game is clicked instead.
+
 ==== v9.48 - a new loading screen with a load bar ====
 - MM6's loading screen is made anew for the window, on the same idea as the original (the sorceress' fireball
   crossing the picture as the game loads): MM6's loading picture fills the window (as the title does), darker toward

@@ -20,7 +20,7 @@
 #include <algorithm>
 #include <cctype>
 
-#define PATCH_VERSION 948                                         // (9.30: told in the log and to ddraw.dll - an old copy shows up)
+#define PATCH_VERSION 949                                         // (9.30: told in the log and to ddraw.dll - an old copy shows up)
 static const char* MARK = "MM6DX9-OWNPATCH 1";   // (9.00: music, archives, strafing)   // (launch.exe tells this DLL from GrayFace's by this text)
 
 static std::string Dir() {
@@ -447,7 +447,29 @@ static SHORT WINAPI Hk_GAKS(int vk) {
     SHORT r = 0; for (int i = 0; i < physN[v]; i++) r |= realGAKS(physList[v][i]);
     return r;
 }
+static int exitRmb = -1, keepMsg = -1, freeTab = -1; static bool rmbAsEsc = false;
+static int RdI(uintptr_t a) { return IsBadReadPtr((void*)a, 4) ? -1 : *(volatile int32_t*)a; }
 static LRESULT WINAPI Hk_Disp(const MSG* m) {
+    if (m) {
+        int scr = RdI(0x4BCDD8);
+        // 9.49 ExitDialogsWithRightButton (0 by default, his read-me): the right button acts as Esc in houses, NPC talks,
+        //  map entrances and messages (screens 13, 4, 18, 19, 22). Not on a house's item pages (buy / sell / identify /
+        //  repair - house screens 2..6), where the right button shows an item.
+        if (exitRmb && (m->message == WM_RBUTTONDOWN || m->message == WM_RBUTTONUP)) {
+            int hs = RdI(0x9DDD8C);
+            bool dlg = scr == 4 || scr == 18 || scr == 19 || scr == 22 || (scr == 13 && !(hs >= 2 && hs <= 6));
+            if (m->message == WM_RBUTTONDOWN && dlg) { rmbAsEsc = true; MSG c = *m; c.message = WM_KEYDOWN; c.wParam = VK_ESCAPE; c.lParam = 0x00010001; return realDisp(&c); }
+            if (m->message == WM_RBUTTONUP && rmbAsEsc) { rmbAsEsc = false; MSG c = *m; c.message = WM_KEYUP; c.wParam = VK_ESCAPE; c.lParam = 0xC0010001; return realDisp(&c); }
+        }
+        // 9.49 DontSkipSimpleMessage (1 by default): a simple message (screen 19 - an obelisk's words and the like) is not
+        //  closed by just any key: Esc, Enter, Space and the mouse still close it.
+        // 9.49 FreeTabInInventory (1 by default): Tab on the character screen (7) goes to the next character, the
+        //  unconscious and dead too (MM6 skips them there - their items and stats could not be looked at)
+        if (freeTab && scr == 7 && m->message == WM_KEYDOWN && m->wParam == VK_TAB && !(GetKeyState(VK_SHIFT) & 0x8000)) {
+            int cur = RdI(0x4D50E8); if (cur >= 1 && cur <= 4) { *(volatile int32_t*)0x4D50E8 = cur % 4 + 1; *(volatile int32_t*)0x52D29C = 1; return 0; }
+        }
+        if (keepMsg && scr == 19 && m->message == WM_KEYDOWN && m->wParam != VK_ESCAPE && m->wParam != VK_RETURN && m->wParam != VK_SPACE) return 0;
+    }
     if (keysMoved && m && (m->message == WM_KEYDOWN || m->message == WM_KEYUP || m->message == WM_SYSKEYDOWN || m->message == WM_SYSKEYUP) && m->wParam < 256 && cmdOf[m->wParam] != m->wParam) {
         MSG c = *m; c.wParam = cmdOf[m->wParam]; return realDisp(&c);
     }
@@ -463,9 +485,11 @@ static int HookKeys() {
     }
     for (int i = 0; i < 256; i++) physN[i] = 0;
     for (int p = 1; p < 256; p++) { int c = cmdOf[p]; if (physN[c] < 4) physList[c][physN[c]++] = (uint8_t)p; }
-    if (!n) return 0;
+    exitRmb = Ini("ExitDialogsWithRightButton", 0); keepMsg = Ini("DontSkipSimpleMessage", 1); freeTab = Ini("FreeTabInInventory", 1);
     if (IsBadReadPtr((void*)0x4B916C, 4) || IsBadReadPtr((void*)0x4B918C, 4)) return -1;
-    if (!SetIat(0x4B916C, (void*)Hk_GAKS, (void**)&realGAKS) || !SetIat(0x4B918C, (void*)Hk_Disp, (void**)&realDisp)) return -1;
+    if (!SetIat(0x4B918C, (void*)Hk_Disp, (void**)&realDisp)) return -1;   // (9.49: always - the right button and messages too)
+    if (!n) return 0;
+    if (!SetIat(0x4B916C, (void*)Hk_GAKS, (void**)&realGAKS)) return -1;
     keysMoved = true; return n;
 }
 
@@ -1598,10 +1622,193 @@ static bool FixTurnBasedTime() {
     const uint32_t half = 0x43555555U;                 // (213.33)
     return Patch(0x4B9370, &half, 4);
 }
+
+// =============================== 9.49: more of GrayFace's patch, rebuilt (from his read-me and MM6.exe only)
+// KeepCurrentDirectory (0 by default): MM6 opens its files by names relative to the current folder - started from a
+//  shortcut or another program's folder it found nothing. The current folder is set to the game's (1 leaves it).
+static bool FixCurrentDirectory() {
+    if (Ini("KeepCurrentDirectory", 0)) return false;
+    std::string d = Dir(); if (d.size() > 3 && d.back() == '\\') d.pop_back();
+    return SetCurrentDirectoryA(d.c_str()) != 0;
+}
+// NoCD (1 by default): MM6 looks for its CD - a drive with anims\Anims2.vid (0x456DD0, called for each CD drive from
+//  0x4571DA). With Anims\Anims2.vid in the game's folder the check says yes at once.
+static bool FixNoCD() {
+    if (!Ini("NoCD", 1)) return false;
+    if (GetFileAttributesA((Dir() + "Anims\\Anims2.vid").c_str()) == INVALID_FILE_ATTRIBUTES) return false;
+    const uint8_t want[6] = {0x81, 0xEC, 0x14, 0x02, 0x00, 0x00};
+    if (IsBadReadPtr((void*)0x456DD0, 6) || memcmp((void*)0x456DD0, want, 6)) return false;
+    const uint8_t yes[3] = {0xB0, 0x01, 0xC3};   // mov al,1 / ret
+    return Patch(0x456DD0, yes, 3);
+}
+// DataFiles (1 by default): a file in DataFiles\ is used instead of the same file in icons.lod (text tables, events
+//  .evt / .str and other data - not pictures). MM6 loads every data file through 0x40C1A0 (thiscall archive, name,
+//  how: 0 MM6's own memory block - 0x421390 on 0x5FCB50 - or 1 the C library's malloc 0x4AE753).
+static int dataFilesOn = -1;
+extern "C" void* __cdecl MM6DX9_DataFile(void* lod, const char* name, int how) {
+    if (dataFilesOn < 0) dataFilesOn = Ini("DataFiles", 1);
+    if (!dataFilesOn || lod != (void*)0x4CB6D0 || !name || IsBadReadPtr(name, 1)) return nullptr;
+    std::string n(name, strnlen(name, 64)); if (n.empty() || n.find_first_of("\\/:") != std::string::npos) return nullptr;
+    std::string path = Dir() + "DataFiles\\" + n;
+    HANDLE f = CreateFileA(path.c_str(), GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    if (f == INVALID_HANDLE_VALUE) return nullptr;
+    DWORD sz = GetFileSize(f, NULL), got = 0;
+    if (sz == INVALID_FILE_SIZE || sz > (64u << 20)) { CloseHandle(f); return nullptr; }
+    void* mem;
+    if (how) mem = ((void* (__cdecl*)(size_t))0x4AE753)(sz + 1);
+    else mem = ((void* (__attribute__((thiscall))*)(void*, int, int, const char*))0x421390)((void*)0x5FCB50, 0, (int)sz + 1, name);
+    if (!mem) { CloseHandle(f); return nullptr; }
+    bool ok = ReadFile(f, mem, sz, &got, NULL) && got == sz; CloseHandle(f);
+    ((char*)mem)[sz] = 0;
+    if (!ok) return nullptr;   // (the memory stays MM6's - a rare read failure, the archive's copy is used)
+    static int said = 0; if (said++ < 40) Log("DataFiles: %s from DataFiles\\ (%lu bytes)", n.c_str(), (unsigned long)sz);
+    return mem;
+}
+extern "C" void MM6DX9_DataStub();
+asm(".globl _MM6DX9_DataStub\n"
+    "_MM6DX9_DataStub:\n"            // thiscall (name, how) - ret 8
+    "  pushl %ecx\n"
+    "  pushl 12(%esp)\n"              // how
+    "  pushl 12(%esp)\n"              // name
+    "  pushl %ecx\n"
+    "  call _MM6DX9_DataFile\n"
+    "  addl $12,%esp\n"
+    "  popl %ecx\n"
+    "  testl %eax,%eax\n"
+    "  jz 1f\n"
+    "  ret $8\n"
+    "1:\n"
+    "  pushl $-1\n  pushl $0x4B8B08\n"   // (MM6's own first 7 bytes)
+    "  pushl $0x40C1A7\n  ret\n");
+static bool FixDataFiles() {
+    const uint8_t want[7] = {0x6A, 0xFF, 0x68, 0x08, 0x8B, 0x4B, 0x00};
+    if (!Ini("DataFiles", 1) || IsBadReadPtr((void*)0x40C1A0, 7) || memcmp((void*)0x40C1A0, want, 7)) return false;
+    return JmpAt(0x40C1A0, (void*)MM6DX9_DataStub, 7);
+}
+// MouseCursorArrow / MouseCursorTarget: Data\MouseCursorArrow.cur and Data\MouseCursorTarget.cur are used for MM6's
+//  "Arrow" and "Target" cursors if they are there (MM6 loads them with LoadCursorA - import 0x4B9194 - at 0x45AAC5).
+typedef HCURSOR (WINAPI* LoadCursor_t)(HINSTANCE, LPCSTR); static LoadCursor_t realLoadCursor = nullptr;
+static HCURSOR WINAPI Hk_LoadCursor(HINSTANCE h, LPCSTR name) {
+    if ((uintptr_t)name > 0xFFFF && !IsBadReadPtr(name, 1)) {
+        const char* which = !_stricmp(name, "Arrow") ? "Arrow" : !_stricmp(name, "Target") ? "Target" : nullptr;
+        if (which) {
+            static HCURSOR own[2] = {}; static bool tried[2] = {}; int i = which[0] == 'T';
+            if (!tried[i]) { tried[i] = true; own[i] = (HCURSOR)LoadImageA(NULL, (Dir() + "Data\\MouseCursor" + which + ".cur").c_str(), IMAGE_CURSOR, 0, 0, LR_LOADFROMFILE | LR_DEFAULTSIZE);
+                if (own[i]) Log("cursor: Data\\MouseCursor%s.cur in use", which); }
+            if (own[i]) return own[i];
+        }
+    }
+    return realLoadCursor(h, name);
+}
+static bool HookCursors() {
+    bool a = GetFileAttributesA((Dir() + "Data\\MouseCursorArrow.cur").c_str()) != INVALID_FILE_ATTRIBUTES, t = GetFileAttributesA((Dir() + "Data\\MouseCursorTarget.cur").c_str()) != INVALID_FILE_ATTRIBUTES;
+    if (!a && !t) return false;
+    return SetIat(0x4B9194, (void*)Hk_LoadCursor, (void**)&realLoadCursor);
+}
+// CheckFreeSpace (1 by default): before saving (Save Game's save: 0x42B4A3 calls 0x44FEF0, ecx the slot) the game's
+//  drive is checked - with too little room MM6 would write a broken save over the old one. Then nothing is saved and
+//  MM6 says so on its status line (ShowStatusText 0x442BD0, fastcall text, seconds; NeedRedraw 0x52D29C).
+extern "C" int __cdecl MM6DX9_RoomToSave() {
+    ULARGE_INTEGER freeB; std::string d = Dir();
+    if (!GetDiskFreeSpaceExA(d.c_str(), &freeB, NULL, NULL)) return 1;
+    uint64_t need = 8ull << 20;                               // (MM6 writes the new save beside the old, then swaps)
+    WIN32_FILE_ATTRIBUTE_DATA fa; if (GetFileAttributesExA((d + "saves\\autosave.mm6").c_str(), GetFileExInfoStandard, &fa)) need = std::max<uint64_t>(need, ((uint64_t)fa.nFileSizeLow) * 3);
+    if (freeB.QuadPart >= need) return 1;
+    static char msg[] = "Not enough free disk space to save the game!";
+    ((void (__attribute__((fastcall))*)(const char*, int))0x442BD0)(msg, 4);
+    *(volatile int32_t*)0x52D29C = 1;
+    Log("CheckFreeSpace: %llu MB free, %llu MB needed - not saved", (unsigned long long)(freeB.QuadPart >> 20), (unsigned long long)(need >> 20));
+    return 0;
+}
+extern "C" void MM6DX9_SaveStub();
+asm(".globl _MM6DX9_SaveStub\n"
+    "_MM6DX9_SaveStub:\n"
+    "  pushl %ecx\n"
+    "  call _MM6DX9_RoomToSave\n"
+    "  popl %ecx\n"
+    "  testl %eax,%eax\n"
+    "  jz 1f\n"
+    "  movl $0x44FEF0,%eax\n  jmp *%eax\n"
+    "1:\n  ret\n");
+static bool FixCheckFreeSpace() {
+    if (!Ini("CheckFreeSpace", 1) || IsBadReadPtr((void*)0x42B4A3, 5) || *(uint8_t*)0x42B4A3 != 0xE8 || 0x42B4A8 + *(int32_t*)0x42B4A4 != 0x44FEF0) return false;
+    uint8_t b[5] = {0xE8}; *(int32_t*)(b + 1) = (int32_t)((uintptr_t)MM6DX9_SaveStub - 0x42B4A8);
+    return Patch(0x42B4A3, b, 5);
+}
+
+
+// PlaceChestItemsVertically (1 by default): an item put into a chest without a place picked (MM6's 0x41DFD0 with cell
+//  -1) goes down the columns, not along the rows - as in the backpack (PlaceItemsVertically). MM6 tries the cells in
+//  order with 0x41DE90 (fastcall cell, item number; the chest from the open dialog [0x4D50BC]+0x1C) - here column by
+//  column; the rest of MM6's routine (0x41E09D on) is its own.
+extern "C" int __cdecl MM6DX9_ChestCell(int n, int w, int item) {
+    if (w <= 0 || n <= 0 || n % w) return -2;                 // (-2: MM6's own order)
+    int h = n / w, dlg = *(volatile int32_t*)0x4D50BC; if (!dlg || IsBadReadPtr((void*)(uintptr_t)(dlg + 0x1C), 4)) return -2;
+    int param = *(int32_t*)(uintptr_t)(dlg + 0x1C);
+    typedef int (__attribute__((fastcall))* Fits_t)(int, int, int);
+    for (int c = 0; c < w; c++) for (int r = 0; r < h; r++) if (((Fits_t)0x41DE90)(r * w + c, item, param)) return r * w + c;
+    return -1;
+}
+extern "C" void MM6DX9_ChestVertStub();
+asm(".globl _MM6DX9_ChestVertStub\n"
+    "_MM6DX9_ChestVertStub:\n"       // at 0x41E073: edi = cells, [esp+0x14] = width, [esp+0x10] -> the item
+    "  movl 0x10(%esp),%eax\n"
+    "  pushl (%eax)\n"
+    "  pushl 0x18(%esp)\n"
+    "  pushl %edi\n"
+    "  call _MM6DX9_ChestCell\n"
+    "  addl $12,%esp\n"
+    "  cmpl $-2,%eax\n"
+    "  je 3f\n"
+    "  cmpl $-1,%eax\n"
+    "  je 2f\n"
+    "  movl %eax,%ebp\n"
+    "  xorl %esi,%esi\n"
+    "  cmpl %esi,%edi\n"
+    "  jne 4f\n"
+    "  incl %esi\n"
+    "4:\n  pushl $0x41E09D\n  ret\n"
+    "2:\n  movl %edi,%esi\n  pushl $0x41E09D\n  ret\n"
+    "3:\n  xorl %esi,%esi\n  testl %edi,%edi\n"   // (MM6's own 6 bytes, then its loop)
+    "  jle 5f\n  pushl $0x41E079\n  ret\n"
+    "5:\n  pushl $0x41E09D\n  ret\n");
+static bool FixChestVertical() {
+    const uint8_t want[6] = {0x33, 0xF6, 0x85, 0xFF, 0x7E, 0x24};
+    if (!Ini("PlaceChestItemsVertically", 1) || IsBadReadPtr((void*)0x41E073, 6) || memcmp((void*)0x41E073, want, 6)) return false;
+    return JmpAt(0x41E073, (void*)MM6DX9_ChestVertStub, 6);
+}
+// PostponeIntro (1 by default): with NoIntro = 1 the intro movie is shown when New Game is clicked (the title's New
+//  button sets MainMenuCode 0x5F811C to 1 at 0x42FE4D), once per start of the game. 0 leaves it out altogether.
+extern "C" void __cdecl MM6DX9_NewGameIntro() {
+    static bool shown = false; if (shown) return; shown = true;
+    typedef void (__attribute__((fastcall))* Movie_t)(const char*, int, int);
+    Log("PostponeIntro: the intro movie on New Game");
+    ((Movie_t)0x4A59A0)((const char*)0x4C4ACC, 0, 1);
+}
+extern "C" void MM6DX9_NewGameStub();
+asm(".globl _MM6DX9_NewGameStub\n"
+    "_MM6DX9_NewGameStub:\n"
+    "  pushal\n  call _MM6DX9_NewGameIntro\n  popal\n"
+    "  movl $1,0x5F811C\n"
+    "  pushl $0x42FE57\n  ret\n");
+static bool FixPostponeIntro() {
+    if (!Ini("NoIntro", 0) || !Ini("PostponeIntro", 1)) return false;
+    const uint8_t want[10] = {0xC7, 0x05, 0x1C, 0x81, 0x5F, 0x00, 0x01, 0x00, 0x00, 0x00};
+    if (IsBadReadPtr((void*)0x42FE4D, 10) || memcmp((void*)0x42FE4D, want, 10)) return false;
+    return JmpAt(0x42FE4D, (void*)MM6DX9_NewGameStub, 5);
+}
+
 BOOL WINAPI DllMain(HINSTANCE, DWORD why, LPVOID) {
     if (why == DLL_PROCESS_ATTACH) {
         volatile const char* keep = MARK; (void)keep;
         AddVectoredExceptionHandler(1, CrashVeh);                      // (8.94)
+        Log(FixCurrentDirectory() ? "the current folder is the game's (KeepCurrentDirectory = 0)" : "the current folder left as it was (KeepCurrentDirectory)");
+        Log(FixNoCD() ? "no CD needed - Anims\\Anims2.vid is in the game's folder (NoCD)" : "CD check as MM6 has it (NoCD = 0, or no Anims\\Anims2.vid)");
+        Log(FixDataFiles() ? "DataFiles\\ files are used before icons.lod's (DataFiles)" : "DataFiles off (DataFiles = 0, or MM6's loader not as expected)");
+        Log(HookCursors() ? "cursors: Data\\MouseCursorArrow.cur / MouseCursorTarget.cur used" : "cursors: MM6's own (no Data\\MouseCursor*.cur)");
+        Log(FixChestVertical() ? "items go into chests down the columns (PlaceChestItemsVertically)" : "items go into chests along the rows, as MM6 has it");
+        Log(FixPostponeIntro() ? "the intro movie is shown on New Game (NoIntro + PostponeIntro)" : "intro movie: not moved to New Game (NoIntro = 0 or PostponeIntro = 0)");
+        Log(FixCheckFreeSpace() ? "saving checks the free disk space first (CheckFreeSpace)" : "saving without a disk space check (CheckFreeSpace = 0, or not as expected)");
         Log(HookEvtRunner() ? "MM6's map-script runner (0x43C7C0): a proper call in place for MMExtension" : "MM6's map-script runner (0x43C7C0) not as expected - left alone");
         Log(HookTimers() ? "MM6's clock taken - precise to the microsecond instead of 15.6 ms steps (double speed on F2 possible)" : "MM6's clock imports not as expected - no double speed");
         Log(HookFrameTimer() ? "smooth motion: MM6's frame timer gives each frame its exact time (SmoothMotion)" : "smooth motion: MM6's frame timer left as it is (SmoothMotion = 0, or not as expected)");
@@ -1638,6 +1845,7 @@ BOOL WINAPI DllMain(HINSTANCE, DWORD why, LPVOID) {
         Log(FixTurnBasedTime() ? "fix: a turn-based round moves the clock as far as its recovery takes in real time (FixTurnBasedTime)" : "fix: turn-based time left as MM6 has it");
         if (!FixSpellCosts()) Log("fix: spell costs left as MM6.exe has them");
         { int k = HookKeys(); Log(k > 0 ? "keys: %d moved key(s) from MM6.ini [Controls] in use (movement, controller buttons)" : k == 0 ? "keys: MM6's own keys (no moved keys in MM6.ini [Controls])" : "keys: MM6's key imports not as expected - moved keys not used", k); }
+        Log("right button as Esc in houses / talks / entrances / messages: %s (ExitDialogsWithRightButton); simple messages closed only by Esc, Enter, Space or a click: %s (DontSkipSimpleMessage)", exitRmb > 0 ? "on" : "off", keepMsg > 0 ? "on" : "off");
         { int mb = MorePoolMemory(); if (mb > 0) Log("memory: MM6's memory block %d MB instead of 25 MB (MemoryPoolMB)", mb); else Log(mb == 0 ? "memory: MM6's own 25 MB block (MemoryPoolMB)" : "memory: MM6's memory block not as expected (or no room) - left at 25 MB"); }
         MoreMemoryHacks();
         lookHooked = HookLook(); Log(lookHooked ? "mouse / controller look: put into MM6's facing on MM6's own thread, right before its movement (nothing lost)" : "mouse / controller look: MM6's movement calls not as expected - written from outside as before");
