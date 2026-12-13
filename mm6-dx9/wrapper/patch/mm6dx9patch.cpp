@@ -610,6 +610,33 @@ static bool FixInactiveAttack() {
     if (IsBadReadPtr((void*)0x42C4FB, 12) || memcmp((void*)0x42C4FB, want, 12)) return false;
     return JmpAt(0x42C4FB, (void*)MM6DX9_AttackStub, 7);
 }
+//  FixInfiniteScrolls (default 1): a character still recovering could read scroll after scroll - MM6's scroll use
+//  (0x4596E8) only asks whether the reader's condition lets it act (0x4876E0), not whether it has recovered. Now a
+//  recovering reader is refused with MM6's own "can't" sound (0x459EE5), the scroll staying on the cursor. Turn-based
+//  mode is left as MM6 has it.
+extern "C" void MM6DX9_ScrollStub();
+asm(".globl _MM6DX9_ScrollStub\n"
+    "_MM6DX9_ScrollStub:\n"
+    "  cmpl $0, 0x908E30\n"
+    "  jne 1f\n"
+    "  cmpw $0, 0x137C(%esi)\n"
+    "  je 1f\n"
+    "  pushl $0x459EE5\n"
+    "  ret\n"
+    "1:\n"
+    "  movl %esi, %ecx\n"                    // (MM6's own: can this one act?)
+    "  movl $0x4876E0, %eax\n"
+    "  call *%eax\n"
+    "  pushl $0x4596EF\n"
+    "  ret\n");
+static bool FixScrolls() {
+    if (!Ini("FixInfiniteScrolls", 1)) return false;
+    const uint8_t want[15] = {0x8B, 0xCE, 0xE8, 0xF1, 0xDF, 0x02, 0x00, 0x85, 0xC0, 0x0F, 0x84, 0xBB, 0x03, 0x00, 0x00};
+    const uint8_t snd[4] = {0x6A, 0x00, 0x6A, 0x00};
+    if (IsBadReadPtr((void*)0x4596E8, 15) || memcmp((void*)0x4596E8, want, 15) || memcmp((void*)0x459EE5, snd, 4) ||
+        *(uint32_t*)0x459EFF != 0x5B5D5E5F) return false;
+    return JmpAt(0x4596E8, (void*)MM6DX9_ScrollStub, 7);
+}
 BOOL WINAPI DllMain(HINSTANCE, DWORD why, LPVOID) {
     if (why == DLL_PROCESS_ATTACH) {
         volatile const char* keep = MARK; (void)keep;
@@ -627,6 +654,7 @@ BOOL WINAPI DllMain(HINSTANCE, DWORD why, LPVOID) {
         Log(FixAOEParalyzed() ? "fix: area spells hurt paralyzed monsters (FixAOEParalyzed)" : "fix: area spells left as MM6 has them");
         Log(FixRecoveryEnchant() ? "fix: the \"of Recovery\" enchantment shortens recovery (FixRecoveryEnchant, IncreaseRecoveryRateStrength)" : "fix: \"of Recovery\" left as MM6 has it");
         Log(FixInactiveAttack() ? "fix: a recovering character can't attack - the next ready one does (FixInactivePlayersActing)" : "fix: attack key left as MM6 has it");
+        Log(FixScrolls() ? "fix: a recovering character can't read scrolls (FixInfiniteScrolls)" : "fix: scrolls left as MM6 has them");
         if (!FixSpellCosts()) Log("fix: spell costs left as MM6.exe has them");
         Log(HookStrafe() ? "AlwaysStrafe: left / right step sideways, Ctrl turns" : "AlwaysStrafe: off (or MM6's key handler not as expected)");
         if (HookAfterLoad()) Log("MM6.exe 1.2 as expected - ExeMods loaded right after this patch");

@@ -1,4 +1,4 @@
-MM6 DX9 v9.12 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v9.13 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -5380,6 +5380,15 @@ BUILDING FROM SOURCE
     src/forward.cpp    pass-through of ddraw.dll's internal exports
     lua/MM6DX9Bridge.lua  MMExtension script for the Graphics tab
     launcher/       launch.exe (embeds bin/ddraw.dll and the bridge script)
+==== v9.13 - MM6 DX9's own patch, part 12: recovering characters reading scrolls ====
+- A character still recovering can't read a scroll any more - MM6 let it read one after another, each a free spell.
+  It gets MM6's own "can't do that" sound and the scroll stays on the cursor. Turn-based mode is left as MM6 has it.
+  MM6.ini [Settings] FixInfiniteScrolls = 0: as MM6 had it.
+- Looked at and left for now (not changed, so nothing about them is different): enchanted weapons and resistances -
+  MM6.exe's melee damage (0x47E410) adds no element at all, so the enchantment's damage comes from somewhere not yet
+  found; Finger of Death's experience - its kills go through the same code that gives experience for every other
+  spell, so what stops it is elsewhere too. Both stay on the list.
+
 ==== v9.12 - MM6 DX9's own patch, part 11: "of Recovery", recovering characters attacking ====
 - The "of Recovery" enchantment works now - MM6 never looked at it. While a character wears an unbroken "of
   Recovery" item, every recovery it gets (attacking, casting, being hit) is 10 % shorter. MM6.ini [Settings]
