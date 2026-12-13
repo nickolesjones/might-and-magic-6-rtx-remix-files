@@ -454,6 +454,34 @@ static int FixConditionSpells() {
     }
     return n;
 }
+
+//  SpellCostsFromTxt (default 1): spells cost what MM6's own table in MM6.exe says (0x4BDD70: 0xE bytes a spell, the
+//  points at Normal / Expert / Master as i2 at +0, +2, +4), not what Data\Spells.txt says (Static Charge at Expert was
+//  wrong there). Once MM6 has read Spells.txt (0x56ABD0: 0x1C bytes a spell, its name first, the three costs as bytes at
+//  +0x19 - 0x1B) its costs are copied into that table - so the costs in Spells.txt (and in mods) are the ones used.
+static DWORD WINAPI SpellCostThread(LPVOID) {
+    for (int tries = 0; tries < 600; tries++) {                     // (up to 10 minutes for the game to load)
+        Sleep(1000);
+        if (IsBadReadPtr((void*)0x56ABD0, 100 * 0x1C) || IsBadReadPtr((void*)0x4BDD70, 100 * 0xE)) continue;
+        const uint8_t* t = (const uint8_t*)0x56ABD0;
+        uint32_t name1 = *(const uint32_t*)(t + 0x1C);
+        if (!name1 || IsBadReadPtr((void*)(uintptr_t)name1, 1)) continue;          // (not read yet)
+        int changed = 0, ok = 0;
+        for (int i = 1; i <= 99; i++) {
+            const uint8_t* e = t + i * 0x1C; int16_t c[3] = {e[0x19], e[0x1A], e[0x1B]};
+            if (!c[0] && !c[1] && !c[2]) continue;                      // (an empty line: left alone)
+            int16_t* d = (int16_t*)(0x4BDD70 + i * 0xE); ok++;
+            if (memcmp(d, c, 6)) { Patch((uintptr_t)d, c, 6); changed++; }
+        }
+        Log("fix: spell costs from Spells.txt - %d spells read, %d costs changed (SpellCostsFromTxt)", ok, changed);
+        return 0;
+    }
+    return 0;
+}
+static bool FixSpellCosts() {
+    if (!Ini("SpellCostsFromTxt", 1)) return false;
+    HANDLE h = CreateThread(NULL, 0, SpellCostThread, NULL, 0, NULL); if (h) CloseHandle(h); return h != NULL;
+}
 BOOL WINAPI DllMain(HINSTANCE, DWORD why, LPVOID) {
     if (why == DLL_PROCESS_ATTACH) {
         volatile const char* keep = MARK; (void)keep;
@@ -467,6 +495,7 @@ BOOL WINAPI DllMain(HINSTANCE, DWORD why, LPVOID) {
         Log(FixScholar() ? "fix: a Scholar in the party gives +5 % experience (FixScholar)" : "fix: Scholar left as MM6 has it");
         Log(FixMonsterSpells() ? "fix: monsters' spells do their own kind of damage, not always Fire (FixMonsterSpells)" : "fix: monster spell damage left as MM6 has it");
         { int c = FixConditionSpells(); Log("fix: condition cures reach back 1 hour / 1 day per skill point at Expert / Master - %d of 6 spells (FixConditionSpells)", c); }
+        if (!FixSpellCosts()) Log("fix: spell costs left as MM6.exe has them");
         Log(HookStrafe() ? "AlwaysStrafe: left / right step sideways, Ctrl turns" : "AlwaysStrafe: off (or MM6's key handler not as expected)");
         if (HookAfterLoad()) Log("MM6.exe 1.2 as expected - ExeMods loaded right after this patch");
         else Log("MM6.exe not as expected at 0x4B8DEA - ExeMods not loaded by this patch");

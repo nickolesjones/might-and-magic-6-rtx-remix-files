@@ -1,4 +1,4 @@
-MM6 DX9 v9.09 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v9.10 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -5380,6 +5380,22 @@ BUILDING FROM SOURCE
     src/forward.cpp    pass-through of ddraw.dll's internal exports
     lua/MM6DX9Bridge.lua  MMExtension script for the Graphics tab
     launcher/       launch.exe (embeds bin/ddraw.dll and the bridge script)
+==== v9.10 - MM6 DX9's own patch, part 9: spell costs from Spells.txt ====
+- Spells cost what MM6.exe's own table says, not Data\Spells.txt - the two differ for Static Charge alone (2 points
+  at Expert in MM6.exe, 1 in Spells.txt). Once the game has read Spells.txt its costs are the ones used, so Static
+  Charge costs 1 at Expert, and a mod's Spells.txt changes costs as it means to. MM6.ini [Settings]
+  SpellCostsFromTxt = 0: as MM6 had it. MM6_DX9_patch.log says how many costs changed (1 with the game's own file).
+
+MM6 DX9's own patch now (everything written from scratch, none of GrayFace's code; GrayFace's map-fix archives read):
+  keys and features: quick save / load, inventory, character screen, autorun, double speed, mouse wheel fly,
+    AlwaysStrafe, music from MP3 / WAV, extra LOD archives (mods, map fixes), ExeMods (MMExtension), no CD check,
+    the mouse over the whole window, crash records
+  game fixes: Water Walk drain, stronger buffs, the Scholar's bonus, monsters' spell damage kinds, the condition
+    cures' time limits, spell costs - each with its own MM6.ini switch
+  map fixes: GrayFace's "00 patch.games.lod" and the other "00 patch" archives
+  not (yet) rebuilt: GrayFace's other code fixes (about 130 - dual-wield recovery, monsters' Paralyze, Finger of
+    Death's experience, shops and blasters, turn-based timing and the rest)
+
 ==== v9.09 - MM6 DX9's own patch, part 8: the condition cures ====
 - Resurrection, Cure Paralysis, Cure Insanity, Cure Weakness, Cure Poison and Cure Disease cured a condition up to
   3 hours old per skill point at Expert and 3 days at Master - three times what MM6's other cures (Stone to Flesh,
