@@ -677,9 +677,13 @@ bool GePresent_NoGeFull();
 // 8.92: MM6 DX9's own patch in place of GrayFace's (patch\mm6dx9patch.cpp): GrayFace's patch handed MM6 its mouse as
 //  MM6's own 640x480 points (window messages and GetCursorPos); without it MM6 got the window's / screen's points -
 //  every click fell outside its 640x480 screen. Now MM6 DX9 hands MM6 its 640x480 points itself while its own patch runs.
+void Diag(const char*, ...);
 static bool OwnPatch() {
     static int own = -1;
-    if (own < 0) { HMODULE m = GetModuleHandleA("MM6patch.dll"); if (m) own = GetProcAddress(m, "MM6DX9_OwnPatch") ? 1 : 0; }
+    if (own < 0) { HMODULE m = GetModuleHandleA("MM6patch.dll"); if (m) { own = GetProcAddress(m, "MM6DX9_OwnPatch") ? 1 : 0;
+        if (own) { typedef int (*V_t)(); V_t v = (V_t)GetProcAddress(m, "MM6DX9_PatchVersion"); int ver = v ? v() : 0;
+            if (ver >= 930) Diag("MM6 DX9 Patch: version %d.%02d in use", ver / 100, ver % 100);
+            else Diag("MM6 DX9 Patch: an OLD copy of MM6 DX9's MM6patch.dll is in use (before 9.30 - none of the newer game fixes) - start the game with launch.exe so it puts the new one in; see MM6_DX9_launch.log if it can't"); } } }
     return own == 1;
 }
 bool GePresent_GfBox(RECT& r);

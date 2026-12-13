@@ -1,4 +1,4 @@
-MM6 DX9 v9.29 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v9.30 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -5380,6 +5380,18 @@ BUILDING FROM SOURCE
     src/forward.cpp    pass-through of ddraw.dll's internal exports
     lua/MM6DX9Bridge.lua  MMExtension script for the Graphics tab
     launcher/       launch.exe (embeds bin/ddraw.dll and the bridge script)
+==== v9.30 - MM6 DX9's own patch back on (with all its fixes); one buoy ====
+- GrayFace's MM6patch.dll was back in your game: launch.exe puts GrayFace's back by itself when the game crashes with
+  MM6 DX9's patch, and one crash at some point (from anything) had done that for good - MM6_DX9_patch.log was left
+  from an older run. Now MM6 DX9's patch is switched on again once, and only 3 crashing starts in a row put
+  GrayFace's back (each one is noted in MM6_DX9_launch.log; a normal start clears the count). launch.exe also moves an old copy aside
+  (MM6patch.dll.old) when it can't simply be overwritten, and says why in MM6_DX9_launch.log if even that fails
+  (most often: an MM6.exe still running in the background - close it in Task Manager). The patch now writes its
+  version at the top of MM6_DX9_patch.log, and MM6_DX9_render.log says plainly when an old copy is in use.
+  Always start the game with launch.exe after updating.
+- The buoy: v9.29's new 3D buoy is gone again - MM6 DX9 already draws MM6's bell buoy as a round 3D body from its own
+  picture (since 7.36), so there were two.
+
 ==== v9.29 - MM6 DX9's own 3D boulders and more props ====
 - MM6's 14 flat rock pictures and both sea rocks are real 3D boulders now - each its own lumpy shape (made from its
   own seed, so no two match), sized from its picture, sunk a little into the ground (sea rocks deeper, into the

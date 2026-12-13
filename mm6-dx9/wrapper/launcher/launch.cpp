@@ -51,6 +51,11 @@ static int WriteResource(int id, const std::string& target, std::string& err) {
     std::vector<char> cur;
     if (ReadFile(target, cur) && cur.size() == sz && !memcmp(cur.data(), data, sz)) return 0;
     HANDLE h = CreateFileA(target.c_str(), GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (h == INVALID_HANDLE_VALUE && (GetLastError() == ERROR_SHARING_VIOLATION || GetLastError() == ERROR_ACCESS_DENIED || GetLastError() == ERROR_USER_MAPPED_FILE)) {
+        // 9.30: in use (an MM6.exe still running, a virus scanner) or read-only - the old copy moved aside, a new one written
+        std::string old = target + ".old"; SetFileAttributesA(target.c_str(), FILE_ATTRIBUTE_NORMAL); DeleteFileA(old.c_str());
+        if (MoveFileExA(target.c_str(), old.c_str(), MOVEFILE_REPLACE_EXISTING)) h = CreateFileA(target.c_str(), GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    }
     if (h == INVALID_HANDLE_VALUE) {
         DWORD e = GetLastError();
         if (e == ERROR_ACCESS_DENIED) return 1;
@@ -1477,7 +1482,16 @@ static void CrashGuard(const std::string& dir, DWORD code, FILETIME logBefore, b
         std::string ini = dir + "MM6_DX9.ini";
         if (g_ownPatchRun && GetPrivateProfileIntA("General", "OwnPatch", 0, ini.c_str())) {   // (8.89: only a start that ran with it - switched on in the settings during a game, it is used from the next)
             std::vector<char> pl; std::string why;
-            if (crashed) why = "the game crashed with it";
+            // 9.30: one crash no longer sends it back for good (any crash did - the game was left on GrayFace's patch ever
+            //  after): only three starts in a row that crash with it; a start that ends normally clears the count
+            int nc = GetPrivateProfileIntA("General", "OwnPatchCrashes", 0, ini.c_str());
+            if (crashed) { nc++; WritePrivateProfileStringA("General", "OwnPatchCrashes", std::to_string(nc).c_str(), ini.c_str()); }
+            else if (nc) WritePrivateProfileStringA("General", "OwnPatchCrashes", "0", ini.c_str());
+            if (crashed && nc >= 3) why = "the game crashed with it 3 starts in a row";
+            else if (crashed) {
+                FILE* lg = fopen((dir + "MM6_DX9_launch.log").c_str(), "ab");
+                if (lg) { fprintf(lg, "MM6 DX9 Patch: the game crashed (%d of 3 in a row before GrayFace's is put back) - kept\r\n", nc); fclose(lg); }
+            }
             else if (!ReadFile(dir + "MM6_DX9_patch.log", pl)) why = "it did not run (no MM6_DX9_patch.log)";
             else { std::string t(pl.begin(), pl.end()); if (t.find("MMExtension.dll loaded") == std::string::npos) why = "it could not load MMExtension"; }
             if (!why.empty()) {
@@ -1596,7 +1610,7 @@ static bool IsOwnPatch(const std::string& f) {
 static void SetOwnPatch(const std::string& dir) {
     std::string ini = dir + "MM6_DX9.ini", p = dir + "MM6patch.dll", gf = p + ".grayface", err;
     // 8.90: on by itself the first time (the setting was never written) - a failed start puts GrayFace's back (OwnPatch = 0)
-    if (GetPrivateProfileIntA("General", "OwnPatchTried", 0, ini.c_str()) < 9) { WritePrivateProfileStringA("General", "OwnPatchTried", "9", ini.c_str());   /* (8.91: once more with the CD fix) */ WritePrivateProfileStringA("General", "OwnPatch", "1", ini.c_str()); g_syncLog += "MM6 DX9 Patch: switched on by itself for testing (first start with it)\r\n"; }
+    if (GetPrivateProfileIntA("General", "OwnPatchTried", 0, ini.c_str()) < 10) { WritePrivateProfileStringA("General", "OwnPatchTried", "10", ini.c_str()); WritePrivateProfileStringA("General", "OwnPatchCrashes", "0", ini.c_str());   /* (9.30: on again - an earlier crash had put GrayFace's back for good) */   /* (8.91: once more with the CD fix) */ WritePrivateProfileStringA("General", "OwnPatch", "1", ini.c_str()); g_syncLog += "MM6 DX9 Patch: switched on by itself for testing (first start with it)\r\n"; }
     bool own = GetPrivateProfileIntA("General", "OwnPatch", 0, ini.c_str()) != 0;
     g_syncLog += std::string("MM6 DX9 Patch: [General] OwnPatch = ") + (own ? "1" : "0") + "; MM6patch.dll " + (Exists(p) ? (IsOwnPatch(p) ? "is MM6 DX9's" : "is GrayFace's") : "missing") + (Exists(gf) ? ", GrayFace's kept as MM6patch.dll.grayface" : "") + "\r\n";
     if (own) {
@@ -1605,7 +1619,9 @@ static void SetOwnPatch(const std::string& dir) {
         //  "Please insert disk 2" if none); 0 = no CD check, its videos from the game folder's Anims (where it looks first)
         if (Exists(dir + "Anims\\Anims2.vid")) { WritePrivateProfileStringA("Settings", "use_cd", "0", (dir + "MM6.ini").c_str()); g_syncLog += "MM6 DX9 Patch: no CD needed (MM6.ini use_cd = 0 - the videos are in Anims)\r\n"; }
         else g_syncLog += "MM6 DX9 Patch: Anims\\Anims2.vid is not in the game folder - MM6 asks for disk 2 (copy Anims2.vid from the CD into Anims)\r\n";
-        if (WriteResource(106, p, err) == 0 && (g_ownPatchRun = IsOwnPatch(p), true)) g_syncLog += "MM6 DX9 Patch: MM6 DX9's own MM6patch.dll in use (GrayFace's kept as MM6patch.dll.grayface; [General] OwnPatch = 0 puts it back)\r\n";
+        int wr = WriteResource(106, p, err);
+        if (wr == 1) err = "the file is in use or protected (is MM6.exe still running?)";
+        if (wr == 0 && (g_ownPatchRun = IsOwnPatch(p), true)) g_syncLog += "MM6 DX9 Patch: MM6 DX9's own MM6patch.dll in use (GrayFace's kept as MM6patch.dll.grayface; [General] OwnPatch = 0 puts it back)\r\n";
         else g_syncLog += "MM6 DX9 Patch: could not be written - " + err + "\r\n";
     } else if (Exists(gf) && (!Exists(p) || IsOwnPatch(p))) {
         DeleteFileA(p.c_str());

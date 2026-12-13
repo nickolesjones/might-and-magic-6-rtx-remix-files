@@ -20,6 +20,7 @@
 #include <algorithm>
 #include <cctype>
 
+#define PATCH_VERSION 930                                         // (9.30: told in the log and to ddraw.dll - an old copy shows up)
 static const char* MARK = "MM6DX9-OWNPATCH 1";   // (9.00: music, archives, strafing)   // (launch.exe tells this DLL from GrayFace's by this text)
 
 static std::string Dir() {
@@ -30,11 +31,12 @@ static std::string Dir() {
 static void Log(const char* fmt, ...) {
     static bool first = true;
     FILE* f = fopen((Dir() + "MM6_DX9_patch.log").c_str(), first ? "wb" : "ab"); if (!f) return;
-    if (first) { fprintf(f, "MM6 DX9 Patch (MM6 DX9's own MM6patch.dll) - %s\r\n", MARK); first = false; }
+    if (first) { fprintf(f, "MM6 DX9 Patch (MM6 DX9's own MM6patch.dll) - %s - version %d.%02d\r\n", MARK, PATCH_VERSION / 100, PATCH_VERSION % 100); first = false; }
     va_list a; va_start(a, fmt); vfprintf(f, fmt, a); va_end(a); fputs("\r\n", f); fclose(f);
 }
 
-extern "C" __declspec(dllexport) int MM6DX9_OwnPatch() { return 1; }   // (8.92: ddraw.dll tells this patch from GrayFace's)
+extern "C" __declspec(dllexport) int MM6DX9_OwnPatch() { return 1; }
+extern "C" __declspec(dllexport) int MM6DX9_PatchVersion() { return PATCH_VERSION; }   // (8.92: ddraw.dll tells this patch from GrayFace's)
 
 extern "C" void __cdecl MM6DX9_LoadMods() {
     static bool done = false; if (done) return; done = true;
