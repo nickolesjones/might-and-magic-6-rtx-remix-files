@@ -1,4 +1,4 @@
-MM6 DX9 v9.25 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v9.26 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -5380,6 +5380,17 @@ BUILDING FROM SOURCE
     src/forward.cpp    pass-through of ddraw.dll's internal exports
     lua/MM6DX9Bridge.lua  MMExtension script for the Graphics tab
     launcher/       launch.exe (embeds bin/ddraw.dll and the bridge script)
+==== v9.26 - MM6 DX9's own patch, part 25: turn-based time ====
+- A turn-based round moves the clock half as far as before - as far as the same recovery takes in real time. MM6
+  keeps recovery in game-time ticks (the delay x 2.13), so a 100-point round is 213 ticks of real-time play, but the
+  turn-based round added 427 - twice as much: buffs ran out and days went by twice as fast in turn-based fights.
+  MM6.ini [Settings] FixTurnBasedTime = 0: as MM6 had it.
+- v9.25's Rest-screen waiting now takes the right amount off recovery (recovery counts game-time ticks, 256 to a
+  minute - v9.25 took 60 a minute; any wait still clears an ordinary recovery).
+- Looked at and found already right in this MM6.exe (1.2): unconscious (or otherwise unable) characters can't
+  identify, repair or sell in shops - MM6's shop item screen (0x4A4CA0) checks first and says the character is in no
+  condition to.
+
 ==== v9.25 - MM6 DX9's own patch, part 24: waiting lets characters recover ====
 - Waiting on the Rest screen (Wait 5 minutes, Wait 1 hour, Wait until dawn) now lets characters recover - MM6 moved
   the clock but left everyone's recovery where it was, so after waiting an hour a character could still be "not

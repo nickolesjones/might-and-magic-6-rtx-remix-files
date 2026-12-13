@@ -1147,12 +1147,12 @@ static bool FixEnchantItemPause() {
 //  but left every character's recovery where it was. MM6's wait (0x41D330) moves time in 6-minute steps with AddTime
 //  (0x487980, minutes in ecx; calls at 0x41D345 and 0x41D40B), while recovery only runs down with the game's
 //  real-time ticks, which stand still on the Rest screen. Now each step also takes the time waited off every
-//  character's recovery (60 recovery points a minute - MM6's own scale: a turn-based round of 100 points is 1 2/3
-//  game minutes, 0x4B9370).
+//  character's recovery. Recovery is kept in game-time ticks (MM6 sets it as the delay x 2.1333, 0x4B9318, and the
+//  real-time countdown takes elapsed ticks off it), 256 to a game minute.
 static void __attribute__((thiscall)) RestAddTime(int minutes) {
     ((void (__attribute__((thiscall)) *)(int))0x487980)(minutes);
     if (minutes <= 0) return;
-    int d = minutes * 60;
+    int d = minutes * 256;
     for (int i = 0; i < 4; i++) {
         uint16_t* r = (uint16_t*)(0x908F34 + i * 0x161C + 0x137C);
         *r = *r > d ? (uint16_t)(*r - d) : 0;
@@ -1169,6 +1169,16 @@ static bool FixRestWaitRecovery() {
         if (!Patch(a, call, 5)) return false;
     }
     return true;
+}
+//  FixTurnBasedTime (default 1): a turn-based round moved the clock twice as far as the same recovery takes in real
+//  time. MM6 keeps recovery in game-time ticks as delay x 2.1333 (0x4B9318), so a round of 100 delay is 213.3 ticks,
+//  but the turn-based round adds 426.67 ticks (0x4B9370, used only at 0x406742). Now it adds 213.33.
+static bool FixTurnBasedTime() {
+    if (!Ini("FixTurnBasedTime", 1)) return false;
+    if (IsBadReadPtr((void*)0x4B9370, 4) || *(float*)0x4B9370 != 426.66666f || *(uint32_t*)0x406744 != 0x004B9370 ||
+        *(double*)0x4B9318 < 2.13 || *(double*)0x4B9318 > 2.14) return false;
+    float half = 426.66666f / 2;
+    return Patch(0x4B9370, &half, 4);
 }
 BOOL WINAPI DllMain(HINSTANCE, DWORD why, LPVOID) {
     if (why == DLL_PROCESS_ATTACH) {
@@ -1205,6 +1215,7 @@ BOOL WINAPI DllMain(HINSTANCE, DWORD why, LPVOID) {
         Log(FixBuffTimeText() ? "fix: durations with days leave seconds out (FixBuffTimeText)" : "fix: duration text left as MM6 has it");
         Log(FixEnchantItemPause() ? "fix: the game pauses on the item spell screen (FixEnchantItemPause)" : "fix: item spell screen left as MM6 has it");
         Log(FixRestWaitRecovery() ? "fix: waiting on the Rest screen lets characters recover (FixRestWaitRecovery)" : "fix: Rest screen waiting left as MM6 has it");
+        Log(FixTurnBasedTime() ? "fix: a turn-based round moves the clock as far as its recovery takes in real time (FixTurnBasedTime)" : "fix: turn-based time left as MM6 has it");
         if (!FixSpellCosts()) Log("fix: spell costs left as MM6.exe has them");
         Log(HookStrafe() ? "AlwaysStrafe: left / right step sideways, Ctrl turns" : "AlwaysStrafe: off (or MM6's key handler not as expected)");
         if (HookAfterLoad()) Log("MM6.exe 1.2 as expected - ExeMods loaded right after this patch");
