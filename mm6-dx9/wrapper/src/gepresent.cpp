@@ -126,7 +126,7 @@ static void NoGeBox(HWND wnd, const RECT& c, RECT& box) {
         int m = ef <= 4 && eq > 10 ? 1 : eq <= 4 && ef > 10 ? 0 : -1;
         if (m >= 0 && m != noGeBoxMode) {
             noGeBoxMode = m;
-            Diag("No Enhancer: GrayFace takes the mouse %s - MM6's frame shown there (cursor %ld,%ld, MM6's mouse %d,%d)", m ? "over the whole window" : "in the 4:3 middle of the window", p.x, p.y, mx, my);
+            Diag("No Enhancer: MM6 takes the mouse %s - MM6's frame shown there (cursor %ld,%ld, MM6's mouse %d,%d)", m ? "over the whole window" : "in the 4:3 middle of the window", p.x, p.y, mx, my);
         }
     }
     // (7.78: until measured - without the enhancer GrayFace's picture fills the screen unless StretchNoEnhancer = 0)

@@ -49,7 +49,7 @@ static const GfRow gfRows[] = {
     {"TurnBasedSpeed", "Monsters' turns (turn-based)", false, 4, {"Normal", "x2", "x3", "x4"}, {1, 2, 3, 4}, 1, "Speeds up the monsters' moves in turn-based mode."},
     {"TurnBasedPartySpeed", "Party's turns (turn-based)", false, 4, {"Normal", "x2", "x3", "x4"}, {1, 2, 3, 4}, 1, "Speeds up the party's moves in turn-based mode."},
     {"BlasterRecovery", "Least recovery of blasters / bows", false, 4, {"0 (original)", "2", "4", "6"}, {0, 2, 4, 6}, 4, "The shortest recovery time blasters and bows can have (0 in the original game)."},
-    {"ShooterMode", "Shooter mode", false, 2, {"Off", "On"}, {0, 1}, 0, "Aim and attack with the crosshair, like a shooter (see GrayFace's patch read-me)."},
+    {"ShooterMode", "Shooter mode", false, 2, {"Off", "On"}, {0, 1}, 0, "Aim and attack with the crosshair, like a shooter ."},
     {"PaperDollInChests", "Paper doll with chests", false, 3, {"Off", "From the inventory", "Next to the chest"}, {0, 1, 2}, 1, "Seeing your character's paper doll when you open the inventory from a chest - or right next to the chest's contents."},
     {"DeadPlayerShowItemInfo", "Item info of unconscious heroes", false, 2, {"Off", "On"}, {0, 1}, 0, "Lets you see item information in the inventory of an unconscious hero."},
     {"ExitDialogsWithRightButton", "Right button closes dialogs", false, 2, {"Off", "On"}, {0, 1}, 0, "The right mouse button acts as Esc in houses, NPC talks, map entrances and messages."},
@@ -71,7 +71,7 @@ static std::string GfChange(const GfRow& r, int dir) {
     if (i < 0) i = dir > 0 ? -1 : 0;
     i = ((i + dir) % r.n + r.n) % r.n;
     GfSet(r, r.vals[i]);
-    return std::string(r.label) + ": " + r.names[i] + (r.key[0] == '@' ? "  - used from the next start (launch.exe switches the DLL)." : "  - GrayFace's patch uses it from the next start.");
+    return std::string(r.label) + ": " + r.names[i] + (r.key[0] == '@' ? "  - used from the next start (launch.exe switches the DLL)." : "  - used from the next start.");
 }
 // ---- Graphics tab: MM6 Graphics Enhancer settings, applied live through MM6DX9Bridge.lua
 struct GfxRow { int id; const char* label; int n; const char* names[5]; const char* help; };
@@ -717,7 +717,7 @@ static void ResetRow() {
     if (tab == TAB_PAD) { g_cfg.pad[sel] = d.pad[sel]; g_cfg.pad2[sel] = d.pad2[sel]; }
     else if (tab == TAB_COMBO) { g_cfg.combos[sel].mod = COMBO_UNUSED; g_cfg.combos[sel].code = BC_NONE; status = "Combo cleared."; return; }
     else if (tab == TAB_KEYS) g_cfg.keyPhys[sel] = g_actions[sel].vk;
-    else if (tab == TAB_GAME) { if (sel >= 0 && sel < GF_N) { GfSet(gfRows[sel], gfRows[sel].def); status = std::string(gfRows[sel].label) + " back to GrayFace's default (from the next start)."; } return; }
+    else if (tab == TAB_GAME) { if (sel >= 0 && sel < GF_N) { GfSet(gfRows[sel], gfRows[sel].def); status = std::string(gfRows[sel].label) + " back to the default (from the next start)."; } return; }
     else return;
     Cfg_RebuildKeymap();
     status = "Reset to default.";
@@ -746,7 +746,7 @@ static void AssignKey(int vk) {
         c.code = code; field = 2;
         status = std::string("Combo ") + std::to_string(sel + 1) + " now sends " + KeyName(vk) + ".";
     } else if (tab == TAB_GAME) {                                     // (8.86)
-        if (sel >= 0 && sel < GF_N) { GfSet(gfRows[sel], vk); status = std::string(gfRows[sel].label) + " = " + KeyName(vk) + "  - GrayFace's patch uses it from the next start."; }
+        if (sel >= 0 && sel < GF_N) { GfSet(gfRows[sel], vk); status = std::string(gfRows[sel].label) + " = " + KeyName(vk) + "  - used from the next start."; }
     } else if (tab == TAB_KEYS) {
         uint8_t old = g_cfg.keyPhys[sel];
         std::string moved;
@@ -1199,9 +1199,9 @@ static std::string DisplayHelp(int row) {
                                    : "Monitor native uses your desktop resolution. Other entries switch the display to that mode.";
     case D_MONITOR: return "Which screen the game is shown on.";
     case D_WASPECT: return "The game's shape: screen, window and 3D world together (icons stay clickable). 16:9 removes the black bands of 16:9 menus on a 16:10 screen. Used from the next start.";
-    case D_STRETCH: return "Stretches GrayFace's 4:3 picture over the screen. Not with the Full HD world: the enhancer's interface would no longer match the click areas.";
+    case D_STRETCH: return "Stretches the 4:3 picture over the screen. Not with the Full HD world: the enhancer's interface would no longer match the click areas.";
     case D_WINSIZE: return "Size of the game window (inside the frame): Fit to screen, or 640x480 ... 3840x2160 - the game takes that shape. Bigger than the screen: the window fits the screen and the picture is drawn at the chosen size.";
-    case D_MODE: return g_companion ? "Window or full screen (GrayFace's borderless full screen; F4 does the same)." : "Window or full screen.";
+    case D_MODE: return g_companion ? "Window or full screen (borderless full screen; F4 does the same)." : "Window or full screen.";
     case D_ASPECT: return "MM6 is drawn at 640 x 480; this sets how that picture fits your screen.";
     case D_FILTER: return "Crisp HD: sharp without uneven pixels.  Smooth HD: rounds jagged edges on text and the interface.";
     case D_CURSOR: return "Scaled keeps MM6's cursor the right size on large screens.";
@@ -1222,7 +1222,7 @@ static std::string DisplayHelp(int row) {
     case D_RESTART: return "Never needed: display and resolution changes are used at once (Normal mode). Mode, aspect ratio, frame rate and RTX picture size are used from the next start - this restarts now (unsaved progress is lost).";
     case D_SNAPDPAD: return "In menus (character screen, spellbook, shops ...) the D-pad jumps the cursor between buttons. Game view: hold LB + D-pad.";
     case D_SNAPMAG: return "When you let go of the right stick, the cursor settles onto a button right next to it.";
-    case D_PAD: return g_companion ? "Display, resolution and Full HD are handled by GrayFace's patch and the Graphics Enhancer." : "";
+    case D_PAD: return g_companion ? "Display, resolution and Full HD are handled by MM6 DX9." : "";
     }
     return "";
 }
@@ -1294,7 +1294,7 @@ static void RowStrings(int i, bool s, std::string& label, std::string& val, bool
 static std::string FooterInfo() {
     std::string info = status;
     if (info.empty() && tab == TAB_DISPLAY) info = DisplayHelp(DRow(sel));
-    if (info.empty() && tab == TAB_GAME && sel >= 0 && sel < GF_N) info = std::string(gfRows[sel].help) + (gfRows[sel].isKey ? "  (Enter: press the new key.)" : "") + "  GrayFace's patch, MM6.ini - used from the next start.";
+    if (info.empty() && tab == TAB_GAME && sel >= 0 && sel < GF_N) info = std::string(gfRows[sel].help) + (gfRows[sel].isKey ? "  (Enter: press the new key.)" : "") + "  MM6 DX9's patch, MM6.ini - used from the next start.";
     if (info.empty() && tab == TAB_PAD) info = "Each button can do two things at once: action 1 + action 2. Switch between them with A / Enter.";
     if (info.empty() && tab == TAB_COMBO) info = "Hold the first button, press the second. The held button still does its own action when tapped alone.";
     if (info.empty() && tab == TAB_GFX && EnhTab()) { if (sel >= 0 && sel < ENH_N) info = std::string(EnhHelp(EnhAt(sel))) + (EnhAt(sel).live ? "" : "  (Used from the next start.)"); }
@@ -1302,7 +1302,7 @@ static std::string FooterInfo() {
         if (!Gfx_Ready()) info = Gfx_Diagnosis();
         else if (sel < (int)gfxVis.size()) info = gfxVis[sel] < 0 ? rtxRows[-1 - gfxVis[sel]].help : gfxRows[gfxVis[sel]].help;
     }
-    if (info.empty() && tab == TAB_KEYS) info = g_companion ? "These are GrayFace patch bindings (MM6.ini). Changes apply the next time you start the game."
+    if (info.empty() && tab == TAB_KEYS) info = g_companion ? "These are MM6 DX9's key bindings (MM6.ini). Changes apply the next time you start the game."
                                                             : "Pick a game action and press your key. Keys already in use swap places.";
     return info;
 }

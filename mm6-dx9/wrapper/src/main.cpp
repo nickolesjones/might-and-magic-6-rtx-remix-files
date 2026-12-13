@@ -480,7 +480,7 @@ void Hooks_Install() {
     PatchImport(exe, "GDI32.dll", "SetDIBitsToDevice", (void*)Hk_SetDIBitsToDevice);
 }
 
-extern "C" __attribute__((used)) const char g_marker[] = "MM6DX9-WRAPPER v9.33";
+extern "C" __attribute__((used)) const char g_marker[] = "MM6DX9-WRAPPER v9.34";
 
 // MM6 reads its "-nomovie" flag (skip 3DO, JVC and intro videos) at 0x4A6B1F: mov eax,[0x6A5F64].
 // Only touch it if this is exactly that exe.
@@ -567,7 +567,7 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID) {
         Crash_Install();                                  // 4.79: MM6_DX9_crash.log
         EnsureOwnPatch(inst);                             // (9.33)
         g_companion = Companion_Detect();
-        Log("%s - %s mode", g_marker, g_companion ? "companion (GrayFace patch found: its rendering is kept)" : "DX9 renderer");
+        Log("%s - %s mode", g_marker, g_companion ? "companion (MM6 DX9's patch found)" : "DX9 renderer");
         Cfg_Load();
         if (g_companion) {
             // Nothing in the game is hooked; the patch keeps doing display, window and mouse.

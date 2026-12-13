@@ -126,7 +126,7 @@ void Diag_Tick() {
         if (k.keyCalls == 0 && k.geBlit > 0) s += "; NOTE: the bridge script never asked for the key - is Scripts\\General\\MM6DX9Bridge.lua running and the enhancer's MM6GE_57_FullHD.lua patched (launch.exe does both)? Is Full HD on?";
         Line(s.c_str());
     }
-    if (k.grayFace) { snprintf(b, sizeof b, "MM6 / GrayFace 640x480 frames (Full HD off, menus, videos): %d - shown by DxWrapper%s", k.grayFace, g_cfg.dx9Output == 2 ? " into RTX Remix" : ""); Line(b); }
+    if (k.grayFace) { snprintf(b, sizeof b, "MM6's 640x480 frames (Full HD off, menus, videos): %d - shown by DxWrapper%s", k.grayFace, g_cfg.dx9Output == 2 ? " into RTX Remix" : ""); Line(b); }
     char why[DIAG_REASONS][160]; memcpy(why, k.why, sizeof why);
     memset(&k, 0, sizeof k);
     (void)why;

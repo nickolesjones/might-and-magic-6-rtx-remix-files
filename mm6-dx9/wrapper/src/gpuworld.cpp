@@ -4680,7 +4680,7 @@ static volatile int g_pickUsedFull = -1; static float g_pickEye[4] = {0, 0, 0, 0
 static RECT g_fullGf = {0, 0, 0, 0}; static int g_fullCW = 0, g_fullCH = 0;
 // 7.83: for the render log on a click - which camera the picking buffer was last made with
 void GpuWorld_PickNote(char* out, size_t n) {
-    snprintf(out, n, "picking made %lu ms ago with the %s camera at %.0f,%.0f,%.0f facing %.0f deg (the screen's camera at %.0f,%.0f,%.0f facing %.0f deg, %lu ms ago; GrayFace's box %ld,%ld-%ld,%ld of %dx%d)",
+    snprintf(out, n, "picking made %lu ms ago with the %s camera at %.0f,%.0f,%.0f facing %.0f deg (the screen's camera at %.0f,%.0f,%.0f facing %.0f deg, %lu ms ago; the 4:3 box %ld,%ld-%ld,%ld of %dx%d)",
              g_pickAt ? (unsigned long)(GetTickCount() - g_pickAt) : 0ul, g_pickUsedFull == 1 ? "whole-screen" : g_pickUsedFull == 0 ? "MM6-view" : "(none yet)",
              g_pickEye[0], g_pickEye[1], g_pickEye[2], g_pickEye[3] * 57.2958f, g_fullEye[0], g_fullEye[1], g_fullEye[2], g_fullEye[3] * 57.2958f,
              g_fullAt ? (unsigned long)(GetTickCount() - g_fullAt) : 0ul, g_fullGf.left, g_fullGf.top, g_fullGf.right, g_fullGf.bottom, g_fullCW, g_fullCH);

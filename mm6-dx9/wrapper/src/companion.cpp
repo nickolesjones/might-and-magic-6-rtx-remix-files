@@ -688,7 +688,7 @@ static bool OwnPatch() {
     return own == 1;
 }
 bool GePresent_GfBox(RECT& r);
-static void Mm6Box(HWND h, RECT& B) {                      // (where MM6's 640x480 is shown in the window - GrayFace's 4:3 box)
+static void Mm6Box(HWND h, RECT& B) {                      // (where MM6's 640x480 is shown in the window - the 4:3 box)
     if (GePresent_GfBox(B) && B.right > B.left && B.bottom > B.top) return;
     RECT cr; GetClientRect(h, &cr); int bw = std::min(cr.right, cr.bottom * 4 / 3), bh = bw * 3 / 4;
     if (bw <= 0 || bh <= 0) { B = RECT{0, 0, 640, 480}; return; }
@@ -725,7 +725,7 @@ static bool WantMM6(HWND h, POINT c, double& mx, double& my, RECT& B) {
 }
 static BOOL WINAPI Hk_S2C(HWND h, LPPOINT p) {
     // 7.80: whenever MM6 DX9 shows MM6's picture itself (no enhancer) and somewhere else than GrayFace takes the mouse
-    //  for it (the picture over the whole window, GrayFace's 4:3 box on menus / character pages / houses), the point
+    //  for it (the picture over the whole window, the 4:3 box on menus / character pages / houses), the point
     //  is moved to the same spot of GrayFace's box - so a click lands on what is drawn under the cursor
     RECT B; double mx, my;
     if (OwnPatch()) return prevS2C ? prevS2C(h, p) : ::ScreenToClient(h, p);   // (8.92: the point is MM6's already - Hk_GCP)
@@ -1175,7 +1175,7 @@ bool Gfx_Weather(float& cloud, float& rain, float& storm, int& mode, bool& roof,
     mode = g_sh.wxMode; roof = g_sh.wxRoof != 0; flash = g_sh.wxFlash != 0;
     return true;
 }
-// 4.58: where a click lands - the window position, GrayFace's 4:3 box, what MM6 made of it (its 640x480 mouse) and
+// 4.58: where a click lands - the window position, the 4:3 box, what MM6 made of it (its 640x480 mouse) and
 // what the enhancer's frame is: in the render log, so a mismatch between picture and click areas can be seen
 // 4.60: "Stretch to screen" with the Graphics Enhancer's Full HD screens. GrayFace stretches its 640x480 picture - and
 // takes the mouse - over the whole window; the enhancer draws its screens (character screen, houses, chests, menus) in
@@ -1335,7 +1335,7 @@ static void ClickTrace() {
             //  0,0 in the main menu), and which of MM6's buttons is under it (action, parameter)
             int mx = LgI4(0x6A6120), my = LgI4(0x6A6124), ms = LgI4(0x4BCDD8), act = -1, par = 0;
             MM6ControlAt(mx, my, act, par);
-            Diag("click %d: window %ld,%ld of %ldx%ld | GrayFace's 4:3 box %d,%d-%d,%d -> %d,%d expected | MM6's mouse %d,%d (MM6 screen %d, button there: action %d param %d) | screen %d | enhancer frame %dx%d | aspect %d stretch %d",
+            Diag("click %d: window %ld,%ld of %ldx%ld | the 4:3 box %d,%d-%d,%d -> %d,%d expected | MM6's mouse %d,%d (MM6 screen %d, button there: action %d param %d) | screen %d | enhancer frame %dx%d | aspect %d stretch %d",
                  n, pc.x, pc.y, cr.right, cr.bottom, (int)rb.left, (int)rb.top, (int)rb.right, (int)rb.bottom, ex, ey, mx, my, ms, act, par, g_sh.screen, g_diag.lastW, g_diag.lastH, g_cfg.aspect, g_cfg.stretch);
             // 7.80: in the game view, what MM6's picking buffer holds under its mouse (what MM6 will act on)
             if (ms == 0 && mx >= 0 && mx < 640 && my >= 0 && my < 480) {
@@ -1433,7 +1433,7 @@ void Gfx_SkipNote() {
     if (h == 0 && hdCalls == 0) return;
     static const char* hs[] = {"not set up by the script (old script?)", "in place", "not in place - MM6's routine starts differently (another mod changed it)", "off ([Display] SkipMM6World=0, or the enhancer installed)", "not in place - no RTX / GPU world"};
     static LONG lastRest = 0; LONG rest = GpuWorld_PickRestored();
-    Diag("MM6's own 3D drawing (outdoors and indoors): hook %s; MM6 asked to draw %d times, %ld times ddraw.dll did MM6's picking instead (%ld asked of ddraw.dll); MM6 DX9's picking put back after GrayFace's old copy %ld times",
+    Diag("MM6's own 3D drawing (outdoors and indoors): hook %s; MM6 asked to draw %d times, %ld times ddraw.dll did MM6's picking instead (%ld asked of ddraw.dll); MM6 DX9's picking put back after MM6's own %ld times",
          hs[h >= 0 && h <= 4 ? h : 0], (int)g_sh.skipCalls, (long)hdDone, (long)hdCalls, (long)(rest - lastRest));
     lastRest = rest;
     g_sh.skipCalls = 0; InterlockedExchange(&hdCalls, 0); InterlockedExchange(&hdDone, 0);

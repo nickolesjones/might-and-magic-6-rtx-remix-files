@@ -1,4 +1,4 @@
-MM6 DX9 v9.33 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v9.34 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -5380,6 +5380,11 @@ BUILDING FROM SOURCE
     src/forward.cpp    pass-through of ddraw.dll's internal exports
     lua/MM6DX9Bridge.lua  MMExtension script for the Graphics tab
     launcher/       launch.exe (embeds bin/ddraw.dll and the bridge script)
+==== v9.34 - no more "GrayFace" in the logs and settings ====
+- Your v9.33 logs show MM6 DX9's own patch running as MM6DX9.dll (MM6.exe loads it; no MM6patch.dll used). The render
+  log still said things like "GrayFace takes the mouse" and "GrayFace's 4:3 box" - old wording from when GrayFace's
+  patch did that job, not his code running. Those lines and the settings pages' texts now name what really does it.
+
 ==== v9.33 - MM6DX9.dll put in place by ddraw.dll itself, however the game is started ====
 - v9.32 only made MM6DX9.dll when the game was started with launch.exe - started from MM6.exe, GOG Galaxy or a
   shortcut, it never appeared. Now ddraw.dll carries MM6 DX9's patch inside itself and, before MM6.exe's own start
