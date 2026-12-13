@@ -437,6 +437,23 @@ static bool FixMonsterSpells() {
     Patch(0x431D8A, pad, 0x431D9F - 0x431D8A); Patch(0x432018, pad, 0x43202F - 0x432018);   // (the rest of MM6's choice: never reached now)
     return JmpAt(0x431D85, (void*)MM6DX9_KindA, 5) && JmpAt(0x432013, (void*)MM6DX9_KindB, 5);
 }
+
+//  FixConditionSpells (default 1): Resurrection, Cure Paralysis, Cure Insanity, Cure Weakness, Cure Poison and Cure
+//  Disease reached back 3 hours per skill point at Expert and 3 days at Master - three times what the other cures do
+//  (Stone to Flesh, Remove Curse, Raise Dead: 1 hour, 1 day). In each of their cases of MM6's spell code (the same six
+//  steps each): Expert's 10800 * skill -> 3600, Master's 5 * 5 * 9 * 9 * 128 -> 5 * 5 * 9 * 3 * 128.
+static int FixConditionSpells() {
+    if (!Ini("FixConditionSpells", 1)) return 0;
+    static const uint32_t cases[6] = {0x427275, 0x427741, 0x4279FC, 0x427D8C, 0x42800D, 0x428288};
+    int n = 0;
+    for (uint32_t c : cases) {
+        const uint8_t lea9[3] = {0x8D, 0x04, 0xC0}, imul[6] = {0x69, 0xC0, 0x30, 0x2A, 0x00, 0x00};
+        if (IsBadReadPtr((void*)c, 0x30) || *(uint8_t*)c != 0x4E || memcmp((void*)(c + 0x13), lea9, 3) || memcmp((void*)(c + 0x16), lea9, 3) || memcmp((void*)(c + 0x22), imul, 6)) continue;
+        const uint8_t sib3 = 0x40; const uint32_t hour = 3600;
+        if (Patch(c + 0x18, &sib3, 1) && Patch(c + 0x24, &hour, 4)) n++;
+    }
+    return n;
+}
 BOOL WINAPI DllMain(HINSTANCE, DWORD why, LPVOID) {
     if (why == DLL_PROCESS_ATTACH) {
         volatile const char* keep = MARK; (void)keep;
@@ -449,6 +466,7 @@ BOOL WINAPI DllMain(HINSTANCE, DWORD why, LPVOID) {
         Log(FixBuffs() ? "fix: a stronger buff replaces a weaker, longer one (FixStrongerBuffs)" : "fix: buffs left as MM6 has them");
         Log(FixScholar() ? "fix: a Scholar in the party gives +5 % experience (FixScholar)" : "fix: Scholar left as MM6 has it");
         Log(FixMonsterSpells() ? "fix: monsters' spells do their own kind of damage, not always Fire (FixMonsterSpells)" : "fix: monster spell damage left as MM6 has it");
+        { int c = FixConditionSpells(); Log("fix: condition cures reach back 1 hour / 1 day per skill point at Expert / Master - %d of 6 spells (FixConditionSpells)", c); }
         Log(HookStrafe() ? "AlwaysStrafe: left / right step sideways, Ctrl turns" : "AlwaysStrafe: off (or MM6's key handler not as expected)");
         if (HookAfterLoad()) Log("MM6.exe 1.2 as expected - ExeMods loaded right after this patch");
         else Log("MM6.exe not as expected at 0x4B8DEA - ExeMods not loaded by this patch");

@@ -1,4 +1,4 @@
-MM6 DX9 v9.08 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v9.09 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -5380,6 +5380,12 @@ BUILDING FROM SOURCE
     src/forward.cpp    pass-through of ddraw.dll's internal exports
     lua/MM6DX9Bridge.lua  MMExtension script for the Graphics tab
     launcher/       launch.exe (embeds bin/ddraw.dll and the bridge script)
+==== v9.09 - MM6 DX9's own patch, part 8: the condition cures ====
+- Resurrection, Cure Paralysis, Cure Insanity, Cure Weakness, Cure Poison and Cure Disease cured a condition up to
+  3 hours old per skill point at Expert and 3 days at Master - three times what MM6's other cures (Stone to Flesh,
+  Remove Curse, Raise Dead) allow and their descriptions say. Now 1 hour / 1 day per skill point; Normal unchanged.
+  MM6.ini [Settings] FixConditionSpells = 0: as MM6 had it.
+
 ==== v9.08 - MM6 DX9's own patch, part 7: monsters' spells ====
 - Every spell a monster cast at the party did Fire damage: where MM6 picks the kind of a monster's hit it gave its
   spell the attack's number, 2 - Fire. A monster's spell now does its own kind of damage (Spells.txt: Lightning Bolt
