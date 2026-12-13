@@ -963,6 +963,10 @@ static void MouseLook_Tick() {
     if (on < 0) { on = MlIni("MouseLook", 1) ? 1 : 0; speed = std::max(10, std::min(400, MlIni("MouseLookSpeed", 100))); invert = MlIni("MouseLookInvert", 0); maxP = std::max(32, std::min(500, MlIni("MouseLookMaxPitch", 460))); }   // (9.39: 460 = 81 degrees up / down - was 200, 35 degrees: a narrow band to look in)
     LONG dx = InterlockedExchange(&mlDx, 0), dy = InterlockedExchange(&mlDy, 0);
     if (!on) return;
+    {   // 9.56: GrayFace's MM6patch.dll chosen for comparing (Settings, Game patch): its own mouse look does the looking
+        static int gf = -1; if (gf < 0) { HMODULE p = GetModuleHandleA("MM6patch.dll"); gf = p && !GetProcAddress(p, "MM6DX9_PatchVersion") ? 1 : (p ? 0 : -1); }
+        if (gf == 1) { if (mlHideNow) { mlHideNow = false; void Hud_Crosshair(bool); Hud_Crosshair(false); } return; }
+    }
     // 9.41: GrayFace's mouse look keys (MM6.ini, his names and defaults): MouseLookChangeKey (4 = the middle button; 0 =
     //  none) toggles it, MouseLookTempKey held turns it the other way while held, MouseLookPermKey toggles it too,
     //  CapsLockToggleMouseLook (1), MouseLookUseAltMode (1: off at the start, the keys turn it on),

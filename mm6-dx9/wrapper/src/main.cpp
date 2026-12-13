@@ -480,7 +480,7 @@ void Hooks_Install() {
     PatchImport(exe, "GDI32.dll", "SetDIBitsToDevice", (void*)Hk_SetDIBitsToDevice);
 }
 
-extern "C" __attribute__((used)) const char g_marker[] = "MM6DX9-WRAPPER v9.55";
+extern "C" __attribute__((used)) const char g_marker[] = "MM6DX9-WRAPPER v9.56";
 
 // MM6 reads its "-nomovie" flag (skip 3DO, JVC and intro videos) at 0x4A6B1F: mov eax,[0x6A5F64].
 // Only touch it if this is exactly that exe.
@@ -548,6 +548,19 @@ static void EnsureOwnPatch(HINSTANCE inst) {
         }
     } else have = GetFileAttributesA(own.c_str()) != INVALID_FILE_ATTRIBUTES;
     if (!have) { g_ownPatchNote = "MM6DX9.dll could not be written next to MM6.exe (protected folder? run launch.exe once)"; return; }
+    // 9.56: [General] PatchChoice = 1 (MM6 DX9's settings, "Game patch"): GrayFace's MM6patch.dll for comparing - put
+    //  back from MM6patch.dll.grayface (a copy; the kept one stays) and MM6.exe pointed at it, in memory, for this start
+    if (GetPrivateProfileIntA("General", "PatchChoice", 0, (dir + "MM6_DX9.ini").c_str()) == 1) {
+        std::string keep = gf + ".grayface";
+        if (GetFileAttributesA(keep.c_str()) != INVALID_FILE_ATTRIBUTES) { SetFileAttributesA(gf.c_str(), FILE_ATTRIBUTE_NORMAL); CopyFileA(keep.c_str(), gf.c_str(), FALSE); }
+        bool gfThere = false; HANDLE h = CreateFileA(gf.c_str(), GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+        if (h != INVALID_HANDLE_VALUE) { DWORD sz = GetFileSize(h, NULL), got = 0; if (sz && sz < (64u << 20)) { std::vector<char> b(sz); if (ReadFile(h, b.data(), sz, &got, NULL) && got == sz) { static const char m[] = "MM6DX9-OWNPATCH"; gfThere = std::search(b.begin(), b.end(), m, m + sizeof m - 1) == b.end(); } } CloseHandle(h); }
+        if (gfThere) {
+            DWORD old; if (VirtualProtect(nm, 13, PAGE_READWRITE, &old)) { memcpy(nm, "MM6patch.dll", 13); VirtualProtect(nm, 13, old, &old); }
+            g_ownPatchNote = "GrayFace's MM6patch.dll in use for comparing ([General] PatchChoice = 1 - MM6 DX9's settings, Game patch)"; return;
+        }
+        g_ownPatchNote = "GrayFace's patch was chosen (PatchChoice = 1) but MM6patch.dll(.grayface) is not there - MM6 DX9's own is used";
+    }
     if (wantsGf) { DWORD old; if (VirtualProtect(nm, 13, PAGE_READWRITE, &old)) { memcpy(nm, "MM6DX9.dll\0\0", 13); VirtualProtect(nm, 13, old, &old); } }
     const char* gfWhat = "";
     if (GetFileAttributesA(gf.c_str()) != INVALID_FILE_ATTRIBUTES) {

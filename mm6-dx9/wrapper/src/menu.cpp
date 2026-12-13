@@ -251,12 +251,12 @@ static void BuildGfxVis() {
     if (gw && rtx) for (int k = 0; k < RTX_N; k++) gfxVis.push_back(-1 - k);
 }
 static int GfxCount() { BuildGfxVis(); return (int)gfxVis.size(); }
-enum { D_MODE, D_MONITOR, D_RES, D_WINSIZE, D_WASPECT, D_STRETCH, D_SCALE, D_ASPECT, D_FILTER, D_CURSOR, D_VSYNC, D_PAD, D_SPEED, D_DEADZONE, D_REMAP, D_INTRO, D_PAUSEOPT, D_SNAPDPAD, D_SNAPMAG, D_DX9, D_GPUDRAW, D_HIHZ, D_GPUWORLD, D_RESTART, D_RENDERRES, D_HDGPU, D_RESET, D_CLOSE, D_ESCMENU, D_CHARNEW, D_HUDNEW, D_COUNT };
+enum { D_MODE, D_MONITOR, D_RES, D_WINSIZE, D_WASPECT, D_STRETCH, D_SCALE, D_ASPECT, D_FILTER, D_CURSOR, D_VSYNC, D_PAD, D_SPEED, D_DEADZONE, D_REMAP, D_INTRO, D_PAUSEOPT, D_SNAPDPAD, D_SNAPMAG, D_DX9, D_GPUDRAW, D_HIHZ, D_GPUWORLD, D_RESTART, D_RENDERRES, D_HDGPU, D_RESET, D_CLOSE, D_ESCMENU, D_CHARNEW, D_HUDNEW, D_PATCHSEL, D_COUNT };
 // rows shown on the Display tab, per mode
 static std::vector<int> dRows;
 static void BuildDisplayRows() {
     dRows.clear();
-    if (g_companion) { int r[] = {D_DX9, D_MODE, D_MONITOR, D_RES, D_WASPECT, D_HIHZ, D_VSYNC, D_GPUWORLD, D_HDGPU, D_RESTART, D_PAD, D_SPEED, D_DEADZONE, D_SNAPDPAD, D_SNAPMAG, D_PAUSEOPT, D_INTRO, D_RESET, D_CLOSE}; dRows.assign(r, r + 19);
+    if (g_companion) { int r[] = {D_DX9, D_MODE, D_MONITOR, D_RES, D_WASPECT, D_HIHZ, D_VSYNC, D_GPUWORLD, D_HDGPU, D_RESTART, D_PATCHSEL, D_PAD, D_SPEED, D_DEADZONE, D_SNAPDPAD, D_SNAPMAG, D_PAUSEOPT, D_INTRO, D_RESET, D_CLOSE}; dRows.assign(r, r + 20);
         if (GeAbsent() || GeOff()) {   // (8.67: a fixed aspect ratio is only for the Enhancer's world; 8.82: its Full HD world too - not drawn with it off)
             for (int gone : {(int)D_WASPECT, (int)D_HDGPU}) dRows.erase(std::remove(dRows.begin(), dRows.end(), gone), dRows.end()); } }   // (8.67: a fixed aspect ratio is only for the Enhancer's world - without it the game is always the screen's shape)
     else { int r[] = {D_MODE, D_MONITOR, D_RES, D_SCALE, D_ASPECT, D_FILTER, D_CURSOR, D_VSYNC, D_PAD, D_SPEED, D_DEADZONE, D_REMAP, D_INTRO, D_RESET, D_CLOSE}; dRows.assign(r, r + 15); }
@@ -701,6 +701,14 @@ static void AdjustDisplay(int row, int dir) {
     case D_DX9: c.dx9Output = c.dx9Output == 2 ? 1 : 2; Cfg_Save();     // Normal (Direct3D 9) or RTX (RTX Remix)
         { void Diag(const char*, ...); Diag("Graphics output set to %s in Settings - MM6_DX9.ini DirectX9Output=%d now", c.dx9Output == 2 ? "RTX" : "Normal", GetPrivateProfileIntA("General", "DirectX9Output", -1, (ExeDirPath() + "MM6_DX9.ini").c_str())); }
         Log("Graphics output set to %s - written to MM6_DX9.ini [General] DirectX9Output=%d (used from the next start)", c.dx9Output == 2 ? "RTX (RTX Remix)" : "Normal (Direct3D 9)", c.dx9Output); break;
+    case D_PATCHSEL: {
+        std::string ini = ExeDirPath() + "MM6_DX9.ini";
+        int now = GetPrivateProfileIntA("General", "PatchChoice", 0, ini.c_str()) == 1 ? 0 : 1;
+        if (now == 1 && GetFileAttributesA((ExeDirPath() + "MM6patch.dll.grayface").c_str()) == INVALID_FILE_ATTRIBUTES && GetFileAttributesA((ExeDirPath() + "MM6patch.dll").c_str()) == INVALID_FILE_ATTRIBUTES) {
+            status = "GrayFace's MM6patch.dll is not there - put it next to MM6.exe (as MM6patch.dll or MM6patch.dll.grayface)."; return; }
+        WritePrivateProfileStringA("General", "PatchChoice", now ? "1" : "0", ini.c_str());
+        Log("Game patch switched to %s - restarting", now ? "GrayFace's MM6patch.dll" : "MM6 DX9's own");
+        RestartNow(); return; }
     case D_RESTART:
         if (RestartPending()) RestartNow();
         else status = "Nothing waits for a new start.";
@@ -1072,7 +1080,7 @@ static void DrawPause() {
 static std::string DisplayLabel(int row) {
     static const char* n[D_COUNT] = {"Display mode", "Display", "Resolution", "Window size", "Aspect ratio", "Stretch to fill", "Window size", "Picture shape", "Image quality",
                                      "Mouse cursor", "VSync", "Controller", "Controller cursor speed", "Stick deadzone",
-                                     "Keyboard remapping", "Intro videos", "Pause while in menus", "D-pad snaps in menus", "Cursor magnet", "Graphics output", "Enhancer HD world", "Refresh rate", "3D world on graphics card", "Restart to apply", "Render resolution", "Enhancer Full HD on graphics card", "Reset all bindings", "Back", "Esc key in the game", "Character screen", "HUD (party bar, minimap)"};
+                                     "Keyboard remapping", "Intro videos", "Pause while in menus", "D-pad snaps in menus", "Cursor magnet", "Graphics output", "Enhancer HD world", "Refresh rate", "3D world on graphics card", "Restart to apply", "Render resolution", "Enhancer Full HD on graphics card", "Reset all bindings", "Back", "Esc key in the game", "Character screen", "HUD (party bar, minimap)", "Game patch (for comparing)"};
     if (g_companion && row == D_VSYNC) return "Frame rate";
     if (g_companion && row == D_DX9) return "Mode";
     return n[row];
@@ -1176,6 +1184,7 @@ static std::string DisplayValue(int row) {
         return v;
     }
     case D_RESTART: return RestartPending() ? "Restart now  (else used from the next start)" : "Nothing waits for a new start";
+    case D_PATCHSEL: return GetPrivateProfileIntA("General", "PatchChoice", 0, (ExeDirPath() + "MM6_DX9.ini").c_str()) == 1 ? "GrayFace's MM6patch.dll  (select: MM6 DX9's, restarts)" : "MM6 DX9's own  (select: GrayFace's, restarts)";
     case D_RENDERRES: {
         if (!c.renderH) return "Fit to screen";
         static const char* n[] = {"640 x 480", "1280 x 720", "1920 x 1080", "2560 x 1440", "3840 x 2160"};
@@ -1219,6 +1228,7 @@ static std::string DisplayHelp(int row) {
     case D_GPUWORLD: return "Terrain, buildings, dungeons, monsters, trees and items drawn as real 3D on the graphics card - what RTX Remix captures. Needs Full HD.";
     case D_HIHZ: return "Highest: launch.exe switches the display to its highest refresh rate (e.g. 144 Hz) while the game runs; Windows puts it back after.";
     case D_RENDERRES: return "Fit to screen: drawn with as many pixels as the screen / window shows. 640x480 - 3840x2160: drawn at that size and scaled to the screen (4K on a smaller screen = sharper). Resolution sets the display mode itself.";
+    case D_PATCHSEL: return "For comparing while MM6 DX9's own patch is rebuilt: switches between MM6 DX9's own patch and GrayFace's MM6patch.dll (kept as MM6patch.dll.grayface next to MM6.exe) and restarts the game at once - save first. MM6 DX9's other parts (the picture, menus, controller) stay on either way.";
     case D_RESTART: return "Never needed: display and resolution changes are used at once (Normal mode). Mode, aspect ratio, frame rate and RTX picture size are used from the next start - this restarts now (unsaved progress is lost).";
     case D_SNAPDPAD: return "In menus (character screen, spellbook, shops ...) the D-pad jumps the cursor between buttons. Game view: hold LB + D-pad.";
     case D_SNAPMAG: return "When you let go of the right stick, the cursor settles onto a button right next to it.";
@@ -2568,7 +2578,7 @@ std::string Menu_SettingsList() {
     };
     const Config& c = g_cfg;
     head("display", "MM6 DX9");
-    for (int d : {D_DX9, D_MODE, D_MONITOR, D_RES, D_WASPECT, D_HIHZ, D_VSYNC, D_GPUWORLD, D_HDGPU, D_RESTART}) if (d != D_WASPECT || !(GeAbsent() || GeOff()))
+    for (int d : {D_DX9, D_MODE, D_MONITOR, D_RES, D_WASPECT, D_HIHZ, D_VSYNC, D_GPUWORLD, D_HDGPU, D_RESTART, D_PATCHSEL}) if (d != D_WASPECT || !(GeAbsent() || GeOff()))
         row("display", d, DisplayLabel(d), DisplayValue(d), DisplayHelp(d));
     if (c.dx9Output == 2 && c.gpuWorld) {
         head("effects", "RTX Remix (from the next start)");

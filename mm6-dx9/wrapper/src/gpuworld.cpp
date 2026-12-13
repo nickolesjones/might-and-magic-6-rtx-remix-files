@@ -8668,7 +8668,13 @@ static bool DrawImpl(IDirect3DDevice9* d, int vx, int vy, int vw, int vh, int fw
     // (9.41: not while the mouse / stick looks around - GrayFace's mouse look puts the view exactly where the mouse is;
     //  eased after it, the view trailed the hand by a little, a held-back feel)
     extern volatile DWORD g_mlStamp; const bool handLook = GetTickCount() - g_mlStamp < 250;
-    if (C == &ctxMain && g_cfg.dx9Output == 2 && g_cfg.lookSmooth > 0 && !handLook) {
+    // 9.56: the easing is off unless asked for ([Display] LookEase, ms; LookSmoothing is no longer read - its 30 ms
+    //  default trailed the view behind MM6's facing while walking and turning with keys, and when the mouse or stick had
+    //  just stopped the view swung from where it had been a moment before: the view and the walking drifted apart).
+    //  GrayFace's patch eased nothing - the view is MM6's own facing, as it is now.
+    static int lookEase = -1; if (lookEase < 0) lookEase = std::max(0, std::min(100, (int)GetPrivateProfileIntA("Display", "LookEase", 0, (ExeDirPath() + "MM6_DX9.ini").c_str())));
+    {   static float tYaw = 0, tPitch = 0; tYaw = yaw; tPitch = pitch; (void)tYaw; (void)tPitch; }
+    if (C == &ctxMain && g_cfg.dx9Output == 2 && lookEase > 0 && !handLook) {
         static float sYaw = 0, sPitch = 0; static bool have = false; static LARGE_INTEGER qf, ql;
         LARGE_INTEGER qn; QueryPerformanceCounter(&qn); if (!qf.QuadPart) QueryPerformanceFrequency(&qf);
         float dt = have ? (float)((double)(qn.QuadPart - ql.QuadPart) / qf.QuadPart) : 1.0f; ql = qn;
@@ -8676,10 +8682,28 @@ static bool DrawImpl(IDirect3DDevice9* d, int vx, int vy, int vw, int vh, int fw
         float dp = pitch - sPitch;
         if (!have || dt > 0.25f || fabsf(dy) > 1.2f || fabsf(dp) > 0.8f) { sYaw = yaw; sPitch = pitch; have = true; }
         else {
-            float k = 1.0f - expf(-dt * 1000.0f / (float)g_cfg.lookSmooth);
+            float k = 1.0f - expf(-dt * 1000.0f / (float)lookEase);
             sYaw += dy * k; sPitch += dp * k;
         }
         yaw = sYaw; pitch = sPitch;
+    }
+    // 9.56: a motion log - MM6_DX9_motion.log, the first 20 seconds of walking / looking around in each start: every
+    //  frame's time, the party's place and facing, what was drawn, MM6's frame time - how even the motion really is.
+    //  [Display] MotionLog = 0: none.
+    if (C == &ctxMain) {
+        static int ml = -1; static FILE* mf = nullptr; static int rows = 0; static double t0 = 0, tPrev = 0; static int32_t lx = 0, ly = 0, ld = 0;
+        if (ml < 0) ml = GetPrivateProfileIntA("Display", "MotionLog", 1, (ExeDirPath() + "MM6_DX9.ini").c_str()) ? 1 : 0;
+        LARGE_INTEGER qn, qf; QueryPerformanceCounter(&qn); QueryPerformanceFrequency(&qf); double now = (double)qn.QuadPart * 1000.0 / qf.QuadPart;
+        int32_t X = Rd<int32_t>(mm::PARTY_X), Y = Rd<int32_t>(mm::PARTY_X + 4), Dd = Rd<int32_t>(mm::PARTY_DIR);
+        bool moving = X != lx || Y != ly || Dd != ld || handLook;
+        if (ml == 1 && moving && !mf) { mf = fopen((ExeDirPath() + "MM6_DX9_motion.log").c_str(), "w"); if (mf) { t0 = tPrev = now; fprintf(mf, "MM6 DX9 motion log (%s) - one line a drawn frame\nms\tframe_ms\tparty_x\tparty_y\tparty_z\tmove\tdir\tlook\tdrawn_yaw\tdrawn_pitch\thand\tmm6_dt_ticks\tmm6_dtfix\teye_x\teye_y\n", g_marker); } }
+        if (mf && rows < 1500) {
+            double mv = sqrt((double)(X - lx) * (X - lx) + (double)(Y - ly) * (Y - ly));
+            fprintf(mf, "%.1f\t%.1f\t%d\t%d\t%d\t%.1f\t%d\t%d\t%.2f\t%.2f\t%d\t%d\t%d\t%.0f\t%.0f\n", now - t0, now - tPrev, X, Y, Rd<int32_t>(mm::PARTY_X + 8), mv, Dd, Rd<int32_t>(mm::PARTY_LOOK),
+                yaw * 1024 / 3.14159265f, pitch * 1024 / 3.14159265f, handLook ? 1 : 0, Rd<int32_t>(0x4D5180 + 0x1C), Rd<int32_t>(0x4D5180 + 0x20), ex, ey);
+            if (++rows == 1500 || now - t0 > 20000) { fclose(mf); mf = nullptr; ml = 2; rows = 1500; }
+        }
+        tPrev = now; lx = X; ly = Y; ld = Dd;
     }
     float S = fh / 480.0f;
     int mul = Rd<int32_t>(mm::VIEW_MUL);

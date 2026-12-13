@@ -1,4 +1,4 @@
-MM6 DX9 v9.55 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v9.56 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -5380,6 +5380,20 @@ BUILDING FROM SOURCE
     src/forward.cpp    pass-through of ddraw.dll's internal exports
     lua/MM6DX9Bridge.lua  MMExtension script for the Graphics tab
     launcher/       launch.exe (embeds bin/ddraw.dll and the bridge script)
+==== v9.56 - GrayFace's patch switchable in the game; the view no longer drifts from the walking; a motion log ====
+- MM6 DX9's settings (Esc / Start -> Settings, Display page): "Game patch (for comparing)" switches between MM6 DX9's
+  own patch and GrayFace's MM6patch.dll and restarts the game at once (save first). GrayFace's DLL is the one kept as
+  MM6patch.dll.grayface next to MM6.exe (or an MM6patch.dll there). With GrayFace's, his mouse look does the looking
+  (MM6 DX9's steps aside); the rest of MM6 DX9 stays on. [General] PatchChoice in MM6_DX9.ini: 0 own, 1 GrayFace's.
+- The view is MM6's own facing again at all times: the 30 ms easing of the RTX view (LookSmoothing) is off. It trailed
+  the view behind MM6's facing while walking and turning with keys, and when the mouse or stick had just stopped the
+  view swung on from where it had been a moment before - the camera and the walking came apart. ([Display] LookEase =
+  ms brings an easing back; LookSmoothing is no longer read.)
+- MM6_DX9_motion.log (next to MM6.exe): the first 20 seconds of walking / looking around in each start, one line per
+  drawn frame - time, frame time, the party's place, how far it moved, its facing, the view drawn, MM6's own frame
+  time. Send it with a report about how moving feels: it shows exactly where the motion is uneven.
+  [Display] MotionLog = 0: none.
+
 ==== v9.55 - controller movement like a modern game: any direction, any speed ====
 - The left stick used to press MM6's arrow keys: four directions (eight with two together), always full speed, on
   or off - moving felt like pressing keys, not like moving the camera through the world. Now, in the game view, the
