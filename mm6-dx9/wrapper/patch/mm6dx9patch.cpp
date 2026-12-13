@@ -1086,6 +1086,27 @@ static bool FixShopNoPlayer() {
     if (IsBadReadPtr((void*)0x4A4CA0, 12) || memcmp((void*)0x4A4CA0, want, 12) || *(uint8_t*)0x4A4CC9 != 0xC3) return false;
     return JmpAt(0x4A4CA0, (void*)MM6DX9_ShopStub, 5);
 }
+//  FixBuffTimeText (default 1): buff (and other) durations were written oddly - MM6's duration text (0x41A2F0) leaves
+//  minutes out when there are days, but puts seconds in whenever there are no hours, so 1 day 5 minutes 30 seconds
+//  read "1 day 30 seconds". Now seconds are left out when there are days too (0x41A4DA), as minutes are.
+extern "C" void MM6DX9_TimeTextStub();
+asm(".globl _MM6DX9_TimeTextStub\n"
+    "_MM6DX9_TimeTextStub:\n"
+    "  orl 0x30(%esp), %ebp\n"              // (MM6's own: hours)
+    "  orl %ebx, %ebp\n"                    // (and days)
+    "  jnz 1f\n"
+    "  pushl $0x41A4E0\n"
+    "  ret\n"
+    "1:\n"
+    "  pushl $0x41A538\n"
+    "  ret\n");
+static bool FixBuffTimeText() {
+    if (!Ini("FixBuffTimeText", 1)) return false;
+    const uint8_t want[6] = {0x0B, 0x6C, 0x24, 0x30, 0x75, 0x58}, days[4] = {0x85, 0xDB, 0x75, 0x58};
+    if (IsBadReadPtr((void*)0x41A4DA, 6) || memcmp((void*)0x41A4DA, want, 6) || memcmp((void*)0x41A470, days, 4) ||
+        *(uint32_t*)0x41A3B1 != 0x0056B914) return false;
+    return JmpAt(0x41A4DA, (void*)MM6DX9_TimeTextStub, 6);
+}
 BOOL WINAPI DllMain(HINSTANCE, DWORD why, LPVOID) {
     if (why == DLL_PROCESS_ATTACH) {
         volatile const char* keep = MARK; (void)keep;
@@ -1118,6 +1139,7 @@ BOOL WINAPI DllMain(HINSTANCE, DWORD why, LPVOID) {
         Log(FixStarburst() ? "fix: Starburst / Meteor Shower don't target monsters beyond arrow range (FixStarburst)" : "fix: Starburst / Meteor Shower left as MM6 has them");
         Log(FixMovieSkip() ? "fix: Esc skips the ending movies and the first intro (FixMovieSkip)" : "fix: movie skipping left as MM6 has it");
         Log(FixShopNoPlayer() ? "fix: shop item screens need a selected character (FixShopNoPlayer)" : "fix: shop item screens left as MM6 has them");
+        Log(FixBuffTimeText() ? "fix: durations with days leave seconds out (FixBuffTimeText)" : "fix: duration text left as MM6 has it");
         if (!FixSpellCosts()) Log("fix: spell costs left as MM6.exe has them");
         Log(HookStrafe() ? "AlwaysStrafe: left / right step sideways, Ctrl turns" : "AlwaysStrafe: off (or MM6's key handler not as expected)");
         if (HookAfterLoad()) Log("MM6.exe 1.2 as expected - ExeMods loaded right after this patch");
