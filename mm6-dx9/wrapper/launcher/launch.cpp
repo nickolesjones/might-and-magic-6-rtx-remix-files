@@ -24,6 +24,7 @@ static std::string Dir() {
     return p;
 }
 static bool Exists(const std::string& f) { return GetFileAttributesA(f.c_str()) != INVALID_FILE_ATTRIBUTES; }
+static bool PatchPresent(const std::string& dir) { return Exists(dir + "MM6DX9.dll") || Exists(dir + "MM6patch.dll"); }   // (9.32)
 
 static bool ReadFile(const std::string& f, std::vector<char>& out) {
     HANDLE h = CreateFileA(f.c_str(), GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
@@ -630,7 +631,7 @@ static int Install(const std::string& dir, std::string& err) {
     }
     // With GrayFace's patch + MMExtension: the Graphics tab talks to the MM6 Graphics Enhancer
     // through this script.
-    if (Exists(dir + "MM6patch.dll") && Exists(dir + "Scripts\\General")) {
+    if (PatchPresent(dir) && Exists(dir + "Scripts\\General")) {
         int rr = WriteResource(102, dir + "Scripts\\General\\MM6DX9Bridge.lua", err);
         if (rr) return rr;
         if (PatchFullHDSize(dir)) return 1;
@@ -1491,7 +1492,7 @@ static void CrashGuard(const std::string& dir, DWORD code, FILETIME logBefore, b
     }
     // Only Direct3D 9 draws (4.2) - after a crash the newest, experimental part is switched off instead: the 3D world
     // on the graphics card (pause menu > Options turns it back on)
-    if (Exists(dir + "MM6patch.dll") && GetPrivateProfileIntA("General", "GpuWorld", 1, ini.c_str()) != 0
+    if (PatchPresent(dir) && GetPrivateProfileIntA("General", "GpuWorld", 1, ini.c_str()) != 0
         && GetPrivateProfileIntA("General", "DirectX9Output", 1, ini.c_str()) != 2) {   // (RTX mode needs it)
         WritePrivateProfileStringA("General", "GpuWorld", "0", ini.c_str());
         what += "  - 3D world on the graphics card: off (MM6's own picture, still through Direct3D 9)\n";
@@ -1554,27 +1555,50 @@ static bool IsOwnPatch(const std::string& f) {
     static const char m[] = "MM6DX9-OWNPATCH";
     return std::search(b.begin(), b.end(), m, m + sizeof m - 1) != b.end();
 }
+// 9.32: MM6.exe made to load MM6 DX9's patch under its own name, MM6DX9.dll - nothing called MM6patch.dll is needed or
+//  used any more (deleting GrayFace's MM6patch.dll took MM6 DX9's patch with it, since it had that name: the game came up
+//  as the bare 1996 game). MM6.exe's entry loads the DLL named by the text "MM6patch.dll" (0x4C0E60); that text becomes
+//  "MM6DX9.dll" (a copy of MM6.exe kept once as MM6.exe.patchname.bak). 1 = MM6.exe loads MM6DX9.dll, 0 = it could not
+//  be changed (in use / protected), -1 = no such text (not GrayFace's / GOG's MM6.exe 1.2).
+static int ExeLoadsOwnName(const std::string& exe, std::string& why) {
+    std::vector<char> d; if (!ReadFile(exe, d)) { why = "MM6.exe could not be read"; return 0; }
+    static const char own[] = "MM6DX9.dll\0", gf[] = "MM6patch.dll\0";
+    auto at = [&](const char* t, size_t n) { auto it = std::search(d.begin(), d.end(), t, t + n); return it == d.end() ? (size_t)-1 : (size_t)(it - d.begin()); };
+    if (at(own, sizeof own - 1) != (size_t)-1 && at(gf, sizeof gf - 1) == (size_t)-1) return 1;
+    size_t o = at(gf, sizeof gf - 1); if (o == (size_t)-1) { why = "MM6.exe has no \"MM6patch.dll\" to load"; return -1; }
+    std::string bak = exe + ".patchname.bak";
+    if (!Exists(bak) && !CopyFileA(exe.c_str(), bak.c_str(), TRUE)) { why = "MM6.exe could not be backed up (error " + std::to_string(GetLastError()) + ")"; return 0; }
+    FILE* w = fopen(exe.c_str(), "r+b"); if (!w) { why = "MM6.exe is in use or protected"; return 0; }
+    const char rep[13] = "MM6DX9.dll\0\0";
+    bool ok = fseek(w, (long)o, SEEK_SET) == 0 && fwrite(rep, 1, 12, w) == 12;
+    if (fclose(w) != 0 || !ok) { why = "MM6.exe could not be written"; return 0; }
+    return 1;
+}
 static void SetOwnPatch(const std::string& dir) {
-    // 9.31: GrayFace's patch completely off - MM6 DX9's own MM6patch.dll always. A GrayFace MM6patch.dll found there (put
-    //  back by hand or by a reinstall) is moved aside to MM6patch.dll.grayface and never loaded; [General] OwnPatch is gone.
-    std::string ini = dir + "MM6_DX9.ini", p = dir + "MM6patch.dll", gf = p + ".grayface", err;
+    std::string ini = dir + "MM6_DX9.ini", gfName = dir + "MM6patch.dll", gf = gfName + ".grayface", err, why;
     WritePrivateProfileStringA("General", "OwnPatch", NULL, ini.c_str());
     WritePrivateProfileStringA("General", "OwnPatchTried", NULL, ini.c_str());
     WritePrivateProfileStringA("General", "OwnPatchCrashes", NULL, ini.c_str());
-    g_syncLog += std::string("MM6 DX9 Patch: MM6patch.dll ") + (Exists(p) ? (IsOwnPatch(p) ? "is MM6 DX9's" : "is GrayFace's - moved aside") : "missing - written") + "\r\n";
-    if (Exists(p) && !IsOwnPatch(p)) {
-        SetFileAttributesA(p.c_str(), FILE_ATTRIBUTE_NORMAL);
-        if (Exists(gf)) { SetFileAttributesA(gf.c_str(), FILE_ATTRIBUTE_NORMAL); DeleteFileA(gf.c_str()); }
-        if (!MoveFileExA(p.c_str(), gf.c_str(), MOVEFILE_REPLACE_EXISTING)) g_syncLog += "MM6 DX9 Patch: GrayFace's MM6patch.dll could not be moved aside (error " + std::to_string(GetLastError()) + ") - writing over it\r\n";
+    int own = ExeLoadsOwnName(dir + "MM6.exe", why);
+    std::string p = own == 1 ? dir + "MM6DX9.dll" : gfName;
+    g_syncLog += own == 1 ? "MM6 DX9 Patch: MM6.exe loads MM6DX9.dll (MM6 DX9's own patch) - no MM6patch.dll is used\r\n"
+                          : "MM6 DX9 Patch: MM6.exe could not be switched to MM6DX9.dll (" + why + ") - MM6 DX9's patch written as MM6patch.dll this time\r\n";
+    // GrayFace's MM6patch.dll out of the way (kept as MM6patch.dll.grayface); an old copy of MM6 DX9's under that name deleted
+    if (Exists(gfName) && (own == 1 || !IsOwnPatch(gfName))) {
+        SetFileAttributesA(gfName.c_str(), FILE_ATTRIBUTE_NORMAL);
+        if (IsOwnPatch(gfName)) { if (DeleteFileA(gfName.c_str())) g_syncLog += "MM6 DX9 Patch: the old MM6patch.dll (MM6 DX9's, from before) removed\r\n"; }
+        else { if (Exists(gf)) { SetFileAttributesA(gf.c_str(), FILE_ATTRIBUTE_NORMAL); DeleteFileA(gf.c_str()); }
+               g_syncLog += MoveFileExA(gfName.c_str(), gf.c_str(), MOVEFILE_REPLACE_EXISTING) ? "MM6 DX9 Patch: GrayFace's MM6patch.dll moved aside (MM6patch.dll.grayface - never loaded)\r\n"
+                                                                                             : "MM6 DX9 Patch: GrayFace's MM6patch.dll could not be moved aside (error " + std::to_string(GetLastError()) + ")\r\n"; }
     }
     // 8.91: no CD - MM6 reads mm6.ini [settings] use_cd at its start (0 = its videos from the game folder's Anims)
     if (Exists(dir + "Anims\\Anims2.vid")) { WritePrivateProfileStringA("Settings", "use_cd", "0", (dir + "MM6.ini").c_str()); g_syncLog += "MM6 DX9 Patch: no CD needed (MM6.ini use_cd = 0 - the videos are in Anims)\r\n"; }
     else g_syncLog += "MM6 DX9 Patch: Anims\\Anims2.vid is not in the game folder - MM6 asks for disk 2 (copy Anims2.vid from the CD into Anims)\r\n";
     int wr = WriteResource(106, p, err);
     if (wr == 1) err = "the file is in use or protected (is MM6.exe still running?)";
-    if (wr == 0 && (g_ownPatchRun = IsOwnPatch(p), true)) g_syncLog += "MM6 DX9 Patch: MM6 DX9's own MM6patch.dll in use (GrayFace's patch is not used)\r\n";
+    if (wr == 0 && (g_ownPatchRun = IsOwnPatch(p), true)) g_syncLog += "MM6 DX9 Patch: " + std::string(own == 1 ? "MM6DX9.dll" : "MM6patch.dll") + " written - MM6 DX9's own patch in use (GrayFace's patch is not used)\r\n";
     else { g_syncLog += "MM6 DX9 Patch: could not be written - " + err + "\r\n";
-           MessageBoxA(NULL, ("MM6 DX9 could not put its MM6patch.dll into the game folder:\n" + err + "\n\nClose MM6.exe (Task Manager) and start launch.exe again.").c_str(), TITLE, MB_ICONWARNING); }
+           MessageBoxA(NULL, ("MM6 DX9 could not put its patch DLL into the game folder:\n" + err + "\n\nClose MM6.exe (Task Manager) and start launch.exe again.").c_str(), TITLE, MB_ICONWARNING); }
 }
 // 8.85: the Graphics Enhancer retired. Everything of it MM6 DX9 still uses is in MM6_DX9_Assets (taken in by
 //  MakeAssetsFolder; every other Data\MM6GraphicsEnhancer-* file kept in MM6_DX9_Assets\Enhancer); then the Enhancer's
@@ -1959,12 +1983,12 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmdIn, int) {
     if (GetPrivateProfileIntA("General", "SkipIntro", 1, (dir + "MM6_DX9.ini").c_str()) && !strstr(cmd, "-nomovie")) cl += " -nomovie";
     if (*cmd) { cl += " "; cl += cmd; }
     std::vector<char> clbuf(cl.begin(), cl.end()); clbuf.push_back(0);
-    bool companion = Exists(dir + "MM6patch.dll") && GetPrivateProfileIntA("General", "Mode", 0, (dir + "MM6_DX9.ini").c_str()) != 1;
+    SetOwnPatch(dir);                                                  // (8.87; 9.32: before anything asks whether the patch is there)
+    bool companion = PatchPresent(dir) && GetPrivateProfileIntA("General", "Mode", 0, (dir + "MM6_DX9.ini").c_str()) != 1;
     SyncIniFiles(dir, companion);
     MakeAssetsFolder(dir); ExtractOwnData(dir);
     RetireEnhancer(dir);
     InstallRemix(dir);                                                 // (9.01; 9.07: next to MM6.exe, elevated when the folder is protected)
-    SetOwnPatch(dir);                                                  // (8.87)                                               // (8.85)
     bool modeSet = SetGameDisplayMode(dir + "MM6_DX9.ini", companion);
     WriteSyncLog(dir);
     FILETIME logBefore = FileTimeOf(dir + "ErrorLog.txt");

@@ -8557,13 +8557,13 @@ static bool DrawImpl(IDirect3DDevice9* d, int vx, int vy, int vw, int vh, int fw
                                                          : Rd<uint32_t>(mm::INDOOR + 636) ^ Rd<uint32_t>(mm::INDOOR + 624) << 12);
         static uint32_t lastKey = 0;
         if (C == &ctxMain && key != lastKey) {
-            // 6.93: how much texture memory is kept between maps: 300 MB before; with MM6 Large Address Aware (4 GB to
+            // 6.93 (9.32: 1000 MB with Large Address Aware, was 700): how much texture memory is kept between maps: 300 MB before; with MM6 Large Address Aware (4 GB to
             //  use, launch.exe sets it) 700 MB - fewer textures made again on entering a map. [Display] TextureBudgetMB
             static size_t budget = 0;
             if (!budget) {
                 bool laa = false; HMODULE exe = GetModuleHandleA(NULL);
                 if (exe) { const IMAGE_DOS_HEADER* dh = (const IMAGE_DOS_HEADER*)exe; const IMAGE_NT_HEADERS* nh = (const IMAGE_NT_HEADERS*)((const uint8_t*)exe + dh->e_lfanew); laa = (nh->FileHeader.Characteristics & IMAGE_FILE_LARGE_ADDRESS_AWARE) != 0; }
-                int mb = GetPrivateProfileIntA("Display", "TextureBudgetMB", laa ? 700 : 300, (ExeDirPath() + "MM6_DX9.ini").c_str());
+                int mb = GetPrivateProfileIntA("Display", "TextureBudgetMB", laa ? 1000 : 300, (ExeDirPath() + "MM6_DX9.ini").c_str());
                 budget = (size_t)std::max(100, std::min(1500, mb)) * 1024 * 1024;
                 Diag("GPU world: textures kept between maps up to %u MB (Large Address Aware %s)", (unsigned)(budget >> 20), laa ? "on" : "off");
             }
@@ -8576,6 +8576,16 @@ static bool DrawImpl(IDirect3DDevice9* d, int vx, int vy, int vw, int vh, int fw
     float ex = (float)Rd<int32_t>(mm::CAMERA_X), ey = (float)Rd<int32_t>(mm::CAMERA_X + 4), ez = (float)Rd<int32_t>(mm::CAMERA_X + 8);
     if (fabsf(ex - px) > 200 || fabsf(ey - py) > 200 || fabsf(ez - pz - 160) > 200) { ex = px; ey = py; ez = pz + 160; }
     float yaw = Rd<int32_t>(mm::PARTY_DIR) * 3.14159265f / 1024, pitch = Rd<int32_t>(mm::PARTY_LOOK) * 3.14159265f / 1024;
+    {   // 9.32: mouse look - the finer view the mouse asked for (MM6 keeps whole steps of 1/2048 turn: small mouse moves
+        //  went in visible ticks) while it still agrees with MM6's own
+        extern volatile float g_mlYawF, g_mlPitchF; extern volatile DWORD g_mlStamp;
+        if (GetTickCount() - g_mlStamp < 250) {
+            float yu = (float)Rd<int32_t>(mm::PARTY_DIR), pu = (float)Rd<int32_t>(mm::PARTY_LOOK), yf = g_mlYawF, pf = g_mlPitchF;
+            float dy = yf - yu; while (dy > 1024) dy -= 2048; while (dy < -1024) dy += 2048;
+            if (fabsf(dy) <= 1.5f) yaw = (yu + dy) * 3.14159265f / 1024;
+            if (fabsf(pf - pu) <= 1.5f) pitch = pf * 3.14159265f / 1024;
+        }
+    }
     pitch = std::max(-1.3f, std::min(1.3f, pitch));
     // 4.82: RTX Remix's picture - looking around eased a little (MM6 turns the view in steps of its game ticks; the
     // path-traced world followed every step as a jerk): the drawn view follows MM6's in about 1 / 30 s, a big jump

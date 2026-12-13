@@ -29,7 +29,8 @@ bool Companion_Detect() {
     int mode = (int)GetPrivateProfileIntA("General", "Mode", 0, (ExeDir() + "MM6_DX9.ini").c_str());
     if (mode == 1) return false;           // forced DX9 renderer
     if (mode == 2) return true;            // forced companion
-    return GetFileAttributesA((ExeDir() + "MM6patch.dll").c_str()) != INVALID_FILE_ATTRIBUTES;
+    // (9.32: MM6 DX9's own patch is MM6DX9.dll now - MM6.exe loads it by that name; MM6patch.dll only from before)
+    return GetFileAttributesA((ExeDir() + "MM6DX9.dll").c_str()) != INVALID_FILE_ATTRIBUTES || GetFileAttributesA((ExeDir() + "MM6patch.dll").c_str()) != INVALID_FILE_ATTRIBUTES;
 }
 
 // ------------------------------------------------------------------ real DirectDraw pass-through
@@ -680,7 +681,7 @@ bool GePresent_NoGeFull();
 void Diag(const char*, ...);
 static bool OwnPatch() {
     static int own = -1;
-    if (own < 0) { HMODULE m = GetModuleHandleA("MM6patch.dll"); if (m) { own = GetProcAddress(m, "MM6DX9_OwnPatch") ? 1 : 0;
+    if (own < 0) { HMODULE m = GetModuleHandleA("MM6DX9.dll"); if (!m) m = GetModuleHandleA("MM6patch.dll"); if (m) { own = GetProcAddress(m, "MM6DX9_OwnPatch") ? 1 : 0;
         if (own) { typedef int (*V_t)(); V_t v = (V_t)GetProcAddress(m, "MM6DX9_PatchVersion"); int ver = v ? v() : 0;
             if (ver >= 930) Diag("MM6 DX9 Patch: version %d.%02d in use", ver / 100, ver % 100);
             else Diag("MM6 DX9 Patch: an OLD copy of MM6 DX9's MM6patch.dll is in use (before 9.30 - none of the newer game fixes) - start the game with launch.exe so it puts the new one in; see MM6_DX9_launch.log if it can't"); } } }
@@ -913,7 +914,7 @@ static bool OwnKeys_Key(int vk, bool down) {              // (true: the key is t
     if (vk == run && run && scr == 0) { Autorun_Set(!autorun); held[vk] = true; return true; }
     if (vk == dbl && dbl) {
         typedef void (*Sp_t)(int); typedef int (*Gs_t)();
-        HMODULE m = GetModuleHandleA("MM6patch.dll"); Sp_t sp = m ? (Sp_t)GetProcAddress(m, "MM6DX9_Speed") : nullptr; Gs_t gs = m ? (Gs_t)GetProcAddress(m, "MM6DX9_GetSpeed") : nullptr;
+        HMODULE m = GetModuleHandleA("MM6DX9.dll"); if (!m) m = GetModuleHandleA("MM6patch.dll"); Sp_t sp = m ? (Sp_t)GetProcAddress(m, "MM6DX9_Speed") : nullptr; Gs_t gs = m ? (Gs_t)GetProcAddress(m, "MM6DX9_GetSpeed") : nullptr;
         if (sp && gs) { int now = gs() == 1 ? 2 : 1; sp(now); Diag("MM6 DX9 Patch: double speed %s", now == 2 ? "on" : "off"); held[vk] = true; return true; }
         return false;
     }
@@ -927,6 +928,7 @@ static void MouseLook_Init() {
     RAWINPUTDEVICE rid = {0x01, 0x02, RIDEV_INPUTSINK, h};
     Log("mouse look: %s", h && RegisterRawInputDevices(&rid, 1, sizeof rid) ? "raw mouse input on" : "raw mouse input could not be registered");
 }
+volatile float g_mlYawF = 0, g_mlPitchF = 0; volatile DWORD g_mlStamp = 0;   // (9.32)
 static void MouseLook_Tick() {
     static int on = -1, speed = 100, invert = 0, maxP = 128; static bool active = false, wasActive = false; static LONG togSeen = 0;
     if (on < 0) { on = MlIni("MouseLook", 1) ? 1 : 0; speed = std::max(10, std::min(400, MlIni("MouseLookSpeed", 100))); invert = MlIni("MouseLookInvert", 0); maxP = std::max(32, std::min(400, MlIni("MouseLookMaxPitch", 200))); }
@@ -958,6 +960,8 @@ static void MouseLook_Tick() {
         volatile int32_t* d = (volatile int32_t*)(uintptr_t)DIR; volatile int32_t* lk = (volatile int32_t*)(uintptr_t)LOOK;
         if (ix) *d = ((*d - ix) % 2048 + 2048) % 2048;
         if (iy) *lk = std::max(-maxP, std::min(maxP, (int)*lk - iy));
+        // 9.32: the view the mouse asked for, finer than MM6's whole steps (1/2048 of a turn) - the GPU world draws that
+        g_mlYawF = (float)*d - ax; g_mlPitchF = std::max((float)-maxP, std::min((float)maxP, (float)*lk - ay)); g_mlStamp = GetTickCount();
     }
     // the cursor on the middle of MM6's 3D view (where the window shows it)
     int x1 = rdI(0x9DE398), y1 = rdI(0x9DE39C), x2 = rdI(0x9DE3A0), y2 = rdI(0x9DE3A4);

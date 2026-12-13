@@ -1,4 +1,4 @@
-MM6 DX9 v9.31 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v9.32 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -5380,6 +5380,36 @@ BUILDING FROM SOURCE
     src/forward.cpp    pass-through of ddraw.dll's internal exports
     lua/MM6DX9Bridge.lua  MMExtension script for the Graphics tab
     launcher/       launch.exe (embeds bin/ddraw.dll and the bridge script)
+==== v9.32 - no MM6patch.dll at all any more; looking around smooth; more memory; two fixes that never went in ====
+- MM6 DX9's own patch was a rebuild, but it still had GrayFace's file name, MM6patch.dll (MM6.exe loads a DLL by
+  that name at its start). So deleting "the GrayFace patch" deleted MM6 DX9's own patch, MMExtension and the whole
+  MM6 DX9 picture with it - the game came up as the bare 1996 game. Now launch.exe changes MM6.exe to load
+  MM6DX9.dll instead (one text in MM6.exe, "MM6patch.dll" -> "MM6DX9.dll"; a copy of MM6.exe is kept once as
+  MM6.exe.patchname.bak) and writes MM6 DX9's patch under that name. No file called MM6patch.dll is used or needed:
+  GrayFace's is moved aside (MM6patch.dll.grayface - you can delete it), an old MM6 DX9 copy under that name is
+  removed. Start the game once with launch.exe; after that MM6.exe finds MM6DX9.dll by itself.
+- MM6 itself turns the view in steps: its "turn delta", which it picks by the computer's speed, is 1/32 of a turn
+  (about 11 degrees) on any computer today, and it rounds the view to those steps again whenever its options close.
+  GrayFace's patch set it to smooth; with MM6 DX9's own patch it was back to the steps - turning with the keys and the
+  controller jumped, and mouse look was knocked back to the steps. MM6 DX9's patch now sets it to smooth
+  (MM6.ini [Settings] SmoothTurn = 0 gives MM6's own choice back).
+- Mouse look: MM6 keeps the view in whole steps of 1/2048 of a turn (up and down the same); small, slow mouse moves
+  went in little visible ticks. The 3D world is now drawn at the exact view the mouse asked for (as long as MM6 agrees
+  with it to the step).
+- More memory, the hacky way (on top of v9.31's 256 MB block and Large Address Aware):
+  - Windows' low-fragmentation heap on every heap of the game, and on each one MM6 makes later - fewer holes in MM6's
+    memory after hours of loading maps and pictures
+  - the first 512 MB of the game's memory are kept in RAM (not paged out when another program wants memory - no hitch
+    when you come back to the game or turn to a part of the map you haven't seen for a while). MM6.ini [Settings]
+    KeepInRamMB (0 = left to Windows, up to 2048)
+  - the 3D world keeps up to 1000 MB of textures between maps (was 700) - fewer textures made again when you enter a
+    map you've been to ([Display] TextureBudgetMB)
+- Two of the game fixes never went in (your MM6_DX9_patch.log of v9.31 said "left as MM6 has it"): monsters' Paralyze
+  on the party (the patch checked MM6's code one byte off) and the turn-based clock (the patch compared MM6's number in
+  a way that never matched). Both are in now. The log's Scholar line also read "+5 4.24e-314xperience" - fixed.
+- Crashes in code that belongs to no DLL (as your v9.30 crash log, at 002903FE - most likely in code a mod put into
+  memory) are now written into MM6_DX9_patch.log too, with the calls that led there and the DLL each belongs to.
+
 ==== v9.31 - GrayFace's patch completely off; moved keys and controller buttons work; more memory for MM6 ====
 - GrayFace's MM6patch.dll is never used any more. launch.exe always puts MM6 DX9's own MM6patch.dll in; a GrayFace
   MM6patch.dll found in the game folder (a reinstall, a copy put back by hand) is moved aside to MM6patch.dll.grayface

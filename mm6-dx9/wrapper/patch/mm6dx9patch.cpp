@@ -20,7 +20,7 @@
 #include <algorithm>
 #include <cctype>
 
-#define PATCH_VERSION 931                                         // (9.30: told in the log and to ddraw.dll - an old copy shows up)
+#define PATCH_VERSION 932                                         // (9.30: told in the log and to ddraw.dll - an old copy shows up)
 static const char* MARK = "MM6DX9-OWNPATCH 1";   // (9.00: music, archives, strafing)   // (launch.exe tells this DLL from GrayFace's by this text)
 
 static std::string Dir() {
@@ -90,7 +90,11 @@ static void Dump(FILE* f, const char* what, uintptr_t a, int n) {
 static LONG CALLBACK CrashVeh(EXCEPTION_POINTERS* e) {
     static volatile LONG once = 0;
     DWORD code = e->ExceptionRecord->ExceptionCode; uintptr_t eip = (uintptr_t)e->ExceptionRecord->ExceptionAddress;
-    if (code != EXCEPTION_ACCESS_VIOLATION || eip < 0x401000 || eip >= 0x4B9000 || InterlockedExchange(&once, 1)) return EXCEPTION_CONTINUE_SEARCH;
+    // (9.32: also a crash in code that belongs to no DLL - code a mod wrote into memory (MMExtension's hooks are put
+    //  there) or a jump to a freed place: the v9.30 crash at 002903FE was one, with nothing to say whose it was)
+    HMODULE owner = NULL;
+    bool noModule = !GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCSTR)eip, &owner);
+    if (code != EXCEPTION_ACCESS_VIOLATION || (!noModule && (eip < 0x401000 || eip >= 0x4B9000)) || InterlockedExchange(&once, 1)) return EXCEPTION_CONTINUE_SEARCH;
     FILE* f = fopen((Dir() + "MM6_DX9_patch.log").c_str(), "ab"); if (!f) return EXCEPTION_CONTINUE_SEARCH;
     CONTEXT* c = e->ContextRecord;
     fprintf(f, "CRASH in MM6.exe at %08X - %s %08X\r\n", (unsigned)eip, e->ExceptionRecord->ExceptionInformation[0] ? "writing" : "reading", (unsigned)e->ExceptionRecord->ExceptionInformation[1]);
@@ -98,7 +102,21 @@ static LONG CALLBACK CrashVeh(EXCEPTION_POINTERS* e) {
     Dump(f, "code before/at", eip - 48, 64);
     Dump(f, "stack", c->Esp, 256);
     Dump(f, "[ESI]", c->Esi, 64); Dump(f, "[EDI]", c->Edi, 64); Dump(f, "[EBP]", c->Ebp, 32);
-    Dump(f, "collision 6A71A0", 0x6A71A0, 0x90);   // (MM6's bounce state: object position, speed, what was hit at 6A7220)
+    Dump(f, "collision 6A71A0", 0x6A71A0, 0x90);
+    if (noModule) {                                   // (who called it: return addresses on the stack, with their DLL)
+        MEMORY_BASIC_INFORMATION mb = {}; VirtualQuery((void*)eip, &mb, sizeof mb);
+        fprintf(f, "  (in no DLL: memory block %08X, %u KB, state %lX, protection %lX)\r\n", (unsigned)(uintptr_t)mb.AllocationBase, (unsigned)(mb.RegionSize >> 10), mb.State, mb.Protect);
+        uint32_t* sp = (uint32_t*)c->Esp; int shown = 0;
+        for (int i = 0; i < 256 && shown < 16; i++) {
+            if (IsBadReadPtr(sp + i, 4)) break;
+            HMODULE m = NULL; uint32_t v = sp[i];
+            if (v < 0x10000 || !GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCSTR)(uintptr_t)v, &m)) continue;
+            char nm[MAX_PATH] = ""; GetModuleFileNameA(m, nm, MAX_PATH); const char* b = strrchr(nm, '\\');
+            uint8_t* rp = (uint8_t*)(uintptr_t)v; bool call = !IsBadReadPtr(rp - 6, 6) && (rp[-5] == 0xE8 || rp[-6] == 0xFF || rp[-2] == 0xFF || rp[-3] == 0xFF);
+            if (!call) continue;
+            fprintf(f, "  stack+%03X: return to %08X in %s+%X\r\n", i * 4, v, b ? b + 1 : nm, (unsigned)(v - (uint32_t)(uintptr_t)m)); shown++;
+        }
+    }   // (MM6's bounce state: object position, speed, what was hit at 6A7220)
     fclose(f);
     return EXCEPTION_CONTINUE_SEARCH;
 }
@@ -392,6 +410,41 @@ static int MorePoolMemory() {
     if (mb < 32) return -1;
     uint8_t b[5] = {0x68}; *(uint32_t*)(b + 1) = (uint32_t)mb * 1024;   // (KB)
     return Patch(0x4574D5, b, 5) ? mb : -1;
+}
+
+// ---- 9.32: smooth turning - MM6's "turn delta" (registry TurnDelta, read at 0x457BB3 through the table at 0x457C3C:
+//  0 = by the computer's speed - 64 on any computer today, i.e. 1/32 of a turn per step - 1 = 128, 2 = 64, 3 = smooth)
+//  made the keys and the controller turn the view in jumps of 11 degrees, and MM6 rounds the view to those steps again
+//  when its options close (0x44F2FC) - mouse look too. GrayFace's patch had it smooth; now this one does.
+//  MM6.ini [Settings] SmoothTurn = 0: MM6's own choice.
+static bool FixSmoothTurn() {
+    if (!Ini("SmoothTurn", 1)) return false;
+    const uint32_t want[4] = {0x457BC4, 0x457BED, 0x457C07, 0x457C21};
+    if (IsBadReadPtr((void*)0x457C3C, 16) || memcmp((void*)0x457C3C, want, 16) || *(uint8_t*)0x457C21 != 0xC7) return false;
+    const uint32_t smooth[4] = {0x457C21, 0x457C21, 0x457C21, 0x457C21};
+    return Patch(0x457C3C, smooth, 16);
+}
+
+// ---- 9.32: memory, the hacky way - three things that keep a long session from wearing MM6's memory into pieces:
+//  - the low-fragmentation heap (Windows' allocator for many small, short-lived blocks) on every heap of the process and on
+//    each heap MM6 makes later (its HeapCreate import 0x4B9114): fewer "holes" after hours of loading maps and pictures
+//  - a floor under the working set (MM6's memory kept in RAM, not paged out when another program wants it - no hitches
+//    when coming back to the game or turning to a part of the map not seen for a while); MM6.ini KeepInRamMB (default
+//    512, 0 = off)
+//  - the 256 MB block (above) is written once at start, so all of it is in RAM from the start
+typedef HANDLE (WINAPI* HeapCreate_t)(DWORD, SIZE_T, SIZE_T);
+static HeapCreate_t realHeapCreate = nullptr; static volatile LONG lfhCount = 0;
+static void Lfh(HANDLE h) { ULONG v = 2; if (h && HeapSetInformation(h, HeapCompatibilityInformation, &v, sizeof v)) InterlockedIncrement(&lfhCount); }
+static HANDLE WINAPI Hk_HeapCreate(DWORD fl, SIZE_T a, SIZE_T b) { HANDLE h = realHeapCreate(fl, a, b); if (!(fl & HEAP_NO_SERIALIZE)) Lfh(h); return h; }
+static void MoreMemoryHacks() {
+    HANDLE hs[64]; DWORD n = GetProcessHeaps(64, hs);
+    for (DWORD i = 0; i < n && i < 64; i++) Lfh(hs[i]);
+    bool hooked = !IsBadReadPtr((void*)0x4B9114, 4) && SetIat(0x4B9114, (void*)Hk_HeapCreate, (void**)&realHeapCreate);
+    int keep = Ini("KeepInRamMB", 512); bool ws = false;
+    if (keep > 0) { if (keep > 2048) keep = 2048;
+        ws = SetProcessWorkingSetSizeEx(GetCurrentProcess(), (SIZE_T)keep << 20, (SIZE_T)3072 << 20, QUOTA_LIMITS_HARDWS_MIN_DISABLE | QUOTA_LIMITS_HARDWS_MAX_DISABLE) != 0; }
+    Log("memory: low-fragmentation heap on %ld heap(s)%s; %s", (long)lfhCount, hooked ? " (and on MM6's own, when it makes them)" : "",
+        keep <= 0 ? "working set left to Windows (KeepInRamMB = 0)" : ws ? "up to the first KeepInRamMB of MM6's memory kept in RAM" : "working set floor refused by Windows");
 }
 
 // ---- 9.00: AlwaysStrafe = 1 - the left / right keys step sideways, Ctrl with them turns (MM6: the other way round).
@@ -755,7 +808,7 @@ asm(".globl _MM6DX9_ParaStub\n"
 static bool FixParalyze() {
     if (!Ini("FixParalyze", 1)) return false;
     const uint8_t want[17] = {0x83, 0xFA, 0x03, 0xC7, 0x44, 0x24, 0x1C, 0x01, 0x00, 0x00, 0x00, 0x0F, 0x85, 0xAD, 0xEF, 0xFF, 0xFF};
-    if (IsBadReadPtr((void*)0x45D7A2, 17) || memcmp((void*)0x45D7A2, want, 17) || *(uint16_t*)0x45D797 != 0x1F90) return false;
+    if (IsBadReadPtr((void*)0x45D7A2, 17) || memcmp((void*)0x45D7A2, want, 17) || *(uint16_t*)0x45D796 != 0x1F90 /* (9.32: was read one byte off - the fix never went in) */) return false;
     uint8_t* tab = (uint8_t*)0x43F9F0;                                    // (index spell - 2)
     if (tab[84] != 11 || tab[2] != 1 || *(uint32_t*)(0x43F9C0 + 4) != 0x43ECD8) return false;
     if (*(uint32_t*)0x48199B != 0x00A0C481) return false;                 // (DoBadThing ends add esp,0xA0 / ret 4)
@@ -1230,9 +1283,9 @@ static bool FixRestWaitRecovery() {
 //  but the turn-based round adds 426.67 ticks (0x4B9370, used only at 0x406742). Now it adds 213.33.
 static bool FixTurnBasedTime() {
     if (!Ini("FixTurnBasedTime", 1)) return false;
-    if (IsBadReadPtr((void*)0x4B9370, 4) || *(float*)0x4B9370 != 426.66666f || *(uint32_t*)0x406744 != 0x004B9370 ||
+    if (IsBadReadPtr((void*)0x4B9370, 4) || *(uint32_t*)0x4B9370 != 0x43D55555U /* (426.67 as its bits: compared as a float with x87 excess precision it never matched - 9.31 logged it as left alone) */ || *(uint32_t*)0x406744 != 0x004B9370 ||
         *(double*)0x4B9318 < 2.13 || *(double*)0x4B9318 > 2.14) return false;
-    float half = 426.66666f / 2;
+    const uint32_t half = 0x43555555U;                 // (213.33)
     return Patch(0x4B9370, &half, 4);
 }
 BOOL WINAPI DllMain(HINSTANCE, DWORD why, LPVOID) {
@@ -1245,7 +1298,7 @@ BOOL WINAPI DllMain(HINSTANCE, DWORD why, LPVOID) {
         Log(HookArchives() ? "archives: Data\\*.<archive>.lod looked in first (mods, map fixes)" : "archives: MM6's archive lookup not as expected - extra archives not used");
         Log(FixWaterWalk() ? "fix: Water Walk takes its spell point every 20 minutes (FixWaterWalkManaDrain)" : "fix: Water Walk drain left as MM6 has it");
         Log(FixBuffs() ? "fix: a stronger buff replaces a weaker, longer one (FixStrongerBuffs)" : "fix: buffs left as MM6 has them");
-        Log(FixScholar() ? "fix: a Scholar in the party gives +5 % experience (FixScholar)" : "fix: Scholar left as MM6 has it");
+        Log(FixScholar() ? "fix: a Scholar in the party gives +5 %% experience (FixScholar)" : "fix: Scholar left as MM6 has it");
         Log(FixMonsterSpells() ? "fix: monsters' spells do their own kind of damage, not always Fire (FixMonsterSpells)" : "fix: monster spell damage left as MM6 has it");
         { int c = FixConditionSpells(); Log("fix: condition cures reach back 1 hour / 1 day per skill point at Expert / Master - %d of 6 spells (FixConditionSpells)", c); }
         Log(FixTownPortal() ? "fix: Town Portal takes the turn only when a town is picked, no extra save (FixTownPortal)" : "fix: Town Portal left as MM6 has it");
@@ -1274,6 +1327,8 @@ BOOL WINAPI DllMain(HINSTANCE, DWORD why, LPVOID) {
         if (!FixSpellCosts()) Log("fix: spell costs left as MM6.exe has them");
         { int k = HookKeys(); Log(k > 0 ? "keys: %d moved key(s) from MM6.ini [Controls] in use (movement, controller buttons)" : k == 0 ? "keys: MM6's own keys (no moved keys in MM6.ini [Controls])" : "keys: MM6's key imports not as expected - moved keys not used", k); }
         { int mb = MorePoolMemory(); if (mb > 0) Log("memory: MM6's memory block %d MB instead of 25 MB (MemoryPoolMB)", mb); else Log(mb == 0 ? "memory: MM6's own 25 MB block (MemoryPoolMB)" : "memory: MM6's memory block not as expected (or no room) - left at 25 MB"); }
+        MoreMemoryHacks();
+        Log(FixSmoothTurn() ? "turning: smooth (keys, controller, mouse look - SmoothTurn)" : "turning: MM6's own turn steps (SmoothTurn = 0, or MM6 not as expected)");
         Log(HookStrafe() ? "AlwaysStrafe: left / right step sideways, Ctrl turns" : "AlwaysStrafe: off (or MM6's key handler not as expected)");
         if (HookAfterLoad()) Log("MM6.exe 1.2 as expected - ExeMods loaded right after this patch");
         else Log("MM6.exe not as expected at 0x4B8DEA - ExeMods not loaded by this patch");
