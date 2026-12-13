@@ -367,6 +367,50 @@ static bool FixWaterWalk() {
     if (IsBadReadPtr((void*)0x487B22, 7) || memcmp((void*)0x487B22, want, 7)) return false;
     return JmpAt(0x487B22, (void*)MM6DX9_WaterWalkStub, 7);
 }
+
+//  FixStrongerBuffs (default 1): a buff could not be cast over a weaker one that lasts longer - MM6's SpellBuff.Set
+//  (0x44A970: time, skill, power, overlay, caster) gave up when the buff already ran past the new time (0x44A991).
+//  Now a stronger one (more power) takes its place; a weaker shorter one is still refused.
+extern "C" void MM6DX9_BuffStub();
+asm(".globl _MM6DX9_BuffStub\n"
+    "_MM6DX9_BuffStub:\n"
+    "  movzwl 0x18(%esp), %eax\n"            // (the new power - esi, edi pushed)
+    "  movzwl 8(%esi), %ecx\n"               // (the buff's power now)
+    "  cmpl %ecx, %eax\n"
+    "  jbe 1f\n"
+    "  pushl $0x44A998\n"                    // stronger: set it
+    "  ret\n"
+    "1:\n"
+    "  popl %edi\n  xorl %eax, %eax\n  popl %esi\n  ret $0x18\n");   // (MM6's own: refused)
+static bool FixBuffs() {
+    if (!Ini("FixStrongerBuffs", 1)) return false;
+    const uint8_t want[7] = {0x5F, 0x33, 0xC0, 0x5E, 0xC2, 0x18, 0x00};
+    if (IsBadReadPtr((void*)0x44A991, 7) || memcmp((void*)0x44A991, want, 7) || *(uint8_t*)0x44A970 != 0x56) return false;
+    return JmpAt(0x44A991, (void*)MM6DX9_BuffStub, 7);
+}
+
+//  FixScholar (default 1): a Scholar in the party gave no experience bonus. MM6's kill experience (AddKillExp 0x421520)
+//  asks HasNPCProfession (0x467F30) for professions 13 (+10 %) and 14 (+15 %) only; at 0x4215C7 it now also asks for
+//  the Scholar (4, +5 %) before going on as MM6 does.
+extern "C" void MM6DX9_ScholarStub();
+asm(".globl _MM6DX9_ScholarStub\n"
+    "_MM6DX9_ScholarStub:\n"
+    "  movl $4, %ecx\n"
+    "  movl $0x467F30, %eax\n"
+    "  call *%eax\n"
+    "  testl %eax, %eax\n"
+    "  jz 1f\n"
+    "  addl $5, %ebx\n"
+    "1:\n"
+    "  movl $0xE, %ecx\n"                     // (MM6's own instruction)
+    "  pushl $0x4215CC\n"
+    "  ret\n");
+static bool FixScholar() {
+    if (!Ini("FixScholar", 1)) return false;
+    const uint8_t want[5] = {0xB9, 0x0E, 0x00, 0x00, 0x00};
+    if (IsBadReadPtr((void*)0x4215C7, 5) || memcmp((void*)0x4215C7, want, 5) || *(uint8_t*)0x4215CC != 0xE8) return false;
+    return JmpAt(0x4215C7, (void*)MM6DX9_ScholarStub, 5);
+}
 BOOL WINAPI DllMain(HINSTANCE, DWORD why, LPVOID) {
     if (why == DLL_PROCESS_ATTACH) {
         volatile const char* keep = MARK; (void)keep;
@@ -376,6 +420,8 @@ BOOL WINAPI DllMain(HINSTANCE, DWORD why, LPVOID) {
         Log(HookMusic() ? "music: from files (Music\\N.mp3 / Sounds\\N.mp3) instead of the CD" : "music: the CD calls left as MM6 has them");
         Log(HookArchives() ? "archives: Data\\*.<archive>.lod looked in first (mods, map fixes)" : "archives: MM6's archive lookup not as expected - extra archives not used");
         Log(FixWaterWalk() ? "fix: Water Walk takes its spell point every 20 minutes (FixWaterWalkManaDrain)" : "fix: Water Walk drain left as MM6 has it");
+        Log(FixBuffs() ? "fix: a stronger buff replaces a weaker, longer one (FixStrongerBuffs)" : "fix: buffs left as MM6 has them");
+        Log(FixScholar() ? "fix: a Scholar in the party gives +5 % experience (FixScholar)" : "fix: Scholar left as MM6 has it");
         Log(HookStrafe() ? "AlwaysStrafe: left / right step sideways, Ctrl turns" : "AlwaysStrafe: off (or MM6's key handler not as expected)");
         if (HookAfterLoad()) Log("MM6.exe 1.2 as expected - ExeMods loaded right after this patch");
         else Log("MM6.exe not as expected at 0x4B8DEA - ExeMods not loaded by this patch");

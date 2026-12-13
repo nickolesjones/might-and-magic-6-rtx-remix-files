@@ -1,4 +1,4 @@
-MM6 DX9 v9.05 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v9.06 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -5380,6 +5380,13 @@ BUILDING FROM SOURCE
     src/forward.cpp    pass-through of ddraw.dll's internal exports
     lua/MM6DX9Bridge.lua  MMExtension script for the Graphics tab
     launcher/       launch.exe (embeds bin/ddraw.dll and the bridge script)
+==== v9.06 - MM6 DX9's own patch, part 6: more game fixes ====
+- A stronger buff could not be cast while a weaker one lasting longer was on (Bless, Stoneskin, resistances ...):
+  MM6 kept whichever ran out later. Now the more powerful one takes its place (a weaker, shorter one is still not
+  cast over a stronger one). MM6.ini [Settings] FixStrongerBuffs = 0: as MM6 had it.
+- A Scholar in the party gave no experience bonus - MM6 never asked for him when sharing out kill experience. Now
+  +5 %, with the other teachers' bonuses as before. FixScholar = 0: as MM6 had it.
+
 ==== v9.05 - MM6 DX9's own patch, part 5: game fixes begin ====
 - Water Walk took its caster's spell point every 5 minutes instead of every 20 (MM6's regeneration runs every 5
   minutes and charged it each time). Now every 20. MM6.ini [Settings] FixWaterWalkManaDrain = 0: as MM6 had it.
