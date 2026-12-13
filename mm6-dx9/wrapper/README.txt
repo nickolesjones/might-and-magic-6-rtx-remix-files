@@ -1,4 +1,4 @@
-MM6 DX9 v9.06 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v9.07 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -5380,6 +5380,17 @@ BUILDING FROM SOURCE
     src/forward.cpp    pass-through of ddraw.dll's internal exports
     lua/MM6DX9Bridge.lua  MMExtension script for the Graphics tab
     launcher/       launch.exe (embeds bin/ddraw.dll and the bridge script)
+==== v9.07 - RTX Remix install: the right build, right next to MM6.exe ====
+- launch.exe takes RTX Remix's build "for x86 games" (MM6 is a 32-bit game) - the release, never the debug, arm64 or
+  x64 builds NVIDIA publishes beside it - and puts it right next to MM6.exe: its d3d9.dll beside MM6.exe and its
+  .trex folder (the bridge and the runtime) there too.
+- A game in a protected folder (Program Files - GOG, Steam): Windows asks once for administrator rights, for the
+  RTX Remix copy alone; the files then land next to MM6.exe all the same.
+- "Installed" now means the whole of it is there (d3d9.dll and the .trex runtime) - a lone d3d9.dll without .trex
+  (as on a fresh GOG install) is completed.
+- MM6 DX9's own DLLs - ddraw.dll, dxwrapper.dll (Direct3D 9) and MM6patch.dll - are written next to MM6.exe on every
+  start, as before.
+
 ==== v9.06 - MM6 DX9's own patch, part 6: more game fixes ====
 - A stronger buff could not be cast while a weaker one lasting longer was on (Bless, Stoneskin, resistances ...):
   MM6 kept whichever ran out later. Now the more powerful one takes its place (a weaker, shorter one is still not

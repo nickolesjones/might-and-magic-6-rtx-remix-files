@@ -1777,13 +1777,33 @@ static std::string FindDirWith(const std::string& root, const char* file, int de
     do { std::string nm = fd.cFileName; if (nm != "." && nm != ".." && (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) { got = FindDirWith(root + "\\" + nm, file, depth - 1); if (!got.empty()) break; } } while (FindNextFileA(h, &fd));
     FindClose(h); return got;
 }
-static void InstallRemix(const std::string& dir) {
+static bool RemixThere(const std::string& dir) {   // (its bridge d3d9.dll next to MM6.exe, its runtime in .trex)
+    return Exists(dir + "d3d9.dll") && (Exists(dir + ".trex\\NvRemixBridge.exe") || Exists(dir + ".trex\\d3d9.dll"));
+}
+static bool CanWriteDir(const std::string& dir) {
+    std::string t = dir + "mm6dx9_write_test.tmp";
+    HANDLE h = CreateFileA(t.c_str(), GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_DELETE_ON_CLOSE, NULL);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    CloseHandle(h); return true;
+}
+static void InstallRemix(const std::string& dir, bool elevated = false) {
     std::string ini = dir + "MM6_DX9.ini";
     if (!GetPrivateProfileIntA("General", "AutoInstallRemix", 1, ini.c_str())) return;
-    if (Exists(dir + "d3d9.dll") && Exists(dir + ".trex")) return;
+    if (RemixThere(dir)) return;
+    // (9.07: the files go right next to MM6.exe; a protected folder - Program Files - asks for administrator rights once,
+    //  for this alone: the same launch.exe again, elevated, with --install-remix)
+    if (!elevated && !CanWriteDir(dir)) {
+        char self[MAX_PATH]; GetModuleFileNameA(NULL, self, MAX_PATH);
+        SHELLEXECUTEINFOA si = {sizeof si}; si.fMask = SEE_MASK_NOCLOSEPROCESS; si.lpVerb = "runas"; si.lpFile = self;
+        si.lpParameters = "--install-remix"; si.nShow = SW_SHOWNORMAL;
+        if (ShellExecuteExA(&si) && si.hProcess) { WaitForSingleObject(si.hProcess, 30 * 60000); CloseHandle(si.hProcess); }
+        g_syncLog += RemixThere(dir) ? "RTX Remix: installed next to MM6.exe (with administrator rights - the game folder is protected)\r\n"
+                                                                : "RTX Remix: not installed - the game folder is protected and administrator rights were not given\r\n";
+        return;
+    }
     SYSTEMTIME st; GetLocalTime(&st); char today[16]; snprintf(today, sizeof today, "%04d%02d%02d", st.wYear, st.wMonth, st.wDay);
     char tried[32] = {}; GetPrivateProfileStringA("General", "RemixInstallTried", "", tried, sizeof tried, ini.c_str());
-    if (!strcmp(tried, today)) { g_syncLog += "RTX Remix: not installed - today's try failed (MM6_DX9_launch.log); tried again tomorrow\r\n"; return; }
+    if (!elevated && !strcmp(tried, today)) { g_syncLog += "RTX Remix: not installed - today's try failed (MM6_DX9_launch.log); tried again tomorrow\r\n"; return; }
     WritePrivateProfileStringA("General", "RemixInstallTried", today, ini.c_str());
     // the newest release and its runtime zip
     std::string js = HttpGet("https://api.github.com/repos/NVIDIAGameWorks/rtx-remix/releases/latest"), url, tag;
@@ -1794,7 +1814,11 @@ static void InstallRemix(const std::string& dir) {
         size_t sl = l.rfind('/'); std::string fn = sl == std::string::npos ? l : l.substr(sl + 1);
         if (fn.size() < 5 || fn.compare(fn.size() - 4, 4, ".zip") || fn.find("remix") == std::string::npos) continue;
         if (fn.find("debug") != std::string::npos || fn.find("symbol") != std::string::npos || fn.find("pdb") != std::string::npos || fn.find("toolkit") != std::string::npos || fn.find("source") != std::string::npos) continue;
-        url = u; if (fn.find("release") != std::string::npos) break;
+        // (9.07: MM6 is a 32-bit game: the build "for x86 games" - never the arm64 or x64 ones)
+        if (fn.find("arm64") != std::string::npos || fn.find("x64-games") != std::string::npos || fn.find("for-x64") != std::string::npos) continue;
+        bool x86 = fn.find("x86") != std::string::npos, rel = fn.find("release") != std::string::npos;
+        if (x86 && rel) { url = u; break; }
+        if (url.empty() || x86) url = u;
     }
     if (url.empty()) { g_syncLog += "RTX Remix: not installed - GitHub's release list could not be read (no internet?)\r\n"; return; }
     char tmp[MAX_PATH]; GetTempPathA(MAX_PATH, tmp);
@@ -1821,7 +1845,7 @@ static void InstallRemix(const std::string& dir) {
                 int n = CopyFileA((root + "\\d3d9.dll").c_str(), (dir + "d3d9.dll").c_str(), FALSE) ? 1 : 0;
                 n += CopyTree(root + "\\.trex", dir + ".trex", true);
                 n += CopyTree(root, dir.substr(0, dir.size() - 1), false);           // (the rest only where nothing is there)
-                if (!Exists(dir + "d3d9.dll") || !Exists(dir + ".trex")) why = "the files could not be copied (folder write protected? run launch.exe as administrator once)";
+                if (!RemixThere(dir)) why = "the files could not be copied (folder write protected? run launch.exe as administrator once)";
                 else g_syncLog += "RTX Remix: " + (tag.empty() ? std::string("the newest runtime") : tag) + " installed next to MM6.exe (" + std::to_string(n) + " files) - choose RTX in the settings\r\n";
             }
         }
@@ -1941,6 +1965,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmdIn, int) {
     while (!cmdStr.empty() && cmdStr[0] == ' ') cmdStr.erase(0, 1);
     const char* cmd = cmdStr.c_str();
     bool installOnly = strstr(cmd, "--install-only") != NULL;
+    if (strstr(cmd, "--install-remix")) { InstallRemix(dir, true); return RemixThere(dir) ? 0 : 1; }   // (9.07: the elevated copy)
     std::string exe = dir + "MM6.exe";
     if (!Exists(exe)) {
         MessageBoxA(NULL, "MM6.exe was not found.\n\nPut launch.exe in your Might and Magic VI folder, next to MM6.exe, and run it from there.",
@@ -1974,7 +1999,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmdIn, int) {
     SyncIniFiles(dir, companion);
     MakeAssetsFolder(dir); ExtractOwnData(dir);
     RetireEnhancer(dir);
-    InstallRemix(dir);                                                 // (9.01)
+    InstallRemix(dir);                                                 // (9.01; 9.07: next to MM6.exe, elevated when the folder is protected)
     SetOwnPatch(dir);                                                  // (8.87)                                               // (8.85)
     bool modeSet = SetGameDisplayMode(dir + "MM6_DX9.ini", companion);
     WriteSyncLog(dir);
