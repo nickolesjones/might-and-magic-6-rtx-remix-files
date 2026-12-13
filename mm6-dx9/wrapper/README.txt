@@ -1,4 +1,4 @@
-MM6 DX9 v9.46 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v9.47 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -5380,6 +5380,13 @@ BUILDING FROM SOURCE
     src/forward.cpp    pass-through of ddraw.dll's internal exports
     lua/MM6DX9Bridge.lua  MMExtension script for the Graphics tab
     launcher/       launch.exe (embeds bin/ddraw.dll and the bridge script)
+==== v9.47 - the title screen made for a wide window; MM6 DX9's revision on it ====
+- MM6's own title picture now fills a wide window by itself: a little of its sky at the top and of the snow at the
+  bottom is left out (the logo and the figures stay whole) and it is drawn a little wider (x1.19 at 16:9) - no
+  mirrored copies, no blur, the whole window the painting. Only windows wider than about 16:9 get the soft backdrop at
+  their far sides. The new buttons sit on the painted ones as before.
+- The title screen shows MM6 DX9's revision at its bottom right ("MM6 DX9 v9.47").
+
 ==== v9.46 - PlaceItemsVertically rebuilt ====
 - PlaceItemsVertically (GrayFace's, MM6.ini, 1 by default; from his read-me and MM6.exe): what the game puts into a
   backpack (picked up, bought, given) goes into the first place that fits down the columns, left to right - the

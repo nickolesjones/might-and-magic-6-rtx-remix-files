@@ -139,6 +139,7 @@ namespace {
 // window's resolution (sharp at any size) over the painted ones, each handing the click to MM6's own button.
 // Title: MainMenuCode 0. The new game screen is told by its picture (the painting's file ends with MM6's 640x480
 // screen it was painted from; a few hundred points are compared with MM6's screen).
+extern "C" const char g_marker[];   // (9.47: MM6 DX9's revision, main.cpp)
 namespace ttl {
 struct Art { std::vector<uint32_t> px; std::vector<uint16_t> ref; bool ok = false, tried = false; };
 Art art[2];
@@ -238,12 +239,55 @@ static uint32_t Lerp4(uint32_t a, uint32_t b, uint32_t c, uint32_t d, float fx, 
     return o;
 }
 // the background for the window: src (sw x sh) with its 4:3 core [cl, cr) - as tall as the window, the core in the middle
+static void TtlBackdrop(int W, int H, const uint32_t* src, int sw, int sh, double cL, double cR) {
+        const int LW = 80, LH = 60; std::vector<float> sm(LW * LH * 3), t2(sm.size());
+        for (int y = 0; y < LH; y++) for (int x = 0; x < LW; x++) { float r = 0, g = 0, b = 0; int n = 0;
+            for (int j = y * sh / LH; j < (y + 1) * sh / LH; j++) for (int i = x * sw / LW; i < (x + 1) * sw / LW; i++) { uint32_t c = src[(size_t)j * sw + i]; r += (c >> 16) & 255; g += (c >> 8) & 255; b += c & 255; n++; }
+            float* o = &sm[(y * LW + x) * 3]; if (n) { o[0] = r / n; o[1] = g / n; o[2] = b / n; } }
+        for (int pass = 0; pass < 4; pass++) { for (int y = 0; y < LH; y++) for (int x = 0; x < LW; x++) for (int c = 0; c < 3; c++) { float a = 0; int n = 0;
+                for (int dy = -2; dy <= 2; dy++) for (int dx = -2; dx <= 2; dx++) { int X2 = std::max(0, std::min(LW - 1, x + dx)), Y2 = std::max(0, std::min(LH - 1, y + dy)); a += sm[(Y2 * LW + X2) * 3 + c]; n++; }
+                t2[(y * LW + x) * 3 + c] = a / n; } sm.swap(t2); }
+        double bs = std::max((double)W / LW, (double)H / LH), bx = (W - LW * bs) / 2, by = (H - LH * bs) / 2;
+        for (int Y = 0; Y < H; Y++) { double fy = (Y + 0.5 - by) / bs - 0.5; int y0 = std::max(0, std::min(LH - 1, (int)floor(fy))), y1 = std::min(LH - 1, y0 + 1); double ay = std::max(0.0, std::min(1.0, fy - floor(fy)));
+            for (int X = 0; X < W; X++) { if (X + 0.5 >= cL && X + 0.5 < cR) continue;
+                double fx = (X + 0.5 - bx) / bs - 0.5; int x0 = std::max(0, std::min(LW - 1, (int)floor(fx))), x1 = std::min(LW - 1, x0 + 1); double ax = std::max(0.0, std::min(1.0, fx - floor(fx)));
+                double edge = X + 0.5 < cL ? cL - (X + 0.5) : (X + 0.5) - cR;         // (distance from the picture)
+                double k = 0.42 * (0.55 + 0.45 * std::min(1.0, edge / (H * 0.08)));       // (darker right at the picture: its shadow)
+                uint32_t o = 0xFF000000u;
+                for (int c = 0; c < 3; c++) { double v = sm[(y0 * LW + x0) * 3 + c] * (1 - ax) * (1 - ay) + sm[(y0 * LW + x1) * 3 + c] * ax * (1 - ay) + sm[(y1 * LW + x0) * 3 + c] * (1 - ax) * ay + sm[(y1 * LW + x1) * 3 + c] * ax * ay;
+                    o |= (uint32_t)std::min(255.0, v * k) << (16 - 8 * c); }
+                ttlBg[(size_t)Y * W + X] = o; } }
+    }
+double ttlKx = 1, ttlKy = 1;                                  // (9.46: window px per MM6 px, across and down)
 void TtlCompose(int W, int H, const uint32_t* src, int sw, int sh, int cl, int cr) {
     ttlBg.assign((size_t)W * H, 0xFF101010u);
     double coreW = cr - cl, sc = (double)H / sh;
     if (coreW * sc > W) sc = W / coreW;                      // (narrower than 4:3: the core as wide as the window)
     double oy = (H - sh * sc) * 0.5, cL = (W - coreW * sc) * 0.5, cR = cL + coreW * sc;
-    ttlCoreL = cL; ttlOy = oy; ttlSc = sc; ttlSrcCoreL = cl; ttlK640 = coreW / 640.0;
+    ttlCoreL = cL; ttlOy = oy; ttlSc = sc; ttlSrcCoreL = cl; ttlK640 = coreW / 640.0; ttlKx = ttlKy = ttlK640 * sc;
+    // 9.46: MM6's own title picture made for a wide window: no copies at the sides - the picture itself fills the
+    //  window. A little of its sky at the top and of the snow at the bottom is left out (24 and 28 of its 480 rows, the
+    //  logo and the figures stay whole), and it is drawn a little wider (16:9: x1.19, hardly seen on a painting); only a
+    //  window wider than that gets the soft backdrop at its far sides.
+    if (cl == 0 && sw - cr == 0 && W > sw * (double)H / sh + 0.5) {
+        const double cropT = 24, cropB = 28, visH = sh - cropT - cropB, sy = H / visH;
+        double sx = std::min(W / (double)sw, sy * 1.25);      // (at most a quarter wider than tall)
+        double cL2 = (W - sw * sx) * 0.5;
+        ttlCoreL = cL2; ttlOy = -cropT * sy; ttlSc = 1; ttlK640 = 1; ttlKx = sx; ttlKy = sy;
+        if (cL2 > 0.5) { cL = cL2; cR = W - cL2; }            // (the backdrop below takes the rest)
+        else { cL = 0; cR = W; }
+        for (int Y = 0; Y < H; Y++) {
+            double vy = cropT + (Y + 0.5) / sy - 0.5;
+            int y0 = std::max(0, std::min(sh - 1, (int)floor(vy))), y1 = std::min(sh - 1, y0 + 1); float fy = (float)std::max(0.0, std::min(1.0, vy - floor(vy)));
+            uint32_t* o = &ttlBg[(size_t)Y * W]; const uint32_t* r0 = src + (size_t)y0 * sw; const uint32_t* r1 = src + (size_t)y1 * sw;
+            for (int X = std::max(0, (int)floor(cL)); X < std::min(W, (int)ceil(cR)); X++) {
+                float u = (float)std::max(0.0, std::min(sw - 1.001, (X + 0.5 - cL2) / sx - 0.5)); int x0 = (int)u, x1 = std::min(sw - 1, x0 + 1); float fx = u - x0;
+                o[X] = Lerp4(r0[x0], r0[x1], r1[x0], r1[x1], fx, fy);
+            }
+        }
+        if (cL2 > 0.5) TtlBackdrop(W, H, src, sw, sh, cL2, W - cL2);   // (wider still: the soft backdrop at the far sides)
+        return;
+    }
     // where each window column comes from in the picture (-1: nothing there)
     std::vector<float> ux(W); std::vector<float> lv(W, 1.0f);
     double sideW = cL, bandL = cl * sc, bandR = (sw - cr) * sc;
@@ -266,25 +310,7 @@ void TtlCompose(int W, int H, const uint32_t* src, int sw, int sh, int cl, int c
     }
     // 9.45: past the picture's sides (no painting for them): the same picture behind it, filling the window, heavily
     //  blurred and darkened, with a soft shadow along the picture's edges - as modern games show a 4:3 picture wide
-    if (cl == 0 && sw - cr == 0 && cL > 0.5) {
-        const int LW = 80, LH = 60; std::vector<float> sm(LW * LH * 3), t2(sm.size());
-        for (int y = 0; y < LH; y++) for (int x = 0; x < LW; x++) { float r = 0, g = 0, b = 0; int n = 0;
-            for (int j = y * sh / LH; j < (y + 1) * sh / LH; j++) for (int i = x * sw / LW; i < (x + 1) * sw / LW; i++) { uint32_t c = src[(size_t)j * sw + i]; r += (c >> 16) & 255; g += (c >> 8) & 255; b += c & 255; n++; }
-            float* o = &sm[(y * LW + x) * 3]; if (n) { o[0] = r / n; o[1] = g / n; o[2] = b / n; } }
-        for (int pass = 0; pass < 4; pass++) { for (int y = 0; y < LH; y++) for (int x = 0; x < LW; x++) for (int c = 0; c < 3; c++) { float a = 0; int n = 0;
-                for (int dy = -2; dy <= 2; dy++) for (int dx = -2; dx <= 2; dx++) { int X2 = std::max(0, std::min(LW - 1, x + dx)), Y2 = std::max(0, std::min(LH - 1, y + dy)); a += sm[(Y2 * LW + X2) * 3 + c]; n++; }
-                t2[(y * LW + x) * 3 + c] = a / n; } sm.swap(t2); }
-        double bs = std::max((double)W / LW, (double)H / LH), bx = (W - LW * bs) / 2, by = (H - LH * bs) / 2;
-        for (int Y = 0; Y < H; Y++) { double fy = (Y + 0.5 - by) / bs - 0.5; int y0 = std::max(0, std::min(LH - 1, (int)floor(fy))), y1 = std::min(LH - 1, y0 + 1); double ay = std::max(0.0, std::min(1.0, fy - floor(fy)));
-            for (int X = 0; X < W; X++) { if (X + 0.5 >= cL && X + 0.5 < cR) continue;
-                double fx = (X + 0.5 - bx) / bs - 0.5; int x0 = std::max(0, std::min(LW - 1, (int)floor(fx))), x1 = std::min(LW - 1, x0 + 1); double ax = std::max(0.0, std::min(1.0, fx - floor(fx)));
-                double edge = X + 0.5 < cL ? cL - (X + 0.5) : (X + 0.5) - cR;         // (distance from the picture)
-                double k = 0.42 * (0.55 + 0.45 * std::min(1.0, edge / (H * 0.08)));       // (darker right at the picture: its shadow)
-                uint32_t o = 0xFF000000u;
-                for (int c = 0; c < 3; c++) { double v = sm[(y0 * LW + x0) * 3 + c] * (1 - ax) * (1 - ay) + sm[(y0 * LW + x1) * 3 + c] * ax * (1 - ay) + sm[(y1 * LW + x0) * 3 + c] * (1 - ax) * ay + sm[(y1 * LW + x1) * 3 + c] * ax * ay;
-                    o |= (uint32_t)std::min(255.0, v * k) << (16 - 8 * c); }
-                ttlBg[(size_t)Y * W + X] = o; } }
-    }
+    if (cl == 0 && sw - cr == 0 && cL > 0.5) TtlBackdrop(W, H, src, sw, sh, cL, cR);
     for (int Y = 0; Y < H; Y++) {
         double vy = (Y + 0.5 - oy) / sc - 0.5; if (vy < -0.5 || vy > sh - 0.5) continue;
         int y0 = std::max(0, std::min(sh - 1, (int)floor(vy))), y1 = std::min(sh - 1, y0 + 1); float fy = (float)std::max(0.0, std::min(1.0, vy - floor(vy)));
@@ -300,8 +326,8 @@ void TtlCompose(int W, int H, const uint32_t* src, int sw, int sh, int cl, int c
     if (oy > 0.5) { MakeBg(W, H); for (int Y = 0; Y < H; Y++) if (Y + 0.5 < oy || Y + 0.5 > oy + sh * sc) memcpy(&ttlBg[(size_t)Y * W], &bg[(size_t)Y * W], (size_t)W * 4); }   // (taller than the picture: marble above and below)
 }
 RECT TtlRect(RECT s, int grow) {                             // MM6's 640x480 rectangle -> the window (a little larger)
-    double k = ttlK640 * ttlSc;
-    return RECT{(LONG)lround(ttlCoreL + (s.left - grow) * k), (LONG)lround(ttlOy + (s.top - grow) * k), (LONG)lround(ttlCoreL + (s.right + grow) * k), (LONG)lround(ttlOy + (s.bottom + grow) * k)};
+    double kx = ttlKx, ky = ttlKy;                            // (9.46: across and down apart - the wide title is drawn a little wider)
+    return RECT{(LONG)lround(ttlCoreL + (s.left - grow) * kx), (LONG)lround(ttlOy + (s.top - grow) * ky), (LONG)lround(ttlCoreL + (s.right + grow) * kx), (LONG)lround(ttlOy + (s.bottom + grow) * ky)};
 }
 // a title button: a polished oval of steel with a crimson glow, a gold rim - drawn at the window's resolution
 void TtlOval(RECT r, bool hot) {
@@ -474,6 +500,12 @@ void DrawTT(int W, int H, int kind, const uint16_t* fr) {
             Plate(r.left, r.top, r.right, r.bottom, (int)i == hot ? 1.16f : 1.02f, uu);
             HFONT f = MakeFont(LabelFace(), (int)(h * 0.62), true); GoldText(b.label, r, f, (int)i == hot, uu); DeleteObject(f);
         }
+    }
+    if (kind == 0) {                                          // (9.46: MM6 DX9's revision, bottom right of the title screen)
+        int fh = std::max(12, H / 42), uu2 = std::max(1, H / 900);
+        HFONT f = MakeFont("Georgia", fh, true);
+        RECT r = {W - fh * 14, H - fh * 2, W - fh, H - fh / 2};
+        const char* v = strstr(g_marker, " v"); GoldText(std::string("MM6 DX9") + (v ? v : ""), r, f, false, uu2); DeleteObject(f);
     }
 }
 
