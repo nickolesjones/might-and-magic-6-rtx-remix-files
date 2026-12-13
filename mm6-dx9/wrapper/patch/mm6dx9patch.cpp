@@ -20,7 +20,7 @@
 #include <algorithm>
 #include <cctype>
 
-#define PATCH_VERSION 937                                         // (9.30: told in the log and to ddraw.dll - an old copy shows up)
+#define PATCH_VERSION 938                                         // (9.30: told in the log and to ddraw.dll - an old copy shows up)
 static const char* MARK = "MM6DX9-OWNPATCH 1";   // (9.00: music, archives, strafing)   // (launch.exe tells this DLL from GrayFace's by this text)
 
 static std::string Dir() {
@@ -144,34 +144,97 @@ static bool HookEvtRunner() {
 // 8.96: double speed (GrayFace's F2) - MM6 times its world with QueryPerformanceCounter and GetTickCount (its imports at
 //  0x4B906C / 0x4B9080): while double speed is on, the time MM6 sees passes twice as fast from the moment it was
 //  switched on (no jump either way). ddraw.dll switches it with MM6DX9_Speed(2 / 1).
+static int Ini(const char* key, int def); static bool Patch(uintptr_t at, const void* bytes, size_t n);
 typedef BOOL (WINAPI* QPC_t)(LARGE_INTEGER*); typedef DWORD (WINAPI* GTC_t)();
 static QPC_t realQPC = nullptr; static GTC_t realGTC = nullptr;
 static CRITICAL_SECTION spCs; static int spMul = 1;
-static LONGLONG qBaseR = 0, qBaseV = 0; static DWORD tBaseR = 0, tBaseV = 0;
+static LONGLONG qBaseR = 0, qBaseV = 0;
+// 9.38: smooth motion. MM6 times its whole world - its frames, turning, walking, monsters - with GetTickCount, which
+//  Windows only moves on every 15.6 ms. MM6 waits for its next tick (1/128 s) of that clock between frames, so its
+//  frames could only start on those 15.6 ms steps, and how far the party turned or walked in a frame jumped between
+//  one and two or three steps' worth: the judder in turning and moving at any frame rate. MM6's GetTickCount is now
+//  answered from the precise performance counter (to the microsecond, the same moment as Windows' own count at start),
+//  double speed included.
+static double gtQf = 0, gtQ0 = 0, gtR0 = 0, gtRB = 0, gtVB = 0; static bool gtSpeedSet = false;
+static double RealMs() { LARGE_INTEGER n; realQPC(&n); return gtR0 + (n.QuadPart * 1000.0 / gtQf - gtQ0); }
+static double VirtMs() {
+    EnterCriticalSection(&spCs);
+    double r = RealMs(), v = gtSpeedSet ? gtVB + (r - gtRB) * spMul : r;
+    LeaveCriticalSection(&spCs); return v;
+}
 static BOOL WINAPI Hk_QPC(LARGE_INTEGER* p) {
     BOOL r = realQPC(p); if (!r || !p || spMul == 1) { if (r && p && spMul == 1 && qBaseR) { EnterCriticalSection(&spCs); p->QuadPart = qBaseV + (p->QuadPart - qBaseR); LeaveCriticalSection(&spCs); } return r; }
     EnterCriticalSection(&spCs); p->QuadPart = qBaseV + (p->QuadPart - qBaseR) * spMul; LeaveCriticalSection(&spCs); return r;
 }
-static DWORD WINAPI Hk_GTC() {
-    DWORD t = realGTC(); if (!tBaseR) return t;
-    EnterCriticalSection(&spCs); DWORD v = tBaseV + (t - tBaseR) * (DWORD)spMul; LeaveCriticalSection(&spCs); return v;
-}
+static DWORD WINAPI Hk_GTC() { return (DWORD)(int64_t)VirtMs(); }
+static void TurnSpeedApply();
 extern "C" __declspec(dllexport) void MM6DX9_Speed(int mul) {
     if (mul < 1) mul = 1; if (mul > 4) mul = 4;
     EnterCriticalSection(&spCs);
-    LARGE_INTEGER now; realQPC(&now); DWORD t = realGTC();
+    LARGE_INTEGER now; realQPC(&now);
     // (the time MM6 sees now stays where it is; from here on it runs at the new rate)
     LONGLONG vq = qBaseR ? qBaseV + (now.QuadPart - qBaseR) * spMul : now.QuadPart;
-    DWORD vt = tBaseR ? tBaseV + (t - tBaseR) * (DWORD)spMul : t;
-    qBaseR = now.QuadPart; qBaseV = vq; tBaseR = t; tBaseV = vt; spMul = mul;
+    qBaseR = now.QuadPart; qBaseV = vq;
+    double r = RealMs(), v = gtSpeedSet ? gtVB + (r - gtRB) * spMul : r;
+    gtRB = r; gtVB = v; gtSpeedSet = true; spMul = mul;
     LeaveCriticalSection(&spCs);
+    TurnSpeedApply();
 }
 extern "C" __declspec(dllexport) int MM6DX9_GetSpeed() { return spMul; }
+// 9.38: MM6's frame timer (0x420EC0, for its world clock 0x4D5180 and its second clock 0x4D51A8) written anew: the same
+//  whole ticks (1/128 s) as MM6's for everything that counts them, but the frame's time as a fraction (MM6's 16.16 at
+//  +0x20, which the party's turning and the monsters' and missiles' moving go by) from the precise clock: each frame
+//  turns and moves by exactly the time it took, not by whole ticks (a frame of 2.4 ticks was 2, the next 3).
+struct MTimer { int32_t f0, paused, tbPaused, last, f10, f14, f18, dt, dtFix, total; };
+static inline uint32_t TickOf(double ms) { uint32_t g = (uint32_t)(int64_t)ms; return (uint32_t)(((uint64_t)(uint32_t)(g << 7) * 0x10624DD3ull) >> 38); }
+extern "C" __attribute__((thiscall)) void MM6DX9_TimerUpdate(MTimer* t) {
+    static double prev[2]; static int32_t wrote[2]; static bool have[2];
+    int k = t == (MTimer*)0x4D5180 ? 0 : t == (MTimer*)0x4D51A8 ? 1 : -1;
+    int32_t lastBefore = t->last;
+    double ms; uint32_t tt;
+    for (;;) {                                          // (as MM6: wait for at least one whole tick)
+        ms = VirtMs(); tt = TickOf(ms);
+        if (t->last >= 0 && tt < (uint32_t)t->last) t->last = 0;
+        t->dt = (int32_t)(tt - (uint32_t)t->last);
+        if (t->dt > 0) break;
+        YieldProcessor();
+    }
+    int32_t dt = t->dt; t->last = (int32_t)tt;
+    if (!t->paused && !t->tbPaused) t->total += dt;
+    int32_t fix = (int32_t)(((int64_t)dt << 16) / 128);
+    if (k >= 0) {
+        double exact = ms * 0.128;                         // (ticks)
+        if (have[k] && lastBefore == wrote[k]) {
+            double ed = exact - prev[k];
+            if (ed > dt - 1.5 && ed < dt + 1.5 && ed > 0) fix = (int32_t)(ed * 512.0 + 0.5);
+        }
+        prev[k] = exact; wrote[k] = (int32_t)tt; have[k] = true;
+    }
+    t->dtFix = fix;
+}
+static bool HookFrameTimer() {
+    if (!Ini("SmoothMotion", 1)) return false;
+    const uint8_t want[7] = {0x53, 0x8B, 0x1D, 0x80, 0x90, 0x4B, 0x00};
+    if (IsBadReadPtr((void*)0x420EC0, 7) || memcmp((void*)0x420EC0, want, 7)) return false;
+    uint8_t b[5] = {0xE9}; *(int32_t*)(b + 1) = (int32_t)((uintptr_t)MM6DX9_TimerUpdate - (0x420EC0 + 5));
+    return Patch(0x420EC0, b, 5);
+}
+// 9.38: GrayFace's TurnSpeedNormal / TurnSpeedDouble (MM6.ini, percent; 100 and 120 by default): how fast the keys and
+//  the controller turn the view (smooth turning). MM6's own factor for it is the float at 0x6296D0 (1.0, set at
+//  0x44E004); in double speed MM6's clock runs twice as fast, so the factor there is TurnSpeedDouble / 2.
+static void TurnSpeedApply() {
+    if (IsBadReadPtr((void*)0x44E004, 10) || *(uint16_t*)0x44E004 != 0x05C7 || *(uint32_t*)0x44E006 != 0x006296D0) return;
+    float f = spMul >= 2 ? Ini("TurnSpeedDouble", 120) / 100.0f / spMul : Ini("TurnSpeedNormal", 100) / 100.0f;
+    if (f < 0.1f) f = 0.1f; if (f > 5) f = 5;
+    Patch(0x44E00A, &f, 4);                                  // (what MM6 sets it to)
+    Patch(0x6296D0, &f, 4);                                  // (and now)
+}
 static bool HookTimers() {
     InitializeCriticalSection(&spCs);
     void** q = (void**)0x4B906C; void** g = (void**)0x4B9080;
     if (IsBadReadPtr(q, 4) || IsBadReadPtr(g, 4) || !*q || !*g) return false;   // (whatever is there - Windows' compatibility layer may stand in between)
     realQPC = (QPC_t)*q; realGTC = (GTC_t)*g;
+    LARGE_INTEGER f, n; QueryPerformanceFrequency(&f); realQPC(&n); gtQf = (double)f.QuadPart / 1000.0 * 1000.0; gtQ0 = n.QuadPart * 1000.0 / gtQf; gtR0 = (double)realGTC();
     DWORD old;
     if (!VirtualProtect(q, 4, PAGE_READWRITE, &old)) return false; *q = (void*)Hk_QPC; VirtualProtect(q, 4, old, &old);
     if (!VirtualProtect(g, 4, PAGE_READWRITE, &old)) return false; *g = (void*)Hk_GTC; VirtualProtect(g, 4, old, &old);
@@ -1293,7 +1356,9 @@ BOOL WINAPI DllMain(HINSTANCE, DWORD why, LPVOID) {
         volatile const char* keep = MARK; (void)keep;
         AddVectoredExceptionHandler(1, CrashVeh);                      // (8.94)
         Log(HookEvtRunner() ? "MM6's map-script runner (0x43C7C0): a proper call in place for MMExtension" : "MM6's map-script runner (0x43C7C0) not as expected - left alone");
-        Log(HookTimers() ? "MM6's clock taken (double speed on F2 possible)" : "MM6's clock imports not as expected - no double speed");
+        Log(HookTimers() ? "MM6's clock taken - precise to the microsecond instead of 15.6 ms steps (double speed on F2 possible)" : "MM6's clock imports not as expected - no double speed");
+        Log(HookFrameTimer() ? "smooth motion: MM6's frame timer gives each frame its exact time (SmoothMotion)" : "smooth motion: MM6's frame timer left as it is (SmoothMotion = 0, or not as expected)");
+        TurnSpeedApply(); Log("turning speed: %d %% (double speed %d %%) - TurnSpeedNormal / TurnSpeedDouble", Ini("TurnSpeedNormal", 100), Ini("TurnSpeedDouble", 120));
         Log(HookMusic() ? "music: from files (Music\\N.mp3 / Sounds\\N.mp3) instead of the CD" : "music: the CD calls left as MM6 has them");
         Log(HookArchives() ? "archives: Data\\*.<archive>.lod looked in first (mods, map fixes)" : "archives: MM6's archive lookup not as expected - extra archives not used");
         Log(FixWaterWalk() ? "fix: Water Walk takes its spell point every 20 minutes (FixWaterWalkManaDrain)" : "fix: Water Walk drain left as MM6 has it");

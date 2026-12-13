@@ -1,4 +1,4 @@
-MM6 DX9 v9.37 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v9.38 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -5380,6 +5380,19 @@ BUILDING FROM SOURCE
     src/forward.cpp    pass-through of ddraw.dll's internal exports
     lua/MM6DX9Bridge.lua  MMExtension script for the Graphics tab
     launcher/       launch.exe (embeds bin/ddraw.dll and the bridge script)
+==== v9.38 - smooth motion (what GrayFace's patch did for turning and moving, rebuilt) ====
+- MM6 times everything - its frames, turning, walking, monsters - with Windows' GetTickCount, which only moves every
+  15.6 ms. MM6 waits for its next tick of that clock between frames, so its frames could only start on those 15.6 ms
+  steps, and how far the view turned or the party walked in one frame jumped between one, two or three steps' worth -
+  a judder at any frame rate, worst with the controller and the turn keys. GrayFace's patch dealt with MM6's clock and
+  turning; MM6 DX9's own patch now does it, written from what MM6 does (not his code):
+  - MM6's clock is answered from the precise performance counter (to the microsecond), double speed included
+  - MM6's frame timer is written anew: the same whole ticks as MM6's for everything that counts them, and each frame's
+    exact time for the party's turning and the monsters' and missiles' moving (a frame of 2.4 ticks was 2, the next 3)
+  - TurnSpeedNormal / TurnSpeedDouble (MM6.ini, percent, 100 / 120 as in GrayFace's patch; on the settings page):
+    how fast the keys and the controller turn; now really used
+  MM6.ini [Settings] SmoothMotion = 0 puts MM6's own frame timer back.
+
 ==== v9.37 - what doesn't change is no longer sent to RTX Remix every frame ====
 - Your v9.36 MM6_DX9_perf.log: still 45 MB of vertices sent from memory every frame (about 900 MB a second through
   RTX Remix's bridge at 20 frames a second) - buildings, 3D objects and other lists drawn straight from memory, the
