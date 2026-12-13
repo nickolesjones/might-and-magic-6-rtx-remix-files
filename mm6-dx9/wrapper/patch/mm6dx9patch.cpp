@@ -840,6 +840,29 @@ static bool FixEvtNoPlayer() {
     }
     return true;
 }
+//  FixChestNoPlayer (default 1): with every character still recovering, chests couldn't be opened - MM6's chest open
+//  (0x41E4F0, called from the event command at 0x43DD23) gives up when no character is selected. Now the first
+//  character whose condition lets it act is selected first (as if its portrait were clicked - it can't attack or read
+//  scrolls until it has recovered, v9.12 / v9.13), then the chest opens as usual: that character takes the items and
+//  faces any trap.
+typedef int (__attribute__((thiscall)) *PlFn_t)(void*);
+typedef int (__attribute__((thiscall)) *ChestOpen_t)(int);
+static int __attribute__((thiscall)) ChestWrap(int chest) {
+    if (*(volatile uint32_t*)0x4D50E8 == 0)
+        for (int i = 1; i <= 4; i++) {
+            void* pl = *(void**)(0x944C64 + i * 4);
+            if (pl && ((PlFn_t)0x4876E0)(pl)) { *(volatile uint32_t*)0x4D50E8 = i; Log("chest: no one ready - player %d opens it", i); break; }
+        }
+    return ((ChestOpen_t)0x41E4F0)(chest);
+}
+static bool FixChestNoPlayer() {
+    if (!Ini("FixChestNoPlayer", 1)) return false;
+    const uint8_t want[5] = {0xE8, 0xC8, 0x07, 0xFE, 0xFF}, fn[8] = {0x83, 0xEC, 0x34, 0xA1, 0xC8, 0x45, 0x4D, 0x00};
+    if (IsBadReadPtr((void*)0x43DD23, 5) || memcmp((void*)0x43DD23, want, 5) || memcmp((void*)0x41E4F0, fn, 8) ||
+        *(uint32_t*)0x41E540 != 0x004D50E8) return false;
+    uint8_t call[5]; call[0] = 0xE8; *(int32_t*)(call + 1) = (int32_t)((uintptr_t)(void*)ChestWrap - (0x43DD23 + 5));
+    return Patch(0x43DD23, call, 5);
+}
 BOOL WINAPI DllMain(HINSTANCE, DWORD why, LPVOID) {
     if (why == DLL_PROCESS_ATTACH) {
         volatile const char* keep = MARK; (void)keep;
@@ -863,6 +886,7 @@ BOOL WINAPI DllMain(HINSTANCE, DWORD why, LPVOID) {
         Log(FixFingerOfDeath() ? "fix: Finger of Death kills give experience (FixFingerOfDeath)" : "fix: Finger of Death left as MM6 has it");
         Log(FixEnchantResist() ? "fix: weapon enchantments' fire / cold / electricity / poison damage meets monsters' resistances (FixEnchantResist)" : "fix: weapon enchantment damage left as MM6 has it");
         Log(FixEvtNoPlayer() ? "fix: with no one ready, an event uses one character throughout (FixEvtNoPlayer)" : "fix: events with no one ready left as MM6 has them");
+        Log(FixChestNoPlayer() ? "fix: chests open with no one ready (FixChestNoPlayer)" : "fix: chests left as MM6 has them");
         if (!FixSpellCosts()) Log("fix: spell costs left as MM6.exe has them");
         Log(HookStrafe() ? "AlwaysStrafe: left / right step sideways, Ctrl turns" : "AlwaysStrafe: off (or MM6's key handler not as expected)");
         if (HookAfterLoad()) Log("MM6.exe 1.2 as expected - ExeMods loaded right after this patch");

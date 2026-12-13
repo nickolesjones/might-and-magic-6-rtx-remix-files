@@ -1,4 +1,4 @@
-MM6 DX9 v9.17 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v9.18 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -5380,6 +5380,12 @@ BUILDING FROM SOURCE
     src/forward.cpp    pass-through of ddraw.dll's internal exports
     lua/MM6DX9Bridge.lua  MMExtension script for the Graphics tab
     launcher/       launch.exe (embeds bin/ddraw.dll and the bridge script)
+==== v9.18 - MM6 DX9's own patch, part 17: chests with no one ready ====
+- Chests open when every character is still recovering - MM6 did nothing until someone was ready. Now the first
+  character able to act (not asleep, paralyzed, unconscious...) is selected, as if you'd clicked its portrait, and
+  opens the chest: it takes the items and faces any trap. It still can't attack or read a scroll until it has
+  recovered. MM6.ini [Settings] FixChestNoPlayer = 0: as MM6 had it.
+
 ==== v9.17 - MM6 DX9's own patch, part 16: fountains with no one ready ====
 - With no character ready (everyone recovering), fountains, wells and other events could be used over and over.
   MM6 picks a random character for such an event, but picked a new one for every step: it asked one character
