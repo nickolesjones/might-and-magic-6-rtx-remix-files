@@ -507,6 +507,56 @@ void DrawStory(int W, int H) {
         HFONT f = MakeFont("Georgia", (int)((r.bottom - r.top) * 0.46), true); GoldText(ttlB[i].label, r, f, h, uu); DeleteObject(f);
     }
 }
+static inline void AddPx(uint32_t& d, float r, float g, float b) {
+    int R = std::min(255, (int)((d >> 16) & 255) + (int)r), G = std::min(255, (int)((d >> 8) & 255) + (int)g), B = std::min(255, (int)(d & 255) + (int)b);
+    d = 0xFF000000u | (uint32_t)R << 16 | (uint32_t)G << 8 | (uint32_t)B;
+}
+static inline void MixPx(uint32_t& d, uint32_t c, float a) {
+    if (a <= 0) return; if (a > 1) a = 1;
+    int R = (int)(((d >> 16) & 255) * (1 - a) + ((c >> 16) & 255) * a), G = (int)(((d >> 8) & 255) * (1 - a) + ((c >> 8) & 255) * a), B = (int)((d & 255) * (1 - a) + (c & 255) * a);
+    d = 0xFF000000u | (uint32_t)R << 16 | (uint32_t)G << 8 | (uint32_t)B;
+}
+
+// 9.50: the buttons built into the player's own title picture: carved dark stone plaques with a bevel, a gold rim
+//  and an inner gold line, a soft shadow on the picture, a little of the picture showing through the stone; under the
+//  mouse a fire glow wakes inside (the picture's fireball). A gold rail joins them, a gold diamond at each end.
+void StonePlaque(RECT rc, bool hot, int seed) {
+    GdiFlush();
+    int l = rc.left, t = rc.top, r = rc.right, b = rc.bottom, h = b - t; double rad = h * 0.28, pad = h * 0.6;
+    double rimW = std::max(1.5, h * 0.06), mx = (l + r) * 0.5, my = (t + b) * 0.5;
+    for (int Y = std::max(0, (int)(t - pad)); Y < std::min(bmH, (int)(b + pad)); Y++) for (int X = std::max(0, (int)(l - pad)); X < std::min(bmW, (int)(r + pad)); X++) {
+        double px = X + 0.5, py = Y + 0.5;
+        double cx = std::max(l + rad, std::min(r - rad, px)), cy = std::max(t + rad, std::min(b - rad, py));
+        double d = std::sqrt((px - cx) * (px - cx) + (py - cy) * (py - cy)) - rad;
+        double cy2 = std::max(t + rad, std::min(b - rad, py - h * 0.08)), ds = std::sqrt((px - cx) * (px - cx) + (py - h * 0.08 - cy2) * (py - h * 0.08 - cy2)) - rad;
+        uint32_t& o = bits[(size_t)Y * bmW + X];
+        if (ds > 0 && d > 0) MixPx(o, 0xFF000000u, (float)(std::max(0.0, 1 - ds / (h * 0.45)) * 0.6));
+        float in = (float)std::max(0.0, std::min(1.0, 0.5 - d));
+        if (in > 0) {
+            double gy = (py - t) / h, n = 0.6 * Noise((float)(px / 9.0), (float)(py / 9.0), 40 + seed) + 0.4 * Noise((float)(px / 3.5), (float)(py / 3.5), 50 + seed);
+            double k = (0.85 + 0.3 * n) * (1.25 - 0.5 * gy);
+            double R = 30 * k, G = 25 * k, B = 22 * k;
+            if (hot) { double gx2 = (px - mx) / (r - l) * 2, gy2 = (py - my) / h * 2, g = std::exp(-(gx2 * gx2 + gy2 * gy2) * 1.2) * 0.9; R += 150 * g; G += 60 * g; B += 15 * g; }
+            R = ((o >> 16) & 255) * 0.18 + R * 0.82; G = ((o >> 8) & 255) * 0.18 + G * 0.82; B = (o & 255) * 0.18 + B * 0.82;
+            MixPx(o, 0xFF000000u | (uint32_t)std::min(255.0, R) << 16 | (uint32_t)std::min(255.0, G) << 8 | (uint32_t)std::min(255.0, B), in);
+            if (gy < 0.5) { double hl = std::max(0.0, 1 - std::fabs(d + h * 0.09) / (h * 0.06)) * 0.14; AddPx(o, (float)(255 * hl), (float)(230 * hl), (float)(170 * hl)); }
+            double rk2 = std::max(0.0, 1 - std::fabs(d + rimW * 2.2) / (rimW * 0.5)) * 0.55;
+            if (rk2 > 0) MixPx(o, 0xFF966E32u, (float)rk2);
+        }
+        double rk = std::max(0.0, 1 - std::fabs(d) / rimW) * 0.95;
+        if (rk > 0) { double s2 = py < my ? 1.0 : 0.7; int gr = hot ? 255 : 232, gg = hot ? 212 : 188, gb = hot ? 120 : 98;
+            MixPx(o, 0xFF000000u | (uint32_t)(gr * s2) << 16 | (uint32_t)(gg * s2) << 8 | (uint32_t)(gb * s2), (float)rk); }
+    }
+}
+void GoldRail(int x0, int x1, double cy, int bh) {
+    GdiFlush();
+    for (int Y = std::max(0, (int)(cy - 3)); Y < std::min(bmH, (int)(cy + 4)); Y++) { double a = std::max(0.0, 1 - std::fabs(Y + 0.5 - cy) / 2.2);
+        for (int X = std::max(0, x0); X < std::min(bmW, x1); X++) { double f = std::min(1.0, std::min(X - x0, x1 - X) / (bh * 1.5)) * a * 0.85; MixPx(bits[(size_t)Y * bmW + X], 0xFFD6AA58u, (float)f); } }
+    for (double ex : {x0 + bh * 0.3, x1 - bh * 0.3}) { double s = bh * 0.16;
+        for (int Y = (int)(cy - s - 1); Y <= (int)(cy + s + 1); Y++) for (int X = (int)(ex - s - 1); X <= (int)(ex + s + 1); X++) {
+            if (X < 0 || Y < 0 || X >= bmW || Y >= bmH) continue; double dd = std::fabs(X + 0.5 - ex) + std::fabs(Y + 0.5 - cy);
+            double a = std::max(0.0, std::min(1.0, s - dd + 0.5)); if (a > 0) MixPx(bits[(size_t)Y * bmW + X], 0xFFE8BC62u, (float)a); } }
+}
 void DrawTT(int W, int H, int kind, const uint16_t* fr) {
     if (kind == 1) { if (ttlKind != 1) { stT0 = GetTickCount(); InterlockedExchange(&stWheel, 0); } ttlKind = 1; DrawStory(W, H); return; }
     // the background, made once per window size (or per MM6 picture without the painting)
@@ -527,7 +577,9 @@ void DrawTT(int W, int H, int kind, const uint16_t* fr) {
         }
     }
     if (W != ttlW || H != ttlH || kind != ttlKind || sk != ttlSrcKey || ttlBg.empty()) {
-        if (own) { ttlCropT = ttlCropB = 0; TtlCompose(W, H, ownTtl.px.data(), ownTtl.w, ownTtl.h, 0, ownTtl.w); ttlCropT = 24; ttlCropB = 28; }
+        if (own) { ttlCropT = ttlCropB = 0; TtlCompose(W, H, ownTtl.px.data(), ownTtl.w, ownTtl.h, 0, ownTtl.w); ttlCropT = 24; ttlCropB = 28;
+            for (int Y = (int)(H * 0.70); Y < H; Y++) { double k = 1.0 - 0.5 * std::pow((Y - H * 0.70) / (H * 0.30), 1.3);   // (the ground under the buttons a little darker)
+                for (int X = 0; X < W; X++) { uint32_t& c = ttlBg[(size_t)Y * W + X]; c = 0xFF000000u | (uint32_t)(((c >> 16) & 255) * k) << 16 | (uint32_t)(((c >> 8) & 255) * k) << 8 | (uint32_t)((c & 255) * k); } } }
         else if (painted) TtlCompose(W, H, ttl::art[kind].px.data(), 1920, 1080, 240, 1680);
         else if (!live.empty()) TtlCompose(W, H, live.data(), 640, 480, 0, 640);
         else { MakeBg(W, H); ttlBg = bg; }
@@ -536,14 +588,24 @@ void DrawTT(int W, int H, int kind, const uint16_t* fr) {
         if (kind == 0) { const char* L[4] = {"NEW", "LOAD", "CREDITS", "EXIT"}; int ys[4] = {9, 72, 135, 197};
             for (int i = 0; i < 4; i++) { TtlBtn b; b.src = RECT{484, ys[i], 614, ys[i] + 42}; b.r = TtlRect(b.src, 3); b.label = L[i]; b.oval = true; ttlB.push_back(b); }
             if (own) {   // (9.49: an own picture has no buttons painted on it - the four in a row near the bottom, clear of its middle)
-                int bh = std::max(24, (int)(H * 0.072)), bw = (int)(bh * 3.1), gap = bh / 2, tot = 4 * bw + 3 * gap, x0 = (W - tot) / 2, y0 = (int)(H * 0.855) - bh / 2;
-                for (int i = 0; i < 4; i++) ttlB[i].r = RECT{x0 + i * (bw + gap), y0, x0 + i * (bw + gap) + bw, y0 + bh};
+                int bh = std::max(24, (int)(H * 0.066)), bw = (int)(bh * 3.5), gap = (int)(bh * 0.55), tot = 4 * bw + 3 * gap, x0 = (W - tot) / 2, y0 = (int)(H * 0.86) - bh / 2;
+                static const char* L2[4] = {"NEW GAME", "LOAD GAME", "CREDITS", "EXIT"};
+                for (int i = 0; i < 4; i++) { ttlB[i].r = RECT{x0 + i * (bw + gap), y0, x0 + i * (bw + gap) + bw, y0 + bh}; ttlB[i].label = L2[i]; ttlB[i].oval = false; }
             } }
         else { TtlBtn b; b.src = RECT{72, 432, 292, 474}; b.r = TtlRect(b.src, 2); b.label = "Create Party"; b.oval = false; ttlB.push_back(b);
             b.src = RECT{349, 432, 567, 474}; b.r = TtlRect(b.src, 2); b.label = "Quick Start"; ttlB.push_back(b); }
     }
     memcpy(bits, ttlBg.data(), (size_t)W * H * 4);
     int hot = HoverTT();
+    if (own && ttlB.size() == 4) {
+        int bh = ttlB[0].r.bottom - ttlB[0].r.top;
+        GoldRail((int)(ttlB[0].r.left - bh * 1.2), (int)(ttlB[3].r.right + bh * 1.2), (ttlB[0].r.top + ttlB[0].r.bottom) * 0.5, bh);
+        for (int i = 0; i < 4; i++) {
+            const TtlBtn& b = ttlB[i]; StonePlaque(b.r, i == hot, i);
+            int uu = std::max(1, bh / 40); HFONT f = MakeFont(HasFont("Palatino Linotype") ? "Palatino Linotype" : "Georgia", (int)(bh * 0.42), true);
+            GoldText(b.label, b.r, f, i == hot, uu); DeleteObject(f);
+        }
+    } else
     for (size_t i = 0; i < ttlB.size(); i++) {
         const TtlBtn& b = ttlB[i]; RECT r = b.r; int h = r.bottom - r.top, uu = std::max(1, h / 40);
         if (b.oval) {
@@ -573,15 +635,6 @@ void DrawTT(int W, int H, int kind, const uint16_t* fr) {
 // orange, then white-hot at the burning ball that leads it, embers drifting off it. "Loading" above it in MM6's
 // lettering, the share done at its right, MM6 DX9's revision at the bottom right. [Display] NewLoadScreen = 0: MM6's own.
 std::vector<uint32_t> ldBg; int ldW = 0, ldH = 0; uint64_t ldKey = 0;
-static inline void AddPx(uint32_t& d, float r, float g, float b) {
-    int R = std::min(255, (int)((d >> 16) & 255) + (int)r), G = std::min(255, (int)((d >> 8) & 255) + (int)g), B = std::min(255, (int)(d & 255) + (int)b);
-    d = 0xFF000000u | (uint32_t)R << 16 | (uint32_t)G << 8 | (uint32_t)B;
-}
-static inline void MixPx(uint32_t& d, uint32_t c, float a) {
-    if (a <= 0) return; if (a > 1) a = 1;
-    int R = (int)(((d >> 16) & 255) * (1 - a) + ((c >> 16) & 255) * a), G = (int)(((d >> 8) & 255) * (1 - a) + ((c >> 8) & 255) * a), B = (int)((d & 255) * (1 - a) + (c & 255) * a);
-    d = 0xFF000000u | (uint32_t)R << 16 | (uint32_t)G << 8 | (uint32_t)B;
-}
 void DrawLD(int W, int H, const uint16_t* fr) {
     int cur = 0, mx = 20; LoadingUp(cur, mx);
     double f = (double)cur / mx;
