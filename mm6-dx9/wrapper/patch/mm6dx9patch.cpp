@@ -21,7 +21,7 @@
 #include <cctype>
 #include <cmath>
 
-#define PATCH_VERSION 969                                         // (9.30: told in the log and to ddraw.dll - an old copy shows up)
+#define PATCH_VERSION 970                                         // (9.30: told in the log and to ddraw.dll - an old copy shows up)
 static const char* MARK = "MM6DX9-OWNPATCH 1";   // (9.00: music, archives, strafing)   // (launch.exe tells this DLL from GrayFace's by this text)
 
 static std::string Dir() {
@@ -172,6 +172,7 @@ static void TurnSpeedApply();
 extern "C" __declspec(dllexport) void MM6DX9_Speed(int mul) {
     if (mul < 1) mul = 1; if (mul > 4) mul = 4;
     EnterCriticalSection(&spCs);
+    if (!realQPC) { spMul = mul; LeaveCriticalSection(&spCs); TurnSpeedApply(); return; }   // (9.70: GrayFaceTiming - the frame's time multiplied at 0x420EFF)
     LARGE_INTEGER now; realQPC(&now);
     // (the time MM6 sees now stays where it is; from here on it runs at the new rate)
     LONGLONG vq = qBaseR ? qBaseV + (now.QuadPart - qBaseR) * spMul : now.QuadPart;
@@ -250,7 +251,6 @@ static void TurnSpeedApply() {
     Patch(0x6296D0, &f, 4);                                  // (and now)
 }
 static bool HookTimers() {
-    InitializeCriticalSection(&spCs);
     void** q = (void**)0x4B906C; void** g = (void**)0x4B9080;
     if (IsBadReadPtr(q, 4) || IsBadReadPtr(g, 4) || !*q || !*g) return false;   // (whatever is there - Windows' compatibility layer may stand in between)
     realQPC = (QPC_t)*q; realGTC = (GTC_t)*g;
@@ -524,6 +524,34 @@ static int MorePoolMemory() {
 //  made the keys and the controller turn the view in jumps of 11 degrees, and MM6 rounds the view to those steps again
 //  when its options close (0x44F2FC) - mouse look too. GrayFace's patch had it smooth; now this one does.
 //  MM6.ini [Settings] SmoothTurn = 0: MM6's own choice.
+
+// 9.70: MM6's timing exactly as under GrayFace's patch (MM6.ini GrayFaceTiming, 1 by default). His patch leaves MM6's
+//  clock (GetTickCount) and its frame timer (0x420EC0) as they are and only multiplies the frame's time at 0x420EFF
+//  (his DoubleSpeedHook, ported - GPL-2.0-or-later, Sergey Rozhenko): double speed, and the turn-based speeds. MM6 DX9
+//  had replaced MM6's clock (9.38: microsecond time, every frame its exact time) and its frame timer - a different
+//  rhythm of frames and steps from the one his patch has, the one that feels right. With GrayFaceTiming = 1 none of
+//  that is installed; GrayFaceTiming = 0: MM6 DX9's 9.38 clock and frame timer as before.
+extern "C" int __cdecl MM6DX9_SpeedMul() {
+    static int tbs = 1, tbp = 1; static DWORD at = 0;
+    if (!at || GetTickCount() - at > 2000) { at = GetTickCount(); if (!at) at = 1; tbs = std::max(1, std::min(10, Ini("TurnBasedSpeed", 1))); tbp = std::max(1, std::min(10, Ini("TurnBasedPartySpeed", 1))); }
+    if (*(volatile uint8_t*)0x908E30 == 1 || *(volatile int32_t*)0x908E30 == 1) {          // (turn-based)
+        int ph = *(volatile int32_t*)0x4C7DF4;
+        if (ph < 2 && tbs > 1) return tbs;                                                    // (the monsters' turn)
+        if (ph == 2 && tbp > 1 && (*(volatile int32_t*)0x4C7E08 != 0 || *(volatile int32_t*)0x4D50E8 == 0)) return tbp;
+        if (ph < 2 || (ph == 2 && (*(volatile int32_t*)0x4C7E08 != 0 || *(volatile int32_t*)0x4D50E8 == 0))) return 1;
+    }
+    return spMul >= 2 ? spMul : 1;                                                            // (double speed, F2)
+}
+extern "C" void GF_SpeedHook();
+asm(".globl _GF_SpeedHook\n_GF_SpeedHook:\n"
+    "  pushl %ecx\n  pushl %edx\n  call _MM6DX9_SpeedMul\n  popl %edx\n  popl %ecx\n"
+    "  imull 0x1c(%esi),%eax\n  movl %eax,0x1c(%esi)\n  movl $0x10624DD3,%eax\n  ret\n");
+static bool HookSpeedLikeGrayFace() {
+    const uint8_t want[5] = {0xB8, 0xD3, 0x4D, 0x62, 0x10};
+    if (IsBadReadPtr((void*)0x420EFF, 5) || memcmp((void*)0x420EFF, want, 5)) return false;
+    uint8_t c[5] = {0xE8}; *(int32_t*)(c + 1) = (int32_t)((uintptr_t)GF_SpeedHook - (0x420EFF + 5));
+    return Patch(0x420EFF, c, 5);
+}
 static bool FixSmoothTurn() {
     if (!Ini("SmoothTurn", 1)) return false;
     const uint32_t want[4] = {0x457BC4, 0x457BED, 0x457C07, 0x457C21};
@@ -2306,8 +2334,13 @@ BOOL WINAPI DllMain(HINSTANCE, DWORD why, LPVOID) {
         Log("controller: analog movement in any direction at any speed - %d of 2 places (outdoors, indoors)", FixAnalogMove());
         Log(FixCheckFreeSpace() ? "saving checks the free disk space first (CheckFreeSpace)" : "saving without a disk space check (CheckFreeSpace = 0, or not as expected)");
         Log(HookEvtRunner() ? "MM6's map-script runner (0x43C7C0): a proper call in place for MMExtension" : "MM6's map-script runner (0x43C7C0) not as expected - left alone");
-        Log(HookTimers() ? "MM6's clock taken - precise to the microsecond instead of 15.6 ms steps (double speed on F2 possible)" : "MM6's clock imports not as expected - no double speed");
-        Log(HookFrameTimer() ? "smooth motion: MM6's frame timer gives each frame its exact time (SmoothMotion)" : "smooth motion: MM6's frame timer left as it is (SmoothMotion = 0, or not as expected)");
+        InitializeCriticalSection(&spCs);
+        if (Ini("GrayFaceTiming", 1)) {
+            Log(HookSpeedLikeGrayFace() ? "timing: as under GrayFace's patch - MM6's own clock and frame timer, his double speed / turn-based speed hook (GrayFaceTiming)" : "timing: MM6's own; the frame timer not as expected - no double speed");
+        } else {
+            Log(HookTimers() ? "MM6's clock taken - precise to the microsecond instead of 15.6 ms steps (double speed on F2 possible)" : "MM6's clock imports not as expected - no double speed");
+            Log(HookFrameTimer() ? "smooth motion: MM6's frame timer gives each frame its exact time (SmoothMotion)" : "smooth motion: MM6's frame timer left as it is (SmoothMotion = 0, or not as expected)");
+        }
         TurnSpeedApply(); Log("turning speed: %d %% (double speed %d %%) - TurnSpeedNormal / TurnSpeedDouble", Ini("TurnSpeedNormal", 100), Ini("TurnSpeedDouble", 120));
         Log(HookMusic() ? "music: from files (Music\\N.mp3 / Sounds\\N.mp3) instead of the CD" : "music: the CD calls left as MM6 has them");
         Log(HookArchives() ? "archives: Data\\*.<archive>.lod looked in first (mods, map fixes)" : "archives: MM6's archive lookup not as expected - extra archives not used");

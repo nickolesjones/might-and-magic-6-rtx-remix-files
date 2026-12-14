@@ -1,4 +1,4 @@
-MM6 DX9 v9.69 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v9.70 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -5380,6 +5380,15 @@ BUILDING FROM SOURCE
     src/forward.cpp    pass-through of ddraw.dll's internal exports
     lua/MM6DX9Bridge.lua  MMExtension script for the Graphics tab
     launcher/       launch.exe (embeds bin/ddraw.dll and the bridge script)
+==== v9.70 - MM6's timing exactly as under GrayFace's patch ====
+- GrayFace's patch never touches MM6's clock or its frame timer: MM6 times its frames as it always did, and his patch
+  only multiplies a frame's time at 0x420EFF for double speed and turn-based speed (his DoubleSpeedHook - ported).
+  MM6 DX9 had replaced both MM6's clock (9.38, microsecond time) and its frame timer (every frame its "exact" time) -
+  a different rhythm of frames and steps under every move and every turn than the one his patch gives. Taken out:
+  with MM6 DX9's patch the game now runs on exactly the timing it runs on under his, with his mouse look (9.69), his
+  movement rounding (9.63), his turn speeds and his jump. MM6.ini GrayFaceTiming = 0: MM6 DX9's own clock as before.
+- Double speed (F2) and TurnBasedSpeed / TurnBasedPartySpeed now go through his hook (x2 - x4 for F2 as before).
+
 ==== v9.69 - GrayFace's mouse look itself, ported from his source code ====
 - Your MM6.ini has MouseSensitivityDirectMul=0: in GrayFace's patch that means the mouse look follows the Windows
   cursor (not the raw mouse): once every game frame, on the game's own thread, right before the party moves, he takes
