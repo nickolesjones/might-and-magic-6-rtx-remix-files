@@ -21,7 +21,7 @@
 #include <cctype>
 #include <cmath>
 
-#define PATCH_VERSION 963                                         // (9.30: told in the log and to ddraw.dll - an old copy shows up)
+#define PATCH_VERSION 964                                         // (9.30: told in the log and to ddraw.dll - an old copy shows up)
 static const char* MARK = "MM6DX9-OWNPATCH 1";   // (9.00: music, archives, strafing)   // (launch.exe tells this DLL from GrayFace's by this text)
 
 static std::string Dir() {
@@ -1941,6 +1941,81 @@ extern "C" void __cdecl MM6DX9_Analog(int* vx, int* vy, int dir) {
     double a = (dir & 2047) * 3.14159265358979 / 1024, c = cos(a), s = sin(a);
     *vx = (int)lround(lf * c - ll * s); *vy = (int)lround(lf * s + ll * c);
 }
+
+// 9.64: GrayFace's "Fly in Z axis with mouse" (MM6Patch Hooks.pas MouseLookFlyProc, GPL - ported): flying in mouse look,
+//  moving goes where the view points - up when looking up, down when looking down - not only flat. The speed along the
+//  look is split into the flat part and the height part (sin of the look angle x the frame's time / 128), the height
+//  kept under MM6's ceiling of the sky (0x465243) and, under a ceiling, the party lands as he has it. MM6.ini
+//  MouseLookFly (1, his name and default).
+extern "C" void __cdecl MM6DX9_Fly(int* vx, int* vy, char* st) {
+    static int on = -1; if (on < 0) on = Ini("MouseLookFly", 1) ? 1 : 0;
+    if (!on || (*vx == 0 && *vy == 0) || *(volatile int32_t*)0x908CE8 == 0) return;
+    static volatile long* ml = nullptr; static bool tried = false;
+    if (!tried) { tried = true; HMODULE d = GetModuleHandleA("ddraw.dll"); if (d) ml = (volatile long*)GetProcAddress(d, "MM6DX9_MouseLookOn"); }
+    if (!ml || !*ml) return;
+    char* ebp = st + 0x88;                                    // (his frame: [esp+0x8C] at the call = MM6's esp + 0x88)
+    int32_t* z = (int32_t*)(ebp - 0x6C); int32_t* z2 = (int32_t*)(ebp - 0x60); int32_t hasCeil = *(int32_t*)(ebp - 0x24), ceilH = *(int32_t*)(ebp - 0x3C);
+    double a = *(volatile int32_t*)0x908CA4 * 3.14159265358979 / 1024, x = cos(a), y = sin(a);
+    double f = x * *vx + y * *vy, b = *(volatile int32_t*)0x908CA8 * 3.14159265358979 / 1024;
+    int dz = (int)lround(f * sin(b) * *(volatile int32_t*)0x4D519C / 128);
+    if (dz > 0 && *z + dz > *(volatile int32_t*)0x465243) dz = 0;
+    f *= cos(b) - 1;
+    *vx += (int)lround(x * f); *vy += (int)lround(y * f);
+    *z += dz; *z2 += dz;
+    int32_t ph = *(volatile int32_t*)0x908C70;
+    if (hasCeil && *z < ceilH && *z + ph >= ceilH) {
+        int32_t nz = ceilH - ph - 1;
+        *(volatile int32_t*)0x908CA0 = nz; *z = nz; *z2 = nz; *(volatile int32_t*)0x908CD4 = nz;
+        *(volatile int32_t*)0x908CE8 = 0; *(volatile int32_t*)0x90E838 |= 1;
+        *vx = 0; *vy = 0;
+    }
+}
+
+// 9.64: more of GrayFace's fixes, his addresses and values (MM6Patch Hooks.pas, GPL - ported), each checked against
+//  MM6.exe's bytes first: small corrections to MM6.exe itself.
+extern "C" void MM6DX9_SmoothTurnDef();
+asm(".globl _MM6DX9_SmoothTurnDef\n_MM6DX9_SmoothTurnDef:\n  movl $3,%edx\n  movb %al,0x6107F0\n  ret\n");
+static int FixGrayFaceSmall() {
+    struct B { uintptr_t at; uint8_t n; uint8_t old[6]; uint8_t nw[6]; const char* what; };
+    static const B bs[] = {
+        {0x42AF6B, 1, {0x0A}, {0x02}, "snow pushed sideways too much by strafing"},
+        {0x42AFD3, 1, {0xF6}, {0xFE}, "snow pushed sideways too much by strafing"},
+        {0x433A52, 4, {0,0,0x40,0x1F}, {0xFF,0xFF,0xFF,0x7F}, "view distance in dungeons"},
+        {0x433ACE, 4, {0,0,0x40,0x1F}, {0xFF,0xFF,0xFF,0x7F}, "view distance in dungeons"},
+        {0x444CF5, 1, {0x7F}, {0x7D}, "TFT.bin animation (first frame too long, last too short)"},
+        {0x41140E, 5, {0xE8,0xAD,0xE6,0x01,0x00}, {0x90,0x90,0x90,0x90,0x90}, "time resumed when the mouse left the window with the right button held"},
+        {0x493883, 1, {0xFD}, {0xED}, "integer overflow crash indoors"},
+        {0x48BF32, 1, {0x00}, {0x01}, "DLV search in games.lod"},
+        {0x46DB57, 1, {0x00}, {0x01}, "ODM search in games.lod"},
+        {0x416713, 1, {0x01}, {0x03}, "broken and unidentified items shown in red"},
+        {0x440687, 1, {0x48}, {0x33}, "evt commands on some skills"},
+        {0x441213, 1, {0x34}, {0x2A}, "evt commands on some skills"},
+        {0x442043, 1, {0x34}, {0x2A}, "evt commands on some skills"},
+        {0x442B35, 1, {0x30}, {0x26}, "evt commands on some skills"},
+        {0x46887B, 4, {0x8F,0x01,0,0}, {0x8E,0x01,0,0}, "npcdata.txt read out of bounds"},
+        {0x46845F, 4, {0xF0,0x13,0x4C,0x00}, {0xEC,0x13,0x4C,0x00}, "trans.txt read out of bounds"},
+        {0x46810F, 4, {0x04,0x88,0x6A,0x00}, {0x00,0x88,0x6A,0x00}, "scroll.txt read out of bounds"},
+        {0x46903B, 4, {0x18,0x01,0,0}, {0x17,0x01,0,0}, "npcnews.txt read out of bounds"},
+        {0x453F9A, 5, {0xE8,0x91,0x09,0x00,0x00}, {0x90,0x90,0x90,0x90,0x90}, "the map cleared twice"},
+        {0x453C4A, 5, {0xE8,0xE1,0x0C,0x00,0x00}, {0x90,0x90,0x90,0x90,0x90}, "the map cleared twice"},
+        {0x48B5F1, 5, {0xE8,0x5D,0x31,0x02,0x00}, {0x90,0x90,0x90,0x90,0x90}, "memory leak (unused malloc)"},
+        {0x4A6D02, 6, {0x81,0xE7,0xFF,0xBF,0xFF,0xFF}, {0x90,0x90,0x90,0x90,0x90,0x90}, "end game movies could not be skipped"},
+        {0x457BA4, 2, {0x74,0x05}, {0x90,0x90}, "intro movies could not be skipped on the first start"},
+        {0x459703, 1, {0x74}, {0xEB}, "scrolls: choose the target when right-clicking a portrait"},
+        {0x42E642, 5, {0xE8,0xD9,0x0C,0x02,0x00}, {0x90,0x90,0x90,0x90,0x90}, "Town Portal autosaved even within a map"},
+    };
+    int n = 0;
+    for (auto& b : bs) {
+        if (IsBadReadPtr((void*)b.at, b.n) || memcmp((void*)b.at, b.old, b.n)) continue;
+        if (Patch(b.at, b.nw, b.n)) n++;
+    }
+    const uint8_t st[5] = {0xA2, 0xF0, 0x07, 0x61, 0x00};    // (smooth turning by default, when not yet chosen)
+    if (!IsBadReadPtr((void*)0x457B68, 5) && !memcmp((void*)0x457B68, st, 5)) {
+        uint8_t c[5] = {0xE8}; *(int32_t*)(c + 1) = (int32_t)((uintptr_t)MM6DX9_SmoothTurnDef - (0x457B68 + 5));
+        if (Patch(0x457B68, c, 5)) n++;
+    }
+    return n;
+}
 extern "C" void MM6DX9_AnalogOut(); extern "C" void MM6DX9_AnalogIn();
 asm(".globl _MM6DX9_AnalogOut\n"
     "_MM6DX9_AnalogOut:\n"            // outdoors at 0x465B14
@@ -1949,6 +2024,11 @@ asm(".globl _MM6DX9_AnalogOut\n"
     "  leal 0x30(%esp),%eax\n"       // ([esp+0x10] of MM6: x)
     "  pushl %ebx\n  pushl %ecx\n  pushl %eax\n"
     "  call _MM6DX9_Analog\n"
+    "  addl $12,%esp\n"
+    "  leal 32(%esp),%eax\n"        // (9.64: GrayFace's mouse-look flying - MM6's stack here)
+    "  leal 8(%esp),%ecx\n  leal 0x30(%esp),%edx\n"
+    "  pushl %eax\n  pushl %ecx\n  pushl %edx\n"
+    "  call _MM6DX9_Fly\n"
     "  addl $12,%esp\n"
     "  popal\n"
     "  movl %ebp,0x14(%esp)\n"
@@ -2043,6 +2123,7 @@ BOOL WINAPI DllMain(HINSTANCE, DWORD why, LPVOID) {
         { int n = FixNoIntro(); Log("intro: %s%s", n & 1 ? "the intro movie left out (NoIntro)" : "the intro movie plays (NoIntro = 0)", n & 2 ? ", the logos too (NoIntroLogos)" : ""); }
         Log(FixWinScreenDelay() ? "the winning screen takes input after %d ms (WinScreenDelay; MM6: 5000)" : "winning screen delay as MM6 has it", Ini("WinScreenDelay", 500));
         Log(FixNoPlayerSwap() ? "fix: Ctrl + click no longer swaps characters (NoPlayerSwap)" : "Ctrl + click swaps characters as MM6 has it");
+        { int n = FixGrayFaceSmall(); Log("fix: %d of 26 of GrayFace's small MM6.exe fixes (snow and strafing, dungeon view distance, TFT animation, right button and time, indoor overflow crash, games.lod search, red broken items, evt skills, txt bounds, map cleared twice, leak, unskippable movies, scroll targets, Town Portal autosave, smooth turning default)", n); }
         { int n = FixMovement(); Log(n ? "fix: GrayFace's movement rounding fix - the party, monsters and flying objects keep what is below a unit from frame to frame, the jump lowered to match (FixMovement, %d of 38 places)" : "fix: movement rounding left as MM6 has it (FixMovement = 0, or not as expected)", n); }
         Log(FixPlaceItemsVertically() ? "items go into the backpack down the columns (PlaceItemsVertically)" : "items go into the backpack along the rows, as MM6 has it");
         Log(FixSmoothTurn() ? "turning: smooth (keys, controller, mouse look - SmoothTurn)" : "turning: MM6's own turn steps (SmoothTurn = 0, or MM6 not as expected)");

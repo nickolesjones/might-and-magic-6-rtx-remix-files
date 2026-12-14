@@ -1,4 +1,4 @@
-MM6 DX9 v9.63 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v9.64 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -5380,6 +5380,19 @@ BUILDING FROM SOURCE
     src/forward.cpp    pass-through of ddraw.dll's internal exports
     lua/MM6DX9Bridge.lua  MMExtension script for the Graphics tab
     launcher/       launch.exe (embeds bin/ddraw.dll and the bridge script)
+==== v9.64 - more of GrayFace's patch, ported from his source code ====
+- Flying with mouse look (his MouseLookFlyProc): while flying, moving goes where you look - up when looking up, down
+  when looking down - instead of only flat; kept under the sky's ceiling, and landing under a ceiling as he has it.
+  Works together with the controller's analog movement. (MM6.ini [Settings] MouseLookFly = 0: off.)
+- 26 of his small MM6.exe corrections, each checked against MM6.exe's bytes before writing:
+  snow no longer pushed sideways hard by strafing; unlimited view distance in dungeons; TFT.bin animations with even
+  frames; time no longer resumes when the mouse leaves the window with the right button held; an integer overflow
+  crash indoors; DLV / ODM search in games.lod; broken and unidentified items shown in red; evt commands that could not
+  touch some skills; out-of-bounds reads in npcdata.txt, trans.txt, scroll.txt, npcnews.txt; the map no longer cleared
+  twice when loading; a memory leak; end game and first-start intro movies can be skipped; right-clicking a portrait
+  with a scroll picks the target; Town Portal no longer autosaves inside a map; smooth turning by default.
+- Licence and credit as in 9.63 (GPL-2.0-or-later, Sergey Rozhenko - source\patch\LICENSE-GrayFace.txt).
+
 ==== v9.63 - GrayFace's movement fix, ported from his source code ====
 - Ported from GrayFace's own MM6 patch source (github.com/GrayFace/Misc, MMPatches/MM6Patch/Hooks.pas - "Fix movement
   rounding problems"): MM6 moves everything - the party, every monster, every arrow and spell - with multiplies that
