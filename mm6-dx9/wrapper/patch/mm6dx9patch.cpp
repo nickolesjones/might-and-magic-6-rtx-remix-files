@@ -21,7 +21,7 @@
 #include <cctype>
 #include <cmath>
 
-#define PATCH_VERSION 965                                         // (9.30: told in the log and to ddraw.dll - an old copy shows up)
+#define PATCH_VERSION 966                                         // (9.30: told in the log and to ddraw.dll - an old copy shows up)
 static const char* MARK = "MM6DX9-OWNPATCH 1";   // (9.00: music, archives, strafing)   // (launch.exe tells this DLL from GrayFace's by this text)
 
 static std::string Dir() {
@@ -201,13 +201,22 @@ extern "C" __attribute__((thiscall)) void MM6DX9_TimerUpdate(MTimer* t) {
         YieldProcessor();
     }
     int32_t dt = t->dt; t->last = (int32_t)tt;
-    // 9.43: TurnBasedSpeed / TurnBasedPartySpeed (GrayFace's, MM6.ini, 1 by default): in turn-based combat the world's
-    //  clock runs that many times as fast while the monsters move and fight (phases 1, 2 at 0x4C7DF4) / while the party
-    //  walks (phase 3) - the monsters' turn over sooner
+    // 9.66: TurnBasedSpeed / TurnBasedPartySpeed - now GrayFace's own logic (MM6Patch Hooks.pas DoubleSpeedHook, GPL,
+    //  ported; MM6.ini, 1 by default). In turn-based combat (0x908E30) MM6's clocks run faster:
+    //  - TurnBasedSpeed times while the monsters take their turn (phase 0x4C7DF4 below 2);
+    //  - TurnBasedPartySpeed times in the party's phase (2) while its arrows and spells are still flying (0x4C7E08) or
+    //    while no character is ready to act (0x4D50E8 = 0) - the waiting between the party's actions;
+    //  - not while a character chooses what to do, and not in the walking phase.
+    //  9.43's version had the phases wrong (it sped up phases 1-2 and the walking phase). Better than his: he only
+    //  looked at either setting when TurnBasedSpeed was above 1, so TurnBasedPartySpeed alone did nothing - here each
+    //  works on its own; up to 10x.
     int tbMul = 1;
-    if (t == (MTimer*)0x4D5180 && *(volatile int32_t*)0x908E30) {
-        static int tbs = -1, tbp = 1; if (tbs < 0) { tbs = std::max(1, std::min(8, Ini("TurnBasedSpeed", 1))); tbp = std::max(1, std::min(8, Ini("TurnBasedPartySpeed", 1))); }
-        int ph = *(volatile int32_t*)0x4C7DF4; tbMul = (ph == 1 || ph == 2) ? tbs : ph == 3 ? tbp : 1;
+    if (k >= 0 && *(volatile uint8_t*)0x908E30) {
+        static int tbs = -1, tbp = 1; static DWORD tbAt = 0; if (tbs < 0 || GetTickCount() - tbAt > 2000) { tbAt = GetTickCount();   // (re-read: the in-game menu changes it)
+            tbs = std::max(1, std::min(10, Ini("TurnBasedSpeed", 1))); tbp = std::max(1, std::min(10, Ini("TurnBasedPartySpeed", 1))); }
+        int ph = *(volatile int32_t*)0x4C7DF4;
+        if (ph < 2) tbMul = tbs;
+        else if (ph == 2 && (*(volatile int32_t*)0x4C7E08 != 0 || *(volatile int32_t*)0x4D50E8 == 0)) tbMul = tbp;
     }
     if (tbMul > 1) { dt *= tbMul; t->dt = dt; }
     if (!t->paused && !t->tbPaused) t->total += dt;

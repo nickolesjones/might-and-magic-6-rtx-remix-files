@@ -1,4 +1,4 @@
-MM6 DX9 v9.65 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v9.66 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -5380,6 +5380,14 @@ BUILDING FROM SOURCE
     src/forward.cpp    pass-through of ddraw.dll's internal exports
     lua/MM6DX9Bridge.lua  MMExtension script for the Graphics tab
     launcher/       launch.exe (embeds bin/ddraw.dll and the bridge script)
+==== v9.66 - turn-based speed, GrayFace's own logic ====
+- TurnBasedSpeed / TurnBasedPartySpeed now work as in GrayFace's patch (ported from his DoubleSpeedHook): the
+  monsters' turn runs TurnBasedSpeed times as fast; in the party's turn, the wait while its arrows and spells are in
+  the air and while no character is ready runs TurnBasedPartySpeed times as fast; choosing what to do and walking are
+  never sped up. 9.43's version had the phases wrong (it sped up the wrong part of the round).
+- Better than his: TurnBasedPartySpeed works on its own (his only did anything when TurnBasedSpeed was above 1), up
+  to 10x in MM6.ini, and a change in Settings takes effect within 2 seconds, no restart.
+
 ==== v9.65 - the rest of GrayFace's MM6.exe hook fixes, ported from his source code ====
 - 36 places from his Hooks.pas, the same addresses and logic, each checked against MM6.exe's bytes first:
   - crashes: facet ray checks reading past a facet's 20 vertexes (14 places); facets with no vertexes; moving between
