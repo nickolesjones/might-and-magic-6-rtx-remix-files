@@ -1,4 +1,4 @@
-MM6 DX9 v9.68 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v9.69 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -5380,6 +5380,18 @@ BUILDING FROM SOURCE
     src/forward.cpp    pass-through of ddraw.dll's internal exports
     lua/MM6DX9Bridge.lua  MMExtension script for the Graphics tab
     launcher/       launch.exe (embeds bin/ddraw.dll and the bridge script)
+==== v9.69 - GrayFace's mouse look itself, ported from his source code ====
+- Your MM6.ini has MouseSensitivityDirectMul=0: in GrayFace's patch that means the mouse look follows the Windows
+  cursor (not the raw mouse): once every game frame, on the game's own thread, right before the party moves, he takes
+  how far the cursor went (Windows' own pointer speed and precision included), times MouseSensitivityX / Y x 32, turns
+  the view by it in 1/2048 turns with the part below a step kept for the next frame (rounded to nearest), and puts the
+  cursor back in the middle. That is now exactly what MM6 DX9 does (his ProcessMouseLook, MMCommon\MMHooks.pas, GPL).
+  MM6 DX9 read raw mouse counts on a thread of its own and handed them over in pieces - the view moved in uneven
+  jumps, like turning with keys.
+- MouseSensitivityDirectMul above 0 in MM6.ini (his raw mode), or MM6_DX9.ini [Controls] RawMouseLook = 1: the raw
+  mouse as before. MouseLookSpeed / MouseLookInvert / MouseLookMaxPitch in MM6_DX9.ini still apply. Sensitivity changes
+  in MM6.ini are picked up within 2 seconds.
+
 ==== v9.68 - looking around: the view goes where the mouse is, at once ====
 - Your perf log: under RTX Remix ~18 pictures a second (~55 ms each, ~42 ms of it Remix's path tracing), and MM6's
   frame waits for each picture. The view was drawn at MM6's facing, so a mouse move waited for MM6's next frame and

@@ -973,6 +973,25 @@ bool Look_Fine(float& dir, float& look) { if (!LookResolve()) return false; pLoo
 void Look_Clear() { if (LookResolve() && pClearLook) pClearLook(); }
 volatile float g_mlYawF = 0, g_mlPitchF = 0; volatile DWORD g_mlStamp = 0;   // (9.32)
 extern "C" { volatile long MM6DX9_MouseLookOn = 0; }
+// 9.69: the point the mouse look keeps the cursor on (screen coordinates): the middle of MM6's 3D view where the window
+//  shows it. Exported for the patch, which (GrayFace's way, MouseSensitivityDirectMul = 0) reads the cursor's move from
+//  it and puts it back there itself, on MM6's own thread, every frame.
+static bool MlCenter(POINT& c) {
+    auto rdI = [](uint32_t a) { return IsBadReadPtr((void*)(uintptr_t)a, 4) ? INT32_MIN : *(volatile int32_t*)(uintptr_t)a; };
+    int x1 = rdI(0x9DE398), y1 = rdI(0x9DE39C), x2 = rdI(0x9DE3A0), y2 = rdI(0x9DE3A4);
+    if (!(x1 >= 0 && x2 > x1 + 50 && x2 < 640 && y1 >= 0 && y2 > y1 + 50 && y2 < 480)) { x1 = 8; y1 = 8; x2 = 468; y2 = 352; }
+    RECT rr; if (!g_hwnd || !RenderRect(rr) || rr.right <= rr.left) return false;
+    c = {rr.left + (LONG)((x1 + x2) * 0.5 * (rr.right - rr.left) / 640), rr.top + (LONG)((y1 + y2) * 0.5 * (rr.bottom - rr.top) / 480)};
+    if (GePresent_NoGeFull()) { RECT cr; if (GetClientRect(g_hwnd, &cr)) c = {cr.right / 2, cr.bottom / 2}; }
+    ClientToScreen(g_hwnd, &c);
+    return true;
+}
+extern "C" __declspec(dllexport) int MM6DX9_MouseCenter(int* x, int* y) { POINT c; if (!MlCenter(c)) return 0; *x = c.x; *y = c.y; return 1; }
+static bool GfCursorMode() {   // (GrayFace's MM6.ini: MouseSensitivityDirectMul 0 or none = the cursor's own move, not the raw mouse)
+    static int m = -1; static DWORD at = 0;
+    if (m < 0 || GetTickCount() - at > 2000) { at = GetTickCount(); char b[32]; GetPrivateProfileStringA("Settings", "MouseSensitivityDirectMul", "0", b, sizeof b, (ExeDirPath() + "MM6.ini").c_str()); m = atof(b) <= 0 && MlIni("RawMouseLook", 0) == 0 ? 1 : 0; }
+    return m == 1;
+}
 static void MouseLook_Tick() {
     static int on = -1, speed = 100, invert = 0, maxP = 128; static bool active = false, wasActive = false; static LONG togSeen = 0;
     if (on < 0) { on = MlIni("MouseLook", 1) ? 1 : 0; speed = std::max(10, std::min(400, MlIni("MouseLookSpeed", 100))); invert = MlIni("MouseLookInvert", 0); maxP = std::max(32, std::min(500, MlIni("MouseLookMaxPitch", 460))); }   // (9.39: 460 = 81 degrees up / down - was 200, 35 degrees: a narrow band to look in)
@@ -1030,6 +1049,7 @@ static void MouseLook_Tick() {
         gfX = sx * dm / 64.0f; gfY = sy * dm / 64.0f;
         Diag("Mouse look: GrayFace's sensitivity - MouseSensitivityX %.1f, Y %.1f, DirectMul %.2f -> %.3f / %.3f of MM6's steps a mouse count (x MouseLookSpeed %d %%)", sx, sy, dm, gfX, gfY, speed);
     }
+    if (GfCursorMode()) { mlDirect = false; return; }   // (9.69: the patch reads the cursor on MM6's thread, GrayFace's way)
     float kx = gfX * speed / 100.0f, ky = gfY * speed / 100.0f * (invert ? -1.0f : 1.0f);
     mlKx = kx; mlKy = ky; mlMaxP = maxP; mlDirect = true;   // (9.60: from now on each raw mouse move goes in at once)
     if ((dx || dy) && !IsBadWritePtr((void*)(uintptr_t)DIR, 8) && Look_Add(-dx * kx, -dy * ky, maxP)) {

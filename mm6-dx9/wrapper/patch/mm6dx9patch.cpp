@@ -21,7 +21,7 @@
 #include <cctype>
 #include <cmath>
 
-#define PATCH_VERSION 968                                         // (9.30: told in the log and to ddraw.dll - an old copy shows up)
+#define PATCH_VERSION 969                                         // (9.30: told in the log and to ddraw.dll - an old copy shows up)
 static const char* MARK = "MM6DX9-OWNPATCH 1";   // (9.00: music, archives, strafing)   // (launch.exe tells this DLL from GrayFace's by this text)
 
 static std::string Dir() {
@@ -576,7 +576,44 @@ extern "C" __declspec(dllexport) void MM6DX9_LookFine(float* dir, float* look) {
     if (dir) *dir = (float)(d + lookDir); if (look) *look = (float)std::max<double>(-lookMax, std::min<double>(lookMax, l + lookPitch));
     LeaveCriticalSection(&lookCs);
 }
+// 9.69: GrayFace's mouse look itself (MMCommon MMHooks.pas ProcessMouseLook, GPL-2.0-or-later, Sergey Rozhenko -
+//  ported), used when MM6.ini MouseSensitivityDirectMul is 0 / not set, as his patch does: once each MM6 frame, on MM6's
+//  thread, right before the party moves - how far the Windows cursor went from where it was put (pixels, with Windows'
+//  own pointer speed and precision), times MouseSensitivityX / Y x 32, in 1/2048 turns, the part below a step kept for
+//  the next frame (his Partial, rounded to nearest); then the cursor goes back to the middle of the view. MM6 DX9's
+//  raw-mouse thread (9.60) read raw counts and handed them on from another thread - the view moved in uneven pieces,
+//  "like turning with keys". MM6_DX9.ini [Controls] MouseLookSpeed / MouseLookInvert still apply on top.
+//  MouseSensitivityDirectMul > 0 (or MM6_DX9.ini [Controls] RawMouseLook = 1): the raw mouse, as before.
+static int GfPartial(int move, int& part, int factor) { int x = part + move * factor; int r = (x + 1024) & ~2047; part = x - r; return r / 2048; }
+static void GfCursorLook() {
+    static int mode = -1, spX = 1120, spY = 1120, partX = 0, partY = 0, maxP = 460; static DWORD at = 0; static bool had = false; static POINT lastPos;
+    static volatile long* on = nullptr; typedef int (*MC_t)(int*, int*); static MC_t center = nullptr;
+    if (mode < 0 || GetTickCount() - at > 2000) {
+        at = GetTickCount(); std::string mi = Dir() + "MM6.ini", di = Dir() + "MM6_DX9.ini"; char b[32];
+        GetPrivateProfileStringA("Settings", "MouseSensitivityDirectMul", "0", b, sizeof b, mi.c_str()); float dm = (float)atof(b);
+        mode = dm <= 0 && GetPrivateProfileIntA("Controls", "RawMouseLook", 0, di.c_str()) == 0 ? 1 : 0;
+        GetPrivateProfileStringA("Settings", "MouseSensitivityX", "35", b, sizeof b, mi.c_str()); float sx = (float)atof(b); if (sx == 0) sx = 35;
+        GetPrivateProfileStringA("Settings", "MouseSensitivityY", "", b, sizeof b, mi.c_str()); float sy = b[0] ? (float)atof(b) : sx;
+        int spd = std::max(10, std::min(400, (int)GetPrivateProfileIntA("Controls", "MouseLookSpeed", 100, di.c_str())));
+        int inv = GetPrivateProfileIntA("Controls", "MouseLookInvert", 0, di.c_str());
+        maxP = std::max(32, std::min(500, (int)GetPrivateProfileIntA("Controls", "MouseLookMaxPitch", 460, di.c_str())));
+        spX = (int)lround(sx * 32 * spd / 100.0); spY = (int)lround(sy * 32 * spd / 100.0) * (inv ? -1 : 1);
+        if (!on) { HMODULE d = GetModuleHandleA("ddraw.dll"); if (d) { on = (volatile long*)GetProcAddress(d, "MM6DX9_MouseLookOn"); center = (MC_t)GetProcAddress(d, "MM6DX9_MouseCenter"); } }
+    }
+    HWND w = *(HWND volatile*)0x61076C;
+    if (mode != 1 || !on || !center || !*on || !w || GetForegroundWindow() != w) { had = false; partX = partY = 0; return; }
+    int cx, cy; if (!center(&cx, &cy)) { had = false; return; }
+    POINT p; if (!GetCursorPos(&p)) return;
+    if (!had) { SetCursorPos(cx, cy); lastPos = {cx, cy}; had = true; return; }   // (the first frame: just put it in the middle)
+    int dx = p.x - lastPos.x, dy = p.y - lastPos.y;
+    volatile int32_t* d = (volatile int32_t*)0x908CA4; volatile int32_t* l = (volatile int32_t*)0x908CA8;
+    int md = GfPartial(dx, partX, spX), mp = GfPartial(dy, partY, spY);
+    if (md) *d = (*d - md) & 2047;
+    if (mp) *l = std::max(-maxP, std::min(maxP, (int)*l - mp));
+    if (dx || dy || p.x != cx || p.y != cy) { SetCursorPos(cx, cy); lastPos = {cx, cy}; } else lastPos = p;
+}
 extern "C" void __cdecl MM6DX9_ApplyLook() {
+    GfCursorLook();
     if (!lookUsed) return;
     EnterCriticalSection(&lookCs);
     int id = (int)lookDir, ip = (int)lookPitch;                    // (whole steps now; the rest stays)
