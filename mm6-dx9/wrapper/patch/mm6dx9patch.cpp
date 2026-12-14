@@ -21,7 +21,7 @@
 #include <cctype>
 #include <cmath>
 
-#define PATCH_VERSION 970                                         // (9.30: told in the log and to ddraw.dll - an old copy shows up)
+#define PATCH_VERSION 971                                         // (9.30: told in the log and to ddraw.dll - an old copy shows up)
 static const char* MARK = "MM6DX9-OWNPATCH 1";   // (9.00: music, archives, strafing)   // (launch.exe tells this DLL from GrayFace's by this text)
 
 static std::string Dir() {
@@ -37,6 +37,7 @@ static void Log(const char* fmt, ...) {
 }
 
 extern "C" __declspec(dllexport) int MM6DX9_OwnPatch() { return 1; }
+static bool g_hybrid = false;   // (9.71: GrayFace's MM6patch.dll runs the game - LoadGrayFaceEngine)
 extern "C" __declspec(dllexport) int MM6DX9_PatchVersion() { return PATCH_VERSION; }   // (8.92: ddraw.dll tells this patch from GrayFace's)
 
 extern "C" void __cdecl MM6DX9_LoadMods() {
@@ -641,7 +642,7 @@ static void GfCursorLook() {
     if (dx || dy || p.x != cx || p.y != cy) { SetCursorPos(cx, cy); lastPos = {cx, cy}; } else lastPos = p;
 }
 extern "C" void __cdecl MM6DX9_ApplyLook() {
-    GfCursorLook();
+    if (!g_hybrid) GfCursorLook();
     if (!lookUsed) return;
     EnterCriticalSection(&lookCs);
     int id = (int)lookDir, ip = (int)lookPitch;                    // (whole steps now; the rest stays)
@@ -2306,10 +2307,44 @@ asm(".globl _MM6DX9_AnalogOut\n"
     "  movl %ebx,0x18(%esp)\n  movl %ebp,0x1c(%esp)\n"
     "  movl 0x2c(%esp),%eax\n  movl %edi,0x908CA4\n"     // (MM6's own 10 bytes)
     "  pushl $0x464404\n  ret\n");
+
+// 9.71: GrayFace's engine. The same ddraw.dll and the same data feel right with his MM6patch.dll and wrong with MM6 DX9's
+//  patch, after everything about timing, turning, moving and looking was ported from his source - so his DLL itself now
+//  runs the game (MM6.ini, his settings, all his hooks: GPL-2.0-or-later, Sergey Rozhenko, his source at
+//  github.com/GrayFace/Misc), loaded by this one first, and this one adds on top only what his does not have and that
+//  touches none of his places: the controller's analog movement and right-stick look. MM6 DX9's ddraw.dll treats the
+//  game as running his patch (his mouse look, his keys, his mouse points). MM6_DX9.ini [General] GrayFaceEngine = 0: MM6
+//  DX9's own patch alone, as before. Needs his MM6patch.dll (kept as MM6patch.dll.grayface - ddraw.dll puts it back).
+extern "C" __declspec(dllexport) int MM6DX9_Hybrid() { return g_hybrid ? 1 : 0; }
+static bool LoadGrayFaceEngine() {
+    if (!GetPrivateProfileIntA("General", "GrayFaceEngine", 1, (Dir() + "MM6_DX9.ini").c_str())) return false;
+    std::string gf = Dir() + "MM6patch.dll";
+    HANDLE h = CreateFileA(gf.c_str(), GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    bool his = false; DWORD sz = GetFileSize(h, NULL), got = 0;
+    if (sz && sz < (64u << 20)) { std::vector<char> b(sz); if (ReadFile(h, b.data(), sz, &got, NULL) && got == sz) { static const char m[] = "MM6DX9-OWNPATCH"; his = std::search(b.begin(), b.end(), m, m + sizeof m - 1) == b.end(); } }
+    CloseHandle(h);
+    if (!his) return false;
+    return LoadLibraryA(gf.c_str()) != NULL;
+}
+extern "C" void MM6DX9_AnalogOut2();
+asm(".globl _MM6DX9_AnalogOut2\n"
+    "_MM6DX9_AnalogOut2:\n"           // outdoors at 0x465B1C, after GrayFace's hook at 0x465B14 (mov [0x908CA4], ebx)
+    "  pushal\n"
+    "  leal 8(%esp),%ecx\n"          // (the saved ebp: y)
+    "  leal 0x30(%esp),%eax\n"       // ([esp+0x10] of MM6: x)
+    "  pushl %ebx\n  pushl %ecx\n  pushl %eax\n"
+    "  call _MM6DX9_Analog\n"
+    "  addl $12,%esp\n"
+    "  popal\n"
+    "  movl %ebx,0x908CA4\n"
+    "  pushl $0x465B22\n  ret\n");
 static int FixAnalogMove() {
     int n = 0;
     const uint8_t wo[8] = {0x8B, 0x74, 0x24, 0x1C, 0x8B, 0x44, 0x24, 0x34};
-    if (!IsBadReadPtr((void*)0x465B14, 8) && !memcmp((void*)0x465B14, wo, 8) && JmpAt(0x465B14, (void*)MM6DX9_AnalogOut, 8)) n++;
+    const uint8_t w2[6] = {0x89, 0x1D, 0xA4, 0x8C, 0x90, 0x00};
+    if (!IsBadReadPtr((void*)0x465B14, 8) && !memcmp((void*)0x465B14, wo, 8)) { if (JmpAt(0x465B14, (void*)MM6DX9_AnalogOut, 8)) n++; }
+    else if (!IsBadReadPtr((void*)0x465B1C, 6) && !memcmp((void*)0x465B1C, w2, 6) && JmpAt(0x465B1C, (void*)MM6DX9_AnalogOut2, 6)) n++;   // (9.71: after GrayFace's hook)
     const uint8_t wi[10] = {0x8B, 0x44, 0x24, 0x2C, 0x89, 0x3D, 0xA4, 0x8C, 0x90, 0x00};
     if (!IsBadReadPtr((void*)0x4643FA, 10) && !memcmp((void*)0x4643FA, wi, 10)) {
         uint8_t b[10] = {0xE9, 0, 0, 0, 0, 0x90, 0x90, 0x90, 0x90, 0x90}; *(int32_t*)(b + 1) = (int32_t)((uintptr_t)MM6DX9_AnalogIn - (0x4643FA + 5));
@@ -2322,6 +2357,14 @@ BOOL WINAPI DllMain(HINSTANCE, DWORD why, LPVOID) {
     if (why == DLL_PROCESS_ATTACH) {
         volatile const char* keep = MARK; (void)keep;
         AddVectoredExceptionHandler(1, CrashVeh);                      // (8.94)
+        if (LoadGrayFaceEngine()) {                                     // (9.71)
+            g_hybrid = true;
+            Log("engine: GrayFace's MM6patch.dll runs the game (GrayFaceEngine) - his timing, movement, mouse look, keys and fixes, as with his patch alone; MM6 DX9 adds the controller's analog movement and look");
+            InitializeCriticalSection(&spCs);
+            lookHooked = HookLook(); Log(lookHooked ? "controller look: into MM6's facing on MM6's thread" : "controller look: MM6's movement calls not as expected");
+            Log("controller: analog movement - %d of 2 places", FixAnalogMove());
+            return TRUE;
+        }
         Log(FixCurrentDirectory() ? "the current folder is the game's (KeepCurrentDirectory = 0)" : "the current folder left as it was (KeepCurrentDirectory)");
         Log(FixNoCD() ? "no CD needed - Anims\\Anims2.vid is in the game's folder (NoCD)" : "CD check as MM6 has it (NoCD = 0, or no Anims\\Anims2.vid)");
         Log(FixDataFiles() ? "DataFiles\\ files are used before icons.lod's (DataFiles)" : "DataFiles off (DataFiles = 0, or MM6's loader not as expected)");

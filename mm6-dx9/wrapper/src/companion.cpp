@@ -690,7 +690,7 @@ bool GePresent_NoGeFull();
 void Diag(const char*, ...);
 static bool OwnPatch() {
     static int own = -1;
-    if (own < 0) { HMODULE m = GetModuleHandleA("MM6DX9.dll"); if (!m) m = GetModuleHandleA("MM6patch.dll"); if (m) { own = GetProcAddress(m, "MM6DX9_OwnPatch") ? 1 : 0;
+    if (own < 0) { HMODULE m = GetModuleHandleA("MM6DX9.dll"); if (!m) m = GetModuleHandleA("MM6patch.dll"); if (m) { own = GetProcAddress(m, "MM6DX9_OwnPatch") ? 1 : 0; { typedef int (*H_t)(); H_t hy = (H_t)GetProcAddress(m, "MM6DX9_Hybrid"); if (hy && hy()) own = 0; }   /* (9.71: GrayFace's engine runs the game) */
         if (own) { typedef int (*V_t)(); V_t v = (V_t)GetProcAddress(m, "MM6DX9_PatchVersion"); int ver = v ? v() : 0;
             if (ver >= 930) { extern const char* g_ownPatchNote; Diag("MM6 DX9 Patch: version %d.%02d in use (%s)", ver / 100, ver % 100, g_ownPatchNote); }
             else Diag("MM6 DX9 Patch: an OLD copy of MM6 DX9's MM6patch.dll is in use (before 9.30 - none of the newer game fixes) - start the game with launch.exe so it puts the new one in; see MM6_DX9_launch.log if it can't"); } } }

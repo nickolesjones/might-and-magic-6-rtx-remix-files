@@ -1,4 +1,4 @@
-MM6 DX9 v9.70 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v9.71 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -5380,6 +5380,19 @@ BUILDING FROM SOURCE
     src/forward.cpp    pass-through of ddraw.dll's internal exports
     lua/MM6DX9Bridge.lua  MMExtension script for the Graphics tab
     launcher/       launch.exe (embeds bin/ddraw.dll and the bridge script)
+==== v9.71 - GrayFace's engine runs the game, MM6 DX9 on top ====
+- With the same ddraw.dll and the same data, the game feels right with GrayFace's MM6patch.dll and wrong with MM6 DX9's
+  patch - even after his timing, movement rounding, mouse look, turn speeds and jump were ported from his source. So
+  now his own DLL runs the game: MM6DX9.dll loads his MM6patch.dll first (his patch is GPL-2.0-or-later, Sergey
+  Rozhenko, source at github.com/GrayFace/Misc - credit and licence in source\patch\LICENSE-GrayFace.txt) and adds on
+  top only what his does not have and that touches none of his places: the controller's analog movement (any
+  direction, any speed) and the right-stick look. Everything else - timing, moving, turning, mouse look, his keys
+  (quick save, inventory, F2...), his fixes, MM6.ini - is his, exactly as with his patch alone. MM6 DX9's ddraw.dll
+  (the renderer, RTX, menus, title, HUD, controller) works with it as it does with his patch.
+- Needs his MM6patch.dll: the copy kept from before (MM6patch.dll.grayface) is put back next to MM6.exe at each start.
+- MM6_DX9.ini [General] GrayFaceEngine = 0: MM6 DX9's own patch alone, as in 9.70. Settings > Game patch still swaps
+  to his patch with nothing of MM6 DX9's on top.
+
 ==== v9.70 - MM6's timing exactly as under GrayFace's patch ====
 - GrayFace's patch never touches MM6's clock or its frame timer: MM6 times its frames as it always did, and his patch
   only multiplies a frame's time at 0x420EFF for double speed and turn-based speed (his DoubleSpeedHook - ported).

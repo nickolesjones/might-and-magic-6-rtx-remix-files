@@ -480,7 +480,7 @@ void Hooks_Install() {
     PatchImport(exe, "GDI32.dll", "SetDIBitsToDevice", (void*)Hk_SetDIBitsToDevice);
 }
 
-extern "C" __attribute__((used)) const char g_marker[] = "MM6DX9-WRAPPER v9.70";
+extern "C" __attribute__((used)) const char g_marker[] = "MM6DX9-WRAPPER v9.71";
 
 // MM6 reads its "-nomovie" flag (skip 3DO, JVC and intro videos) at 0x4A6B1F: mov eax,[0x6A5F64].
 // Only touch it if this is exactly that exe.
@@ -563,6 +563,25 @@ static void EnsureOwnPatch(HINSTANCE inst) {
     }
     if (wantsGf) { DWORD old; if (VirtualProtect(nm, 13, PAGE_READWRITE, &old)) { memcpy(nm, "MM6DX9.dll\0\0", 13); VirtualProtect(nm, 13, old, &old); } }
     const char* gfWhat = "";
+    // 9.71: GrayFace's engine (MM6_DX9.ini [General] GrayFaceEngine, 1): his MM6patch.dll kept / put back next to MM6.exe -
+    //  MM6DX9.dll loads it first and lets it run the game (see the patch). Not moved aside then.
+    bool engine = GetPrivateProfileIntA("General", "GrayFaceEngine", 1, (dir + "MM6_DX9.ini").c_str()) != 0;
+    if (engine) {
+        auto isOurs = [](const std::string& f) { bool o = false; HANDLE h = CreateFileA(f.c_str(), GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+            if (h != INVALID_HANDLE_VALUE) { DWORD sz = GetFileSize(h, NULL), got = 0; if (sz && sz < (64u << 20)) { std::vector<char> b(sz); if (ReadFile(h, b.data(), sz, &got, NULL) && got == sz) { static const char m[] = "MM6DX9-OWNPATCH"; o = std::search(b.begin(), b.end(), m, m + sizeof m - 1) != b.end(); } } CloseHandle(h); }
+            return o; };
+        std::string keep = gf + ".grayface";
+        bool have = GetFileAttributesA(gf.c_str()) != INVALID_FILE_ATTRIBUTES && !isOurs(gf);
+        if (!have && GetFileAttributesA(keep.c_str()) != INVALID_FILE_ATTRIBUTES && !isOurs(keep)) {
+            SetFileAttributesA(gf.c_str(), FILE_ATTRIBUTE_NORMAL); DeleteFileA(gf.c_str());
+            have = CopyFileA(keep.c_str(), gf.c_str(), FALSE) != 0;
+        }
+        if (have) {
+            static char note2[300];
+            snprintf(note2, sizeof note2, "MM6DX9.dll %s; MM6.exe loads it; GrayFace's MM6patch.dll runs the game under it (GrayFaceEngine)", wrote ? "written next to MM6.exe" : "in place");
+            g_ownPatchNote = note2; return;
+        }
+    }
     if (GetFileAttributesA(gf.c_str()) != INVALID_FILE_ATTRIBUTES) {
         bool ours = false; HANDLE h = CreateFileA(gf.c_str(), GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
         if (h != INVALID_HANDLE_VALUE) { DWORD sz = GetFileSize(h, NULL), got = 0; if (sz && sz < (64u << 20)) { std::vector<char> b(sz); if (ReadFile(h, b.data(), sz, &got, NULL) && got == sz) { static const char m[] = "MM6DX9-OWNPATCH"; ours = std::search(b.begin(), b.end(), m, m + sizeof m - 1) != b.end(); } } CloseHandle(h); }
