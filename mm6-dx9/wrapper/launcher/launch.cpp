@@ -1118,6 +1118,10 @@ static void SyncIniFiles(const std::string& dir, bool companion) {
         if (rt.find("rtx.numFramesToKeepBLAS = 4") != std::string::npos) setLine("rtx.numFramesToKeepBLAS", "1");
         addIfMissing("rtx.di.maxHistoryLength", "8");
         addIfMissing("rtx.isReflexEnabled", "True");
+        // 9.68: at most one picture queued ahead (DXVK's d3d9.maxFrameLatency, 3 by default): with the card the limit
+        //  (~55 ms a picture under path tracing) up to three finished pictures waited in line - each mouse move showed
+        //  ~110 ms late on top. Only written when the line is not there (your own value stays; not a quality setting).
+        addIfMissing("d3d9.maxFrameLatency", "1");
         addIfMissing("rtx.dlfg.enable", "True");
         // 7.22: the shader-pack look (bright sunlit scenes, a soft glow round the light, rich colour): RTX Remix's bloom
         //  and its local tonemapping (bright skies and dark shade both keep their detail), the colours a little richer.

@@ -1,4 +1,4 @@
-MM6 DX9 v9.67 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v9.68 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -5380,6 +5380,16 @@ BUILDING FROM SOURCE
     src/forward.cpp    pass-through of ddraw.dll's internal exports
     lua/MM6DX9Bridge.lua  MMExtension script for the Graphics tab
     launcher/       launch.exe (embeds bin/ddraw.dll and the bridge script)
+==== v9.68 - looking around: the view goes where the mouse is, at once ====
+- Your perf log: under RTX Remix ~18 pictures a second (~55 ms each, ~42 ms of it Remix's path tracing), and MM6's
+  frame waits for each picture. The view was drawn at MM6's facing, so a mouse move waited for MM6's next frame and
+  then a whole picture, and Remix could hold up to three finished pictures in line: the view jumped after the hand in
+  steps, like turning with keys. Now:
+  - every picture is drawn at the facing the mouse / right stick has reached at that moment (every raw mouse count
+    received so far), not MM6's last frame's; the eye turns with it. [Display] LookAhead = 0: the old way.
+  - launch.exe adds d3d9.maxFrameLatency = 1 to rtx.conf when the line is not there: at most one picture in line,
+    not three (~110 ms less delay when the card is the limit). Not a quality setting; your own value is kept.
+
 ==== v9.67 - GrayFace's timer fix, ported from his source code ====
 - Map timers (refills, wells, daily and weekly events): visiting a map before a timer's period was over started its
   countdown again from zero, and coming back to a map late in the game let wells be used a huge number of times.

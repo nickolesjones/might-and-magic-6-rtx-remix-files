@@ -8672,9 +8672,15 @@ static bool DrawImpl(IDirect3DDevice9* d, int vx, int vy, int vw, int vh, int fw
         //  it: there the view and the walking always agree; here the view ran up to a whole frame ahead of the direction
         //  the party was walking (at 13 - 28 frames a second a large turn), so turning while walking or strafing felt
         //  like looking one way and being pushed another. [Display] LookAhead = 1: the 9.40 way.
-        static int lookAhead = -1; if (lookAhead < 0) lookAhead = GetPrivateProfileIntA("Display", "LookAhead", 0, (ExeDirPath() + "MM6_DX9.ini").c_str()) ? 1 : 0;
+        // 9.68: the view is where the mouse / stick is at the moment the picture is drawn (a modern game's way: the camera
+        //  never waits for the simulation). Under RTX Remix a picture takes ~55 ms and MM6's frame waits for it: drawn at
+        //  MM6's facing, a mouse move waited for MM6's next frame and then a whole picture - the view trailed the hand by
+        //  up to two pictures (~110 ms), the "lag". Now every raw mouse count already received is in the picture (MM6's
+        //  facing plus what is still to be handed to it - Look_Fine), the walking follows on MM6's next frame as in any
+        //  game. [Display] LookAhead = 0: 9.57's way (MM6's facing only).
+        static int lookAhead = -1; if (lookAhead < 0) lookAhead = GetPrivateProfileIntA("Display", "LookAhead", 1, (ExeDirPath() + "MM6_DX9.ini").c_str()) ? 1 : 0;
         if (!lookAhead) { /* MM6's own facing, as read above */ }
-        else if (GetTickCount() - g_mlStamp < 250 && Look_Fine(lfD, lfL)) { yaw = lfD * 3.14159265f / 1024; pitch = lfL * 3.14159265f / 1024; }   // (9.40: MM6's facing with what is still to come)
+        else if (Look_Fine(lfD, lfL)) { yaw = lfD * 3.14159265f / 1024; pitch = lfL * 3.14159265f / 1024; }   // (9.40: MM6's facing with what is still to come)
         else if (lookAhead && GetTickCount() - g_mlStamp < 250) {
             float yu = (float)Rd<int32_t>(mm::PARTY_DIR), pu = (float)Rd<int32_t>(mm::PARTY_LOOK), yf = g_mlYawF, pf = g_mlPitchF;
             float dy = yf - yu; while (dy > 1024) dy -= 2048; while (dy < -1024) dy += 2048;
@@ -8683,6 +8689,10 @@ static bool DrawImpl(IDirect3DDevice9* d, int vx, int vy, int vw, int vh, int fw
         }
     }
     pitch = std::max(-1.45f, std::min(1.45f, pitch));   // (9.39: up to 83 degrees up / down)
+    if (!eyeCam) {   // (9.68: the eye's step back along the view drawn, not MM6's facing - it turns with the view)
+        float back = (float)Rd<int32_t>(0x908C84); if (back < 0 || back > 400) back = 0;
+        ex = px - cosf(yaw) * back; ey = py - sinf(yaw) * back;
+    }
     // 4.82: RTX Remix's picture - looking around eased a little (MM6 turns the view in steps of its game ticks; the
     // path-traced world followed every step as a jerk): the drawn view follows MM6's in about 1 / 30 s, a big jump
     // (a teleport, a map change, a fast 90 degree turn key) at once. [Display] LookSmoothing = 0 ... 100 ms (0 = off).
