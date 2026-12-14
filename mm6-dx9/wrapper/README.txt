@@ -1,4 +1,4 @@
-MM6 DX9 v9.71 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v9.72 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -5380,6 +5380,15 @@ BUILDING FROM SOURCE
     src/forward.cpp    pass-through of ddraw.dll's internal exports
     lua/MM6DX9Bridge.lua  MMExtension script for the Graphics tab
     launcher/       launch.exe (embeds bin/ddraw.dll and the bridge script)
+==== v9.72 - GrayFace's engine with all of MM6 DX9 on top ====
+- 9.71 ran GrayFace's MM6patch.dll with only the analog controller added. Now everything of MM6 DX9's patch that he
+  does not have goes on top of his engine as well: moved keys (MM6.ini [Controls] - your WASD), ExeMods, MMExtension's
+  map-script call, the controller's analog movement and right-stick look, more memory (low-fragmentation heaps, kept
+  in RAM), chests filled down the columns, sprite frames' own times, house animations kept on topics. What he has
+  too - timing, moving, turning, mouse look, his fixes, his keys, right button as Esc - stays his, so the feel is his.
+- Settings > Game patch now has three ways: GrayFace's engine + MM6 DX9 (default), MM6 DX9's own alone, GrayFace's
+  alone. Each restarts the game.
+
 ==== v9.71 - GrayFace's engine runs the game, MM6 DX9 on top ====
 - With the same ddraw.dll and the same data, the game feels right with GrayFace's MM6patch.dll and wrong with MM6 DX9's
   patch - even after his timing, movement rounding, mouse look, turn speeds and jump were ported from his source. So

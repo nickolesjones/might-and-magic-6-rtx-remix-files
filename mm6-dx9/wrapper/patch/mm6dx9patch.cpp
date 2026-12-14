@@ -21,7 +21,7 @@
 #include <cctype>
 #include <cmath>
 
-#define PATCH_VERSION 971                                         // (9.30: told in the log and to ddraw.dll - an old copy shows up)
+#define PATCH_VERSION 972                                         // (9.30: told in the log and to ddraw.dll - an old copy shows up)
 static const char* MARK = "MM6DX9-OWNPATCH 1";   // (9.00: music, archives, strafing)   // (launch.exe tells this DLL from GrayFace's by this text)
 
 static std::string Dir() {
@@ -497,6 +497,7 @@ static int HookKeys() {
     for (int i = 0; i < 256; i++) physN[i] = 0;
     for (int p = 1; p < 256; p++) { int c = cmdOf[p]; if (physN[c] < 4) physList[c][physN[c]++] = (uint8_t)p; }
     exitRmb = Ini("ExitDialogsWithRightButton", 0); keepMsg = Ini("DontSkipSimpleMessage", 1); freeTab = Ini("FreeTabInInventory", 1);
+    if (g_hybrid) exitRmb = keepMsg = freeTab = 0;   // (9.72: GrayFace's engine does these itself)
     if (IsBadReadPtr((void*)0x4B916C, 4) || IsBadReadPtr((void*)0x4B918C, 4)) return -1;
     if (!SetIat(0x4B918C, (void*)Hk_Disp, (void**)&realDisp)) return -1;   // (9.49: always - the right button and messages too)
     if (!n) return 0;
@@ -2359,85 +2360,87 @@ BOOL WINAPI DllMain(HINSTANCE, DWORD why, LPVOID) {
         AddVectoredExceptionHandler(1, CrashVeh);                      // (8.94)
         if (LoadGrayFaceEngine()) {                                     // (9.71)
             g_hybrid = true;
-            Log("engine: GrayFace's MM6patch.dll runs the game (GrayFaceEngine) - his timing, movement, mouse look, keys and fixes, as with his patch alone; MM6 DX9 adds the controller's analog movement and look");
-            InitializeCriticalSection(&spCs);
-            lookHooked = HookLook(); Log(lookHooked ? "controller look: into MM6's facing on MM6's thread" : "controller look: MM6's movement calls not as expected");
-            Log("controller: analog movement - %d of 2 places", FixAnalogMove());
-            return TRUE;
+            Log("engine: GrayFace's MM6patch.dll runs the game (GrayFaceEngine) - his timing, movement, turning, mouse look, keys and fixes; MM6 DX9's own additions go on top where they touch none of his");
         }
-        Log(FixCurrentDirectory() ? "the current folder is the game's (KeepCurrentDirectory = 0)" : "the current folder left as it was (KeepCurrentDirectory)");
-        Log(FixNoCD() ? "no CD needed - Anims\\Anims2.vid is in the game's folder (NoCD)" : "CD check as MM6 has it (NoCD = 0, or no Anims\\Anims2.vid)");
-        Log(FixDataFiles() ? "DataFiles\\ files are used before icons.lod's (DataFiles)" : "DataFiles off (DataFiles = 0, or MM6's loader not as expected)");
-        Log(HookCursors() ? "cursors: Data\\MouseCursorArrow.cur / MouseCursorTarget.cur used" : "cursors: MM6's own (no Data\\MouseCursor*.cur)");
+        // 9.72: on GrayFace's engine, everything of MM6 DX9's that he has too (his timing and moving, his fixes - MM6 DX9's
+        //  were rebuilt from his read-me) is left to him; what only MM6 DX9 has goes on top: moved keys (MM6.ini [Controls]),
+        //  ExeMods, MMExtension's map-script call, the controller's analog movement and look, the extra memory, chests
+        //  filled down the columns, sprite frames' own times, house animations kept, the timers / hook fixes he has not.
+        const bool own = !g_hybrid;
+        if (own) Log(FixCurrentDirectory() ? "the current folder is the game's (KeepCurrentDirectory = 0)" : "the current folder left as it was (KeepCurrentDirectory)");
+        if (own) Log(FixNoCD() ? "no CD needed - Anims\\Anims2.vid is in the game's folder (NoCD)" : "CD check as MM6 has it (NoCD = 0, or no Anims\\Anims2.vid)");
+        if (own) Log(FixDataFiles() ? "DataFiles\\ files are used before icons.lod's (DataFiles)" : "DataFiles off (DataFiles = 0, or MM6's loader not as expected)");
+        if (own) Log(HookCursors() ? "cursors: Data\\MouseCursorArrow.cur / MouseCursorTarget.cur used" : "cursors: MM6's own (no Data\\MouseCursor*.cur)");
         Log(FixChestVertical() ? "items go into chests down the columns (PlaceChestItemsVertically)" : "items go into chests along the rows, as MM6 has it");
-        Log(FixPostponeIntro() ? "the intro movie is shown on New Game (NoIntro + PostponeIntro)" : "intro movie: not moved to New Game (NoIntro = 0 or PostponeIntro = 0)");
+        if (own) Log(FixPostponeIntro() ? "the intro movie is shown on New Game (NoIntro + PostponeIntro)" : "intro movie: not moved to New Game (NoIntro = 0 or PostponeIntro = 0)");
         Log(FixSFT() ? "fix: sprite animation frames each get their own time (FixSFT)" : "sprite animation timing as MM6 has it");
         Log(FixHouseAnimationRestart() ? "fix: a house's animation keeps playing when a topic is clicked (FixHouseAnimationRestart)" : "house animations restart on topics, as MM6 has it");
-        Log("fix: a black potion already drunk is not used up - %d of 7 (FixBlackPotion)", FixBlackPotion());
+        if (own) Log("fix: a black potion already drunk is not used up - %d of 7 (FixBlackPotion)", FixBlackPotion());
         Log("controller: analog movement in any direction at any speed - %d of 2 places (outdoors, indoors)", FixAnalogMove());
-        Log(FixCheckFreeSpace() ? "saving checks the free disk space first (CheckFreeSpace)" : "saving without a disk space check (CheckFreeSpace = 0, or not as expected)");
+        if (own) Log(FixCheckFreeSpace() ? "saving checks the free disk space first (CheckFreeSpace)" : "saving without a disk space check (CheckFreeSpace = 0, or not as expected)");
         Log(HookEvtRunner() ? "MM6's map-script runner (0x43C7C0): a proper call in place for MMExtension" : "MM6's map-script runner (0x43C7C0) not as expected - left alone");
         InitializeCriticalSection(&spCs);
-        if (Ini("GrayFaceTiming", 1)) {
+        if (!own) {}
+        else if (Ini("GrayFaceTiming", 1)) {
             Log(HookSpeedLikeGrayFace() ? "timing: as under GrayFace's patch - MM6's own clock and frame timer, his double speed / turn-based speed hook (GrayFaceTiming)" : "timing: MM6's own; the frame timer not as expected - no double speed");
         } else {
             Log(HookTimers() ? "MM6's clock taken - precise to the microsecond instead of 15.6 ms steps (double speed on F2 possible)" : "MM6's clock imports not as expected - no double speed");
             Log(HookFrameTimer() ? "smooth motion: MM6's frame timer gives each frame its exact time (SmoothMotion)" : "smooth motion: MM6's frame timer left as it is (SmoothMotion = 0, or not as expected)");
         }
-        TurnSpeedApply(); Log("turning speed: %d %% (double speed %d %%) - TurnSpeedNormal / TurnSpeedDouble", Ini("TurnSpeedNormal", 100), Ini("TurnSpeedDouble", 120));
-        Log(HookMusic() ? "music: from files (Music\\N.mp3 / Sounds\\N.mp3) instead of the CD" : "music: the CD calls left as MM6 has them");
-        Log(HookArchives() ? "archives: Data\\*.<archive>.lod looked in first (mods, map fixes)" : "archives: MM6's archive lookup not as expected - extra archives not used");
-        Log(FixWaterWalk() ? "fix: Water Walk takes its spell point every 20 minutes (FixWaterWalkManaDrain)" : "fix: Water Walk drain left as MM6 has it");
-        Log(FixBuffs() ? "fix: a stronger buff replaces a weaker, longer one (FixStrongerBuffs)" : "fix: buffs left as MM6 has them");
-        Log(FixScholar() ? "fix: a Scholar in the party gives +5 %% experience (FixScholar)" : "fix: Scholar left as MM6 has it");
-        Log(FixMonsterSpells() ? "fix: monsters' spells do their own kind of damage, not always Fire (FixMonsterSpells)" : "fix: monster spell damage left as MM6 has it");
-        { int c = FixConditionSpells(); Log("fix: condition cures reach back 1 hour / 1 day per skill point at Expert / Master - %d of 6 spells (FixConditionSpells)", c); }
-        Log(FixTownPortal() ? "fix: Town Portal takes the turn only when a town is picked, no extra save (FixTownPortal)" : "fix: Town Portal left as MM6 has it");
-        Log(FixAOEParalyzed() ? "fix: area spells hurt paralyzed monsters (FixAOEParalyzed)" : "fix: area spells left as MM6 has them");
-        Log(FixRecoveryEnchant() ? "fix: the \"of Recovery\" enchantment shortens recovery (FixRecoveryEnchant, IncreaseRecoveryRateStrength)" : "fix: \"of Recovery\" left as MM6 has it");
-        Log(FixInactiveAttack() ? "fix: a recovering character can't attack - the next ready one does (FixInactivePlayersActing)" : "fix: attack key left as MM6 has it");
-        Log(FixScrolls() ? "fix: a recovering character can't read scrolls (FixInfiniteScrolls)" : "fix: scrolls left as MM6 has them");
-        Log(FixQuickSpell() ? "fix: the Quick Spell key checks the spell's own school (FixQuickSpellCost)" : "fix: Quick Spell check left as MM6 has it");
-        Log(FixParalyze() ? "fix: monsters' Paralyze works on the party (FixParalyze)" : "fix: monsters' Paralyze left as MM6 has it");
-        Log(FixFingerOfDeath() ? "fix: Finger of Death kills give experience (FixFingerOfDeath)" : "fix: Finger of Death left as MM6 has it");
-        Log(FixEnchantResist() ? "fix: weapon enchantments' fire / cold / electricity / poison damage meets monsters' resistances (FixEnchantResist)" : "fix: weapon enchantment damage left as MM6 has it");
-        Log(FixEvtNoPlayer() ? "fix: with no one ready, an event uses one character throughout (FixEvtNoPlayer)" : "fix: events with no one ready left as MM6 has them");
-        Log(FixChestNoPlayer() ? "fix: chests open with no one ready (FixChestNoPlayer)" : "fix: chests left as MM6 has them");
-        Log(FixHitSwitch() ? "fix: a hit with no recovery doesn't move the selection (FixHitSwitch)" : "fix: hit selection left as MM6 has it");
-        Log(FixSmackVolume() ? "fix: videos play at the Sound volume (FixSmackVolume)" : "fix: video volume left as MM6 has it (or smackw32.dll not loaded yet)");
-        Log(FixTownPortalPause() ? "fix: the game is paused while the Town Portal list is open (FixTownPortalPause)" : "fix: Town Portal pause left as MM6 has it");
-        Log(FixDualWield() ? "fix: a second-hand weapon doesn't add its recovery again (FixDualWeaponsRecovery)" : "fix: dual wielding left as MM6 has it");
-        Log(FixWeaponNPCDelay() ? "fix: Armsmaster / Weaponsmaster speed up attacks (FixWeaponNPCDelay)" : "fix: weapon NPCs and attack delay left as MM6 has them");
-        Log(FixStarburst() ? "fix: Starburst / Meteor Shower don't target monsters beyond arrow range (FixStarburst)" : "fix: Starburst / Meteor Shower left as MM6 has them");
-        Log(FixMovieSkip() ? "fix: Esc skips the ending movies and the first intro (FixMovieSkip)" : "fix: movie skipping left as MM6 has it");
-        Log(FixShopNoPlayer() ? "fix: shop item screens need a selected character (FixShopNoPlayer)" : "fix: shop item screens left as MM6 has them");
-        Log(FixBuffTimeText() ? "fix: durations with days leave seconds out (FixBuffTimeText)" : "fix: duration text left as MM6 has it");
-        Log(FixEnchantItemPause() ? "fix: the game pauses on the item spell screen (FixEnchantItemPause)" : "fix: item spell screen left as MM6 has it");
-        Log(FixRestWaitRecovery() ? "fix: waiting on the Rest screen lets characters recover (FixRestWaitRecovery)" : "fix: Rest screen waiting left as MM6 has it");
-        Log(FixTurnBasedTime() ? "fix: a turn-based round moves the clock as far as its recovery takes in real time (FixTurnBasedTime)" : "fix: turn-based time left as MM6 has it");
-        if (!FixSpellCosts()) Log("fix: spell costs left as MM6.exe has them");
+        if (own) TurnSpeedApply(); Log("turning speed: %d %% (double speed %d %%) - TurnSpeedNormal / TurnSpeedDouble", Ini("TurnSpeedNormal", 100), Ini("TurnSpeedDouble", 120));
+        if (own) Log(HookMusic() ? "music: from files (Music\\N.mp3 / Sounds\\N.mp3) instead of the CD" : "music: the CD calls left as MM6 has them");
+        if (own) Log(HookArchives() ? "archives: Data\\*.<archive>.lod looked in first (mods, map fixes)" : "archives: MM6's archive lookup not as expected - extra archives not used");
+        if (own) Log(FixWaterWalk() ? "fix: Water Walk takes its spell point every 20 minutes (FixWaterWalkManaDrain)" : "fix: Water Walk drain left as MM6 has it");
+        if (own) Log(FixBuffs() ? "fix: a stronger buff replaces a weaker, longer one (FixStrongerBuffs)" : "fix: buffs left as MM6 has them");
+        if (own) Log(FixScholar() ? "fix: a Scholar in the party gives +5 %% experience (FixScholar)" : "fix: Scholar left as MM6 has it");
+        if (own) Log(FixMonsterSpells() ? "fix: monsters' spells do their own kind of damage, not always Fire (FixMonsterSpells)" : "fix: monster spell damage left as MM6 has it");
+        if (own) { int c = FixConditionSpells(); Log("fix: condition cures reach back 1 hour / 1 day per skill point at Expert / Master - %d of 6 spells (FixConditionSpells)", c); }
+        if (own) Log(FixTownPortal() ? "fix: Town Portal takes the turn only when a town is picked, no extra save (FixTownPortal)" : "fix: Town Portal left as MM6 has it");
+        if (own) Log(FixAOEParalyzed() ? "fix: area spells hurt paralyzed monsters (FixAOEParalyzed)" : "fix: area spells left as MM6 has them");
+        if (own) Log(FixRecoveryEnchant() ? "fix: the \"of Recovery\" enchantment shortens recovery (FixRecoveryEnchant, IncreaseRecoveryRateStrength)" : "fix: \"of Recovery\" left as MM6 has it");
+        if (own) Log(FixInactiveAttack() ? "fix: a recovering character can't attack - the next ready one does (FixInactivePlayersActing)" : "fix: attack key left as MM6 has it");
+        if (own) Log(FixScrolls() ? "fix: a recovering character can't read scrolls (FixInfiniteScrolls)" : "fix: scrolls left as MM6 has them");
+        if (own) Log(FixQuickSpell() ? "fix: the Quick Spell key checks the spell's own school (FixQuickSpellCost)" : "fix: Quick Spell check left as MM6 has it");
+        if (own) Log(FixParalyze() ? "fix: monsters' Paralyze works on the party (FixParalyze)" : "fix: monsters' Paralyze left as MM6 has it");
+        if (own) Log(FixFingerOfDeath() ? "fix: Finger of Death kills give experience (FixFingerOfDeath)" : "fix: Finger of Death left as MM6 has it");
+        if (own) Log(FixEnchantResist() ? "fix: weapon enchantments' fire / cold / electricity / poison damage meets monsters' resistances (FixEnchantResist)" : "fix: weapon enchantment damage left as MM6 has it");
+        if (own) Log(FixEvtNoPlayer() ? "fix: with no one ready, an event uses one character throughout (FixEvtNoPlayer)" : "fix: events with no one ready left as MM6 has them");
+        if (own) Log(FixChestNoPlayer() ? "fix: chests open with no one ready (FixChestNoPlayer)" : "fix: chests left as MM6 has them");
+        if (own) Log(FixHitSwitch() ? "fix: a hit with no recovery doesn't move the selection (FixHitSwitch)" : "fix: hit selection left as MM6 has it");
+        if (own) Log(FixSmackVolume() ? "fix: videos play at the Sound volume (FixSmackVolume)" : "fix: video volume left as MM6 has it (or smackw32.dll not loaded yet)");
+        if (own) Log(FixTownPortalPause() ? "fix: the game is paused while the Town Portal list is open (FixTownPortalPause)" : "fix: Town Portal pause left as MM6 has it");
+        if (own) Log(FixDualWield() ? "fix: a second-hand weapon doesn't add its recovery again (FixDualWeaponsRecovery)" : "fix: dual wielding left as MM6 has it");
+        if (own) Log(FixWeaponNPCDelay() ? "fix: Armsmaster / Weaponsmaster speed up attacks (FixWeaponNPCDelay)" : "fix: weapon NPCs and attack delay left as MM6 has them");
+        if (own) Log(FixStarburst() ? "fix: Starburst / Meteor Shower don't target monsters beyond arrow range (FixStarburst)" : "fix: Starburst / Meteor Shower left as MM6 has them");
+        if (own) Log(FixMovieSkip() ? "fix: Esc skips the ending movies and the first intro (FixMovieSkip)" : "fix: movie skipping left as MM6 has it");
+        if (own) Log(FixShopNoPlayer() ? "fix: shop item screens need a selected character (FixShopNoPlayer)" : "fix: shop item screens left as MM6 has them");
+        if (own) Log(FixBuffTimeText() ? "fix: durations with days leave seconds out (FixBuffTimeText)" : "fix: duration text left as MM6 has it");
+        if (own) Log(FixEnchantItemPause() ? "fix: the game pauses on the item spell screen (FixEnchantItemPause)" : "fix: item spell screen left as MM6 has it");
+        if (own) Log(FixRestWaitRecovery() ? "fix: waiting on the Rest screen lets characters recover (FixRestWaitRecovery)" : "fix: Rest screen waiting left as MM6 has it");
+        if (own) Log(FixTurnBasedTime() ? "fix: a turn-based round moves the clock as far as its recovery takes in real time (FixTurnBasedTime)" : "fix: turn-based time left as MM6 has it");
+        if (own) if (!FixSpellCosts()) Log("fix: spell costs left as MM6.exe has them");
         { int k = HookKeys(); Log(k > 0 ? "keys: %d moved key(s) from MM6.ini [Controls] in use (movement, controller buttons)" : k == 0 ? "keys: MM6's own keys (no moved keys in MM6.ini [Controls])" : "keys: MM6's key imports not as expected - moved keys not used", k); }
         Log("right button as Esc in houses / talks / entrances / messages: %s (ExitDialogsWithRightButton); simple messages closed only by Esc, Enter, Space or a click: %s (DontSkipSimpleMessage)", exitRmb > 0 ? "on" : "off", keepMsg > 0 ? "on" : "off");
-        { int mb = MorePoolMemory(); if (mb > 0) Log("memory: MM6's memory block %d MB instead of 25 MB (MemoryPoolMB)", mb); else Log(mb == 0 ? "memory: MM6's own 25 MB block (MemoryPoolMB)" : "memory: MM6's memory block not as expected (or no room) - left at 25 MB"); }
+        if (own) { int mb = MorePoolMemory(); if (mb > 0) Log("memory: MM6's memory block %d MB instead of 25 MB (MemoryPoolMB)", mb); else Log(mb == 0 ? "memory: MM6's own 25 MB block (MemoryPoolMB)" : "memory: MM6's memory block not as expected (or no room) - left at 25 MB"); }
         MoreMemoryHacks();
         lookHooked = HookLook(); Log(lookHooked ? "mouse / controller look: put into MM6's facing on MM6's own thread, right before its movement (nothing lost)" : "mouse / controller look: MM6's movement calls not as expected - written from outside as before");
-        { int r = FixAlwaysRun(); Log(r == 1 ? "running: the party runs, Shift walks (AlwaysRun%s)" : r == 0 ? "running: the party walks, Shift runs (AlwaysRun = 0)%s" : "running: MM6's running code not as expected - left alone%s", Ini("CapsLockToggleRun", 0) ? "; Caps Lock turns it around (CapsLockToggleRun)" : ""); }
-        Log(FixBlasterRecovery() ? "fix: bows and blasters keep a least recovery of %d (BlasterRecovery)" : "fix: bow / blaster recovery left as MM6 has it", Ini("BlasterRecovery", 5));
-        Log("turn-based: monsters' turn x%d, party's x%d (TurnBasedSpeed / TurnBasedPartySpeed; needs SmoothMotion)", Ini("TurnBasedSpeed", 1), Ini("TurnBasedPartySpeed", 1));
-        Log(FixReputationNumber() ? "the stats screen shows reputation with its number (ReputationNumber)" : "reputation shown as MM6 has it");
-        Log("wands: %d of 3 places - an empty wand breaks and stays (KeepEmptyWands)", FixKeepEmptyWands());
-        Log(FixConditionPriorities() ? "fix: the faces show the most severe condition (FixConditionPriorities)" : "faces show conditions in MM6's order");
-        Log(FixNoDeathMovie() ? "death movie left out (NoDeathMovie)" : "death movie as MM6 has it (NoDeathMovie = 0)");
-        { int n = FixNoIntro(); Log("intro: %s%s", n & 1 ? "the intro movie left out (NoIntro)" : "the intro movie plays (NoIntro = 0)", n & 2 ? ", the logos too (NoIntroLogos)" : ""); }
-        Log(FixWinScreenDelay() ? "the winning screen takes input after %d ms (WinScreenDelay; MM6: 5000)" : "winning screen delay as MM6 has it", Ini("WinScreenDelay", 500));
-        Log(FixNoPlayerSwap() ? "fix: Ctrl + click no longer swaps characters (NoPlayerSwap)" : "Ctrl + click swaps characters as MM6 has it");
-        { int n = FixTimers(); Log(n == 4 ? "fix: GrayFace's timer fix - map refills, wells and daily events keep their countdown across visits, kept in the save (FixTimers)" : "fix: map timers left as MM6 has them (FixTimers = 0, or not as expected - %d of 4)", n); }
-        { int t = 0, n = FixGrayFaceHooks(&t); Log("fix: %d of %d of GrayFace's hook fixes (facet bounds, facets without vertexes, door toggle, map change and exit crashes, global.txt / intro.str bounds, blasters and spells hitting rats, shops buying blasters, travel gold, flying travel dialog, Lloyd / Town Portal autosaves, Hive quick save, Charm at Master, buying with no one active, monsters walking into lava, tiny sprite crash, Prismatic Light beam)", n, t); }
-        { int n = FixGrayFaceSmall(); Log("fix: %d of 26 of GrayFace's small MM6.exe fixes (snow and strafing, dungeon view distance, TFT animation, right button and time, indoor overflow crash, games.lod search, red broken items, evt skills, txt bounds, map cleared twice, leak, unskippable movies, scroll targets, Town Portal autosave, smooth turning default)", n); }
-        { int n = FixMovement(); Log(n ? "fix: GrayFace's movement rounding fix - the party, monsters and flying objects keep what is below a unit from frame to frame, the jump lowered to match (FixMovement, %d of 38 places)" : "fix: movement rounding left as MM6 has it (FixMovement = 0, or not as expected)", n); }
-        Log(FixPlaceItemsVertically() ? "items go into the backpack down the columns (PlaceItemsVertically)" : "items go into the backpack along the rows, as MM6 has it");
-        Log(FixSmoothTurn() ? "turning: smooth (keys, controller, mouse look - SmoothTurn)" : "turning: MM6's own turn steps (SmoothTurn = 0, or MM6 not as expected)");
-        Log(HookStrafe() ? "strafing: %s; in mouse look %s (AlwaysStrafe / NormalStrafe)" : "strafing: MM6's key handler not as expected - as MM6 has it%s%s", strafeAlways ? "left / right step sideways, Ctrl turns" : "left / right turn, Ctrl steps sideways", strafeAlways || !strafeNormal ? "always sideways" : "as the keys");
+        if (own) { int r = FixAlwaysRun(); Log(r == 1 ? "running: the party runs, Shift walks (AlwaysRun%s)" : r == 0 ? "running: the party walks, Shift runs (AlwaysRun = 0)%s" : "running: MM6's running code not as expected - left alone%s", Ini("CapsLockToggleRun", 0) ? "; Caps Lock turns it around (CapsLockToggleRun)" : ""); }
+        if (own) Log(FixBlasterRecovery() ? "fix: bows and blasters keep a least recovery of %d (BlasterRecovery)" : "fix: bow / blaster recovery left as MM6 has it", Ini("BlasterRecovery", 5));
+        if (own) Log("turn-based: monsters' turn x%d, party's x%d (TurnBasedSpeed / TurnBasedPartySpeed; needs SmoothMotion)", Ini("TurnBasedSpeed", 1), Ini("TurnBasedPartySpeed", 1));
+        if (own) Log(FixReputationNumber() ? "the stats screen shows reputation with its number (ReputationNumber)" : "reputation shown as MM6 has it");
+        if (own) Log("wands: %d of 3 places - an empty wand breaks and stays (KeepEmptyWands)", FixKeepEmptyWands());
+        if (own) Log(FixConditionPriorities() ? "fix: the faces show the most severe condition (FixConditionPriorities)" : "faces show conditions in MM6's order");
+        if (own) Log(FixNoDeathMovie() ? "death movie left out (NoDeathMovie)" : "death movie as MM6 has it (NoDeathMovie = 0)");
+        if (own) { int n = FixNoIntro(); Log("intro: %s%s", n & 1 ? "the intro movie left out (NoIntro)" : "the intro movie plays (NoIntro = 0)", n & 2 ? ", the logos too (NoIntroLogos)" : ""); }
+        if (own) Log(FixWinScreenDelay() ? "the winning screen takes input after %d ms (WinScreenDelay; MM6: 5000)" : "winning screen delay as MM6 has it", Ini("WinScreenDelay", 500));
+        if (own) Log(FixNoPlayerSwap() ? "fix: Ctrl + click no longer swaps characters (NoPlayerSwap)" : "Ctrl + click swaps characters as MM6 has it");
+        if (own) { int n = FixTimers(); Log(n == 4 ? "fix: GrayFace's timer fix - map refills, wells and daily events keep their countdown across visits, kept in the save (FixTimers)" : "fix: map timers left as MM6 has them (FixTimers = 0, or not as expected - %d of 4)", n); }
+        if (own) { int t = 0, n = FixGrayFaceHooks(&t); Log("fix: %d of %d of GrayFace's hook fixes (facet bounds, facets without vertexes, door toggle, map change and exit crashes, global.txt / intro.str bounds, blasters and spells hitting rats, shops buying blasters, travel gold, flying travel dialog, Lloyd / Town Portal autosaves, Hive quick save, Charm at Master, buying with no one active, monsters walking into lava, tiny sprite crash, Prismatic Light beam)", n, t); }
+        if (own) { int n = FixGrayFaceSmall(); Log("fix: %d of 26 of GrayFace's small MM6.exe fixes (snow and strafing, dungeon view distance, TFT animation, right button and time, indoor overflow crash, games.lod search, red broken items, evt skills, txt bounds, map cleared twice, leak, unskippable movies, scroll targets, Town Portal autosave, smooth turning default)", n); }
+        if (own) { int n = FixMovement(); Log(n ? "fix: GrayFace's movement rounding fix - the party, monsters and flying objects keep what is below a unit from frame to frame, the jump lowered to match (FixMovement, %d of 38 places)" : "fix: movement rounding left as MM6 has it (FixMovement = 0, or not as expected)", n); }
+        if (own) Log(FixPlaceItemsVertically() ? "items go into the backpack down the columns (PlaceItemsVertically)" : "items go into the backpack along the rows, as MM6 has it");
+        if (own) Log(FixSmoothTurn() ? "turning: smooth (keys, controller, mouse look - SmoothTurn)" : "turning: MM6's own turn steps (SmoothTurn = 0, or MM6 not as expected)");
+        if (own) Log(HookStrafe() ? "strafing: %s; in mouse look %s (AlwaysStrafe / NormalStrafe)" : "strafing: MM6's key handler not as expected - as MM6 has it%s%s", strafeAlways ? "left / right step sideways, Ctrl turns" : "left / right turn, Ctrl steps sideways", strafeAlways || !strafeNormal ? "always sideways" : "as the keys");
         if (HookAfterLoad()) Log("MM6.exe 1.2 as expected - ExeMods loaded right after this patch");
         else Log("MM6.exe not as expected at 0x4B8DEA - ExeMods not loaded by this patch");
     }
