@@ -1,4 +1,4 @@
-MM6 DX9 v9.62 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v9.63 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -5380,6 +5380,18 @@ BUILDING FROM SOURCE
     src/forward.cpp    pass-through of ddraw.dll's internal exports
     lua/MM6DX9Bridge.lua  MMExtension script for the Graphics tab
     launcher/       launch.exe (embeds bin/ddraw.dll and the bridge script)
+==== v9.63 - GrayFace's movement fix, ported from his source code ====
+- Ported from GrayFace's own MM6 patch source (github.com/GrayFace/Misc, MMPatches/MM6Patch/Hooks.pas - "Fix movement
+  rounding problems"): MM6 moves everything - the party, every monster, every arrow and spell - with multiplies that
+  drop what is below a unit each frame, so the world moved in uneven little jerks. GrayFace keeps that remainder for
+  every mover (the frame's distance and the four steps of the position: the party, 500 monsters, 1000 objects) and
+  rounds three more steps to nearest, and lowers the jump's push to match (it would go higher otherwise). All 38
+  places, as he has them. MM6 DX9's own 9.45 version only covered the party's four position steps - not the distance,
+  not the monsters, not the objects: the peasants, monsters and missiles still jerked, the whole world stuttered.
+  (MM6.ini [Settings] FixMovement = 0: MM6's own.)
+- Licence: this part follows GrayFace's code, which is GPL-2.0-or-later (his licence, with his extra clauses, is in
+  source\patch\LICENSE-GrayFace.txt). Credit: Sergey Rozhenko (GrayFace).
+
 ==== v9.62 - one picture per game frame: the world moves on every picture ====
 - From your two recordings, frame by frame (how far the picture turned from one shown picture to the next): with
   GrayFace's patch every picture showed the world moved on - at 20 pictures a second, 7 - 8 steps each, evenly. With

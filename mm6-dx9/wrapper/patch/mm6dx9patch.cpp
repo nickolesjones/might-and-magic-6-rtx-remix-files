@@ -21,7 +21,7 @@
 #include <cctype>
 #include <cmath>
 
-#define PATCH_VERSION 962                                         // (9.30: told in the log and to ddraw.dll - an old copy shows up)
+#define PATCH_VERSION 963                                         // (9.30: told in the log and to ddraw.dll - an old copy shows up)
 static const char* MARK = "MM6DX9-OWNPATCH 1";   // (9.00: music, archives, strafing)   // (launch.exe tells this DLL from GrayFace's by this text)
 
 static std::string Dir() {
@@ -739,17 +739,53 @@ extern "C" __attribute__((fastcall)) int MM6DX9_MvX(int a, int b) { return MvMul
 extern "C" __attribute__((fastcall)) int MM6DX9_MvY(int a, int b) { return MvMul(a, b, 1); }
 extern "C" __attribute__((fastcall)) int MM6DX9_MvZ(int a, int b) { return MvMul(a, b, 2); }
 extern "C" __attribute__((fastcall)) int MM6DX9_MvZ2(int a, int b) { return MvMul(a, b, 3); }
+// 9.63: FixMovement - ported from GrayFace's MM6 patch (github.com/GrayFace/Misc, MMPatches/MM6Patch/Hooks.pas, "Fix
+//  movement rounding problems"; GPL-2.0-or-later, Copyright (c) Sergey Rozhenko - see LICENSE-GrayFace.txt). MM6 moves
+//  everything - the party, every monster, every flying object - with 16.16 multiplies (0x4453C0) that drop what is below
+//  a unit each frame; so monsters and the party moved in uneven little jerks, more so the shorter the frame. GrayFace
+//  keeps that remainder for each mover - five slots each: the distance of the frame (0x4D51A0 x speed) and the four
+//  steps of the position - for the party, 500 monsters and 1000 objects, and rounds three other products to nearest.
+//  With the rounding fixed a jump goes a little higher, so the jump's push is lowered as he does (x56/64).
+//  This replaces 9.45's own version, which covered only the party's four position steps.
+extern "C" {
+    int32_t* MM6DX9_CurRem = nullptr;
+    int32_t MM6DX9_PlayerRem[5] = {};
+    int32_t MM6DX9_MonsterRem[501][5] = {};
+    int32_t MM6DX9_ObjectRem[1001][5] = {};
+    void MM6DX9_Strafe1(); void MM6DX9_Strafe2(); void MM6DX9_StrafePlayer();
+    void MM6DX9_StrafeMon1(); void MM6DX9_StrafeMon2(); void MM6DX9_StrafeObj1(); void MM6DX9_StrafeObj2(); void MM6DX9_MoveNerf();
+}
+#define GF_REM_TAIL \
+    "  imull %edx\n  addl (%ecx),%eax\n  adcl $0,%edx\n  movw %ax,(%ecx)\n  addl $4,%ecx\n  movl %ecx,_MM6DX9_CurRem\n  shrdl $16,%edx,%eax\n  ret\n"
+#define GF_IDX(name, off, arr, lim) \
+    ".globl _" name "\n_" name ":\n  movl %ecx,%eax\n  movl " off "(%esp),%ecx\n  cmpl $" lim ",%ecx\n  jb 1f\n  movl $" lim ",%ecx\n1:\n" \
+    "  leal (%ecx,%ecx,4),%ecx\n  leal _" arr "(,%ecx,4),%ecx\n" GF_REM_TAIL
+asm(".globl _MM6DX9_Strafe1\n_MM6DX9_Strafe1:\n  movl %ecx,%eax\n  movl _MM6DX9_CurRem,%ecx\n" GF_REM_TAIL
+    ".globl _MM6DX9_StrafePlayer\n_MM6DX9_StrafePlayer:\n  movl %ecx,%eax\n  leal _MM6DX9_PlayerRem,%ecx\n" GF_REM_TAIL
+    ".globl _MM6DX9_Strafe2\n_MM6DX9_Strafe2:\n  movl %ecx,%eax\n  imull %edx\n  addl $0x8000,%eax\n  adcl $0,%edx\n  shrdl $16,%edx,%eax\n  ret\n"
+    GF_IDX("MM6DX9_StrafeMon1", "0x14", "MM6DX9_MonsterRem", "500")
+    GF_IDX("MM6DX9_StrafeMon2", "0x14", "MM6DX9_MonsterRem", "500")
+    GF_IDX("MM6DX9_StrafeObj1", "0x24", "MM6DX9_ObjectRem", "1000")
+    GF_IDX("MM6DX9_StrafeObj2", "0x1C", "MM6DX9_ObjectRem", "1000")
+    ".globl _MM6DX9_MoveNerf\n_MM6DX9_MoveNerf:\n  shll $3,%eax\n  subl %eax,%ecx\n  shll $3,%eax\n  addl %eax,%ecx\n  ret\n");
 static int FixMovement() {
     if (!Ini("FixMovement", 1)) return 0;
-    const uintptr_t sites[2][4] = {{0x4645CC, 0x4645EF, 0x464612, 0x464630}, {0x465F32, 0x465F55, 0x465F78, 0x465F96}};
-    void* fns[4] = {(void*)MM6DX9_MvX, (void*)MM6DX9_MvY, (void*)MM6DX9_MvZ, (void*)MM6DX9_MvZ2};
+    struct H { uintptr_t at; void (*fn)(); };
+    const H calls[] = {
+        {0x460D18, MM6DX9_StrafeMon1}, {0x460D38, MM6DX9_Strafe1}, {0x460D5B, MM6DX9_Strafe1}, {0x460D7E, MM6DX9_Strafe1}, {0x460D9C, MM6DX9_Strafe1},
+        {0x461B82, MM6DX9_StrafeMon2}, {0x461BA2, MM6DX9_Strafe1}, {0x461BC5, MM6DX9_Strafe1}, {0x461BE8, MM6DX9_Strafe1}, {0x461C06, MM6DX9_Strafe1},
+        {0x4626BD, MM6DX9_StrafeObj1}, {0x4626DD, MM6DX9_Strafe1}, {0x462700, MM6DX9_Strafe1}, {0x462723, MM6DX9_Strafe1}, {0x462741, MM6DX9_Strafe1},
+        {0x46314E, MM6DX9_StrafeObj2}, {0x46316E, MM6DX9_Strafe1}, {0x463191, MM6DX9_Strafe1}, {0x4631B4, MM6DX9_Strafe1}, {0x4631D2, MM6DX9_Strafe1},
+        {0x4645AC, MM6DX9_StrafePlayer}, {0x4645CC, MM6DX9_Strafe1}, {0x4645EF, MM6DX9_Strafe1}, {0x464612, MM6DX9_Strafe1}, {0x464630, MM6DX9_Strafe1},
+        {0x465F12, MM6DX9_StrafePlayer}, {0x465F32, MM6DX9_Strafe1}, {0x465F55, MM6DX9_Strafe1}, {0x465F78, MM6DX9_Strafe1}, {0x465F96, MM6DX9_Strafe1},
+        {0x464784, MM6DX9_Strafe2}, {0x46479D, MM6DX9_Strafe2}, {0x4647B6, MM6DX9_Strafe2}, {0x466103, MM6DX9_Strafe2}, {0x46611C, MM6DX9_Strafe2}, {0x466135, MM6DX9_Strafe2}};
+    // all or nothing: every site must still be MM6's own call of 0x4453C0
+    for (const H& h : calls) if (IsBadReadPtr((void*)h.at, 5) || *(uint8_t*)h.at != 0xE8 || *(int32_t*)(h.at + 1) != (int32_t)(0x4453C0 - (h.at + 5))) { Log("FixMovement: MM6.exe not as expected at %08X - left as MM6 has it", (unsigned)h.at); return 0; }
+    const uint8_t jmpWant[5] = {0xC1, 0xE0, 0x06, 0x03, 0xC8};   // shl eax,6 / add ecx,eax (the jump's push)
+    bool nerf = !IsBadReadPtr((void*)0x465AD6, 5) && !memcmp((void*)0x465AD6, jmpWant, 5) && !IsBadReadPtr((void*)0x4643E4, 5) && !memcmp((void*)0x4643E4, jmpWant, 5);
     int n = 0;
-    for (auto& set : sites) {
-        bool ok = true;
-        for (uintptr_t at : set) ok = ok && !IsBadReadPtr((void*)at, 5) && *(uint8_t*)at == 0xE8 && *(int32_t*)(at + 1) == (int32_t)(0x4453C0 - (at + 5));
-        if (!ok) continue;
-        for (int k = 0; k < 4; k++) { int32_t r = (int32_t)((uintptr_t)fns[k] - (set[k] + 5)); if (Patch(set[k] + 1, &r, 4)) n++; }
-    }
+    for (const H& h : calls) { int32_t r = (int32_t)((uintptr_t)h.fn - (h.at + 5)); if (Patch(h.at + 1, &r, 4)) n++; }
+    if (nerf) for (uintptr_t at : {(uintptr_t)0x465AD6, (uintptr_t)0x4643E4}) { uint8_t b[5] = {0xE8}; *(int32_t*)(b + 1) = (int32_t)((uintptr_t)MM6DX9_MoveNerf - (at + 5)); if (Patch(at, b, 5)) n++; }
     return n;
 }
 
@@ -2007,7 +2043,7 @@ BOOL WINAPI DllMain(HINSTANCE, DWORD why, LPVOID) {
         { int n = FixNoIntro(); Log("intro: %s%s", n & 1 ? "the intro movie left out (NoIntro)" : "the intro movie plays (NoIntro = 0)", n & 2 ? ", the logos too (NoIntroLogos)" : ""); }
         Log(FixWinScreenDelay() ? "the winning screen takes input after %d ms (WinScreenDelay; MM6: 5000)" : "winning screen delay as MM6 has it", Ini("WinScreenDelay", 500));
         Log(FixNoPlayerSwap() ? "fix: Ctrl + click no longer swaps characters (NoPlayerSwap)" : "Ctrl + click swaps characters as MM6 has it");
-        { int n = FixMovement(); Log(n ? "fix: the party's movement keeps what is below a unit from frame to frame - no lost or lopsided steps (FixMovement, %d of 8 places)" : "fix: movement rounding left as MM6 has it (FixMovement = 0, or not as expected)", n); }
+        { int n = FixMovement(); Log(n ? "fix: GrayFace's movement rounding fix - the party, monsters and flying objects keep what is below a unit from frame to frame, the jump lowered to match (FixMovement, %d of 38 places)" : "fix: movement rounding left as MM6 has it (FixMovement = 0, or not as expected)", n); }
         Log(FixPlaceItemsVertically() ? "items go into the backpack down the columns (PlaceItemsVertically)" : "items go into the backpack along the rows, as MM6 has it");
         Log(FixSmoothTurn() ? "turning: smooth (keys, controller, mouse look - SmoothTurn)" : "turning: MM6's own turn steps (SmoothTurn = 0, or MM6 not as expected)");
         Log(HookStrafe() ? "strafing: %s; in mouse look %s (AlwaysStrafe / NormalStrafe)" : "strafing: MM6's key handler not as expected - as MM6 has it%s%s", strafeAlways ? "left / right step sideways, Ctrl turns" : "left / right turn, Ctrl steps sideways", strafeAlways || !strafeNormal ? "always sideways" : "as the keys");
