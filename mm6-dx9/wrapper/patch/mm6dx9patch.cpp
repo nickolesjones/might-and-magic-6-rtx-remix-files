@@ -21,7 +21,7 @@
 #include <cctype>
 #include <cmath>
 
-#define PATCH_VERSION 966                                         // (9.30: told in the log and to ddraw.dll - an old copy shows up)
+#define PATCH_VERSION 967                                         // (9.30: told in the log and to ddraw.dll - an old copy shows up)
 static const char* MARK = "MM6DX9-OWNPATCH 1";   // (9.00: music, archives, strafing)   // (launch.exe tells this DLL from GrayFace's by this text)
 
 static std::string Dir() {
@@ -2142,6 +2142,75 @@ static int FixGrayFaceHooks(int* total) {
     }
     return n;
 }
+
+// 9.67: GrayFace's timer fix (MM6Patch Hooks.pas "Fix timers", GPL-2.0-or-later, Sergey Rozhenko - ported). MM6's map
+//  timers (refills, wells, daily events): visiting a map before a timer's period was over started its countdown again,
+//  and coming back late in the game let wells be used a great many times. His fix keeps, per map, when each kind of
+//  periodic timer (yearly, monthly, weekly, daily) last ran - in the map's own saved header (the reserved bytes after
+//  its last visit time, MM6's location data at 0x5F7D74 indoors / 0x689C78 outdoors), so it is in the save game with
+//  no new file - and sets each timer from that; daily timers at a set hour run at that hour; a timer that fell behind
+//  runs once and is set from now, not over and over. MM6.ini FixTimers (1, his name and default).
+#pragma pack(push, 1)
+struct GTimer { int16_t ev, line, ivLeft, iv, yr, mo, wk, hr, mi, se, cmd, pad; int64_t trig; };
+struct GMapExtra { uint64_t lastVisit; char sky[12]; int32_t dayBits, fog1, fog2, bits, ceil; uint32_t lastPeriodic[4]; };
+#pragma pack(pop)
+static const int64_t gtPeriod[4] = {123863040, 10321920, 2580480, 368640};   // (year 336 days, month 28, week 7, day - 256 a minute)
+static inline GMapExtra* GMe() { return *(volatile int32_t*)0x6107D4 == 1 ? (GMapExtra*)0x5F7D74 : (GMapExtra*)0x689C78; }
+static inline int64_t GNow() { return *(volatile int64_t*)0x908D08; }
+static int GKind(GTimer* t) { if (t->yr) return 0; if (t->mo) return 1; if (t->wk) return 2; return 3; }
+static int64_t GPeriodic(int i, bool first) {
+    GMapExtra* m = GMe(); int64_t r = m->lastPeriodic[i]; int64_t time = (int64_t)m->lastVisit;
+    if (time == 0 && r == 0) return 0;
+    if (!first) time = GNow();
+    while (r + 0x100000000LL < time) r += 0x100000000LL;
+    return r;
+}
+extern "C" __attribute__((regparm(3))) void MM6DX9_TimerSet(uint32_t lo, uint32_t hi, GTimer* t) {
+    int64_t time = (int64_t)(((uint64_t)hi << 32) | lo); int i = GKind(t); int64_t period = gtPeriod[i];
+    if (t->cmd == 0x26) t->trig = GPeriodic(i, false) + period;
+    else if (i == 3) {                                          // (daily, at a set time of day)
+        t->trig = (t->hr * 60 + t->mi) * 256 + t->se * 256 / 60 + time - time % period;
+        if (t->trig <= time) t->trig += period;
+    } else t->trig = time + period;
+}
+extern "C" __attribute__((regparm(3))) uint32_t MM6DX9_TimerUpd(uint32_t eax, uint32_t, GTimer* t) {
+    GMe()->lastPeriodic[GKind(t)] = (uint32_t)GNow(); return eax;
+}
+extern "C" void __cdecl MM6DX9_TimerValidate() {             // (a save made without the fix, or a timer new to the map)
+    GMapExtra* m = GMe();
+    for (int i = 0; i < 4; i++)
+        if (m->lastVisit == 0 || (int64_t)m->lastVisit - GPeriodic(i, true) > gtPeriod[i]) m->lastPeriodic[i] = (uint32_t)m->lastVisit;
+}
+extern "C" void GF_TimerRetrig(); extern "C" void GF_TimerSetup1(); extern "C" void GF_TimerSetup2(); extern "C" void GF_TimerValidate();
+asm(".globl _GF_TimerRetrig\n_GF_TimerRetrig:\n"
+    "  leal -4(%esi),%ecx\n  cmpw $0x26,0x14(%ecx)\n  jz 3f\n"
+    "  cmpl %ebp,4(%esi)\n  jnz 4f\n  cmpw %bp,8(%esi)\n  jnz 4f\n"
+    "  movl 0x908D08,%eax\n  movl 0x908D0C,%edx\n  call _MM6DX9_TimerSet\n  ret\n"          // (daily at a set time)
+    "3: pushl %edx\n  call _MM6DX9_TimerUpd\n  popl %edx\n"
+    "4: cmpl 0x908D0C,%edx\n  ja 6f\n  jb 5f\n  cmpl 0x908D08,%eax\n  jae 6f\n"
+    "5: movl 0x908D08,%eax\n  movl 0x908D0C,%edx\n  movl $0x43E939,(%esp)\n"               // (fell behind: from now)
+    "6: movl %eax,0x14(%esi)\n  movl %edx,0x18(%esi)\n  ret\n"
+    ".globl _GF_TimerSetup1\n_GF_TimerSetup1:\n"
+    "  testl %ebp,%ebp\n  jnz 1f\n  testl %edi,%edi\n  jnz 1f\n  pushl $0x439BC0\n  ret\n"
+    "1: movl %ebp,%eax\n  movl %edi,%edx\n  movl %esi,%ecx\n  call _MM6DX9_TimerSet\n  pushl $0x439DB3\n  ret\n"
+    ".globl _GF_TimerSetup2\n_GF_TimerSetup2:\n"
+    "  movl 0x908D08,%eax\n  movl 0x908D0C,%edx\n  movl %esi,%ecx\n  call _MM6DX9_TimerSet\n  pushl $0x439DB3\n  ret\n"
+    ".globl _GF_TimerValidate\n_GF_TimerValidate:\n"
+    "  pushal\n  call _MM6DX9_TimerValidate\n  popal\n  movl 0x54F044,%eax\n  pushl $0x439945\n  ret\n");
+static int FixTimers() {
+    if (!Ini("FixTimers", 1)) return 0;
+    const uint8_t r[6] = {0x89,0x46,0x14,0x89,0x56,0x18}, s1[8] = {0x2B,0xCD,0x1B,0xD7,0x89,0x4C,0x24,0x38},
+                  s2[8] = {0x0F,0xBF,0x46,0x10,0x0F,0xBF,0x56,0x0E}, v[5] = {0xA1,0x44,0xF0,0x54,0x00};
+    if (IsBadReadPtr((void*)0x439940, 0x5100) || memcmp((void*)0x43E9AC, r, 6) || memcmp((void*)0x439B0D, s1, 8) ||
+        memcmp((void*)0x439CE0, s2, 8) || memcmp((void*)0x439940, v, 5)) return 0;          // (all four or none)
+    uint8_t c[6] = {0xE8, 0, 0, 0, 0, 0x90}; *(int32_t*)(c + 1) = (int32_t)((uintptr_t)GF_TimerRetrig - (0x43E9AC + 5));
+    int n = 0;
+    if (Patch(0x43E9AC, c, 6)) n++;
+    if (JmpAt(0x439B0D, (void*)GF_TimerSetup1, 8)) n++;
+    if (JmpAt(0x439CE0, (void*)GF_TimerSetup2, 8)) n++;
+    if (JmpAt(0x439940, (void*)GF_TimerValidate, 5)) n++;
+    return n;
+}
 extern "C" void MM6DX9_AnalogOut(); extern "C" void MM6DX9_AnalogIn();
 asm(".globl _MM6DX9_AnalogOut\n"
     "_MM6DX9_AnalogOut:\n"            // outdoors at 0x465B14
@@ -2249,6 +2318,7 @@ BOOL WINAPI DllMain(HINSTANCE, DWORD why, LPVOID) {
         { int n = FixNoIntro(); Log("intro: %s%s", n & 1 ? "the intro movie left out (NoIntro)" : "the intro movie plays (NoIntro = 0)", n & 2 ? ", the logos too (NoIntroLogos)" : ""); }
         Log(FixWinScreenDelay() ? "the winning screen takes input after %d ms (WinScreenDelay; MM6: 5000)" : "winning screen delay as MM6 has it", Ini("WinScreenDelay", 500));
         Log(FixNoPlayerSwap() ? "fix: Ctrl + click no longer swaps characters (NoPlayerSwap)" : "Ctrl + click swaps characters as MM6 has it");
+        { int n = FixTimers(); Log(n == 4 ? "fix: GrayFace's timer fix - map refills, wells and daily events keep their countdown across visits, kept in the save (FixTimers)" : "fix: map timers left as MM6 has them (FixTimers = 0, or not as expected - %d of 4)", n); }
         { int t = 0, n = FixGrayFaceHooks(&t); Log("fix: %d of %d of GrayFace's hook fixes (facet bounds, facets without vertexes, door toggle, map change and exit crashes, global.txt / intro.str bounds, blasters and spells hitting rats, shops buying blasters, travel gold, flying travel dialog, Lloyd / Town Portal autosaves, Hive quick save, Charm at Master, buying with no one active, monsters walking into lava, tiny sprite crash, Prismatic Light beam)", n, t); }
         { int n = FixGrayFaceSmall(); Log("fix: %d of 26 of GrayFace's small MM6.exe fixes (snow and strafing, dungeon view distance, TFT animation, right button and time, indoor overflow crash, games.lod search, red broken items, evt skills, txt bounds, map cleared twice, leak, unskippable movies, scroll targets, Town Portal autosave, smooth turning default)", n); }
         { int n = FixMovement(); Log(n ? "fix: GrayFace's movement rounding fix - the party, monsters and flying objects keep what is below a unit from frame to frame, the jump lowered to match (FixMovement, %d of 38 places)" : "fix: movement rounding left as MM6 has it (FixMovement = 0, or not as expected)", n); }

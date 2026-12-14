@@ -1,4 +1,4 @@
-MM6 DX9 v9.66 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v9.67 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -5380,6 +5380,16 @@ BUILDING FROM SOURCE
     src/forward.cpp    pass-through of ddraw.dll's internal exports
     lua/MM6DX9Bridge.lua  MMExtension script for the Graphics tab
     launcher/       launch.exe (embeds bin/ddraw.dll and the bridge script)
+==== v9.67 - GrayFace's timer fix, ported from his source code ====
+- Map timers (refills, wells, daily and weekly events): visiting a map before a timer's period was over started its
+  countdown again from zero, and coming back to a map late in the game let wells be used a huge number of times.
+  As in his patch: each map keeps when each kind of periodic timer (yearly, monthly, weekly, daily) last ran, in the
+  map's own saved header - so it goes into the save game with no new file - and every timer is set from that; daily
+  timers set for an hour run at that hour; a timer that fell far behind runs once and is set from now.
+- Old saves: the first visit to each map after this starts its record from the last visit (his "validate" step).
+- MM6.ini FixTimers = 0 for MM6's own behaviour. All four places are checked against MM6.exe's bytes, all or none.
+- Licence and credit as in 9.63 (GPL-2.0-or-later, Sergey Rozhenko).
+
 ==== v9.66 - turn-based speed, GrayFace's own logic ====
 - TurnBasedSpeed / TurnBasedPartySpeed now work as in GrayFace's patch (ported from his DoubleSpeedHook): the
   monsters' turn runs TurnBasedSpeed times as fast; in the party's turn, the wait while its arrows and spells are in
