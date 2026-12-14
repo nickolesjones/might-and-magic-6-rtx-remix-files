@@ -1,4 +1,4 @@
-MM6 DX9 v9.64 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v9.65 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -5380,6 +5380,23 @@ BUILDING FROM SOURCE
     src/forward.cpp    pass-through of ddraw.dll's internal exports
     lua/MM6DX9Bridge.lua  MMExtension script for the Graphics tab
     launcher/       launch.exe (embeds bin/ddraw.dll and the bridge script)
+==== v9.65 - the rest of GrayFace's MM6.exe hook fixes, ported from his source code ====
+- 36 places from his Hooks.pas, the same addresses and logic, each checked against MM6.exe's bytes first:
+  - crashes: facet ray checks reading past a facet's 20 vertexes (14 places); facets with no vertexes; moving between
+    maps (the level cleared before its sounds are freed); quitting the game; tiny sprite scales (mm6hd.lua);
+    global.txt and intro.str read past their end; the buy dialog with no active character.
+  - game: doors told to toggle (state 3) went the wrong way; blasters, Acid Burst, Blades, Flying Fist, Toxic Cloud
+    and Shrapmetal could not hit rats and other small monsters; shops bought blasters; travel took the gold before its
+    autosave (loading it gave the gold back); the "walk to..." travel dialog came up while flying; Lloyd's Beacon and
+    Town Portal autosaved with the spell points and the turn already spent; quick save did not work in the Hive after
+    the reactor; Charm at Master had the wrong duration; a beam of Prismatic Light stayed in the middle of the screen.
+  - monsters no longer walk off ledges into lava and pits (MM6.ini MonsterJumpDownLimit, 500, his name and default;
+    NoMonsterJumpDown = 0 turns it off).
+  - better than his: travel's held-back gold is cleared once taken (never taken twice), and the four
+    "mov" facet places keep MM6's own move instead of an add.
+  - MM6.ini switches: FixDragonTargeting, FixShopsBuyingBlasters, FixTravelGold, FixCharm, NoMonsterJumpDown (all 1).
+- Licence and credit as in 9.63 (GPL-2.0-or-later, Sergey Rozhenko).
+
 ==== v9.64 - more of GrayFace's patch, ported from his source code ====
 - Flying with mouse look (his MouseLookFlyProc): while flying, moving goes where you look - up when looking up, down
   when looking down - instead of only flat; kept under the sky's ceiling, and landing under a ceiling as he has it.

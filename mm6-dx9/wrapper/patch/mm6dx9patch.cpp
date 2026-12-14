@@ -21,7 +21,7 @@
 #include <cctype>
 #include <cmath>
 
-#define PATCH_VERSION 964                                         // (9.30: told in the log and to ddraw.dll - an old copy shows up)
+#define PATCH_VERSION 965                                         // (9.30: told in the log and to ddraw.dll - an old copy shows up)
 static const char* MARK = "MM6DX9-OWNPATCH 1";   // (9.00: music, archives, strafing)   // (launch.exe tells this DLL from GrayFace's by this text)
 
 static std::string Dir() {
@@ -2016,6 +2016,123 @@ static int FixGrayFaceSmall() {
     }
     return n;
 }
+
+// 9.65: the rest of GrayFace's MM6.exe fixes that are hooks (MM6Patch Hooks.pas, GPL-2.0-or-later, Sergey Rozhenko -
+//  ported: the same addresses, the same logic, written again as GCC assembly). Every place is checked against
+//  MM6.exe's original bytes before it is written; a place that differs is left alone.
+extern "C" { int32_t MM6DX9_TravelGold = 0; int32_t MM6DX9_JumpLim = 0; int32_t MM6DX9_JumpDownLimit = 500; }
+extern "C" void* __cdecl MM6DX9_PrismAlloc(uint32_t size, uint32_t unk) {   // (A beam of Prismatic Light that never went away)
+    typedef void* (__cdecl *F)(uint32_t, uint32_t); void* r = ((F)0x4AE765)(size, unk);
+    if (r) memset(r, 0, size); return r;
+}
+extern "C" void GF_Facet(); extern "C" void GF_Facet2(); extern "C" void GF_Facet3(); extern "C" void GF_NoVertexFacet();
+extern "C" void GF_DoorState(); extern "C" void GF_FreeSounds(); extern "C" void GF_ExitCrash(); extern "C" void GF_GlobalTxt();
+extern "C" void GF_IntroStr(); extern "C" void GF_Dragon(); extern "C" void GF_CanSell(); extern "C" void GF_CanSell2();
+extern "C" void GF_TravelGold1(); extern "C" void GF_TravelGold2(); extern "C" void GF_TravelWalk(); extern "C" void GF_Lloyd();
+extern "C" void GF_TPSave(); extern "C" void GF_HiveSave(); extern "C" void GF_Charm(); extern "C" void GF_BuyNoMember();
+extern "C" void GF_JumpDown1(); extern "C" void GF_JumpDown2(); extern "C" void GF_SmallSprites();
+asm(".data\n"
+    "gfDragStd: .long 0x4046F0\n gfSave: .long 0x44F320\n gfClearLevel: .long 0x454930\n gfStd4AF2CC: .long 0x4AF2CC\n"
+    "gfStd4A4C30: .long 0x4A4C30\n gfStd487680: .long 0x487680\n gfStd4453E0: .long 0x4453E0\n"
+    ".text\n"
+    // facet ray checks: the vertex after the last of 20 is the first, not past the end
+    ".globl _GF_Facet\n_GF_Facet:\n  cmpl $19,%eax\n  jl 1f\n  addw (%ebx),%dx\n  ret\n1: addw 2(%ebx,%eax,2),%dx\n  ret\n"
+    ".globl _GF_Facet2\n_GF_Facet2:\n  cmpl $19,%eax\n  jl 1f\n  movw (%edi),%dx\n  ret\n1: movw 2(%edi,%eax,2),%dx\n  ret\n"
+    ".globl _GF_Facet3\n_GF_Facet3:\n  xorl %edx,%edx\n  cmpl $19,%ecx\n  jl 1f\n  movw -0xA0(%eax),%dx\n  ret\n1: movw -0x78(%eax),%dx\n  ret\n"
+    // facets with no vertexes
+    ".globl _GF_NoVertexFacet\n_GF_NoVertexFacet:\n  movb 0x4d(%ecx),%al\n  testb %al,%al\n  jnz 1f\n  popl %eax\n  pushl $0x48C6DF\n  ret\n1: movb 0x4c(%ecx),%al\n  cmpb $3,%al\n  ret\n"
+    // door state switch with parameter 3 (toggle) went the wrong way
+    ".globl _GF_DoorState\n_GF_DoorState:\n  shll $4,%ecx\n  addl %edx,%ecx\n  cmpl $3,%edi\n  jnz 1f\n  movw 0x4c(%ecx),%ax\n  xorl %edi,%edi\n  decw %ax\n  jz 1f\n  decw %ax\n  jz 1f\n  incl %edi\n1: ret\n"
+    // crash when moving between maps: the level cleared before its sounds are freed
+    ".globl _GF_FreeSounds\n_GF_FreeSounds:\n  call *gfClearLevel\n  movl $0x9CF700,%ecx\n  ret\n"
+    // crash on exit
+    ".globl _GF_ExitCrash\n_GF_ExitCrash:\n  movl 0x9DE384,%eax\n  cmpl 0x9DE388,%eax\n  jz 1f\n  pushl %eax\n  call *%esi\n1: ret\n"
+    // global.txt read past its end
+    ".globl _GF_GlobalTxt\n_GF_GlobalTxt:\n  cmpl 0x4456C5,%edi\n  jge 1f\n  jmp *gfStd4AF2CC\n1: ret\n"
+    // intro.str read past its end
+    ".globl _GF_IntroStr\n_GF_IntroStr:\n  movl 0x18(%esp),%eax\n  decl %eax\n  xorl %ecx,%ecx\n  ret\n"
+    // blasters, Acid Burst, Blades, Flying Fist, Toxic Cloud, Shrapmetal could not hit rats (and other small monsters)
+    ".globl _GF_Dragon\n_GF_Dragon:\n  movswl (%ebx),%eax\n"
+    "  cmpl $102,%eax\n  jz 1f\n  cmpl $30,%eax\n  jz 1f\n  cmpl $39,%eax\n  jz 1f\n  cmpl $76,%eax\n  jz 1f\n  cmpl $90,%eax\n  jz 1f\n  cmpl $92,%eax\n  jz 1f\n"
+    "  jmp *gfDragStd\n"
+    "1: movl 0x908C70,%eax\n  pushl %eax\n  sarl $1,%eax\n  leal (%eax,%eax,2),%eax\n  movl %eax,0x908C70\n"
+    "  pushl 12(%esp)\n  pushl 12(%esp)\n  call *gfDragStd\n  popl %ecx\n  movl %ecx,0x908C70\n  ret $8\n"
+    // shops bought blasters (items worth 0 in items.txt)
+    ".globl _GF_CanSell\n_GF_CanSell:\n  cmpl $3,0x28(%esp)\n  jnz 1f\n  movl 0x41C4F5,%ecx\n  cmpl $0,0x10(%ecx,%eax)\n  jnz 1f\n  movl $0x4851F1,(%esp)\n"
+    "1: movl 0x24(%esp),%eax\n  leal (%eax,%eax,2),%eax\n  ret\n"
+    ".globl _GF_CanSell2\n_GF_CanSell2:\n  movl (%ecx),%eax\n  leal (%eax,%eax,4),%eax\n  shll $3,%eax\n  addl 0x41C4F5,%eax\n  cmpl $0,0x10(%eax)\n  jz 1f\n  jmp *gfStd4A4C30\n1: xorl %eax,%eax\n  ret\n"
+    // travelling: the gold taken after the autosave, not before (loading the autosave gave it back)
+    ".globl _GF_TravelGold1\n_GF_TravelGold1:\n  movl %ecx,_MM6DX9_TravelGold\n  xorl %ecx,%ecx\n  jmp *gfStd487680\n"
+    ".globl _GF_TravelGold2\n_GF_TravelGold2:\n  movl _MM6DX9_TravelGold,%eax\n  subl %eax,0x908D50\n  movl $0,_MM6DX9_TravelGold\n  movl 0x4D50C4,%eax\n  ret\n"
+    // no "walk to ..." travel dialog while flying
+    ".globl _GF_TravelWalk\n_GF_TravelWalk:\n  testb $0x8C,%cl\n  jnz 1f\n  movl 0x908CE8,%edx\n  testl %edx,%edx\n  jz 2f\n1: movl $0x45C60B,(%esp)\n2: ret\n"
+    // Lloyd's Beacon autosave: spell points and the turn taken after it, not saved already spent
+    ".globl _GF_Lloyd\n_GF_Lloyd:\n  movw 0x137C(%esi),%ax\n  pushl %eax\n  movw $0,0x137C(%esi)\n  movl 0x1418(%esi),%eax\n  pushl %eax\n  addl 0x4CAF10,%eax\n  movl %eax,0x1418(%esi)\n"
+    "  call *gfSave\n  popl %eax\n  movl %eax,0x1418(%esi)\n  popl %eax\n  movw %ax,0x137C(%esi)\n  ret\n"
+    // Town Portal autosave: the turn taken after it
+    ".globl _GF_TPSave\n_GF_TPSave:\n  pushl %edx\n  xorl %eax,%eax\n  movb 0x4D59B8,%al\n  movl $0x161C,%edi\n  mull %edi\n  popl %edx\n  leal 0x908F34+0x137C(%eax),%edi\n  movw (%edi),%ax\n  pushl %eax\n  movw $0,(%edi)\n"
+    "  call *gfSave\n  popl %eax\n  movw %ax,(%edi)\n  ret\n"
+    // quick save did not work in the Hive after the reactor
+    ".globl _GF_HiveSave\n_GF_HiveSave:\n  xorl %ebp,%ebp\n  cmpl $1,%ebx\n  jz 1f\n  movl $0x44F3D4,(%esp)\n1: ret\n"
+    // Charm at Master: the wrong duration (runs MM6's 7 bytes, then his check)
+    ".globl _GF_Charm\n_GF_Charm:\n  cmpl $2,%esi\n  movl %eax,0x7c(%esp)\n  jz 1f\n  cmpl $3,%esi\n  jnz 1f\n  leal (%eax,%eax),%eax\n1: pushl $0x4235BE\n  ret\n"
+    // buy dialog read out of bounds with no active character
+    ".globl _GF_BuyNoMember\n_GF_BuyNoMember:\n  testb %dl,%dl\n  jge 1f\n  xorl %edx,%edx\n1: pushl $1\n  movl %edx,%esi\n  pushl %edi\n  pushl $0x489CFF\n  ret\n"
+    // monsters no longer walk off ledges into lava and pits (MM6.ini MonsterJumpDownLimit, 500)
+    ".globl _GF_JumpDown1\n_GF_JumpDown1:\n  movl %ebx,%eax\n  subl _MM6DX9_JumpDownLimit,%eax\n  cmpb $0,0x3b(%esi)\n  jz 1f\n  movl $-30000,%eax\n1: movl %eax,_MM6DX9_JumpLim\n  cmpw $1,0xa2(%esi)\n  ret\n"
+    ".globl _GF_JumpDown2\n_GF_JumpDown2:\n  cmpl $0xFFFF8AD0,%eax\n  jz 1f\n  cmpl _MM6DX9_JumpLim,%eax\n  jg 1f\n  cmpl %eax,%eax\n1: ret\n"
+    // crash with tiny sprite scales (mm6hd.lua)
+    ".globl _GF_SmallSprites\n_GF_SmallSprites:\n  cmpl $2,%edx\n  jle 1f\n  jmp *gfStd4453E0\n1: movl $0x4918CF,(%esp)\n  ret\n"
+);
+static int FixGrayFaceHooks(int* total) {
+    struct H { uintptr_t at; uint8_t n; uint8_t old[9]; void* fn; bool jmp; const char* key; };
+    #define F2 {0x66,0x8B,0x54,0x47,0x02}
+    #define F1 {0x66,0x03,0x54,0x43,0x02}
+    const H hs[] = {
+        {0x46741E, 5, F2, (void*)GF_Facet2, false, nullptr}, {0x46742C, 5, F1, (void*)GF_Facet, false, nullptr},
+        {0x467441, 5, F2, (void*)GF_Facet2, false, nullptr}, {0x467450, 5, F1, (void*)GF_Facet, false, nullptr},
+        {0x4674F5, 5, F2, (void*)GF_Facet2, false, nullptr}, {0x467503, 5, F1, (void*)GF_Facet, false, nullptr},
+        {0x467518, 5, F2, (void*)GF_Facet2, false, nullptr}, {0x467527, 5, F1, (void*)GF_Facet, false, nullptr},
+        {0x4675C4, 5, F2, (void*)GF_Facet2, false, nullptr}, {0x4675D3, 5, F1, (void*)GF_Facet, false, nullptr},
+        {0x4675E8, 5, F2, (void*)GF_Facet2, false, nullptr}, {0x4675F7, 5, F1, (void*)GF_Facet, false, nullptr},
+        {0x45E444, 6, {0x33,0xD2,0x66,0x8B,0x50,0x88}, (void*)GF_Facet3, false, nullptr},
+        {0x45E460, 6, {0x33,0xD2,0x66,0x8B,0x50,0x88}, (void*)GF_Facet3, false, nullptr},
+        {0x48C4E8, 5, {0x8A,0x41,0x4C,0x3C,0x03}, (void*)GF_NoVertexFacet, false, nullptr},
+        {0x43FCBA, 5, {0xC1,0xE1,0x04,0x03,0xCA}, (void*)GF_DoorState, false, nullptr},
+        {0x4566EF, 5, {0xB9,0x00,0xF7,0x9C,0x00}, (void*)GF_FreeSounds, false, nullptr},
+        {0x48FFF0, 9, {0x8B,0x0D,0x84,0xE3,0x9D,0x00,0x51,0xFF,0xD6}, (void*)GF_ExitCrash, false, nullptr},
+        {0x4456B8, 5, {0xE8,0x0F,0x9C,0x06,0x00}, (void*)GF_GlobalTxt, false, nullptr},
+        {0x452DF4, 6, {0x8B,0x44,0x24,0x14,0x33,0xC9}, (void*)GF_IntroStr, false, nullptr},
+        {0x422790, 5, {0xE8,0x5B,0x1F,0xFE,0xFF}, (void*)GF_Dragon, false, "FixDragonTargeting"},
+        {0x48519A, 7, {0x8B,0x44,0x24,0x20,0x8D,0x04,0x40}, (void*)GF_CanSell, false, "FixShopsBuyingBlasters"},
+        {0x4A53C9, 5, {0xE8,0x62,0xF8,0xFF,0xFF}, (void*)GF_CanSell2, false, "FixShopsBuyingBlasters"},
+        {0x49D6E5, 5, {0xE8,0x96,0x9F,0xFE,0xFF}, (void*)GF_TravelGold1, false, "FixTravelGold"},
+        {0x49D8D8, 5, {0xA1,0xC4,0x50,0x4D,0x00}, (void*)GF_TravelGold2, false, "FixTravelGold"},
+        {0x45C5E0, 5, {0xF6,0xC1,0x8C,0x75,0x26}, (void*)GF_TravelWalk, false, nullptr},
+        {0x42E2CF, 5, {0xE8,0x4C,0x10,0x02,0x00}, (void*)GF_Lloyd, false, nullptr},
+        {0x42E6BA, 5, {0xE8,0x61,0x0C,0x02,0x00}, (void*)GF_TPSave, false, nullptr},
+        {0x44F39E, 6, {0x33,0xED,0x3B,0xDD,0x74,0x30}, (void*)GF_HiveSave, false, nullptr},
+        {0x4235B7, 7, {0x83,0xFE,0x02,0x89,0x44,0x24,0x7C}, (void*)GF_Charm, true, "FixCharm"},
+        {0x489CFA, 5, {0x6A,0x01,0x8B,0xF2,0x57}, (void*)GF_BuyNoMember, true, nullptr},
+        {0x4608EB, 8, {0x66,0x83,0xBE,0xA2,0x00,0x00,0x00,0x01}, (void*)GF_JumpDown1, false, "NoMonsterJumpDown"},
+        {0x461019, 5, {0x3D,0xD0,0x8A,0xFF,0xFF}, (void*)GF_JumpDown2, false, "NoMonsterJumpDown"},
+        {0x46104D, 5, {0x3D,0xD0,0x8A,0xFF,0xFF}, (void*)GF_JumpDown2, false, "NoMonsterJumpDown"},
+        {0x490BA2, 5, {0xE8,0x39,0x48,0xFB,0xFF}, (void*)GF_SmallSprites, false, nullptr},
+        {0x4AEBAB, 5, {0xE8,0xB5,0xFB,0xFF,0xFF}, (void*)MM6DX9_PrismAlloc, false, nullptr},
+    };
+    #undef F1
+    #undef F2
+    MM6DX9_JumpDownLimit = Ini("MonsterJumpDownLimit", 500);
+    int n = 0; *total = (int)(sizeof hs / sizeof hs[0]);
+    for (auto& h : hs) {
+        if (h.key && !Ini(h.key, 1)) continue;
+        if (h.key && !strcmp(h.key, "NoMonsterJumpDown") && !Ini("NoMonsterJumpDown", 1)) continue;
+        if (IsBadReadPtr((void*)h.at, h.n) || memcmp((void*)h.at, h.old, h.n)) continue;
+        uint8_t b[9]; memset(b, 0x90, sizeof b); b[0] = h.jmp ? 0xE9 : 0xE8; *(int32_t*)(b + 1) = (int32_t)((uintptr_t)h.fn - (h.at + 5));
+        if (Patch(h.at, b, h.n)) n++;
+    }
+    return n;
+}
 extern "C" void MM6DX9_AnalogOut(); extern "C" void MM6DX9_AnalogIn();
 asm(".globl _MM6DX9_AnalogOut\n"
     "_MM6DX9_AnalogOut:\n"            // outdoors at 0x465B14
@@ -2123,6 +2240,7 @@ BOOL WINAPI DllMain(HINSTANCE, DWORD why, LPVOID) {
         { int n = FixNoIntro(); Log("intro: %s%s", n & 1 ? "the intro movie left out (NoIntro)" : "the intro movie plays (NoIntro = 0)", n & 2 ? ", the logos too (NoIntroLogos)" : ""); }
         Log(FixWinScreenDelay() ? "the winning screen takes input after %d ms (WinScreenDelay; MM6: 5000)" : "winning screen delay as MM6 has it", Ini("WinScreenDelay", 500));
         Log(FixNoPlayerSwap() ? "fix: Ctrl + click no longer swaps characters (NoPlayerSwap)" : "Ctrl + click swaps characters as MM6 has it");
+        { int t = 0, n = FixGrayFaceHooks(&t); Log("fix: %d of %d of GrayFace's hook fixes (facet bounds, facets without vertexes, door toggle, map change and exit crashes, global.txt / intro.str bounds, blasters and spells hitting rats, shops buying blasters, travel gold, flying travel dialog, Lloyd / Town Portal autosaves, Hive quick save, Charm at Master, buying with no one active, monsters walking into lava, tiny sprite crash, Prismatic Light beam)", n, t); }
         { int n = FixGrayFaceSmall(); Log("fix: %d of 26 of GrayFace's small MM6.exe fixes (snow and strafing, dungeon view distance, TFT animation, right button and time, indoor overflow crash, games.lod search, red broken items, evt skills, txt bounds, map cleared twice, leak, unskippable movies, scroll targets, Town Portal autosave, smooth turning default)", n); }
         { int n = FixMovement(); Log(n ? "fix: GrayFace's movement rounding fix - the party, monsters and flying objects keep what is below a unit from frame to frame, the jump lowered to match (FixMovement, %d of 38 places)" : "fix: movement rounding left as MM6 has it (FixMovement = 0, or not as expected)", n); }
         Log(FixPlaceItemsVertically() ? "items go into the backpack down the columns (PlaceItemsVertically)" : "items go into the backpack along the rows, as MM6 has it");
