@@ -624,11 +624,27 @@ void Pad_Poll() {
             static float ax = 0, ay = 0;
             float mag = sqrtf(rx * rx + ry * ry); if (mag > 1) mag = 1; float curve = mag > 0 ? (mag * mag) / mag : 0;
             bool Look_Add(float, float, int); extern volatile DWORD g_mlStamp;
-            if (PatchTurnsStick()) {                                    // (9.84: the patch turns by it, on MM6's thread)
+            // 9.88: a check that the hand-over really turns: the stick held well over for 500 ms and MM6's facing / look
+            //  not moved at all -> for the rest of the game the stick turns from here, written straight into MM6's facing
+            //  (as with GrayFace's patch, where it always worked) - not by the patch, not by Look_Add
+            static bool stickDirect = false; static DWORD heldSince = 0; static int32_t dir0 = 0, look0 = 0;
+            bool patchTurns = !stickDirect && PatchTurnsStick();
+            if (patchTurns) {
+                int32_t dn = *(volatile int32_t*)0x908CA4, ln = *(volatile int32_t*)0x908CA8;
+                if (mag < 0.5f) heldSince = 0;
+                else if (!heldSince || dn != dir0 || ln != look0) { heldSince = now; dir0 = dn; look0 = ln; }
+                else if (now - heldSince > 500) {
+                    stickDirect = true; patchTurns = false; MM6DX9_PadLookOn = 0;
+                    Log("controller look: the stick was held for 500 ms and MM6's facing did not turn - the right stick now turns from here, straight into MM6's facing");
+                }
+            }
+            if (stickDirect) goto stickDirectWrite;
+            if (patchTurns) {                                           // (9.84: the patch turns by it, on MM6's thread)
                 MM6DX9_PadLookYaw = -rx * curve * 900.0f; MM6DX9_PadLookPitch = ry * curve * 420.0f; MM6DX9_PadLookStamp = GetTickCount(); MM6DX9_PadLookOn = 1; stickLooks = true;
                 g_mlStamp = GetTickCount(); rx = ry = 0; goto padLookDone;
             }
             if (Look_Add(-rx * curve * 900.0f * dt, ry * curve * 420.0f * dt, 460)) { g_mlStamp = GetTickCount(); rx = ry = 0; goto padLookDone; }   // (9.40: into MM6's facing on its own thread)
+            stickDirectWrite:
             ax += rx * curve * 900.0f * dt; ay += ry * curve * 420.0f * dt;      // (full tilt: ~160 degrees / s turning)
             int ix = (int)ax, iy = (int)ay; ax -= ix; ay -= iy;
             volatile int32_t* d = (volatile int32_t*)0x908CA4; volatile int32_t* lk = (volatile int32_t*)0x908CA8;
