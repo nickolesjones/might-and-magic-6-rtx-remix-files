@@ -729,7 +729,7 @@ static void FrameEnd(IDirect3DDevice9* d, double drawMs) {
       upMB, upCalls / F, dpCalls / F, (upCalls + dpCalls) / F, prims / F / 1e6);
     L("kept on the card by themselves (AutoKeep): %.0f draws a frame; still sent from memory because they changed: %.0f a frame", g_autoHits / F, g_autoMiss / F);
     {   // 9.78: the biggest senders from memory (gpuworld.cpp line - MM6 DX9's own reference)
-        extern double g_upByLine[12000]; std::vector<std::pair<double, int>> v;
+        std::vector<std::pair<double, int>> v;
         for (int i = 0; i < 12000; i++) if (g_upByLine[i] > 0) { v.push_back({g_upByLine[i], i}); }
         std::sort(v.rbegin(), v.rend()); std::string o;
         for (size_t i = 0; i < v.size() && i < 8; i++) { char b[64]; snprintf(b, sizeof b, "%sline %d %.2f MB", i ? ", " : "", v[i].second, v[i].first / F / 1048576.0); o += b; }
