@@ -242,6 +242,18 @@ static bool LoadXInput() {
 }
 
 extern "C" { volatile float MM6DX9_PadMoveF = 0, MM6DX9_PadMoveR = 0; volatile long MM6DX9_PadMoveOn = 0; }
+// 9.84: the right stick's look rate for MM6DX9.dll, which turns by it on MM6's thread, once a frame, by the frame's own
+//  time (1/2048 turns a second; MM6DX9_PadLookOn 0 when the stick is not looking)
+extern "C" { volatile float MM6DX9_PadLookYaw = 0, MM6DX9_PadLookPitch = 0; volatile long MM6DX9_PadLookOn = 0; volatile DWORD MM6DX9_PadLookStamp = 0; }
+static bool PatchTurnsStick() {
+    static int v = -1; static DWORD at = 0;
+    if (v < 0 || (v == 0 && GetTickCount() - at > 3000)) {
+        at = GetTickCount(); HMODULE m = GetModuleHandleA("MM6DX9.dll");
+        typedef int (*F)(); F own = m ? (F)GetProcAddress(m, "MM6DX9_PadLookOwn") : nullptr, rdy = m ? (F)GetProcAddress(m, "MM6DX9_LookReady") : nullptr;
+        v = own && rdy && own() && rdy() ? 1 : 0;
+    }
+    return v == 1;
+}
 static float Axis(SHORT v, float dz) {
     float f = v / 32767.0f; if (f < -1) f = -1;
     float a = fabsf(f);
@@ -600,11 +612,16 @@ void Pad_Poll() {
     //  down) as the mouse look does, instead of moving the cursor. [Controls] PadLook=0 in MM6_DX9.ini: the cursor again.
     {
         static int padLook = -1; if (padLook < 0) padLook = GetPrivateProfileIntA("Controls", "PadLook", 1, (ExeDirPath() + "MM6_DX9.ini").c_str()) ? 1 : 0;
+        bool stickLooks = false;
         int where = IsBadReadPtr((const void*)0x6107D4, 4) ? 0 : *(const int32_t*)0x6107D4;
         if (padLook && inGame && !inGm && gmScr == 0 && (where == 1 || where == 2) && !Menu_IsOpen() && (rx != 0 || ry != 0) && !IsBadWritePtr((void*)0x908CA4, 8)) {
             static float ax = 0, ay = 0;
             float mag = sqrtf(rx * rx + ry * ry); if (mag > 1) mag = 1; float curve = mag > 0 ? (mag * mag) / mag : 0;
             bool Look_Add(float, float, int); extern volatile DWORD g_mlStamp;
+            if (PatchTurnsStick()) {                                    // (9.84: the patch turns by it, on MM6's thread)
+                MM6DX9_PadLookYaw = -rx * curve * 900.0f; MM6DX9_PadLookPitch = ry * curve * 420.0f; MM6DX9_PadLookStamp = GetTickCount(); MM6DX9_PadLookOn = 1; stickLooks = true;
+                g_mlStamp = GetTickCount(); rx = ry = 0; goto padLookDone;
+            }
             if (Look_Add(-rx * curve * 900.0f * dt, ry * curve * 420.0f * dt, 460)) { g_mlStamp = GetTickCount(); rx = ry = 0; goto padLookDone; }   // (9.40: into MM6's facing on its own thread)
             ax += rx * curve * 900.0f * dt; ay += ry * curve * 420.0f * dt;      // (full tilt: ~160 degrees / s turning)
             int ix = (int)ax, iy = (int)ay; ax -= ix; ay -= iy;
@@ -616,6 +633,7 @@ void Pad_Poll() {
             rx = ry = 0;
         }
         padLookDone:;
+        if (!stickLooks) MM6DX9_PadLookOn = 0;
     }
     // right stick moves the mouse cursor; when it lets go, the cursor settles onto a nearby button
     static bool rsMoving = false; static DWORD rsStopped = 0;

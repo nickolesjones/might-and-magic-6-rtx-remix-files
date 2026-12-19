@@ -1,4 +1,4 @@
-MM6 DX9 v9.83 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v9.84 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -5380,6 +5380,16 @@ BUILDING FROM SOURCE
     src/forward.cpp    pass-through of ddraw.dll's internal exports
     lua/MM6DX9Bridge.lua  MMExtension script for the Graphics tab
     launcher/       launch.exe (embeds bin/ddraw.dll and the bridge script)
+==== v9.84 - the controller's look turns once a frame, on the game's own thread ====
+- The right stick's look stuttered (most of all while walking). MM6 DX9's companion thread read the stick and added
+  "tilt x the time since its last pass" to the turn - and that thread runs unevenly (the same thread that held the
+  mouse back before 9.83), so how much turn fell into each game frame went up and down: a short step, then a double one.
+  Now ddraw.dll only says how far the stick is tilted, and MM6DX9.dll turns the party by it on MM6's own thread, right
+  before MM6 moves the party, once a frame, by that frame's real time (the precise clock) - every frame turns by
+  exactly its own share, the way modern games do it. Same speeds as before (full tilt ~160 degrees a second, up / down
+  to 460). If the stick has not been read for 150 ms nothing turns (never a runaway turn).
+- (the left stick's walking was already done per frame on MM6's thread)
+
 ==== v9.83 - the mouse no longer waits for MM6 DX9's companion thread ====
 - MM6 DX9 watches the mouse with a Windows low-level mouse hook (to switch the interface between controller and
   mouse). Windows holds every mouse movement - the cursor itself - until the thread that put that hook answers, and it

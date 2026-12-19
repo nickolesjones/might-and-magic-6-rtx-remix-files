@@ -21,7 +21,7 @@
 #include <cctype>
 #include <cmath>
 
-#define PATCH_VERSION 983                                         // (9.30: told in the log and to ddraw.dll - an old copy shows up)
+#define PATCH_VERSION 984                                         // (9.30: told in the log and to ddraw.dll - an old copy shows up)
 static const char* MARK = "MM6DX9-OWNPATCH 1";   // (9.00: music, archives, strafing)   // (launch.exe tells this DLL from GrayFace's by this text)
 
 static std::string Dir() {
@@ -707,8 +707,33 @@ static void PatchMotionLog() {
             *(volatile int32_t*)0x908CA4, *(volatile int32_t*)0x908CA8, *(volatile int32_t*)0x4D519C, *(volatile int32_t*)0x4D51A0);
     tp = t; if (++n % 50 == 0) fflush(f); if (n >= 20000) { fclose(f); f = nullptr; }
 }
+// 9.84: the controller's right stick turned on MM6's own thread, once a frame, by that frame's real time - ddraw.dll
+//  only says how far the stick is tilted (MM6DX9_PadLookYaw / Pitch, 1/2048 turns a second; MM6DX9_PadLookOn). Before,
+//  ddraw's companion thread added "tilt x the time since its last pass" itself; that thread runs unevenly (a slow pass
+//  of its HUD / menu / display jobs), so how much turn fell into each MM6 frame went up and down - a short step, then a
+//  double one: the stick's look stuttered, most of all while walking. Now every frame turns by exactly its own time.
+extern "C" __declspec(dllexport) int MM6DX9_PadLookOwn() { return 1; }   // (ddraw: the patch turns by the stick)
+static void PadLookFrame() {
+    static volatile float* yaw = nullptr; static volatile float* pit = nullptr; static volatile long* on = nullptr; static volatile DWORD* stamp = nullptr; static bool tried = false;
+    static LARGE_INTEGER last = {}, fq = {};
+    if (!tried) { tried = true; HMODULE d = GetModuleHandleA("ddraw.dll");
+        if (d) { yaw = (volatile float*)GetProcAddress(d, "MM6DX9_PadLookYaw"); pit = (volatile float*)GetProcAddress(d, "MM6DX9_PadLookPitch"); on = (volatile long*)GetProcAddress(d, "MM6DX9_PadLookOn"); stamp = (volatile DWORD*)GetProcAddress(d, "MM6DX9_PadLookStamp"); }
+        QueryPerformanceFrequency(&fq); }
+    LARGE_INTEGER now; QueryPerformanceCounter(&now);
+    double dt = last.QuadPart ? (double)(now.QuadPart - last.QuadPart) / fq.QuadPart : 0; last = now;
+    if (!yaw || !pit || !on || !*on || !stamp || GetTickCount() - *stamp > 150) return;   // (the stick not read lately: no turning)
+    if (dt > 0.1) dt = 0.1;                                        // (a stall - a load, a menu - is not a long turn)
+    float y = *yaw, p = *pit;
+    if (y == 0 && p == 0) return;
+    if (!lookUsed) { lookUsed = true; if (lookMax <= 0) lookMax = 460; }
+    EnterCriticalSection(&lookCs);
+    lookDir += (float)(y * dt); lookPitch += (float)(p * dt);
+    if (lookMax <= 0) lookMax = 460;
+    LeaveCriticalSection(&lookCs);
+}
 extern "C" void __cdecl MM6DX9_ApplyLook() {
     PatchMotionLog();
+    PadLookFrame();
     if (!lookUsed) return;
     EnterCriticalSection(&lookCs);
     int id = (int)lookDir, ip = (int)lookPitch;                    // (whole steps now; the rest stays)
