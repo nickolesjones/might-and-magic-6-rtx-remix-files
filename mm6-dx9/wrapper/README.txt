@@ -1,4 +1,4 @@
-MM6 DX9 v9.72 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v9.73 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -5380,6 +5380,16 @@ BUILDING FROM SOURCE
     src/forward.cpp    pass-through of ddraw.dll's internal exports
     lua/MM6DX9Bridge.lua  MMExtension script for the Graphics tab
     launcher/       launch.exe (embeds bin/ddraw.dll and the bridge script)
+==== v9.73 - GrayFace's patch built into MM6 DX9's ====
+- MM6DX9.dll now carries GrayFace's patch inside it (his MM6patch.dll 2.5.7 and his Data\00 add.icons.lod, unchanged,
+  GPL-2.0-or-later - source\third_party\grayface: licence, source link). At each start, if his DLL is not next to
+  MM6.exe, MM6DX9.dll puts it there (a copy of yours is used first) and runs the game on it: his free mouse look, his
+  movement and timing, his fixes - with MM6 DX9's additions on top (moved keys, analog controller movement and look,
+  memory, ExeMods, extras). Nothing to download, nothing to keep aside any more.
+- Free mouse look is switched on once (MM6.ini MouseLook = 1 - the middle button still toggles it, and if you turn it
+  off again in MM6.ini that stays), with strafing on the side keys (AlwaysStrafe).
+- Settings > Game patch: GrayFace's engine + MM6 DX9 (default) / MM6 DX9's own alone / GrayFace's alone.
+
 ==== v9.72 - GrayFace's engine with all of MM6 DX9 on top ====
 - 9.71 ran GrayFace's MM6patch.dll with only the analog controller added. Now everything of MM6 DX9's patch that he
   does not have goes on top of his engine as well: moved keys (MM6.ini [Controls] - your WASD), ExeMods, MMExtension's

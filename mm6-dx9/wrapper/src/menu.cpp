@@ -706,6 +706,7 @@ static void AdjustDisplay(int row, int dir) {
         bool gfOnly = GetPrivateProfileIntA("General", "PatchChoice", 0, ini.c_str()) == 1, engine = GetPrivateProfileIntA("General", "GrayFaceEngine", 1, ini.c_str()) != 0;
         int cur = gfOnly ? 2 : engine ? 0 : 1, nx = (cur + 1) % 3;
         bool haveGf = GetFileAttributesA((ExeDirPath() + "MM6patch.dll.grayface").c_str()) != INVALID_FILE_ATTRIBUTES || GetFileAttributesA((ExeDirPath() + "MM6patch.dll").c_str()) != INVALID_FILE_ATTRIBUTES;
+        haveGf = true;   // (9.73: MM6DX9.dll carries his MM6patch.dll and puts it in place)
         if (nx != 1 && !haveGf) nx = 1;
         if (nx == cur) { status = "GrayFace's MM6patch.dll is not there - put it next to MM6.exe (as MM6patch.dll or MM6patch.dll.grayface)."; return; }
         WritePrivateProfileStringA("General", "PatchChoice", nx == 2 ? "1" : "0", ini.c_str());

@@ -21,7 +21,7 @@
 #include <cctype>
 #include <cmath>
 
-#define PATCH_VERSION 972                                         // (9.30: told in the log and to ddraw.dll - an old copy shows up)
+#define PATCH_VERSION 973                                         // (9.30: told in the log and to ddraw.dll - an old copy shows up)
 static const char* MARK = "MM6DX9-OWNPATCH 1";   // (9.00: music, archives, strafing)   // (launch.exe tells this DLL from GrayFace's by this text)
 
 static std::string Dir() {
@@ -2317,16 +2317,48 @@ asm(".globl _MM6DX9_AnalogOut\n"
 //  game as running his patch (his mouse look, his keys, his mouse points). MM6_DX9.ini [General] GrayFaceEngine = 0: MM6
 //  DX9's own patch alone, as before. Needs his MM6patch.dll (kept as MM6patch.dll.grayface - ddraw.dll puts it back).
 extern "C" __declspec(dllexport) int MM6DX9_Hybrid() { return g_hybrid ? 1 : 0; }
+// 9.73: his engine is inside MM6DX9.dll (resource 300: his MM6patch.dll 2.5.7, unchanged; 301: his Data\00 add.icons.lod).
+//  Put next to MM6.exe when not there (a copy of his you already have is used first - MM6patch.dll or the
+//  MM6patch.dll.grayface kept aside), so the game always runs on his engine, nothing to download or keep.
+static HMODULE g_self = nullptr;
+static bool WriteRes(int id, const std::string& to) {
+    HRSRC r = FindResourceA(g_self, MAKEINTRESOURCEA(id), (LPCSTR)RT_RCDATA); if (!r) return false;
+    HGLOBAL g = LoadResource(g_self, r); DWORD n = SizeofResource(g_self, r); const void* d = g ? LockResource(g) : nullptr; if (!d || !n) return false;
+    std::string tmp = to + ".new";
+    HANDLE h = CreateFileA(tmp.c_str(), GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL); if (h == INVALID_HANDLE_VALUE) return false;
+    DWORD w = 0; bool ok = WriteFile(h, d, n, &w, NULL) && w == n; CloseHandle(h);
+    if (!ok || !MoveFileExA(tmp.c_str(), to.c_str(), MOVEFILE_REPLACE_EXISTING)) { DeleteFileA(tmp.c_str()); return false; }
+    return true;
+}
+static int IsHisPatch(const std::string& f) {   // (1 his, 0 MM6 DX9's own under that name, -1 none)
+    HANDLE h = CreateFileA(f.c_str(), GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    if (h == INVALID_HANDLE_VALUE) return -1;
+    int his = 0; DWORD sz = GetFileSize(h, NULL), got = 0;
+    if (sz && sz < (64u << 20)) { std::vector<char> b(sz); if (ReadFile(h, b.data(), sz, &got, NULL) && got == sz) { static const char m[] = "MM6DX9-OWNPATCH"; his = std::search(b.begin(), b.end(), m, m + sizeof m - 1) == b.end() ? 1 : 0; } }
+    CloseHandle(h); return his;
+}
 static bool LoadGrayFaceEngine() {
     if (!GetPrivateProfileIntA("General", "GrayFaceEngine", 1, (Dir() + "MM6_DX9.ini").c_str())) return false;
-    std::string gf = Dir() + "MM6patch.dll";
-    HANDLE h = CreateFileA(gf.c_str(), GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
-    if (h == INVALID_HANDLE_VALUE) return false;
-    bool his = false; DWORD sz = GetFileSize(h, NULL), got = 0;
-    if (sz && sz < (64u << 20)) { std::vector<char> b(sz); if (ReadFile(h, b.data(), sz, &got, NULL) && got == sz) { static const char m[] = "MM6DX9-OWNPATCH"; his = std::search(b.begin(), b.end(), m, m + sizeof m - 1) == b.end(); } }
-    CloseHandle(h);
-    if (!his) return false;
-    return LoadLibraryA(gf.c_str()) != NULL;
+    std::string gf = Dir() + "MM6patch.dll", kept = gf + ".grayface";
+    const char* from = "yours";
+    if (IsHisPatch(gf) != 1) {
+        if (IsHisPatch(kept) == 1 && CopyFileA(kept.c_str(), gf.c_str(), FALSE)) from = "yours (MM6patch.dll.grayface)";
+        else if (WriteRes(300, gf)) from = "the one inside MM6DX9.dll (2.5.7)";
+        else { Log("engine: GrayFace's MM6patch.dll could not be put next to MM6.exe (error %lu) - MM6 DX9's own patch alone", GetLastError()); return false; }
+    }
+    std::string lod = Dir() + "Data\\00 add.icons.lod";
+    if (GetFileAttributesA(lod.c_str()) == INVALID_FILE_ATTRIBUTES && WriteRes(301, lod)) Log("engine: his Data\\00 add.icons.lod put in place");
+    // free mouse look on (his MouseLook, the middle button still switches it) - once, so a later choice of yours stays
+    std::string mi = Dir() + "MM6.ini", di = Dir() + "MM6_DX9.ini";
+    if (!GetPrivateProfileIntA("General", "FreeLookSet", 0, di.c_str())) {
+        WritePrivateProfileStringA("Settings", "MouseLook", "1", mi.c_str());
+        if (GetPrivateProfileIntA("Settings", "AlwaysStrafe", -1, mi.c_str()) < 0) WritePrivateProfileStringA("Settings", "AlwaysStrafe", "1", mi.c_str());
+        WritePrivateProfileStringA("General", "FreeLookSet", "1", di.c_str());
+        Log("engine: free mouse look on (MM6.ini MouseLook = 1; middle button toggles), strafing on the side keys (AlwaysStrafe)");
+    }
+    HMODULE h = LoadLibraryA(gf.c_str());
+    if (h) Log("engine: GrayFace's MM6patch.dll loaded - %s", from);
+    return h != NULL;
 }
 extern "C" void MM6DX9_AnalogOut2();
 asm(".globl _MM6DX9_AnalogOut2\n"
@@ -2354,8 +2386,9 @@ static int FixAnalogMove() {
     return n;
 }
 
-BOOL WINAPI DllMain(HINSTANCE, DWORD why, LPVOID) {
+BOOL WINAPI DllMain(HINSTANCE self, DWORD why, LPVOID) {
     if (why == DLL_PROCESS_ATTACH) {
+        g_self = self;
         volatile const char* keep = MARK; (void)keep;
         AddVectoredExceptionHandler(1, CrashVeh);                      // (8.94)
         if (LoadGrayFaceEngine()) {                                     // (9.71)
