@@ -1,4 +1,4 @@
-MM6 DX9 v9.79 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v9.80 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -5380,6 +5380,12 @@ BUILDING FROM SOURCE
     src/forward.cpp    pass-through of ddraw.dll's internal exports
     lua/MM6DX9Bridge.lua  MMExtension script for the Graphics tab
     launcher/       launch.exe (embeds bin/ddraw.dll and the bridge script)
+==== v9.80 - a movement log from the patch itself ====
+- MM6_DX9.ini [Controls] PatchMotionLog = 1: MM6_DX9_patchmotion.log - one line each time the game moves the party,
+  written by MM6 DX9's patch (works with any renderer): precise time, place, facing, the frame's step. Only while
+  moving or turning. Measured with it under Wine: every frame moves the party by its own time (0.75 units a ms,
+  the only unevenness the whole-unit positions of MM6's world).
+
 ==== v9.79 - MM6 DX9's patch also runs with a plain MM6.exe ====
 - A plain MM6.exe (GOG's / the CD's, never patched by GrayFace's installer) has no patch loader: MM6 DX9's patch never
   ran with it. ddraw.dll now loads MM6DX9.dll itself then (found while starting the game under Wine for testing).

@@ -21,7 +21,7 @@
 #include <cctype>
 #include <cmath>
 
-#define PATCH_VERSION 979                                         // (9.30: told in the log and to ddraw.dll - an old copy shows up)
+#define PATCH_VERSION 980                                         // (9.30: told in the log and to ddraw.dll - an old copy shows up)
 static const char* MARK = "MM6DX9-OWNPATCH 1";   // (9.00: music, archives, strafing)   // (launch.exe tells this DLL from GrayFace's by this text)
 
 static std::string Dir() {
@@ -689,7 +689,26 @@ static bool HookKeysProc() {   // (his "My keys handler": the call to MM6's 0x42
     uint8_t c[5] = {0xE8}; *(int32_t*)(c + 1) = (int32_t)((uintptr_t)GF_KeysHook - (0x453AD3 + 5));
     return Patch(0x453AD3, c, 5);
 }
+// 9.80: a movement log from the game's side (MM6_DX9.ini [Controls] PatchMotionLog = 1): one line each time MM6 moves the
+//  party - the precise time, the party's place and facing, MM6's frame step (ticks, 16.16). Written by this patch, so it
+//  works with any renderer (also under Wine for testing the rebuild). Only while moving / turning, up to 20000 lines a start.
+static void PatchMotionLog() {
+    static int on = -1; static FILE* f = nullptr; static int n = 0; static double t0 = 0, tp = 0;
+    if (on < 0) on = GetPrivateProfileIntA("Controls", "PatchMotionLog", 0, (Dir() + "MM6_DX9.ini").c_str()) ? 1 : 0;
+    if (!on || n >= 20000) return;
+    static int32_t lx, ly, ld, idle = 0;   // (only while the party moves or turns, and a few frames after)
+    int32_t x = *(volatile int32_t*)0x908C98, y = *(volatile int32_t*)0x908C9C, d = *(volatile int32_t*)0x908CA4;
+    bool moved = x != lx || y != ly || d != ld; lx = x; ly = y; ld = d;
+    if (moved) idle = 0; else if (++idle > 5) { if (f) fflush(f); return; }
+    LARGE_INTEGER q, fq; QueryPerformanceCounter(&q); QueryPerformanceFrequency(&fq); double t = q.QuadPart * 1000.0 / fq.QuadPart;
+    if (!f) { f = fopen((Dir() + "MM6_DX9_patchmotion.log").c_str(), "w"); if (!f) { on = 0; return; } t0 = tp = t;
+        fprintf(f, "ms\tframe_ms\tx\ty\tz\tdir\tlook\tdt_ticks\tdt_fix\n"); }
+    fprintf(f, "%.2f\t%.2f\t%d\t%d\t%d\t%d\t%d\t%d\t%d\n", t - t0, t - tp, *(volatile int32_t*)0x908C98, *(volatile int32_t*)0x908C9C, *(volatile int32_t*)0x908CA0,
+            *(volatile int32_t*)0x908CA4, *(volatile int32_t*)0x908CA8, *(volatile int32_t*)0x4D519C, *(volatile int32_t*)0x4D51A0);
+    tp = t; if (++n % 50 == 0) fflush(f); if (n >= 20000) { fclose(f); f = nullptr; }
+}
 extern "C" void __cdecl MM6DX9_ApplyLook() {
+    PatchMotionLog();
     if (!lookUsed) return;
     EnterCriticalSection(&lookCs);
     int id = (int)lookDir, ip = (int)lookPitch;                    // (whole steps now; the rest stays)
