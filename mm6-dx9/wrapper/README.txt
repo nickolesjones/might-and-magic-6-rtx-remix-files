@@ -1,4 +1,4 @@
-MM6 DX9 v9.74 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v9.75 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -5380,6 +5380,14 @@ BUILDING FROM SOURCE
     src/forward.cpp    pass-through of ddraw.dll's internal exports
     lua/MM6DX9Bridge.lua  MMExtension script for the Graphics tab
     launcher/       launch.exe (embeds bin/ddraw.dll and the bridge script)
+==== v9.75 - walking smooth: each frame moves the party by that frame's exact time ====
+- Pushing W while looking around stuttered, looking around standing still was smooth: MM6 times its frames with
+  GetTickCount, which only moves in 15.6 ms steps, and moves the party by whole 1/128 s ticks a frame - at a steady
+  frame rate the steps came out 2, 2, 4, 2, 0... ticks long: uneven steps, seen only while moving (9.70 had gone back
+  to that timer, as GrayFace's patch leaves it). Now MM6's clock is precise to the microsecond again and every frame
+  moves the party (and monsters, missiles) by exactly the time it took; double speed and turn-based speed inside it.
+  MM6.ini GrayFaceTiming = 1: MM6's own coarse timer.
+
 ==== v9.74 - GrayFace's DLL gone: his mouse look and movement built into MM6 DX9's patch ====
 - His MM6patch.dll is no longer carried, put in place or loaded (9.71 - 9.73 undone; a copy 9.73 put next to MM6.exe
   is moved aside to MM6patch.dll.grayface and never loaded). MM6 DX9's own patch runs the game again.

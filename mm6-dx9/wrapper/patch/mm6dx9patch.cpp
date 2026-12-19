@@ -21,7 +21,7 @@
 #include <cctype>
 #include <cmath>
 
-#define PATCH_VERSION 974                                         // (9.30: told in the log and to ddraw.dll - an old copy shows up)
+#define PATCH_VERSION 975                                         // (9.30: told in the log and to ddraw.dll - an old copy shows up)
 static const char* MARK = "MM6DX9-OWNPATCH 1";   // (9.00: music, archives, strafing)   // (launch.exe tells this DLL from GrayFace's by this text)
 
 static std::string Dir() {
@@ -2429,7 +2429,12 @@ BOOL WINAPI DllMain(HINSTANCE self, DWORD why, LPVOID) {
         Log(HookEvtRunner() ? "MM6's map-script runner (0x43C7C0): a proper call in place for MMExtension" : "MM6's map-script runner (0x43C7C0) not as expected - left alone");
         InitializeCriticalSection(&spCs);
         if (!own) {}
-        else if (Ini("GrayFaceTiming", 1)) {
+        // 9.75: walking stuttered while looking around standing was smooth: MM6's frame timer reads GetTickCount, which
+        //  moves in 15.6 ms steps, and its step for the frame (0x4D51A0) is whole 1/128 s ticks - at an even frame rate the
+        //  party moved 2, 2, 4, 2, 0... ticks' worth a frame, uneven steps you see only while moving. Back to MM6 DX9's
+        //  precise clock (microseconds) and each frame's exact time as the step (SmoothMotion), with his double speed /
+        //  turn-based logic inside it. MM6.ini GrayFaceTiming = 1: MM6's own coarse timer, as under his patch.
+        else if (Ini("GrayFaceTiming", 0)) {
             Log(HookSpeedLikeGrayFace() ? "timing: as under GrayFace's patch - MM6's own clock and frame timer, his double speed / turn-based speed hook (GrayFaceTiming)" : "timing: MM6's own; the frame timer not as expected - no double speed");
         } else {
             Log(HookTimers() ? "MM6's clock taken - precise to the microsecond instead of 15.6 ms steps (double speed on F2 possible)" : "MM6's clock imports not as expected - no double speed");
