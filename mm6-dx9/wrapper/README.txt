@@ -1,4 +1,4 @@
-MM6 DX9 v9.86 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v9.87 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -5380,6 +5380,12 @@ BUILDING FROM SOURCE
     src/forward.cpp    pass-through of ddraw.dll's internal exports
     lua/MM6DX9Bridge.lua  MMExtension script for the Graphics tab
     launcher/       launch.exe (embeds bin/ddraw.dll and the bridge script)
+==== v9.87 - the right stick is the mouse look ====
+- The right stick now goes through the mouse look itself (GrayFace's, in MM6 DX9's patch, from MM6's keys handler):
+  the stick's turn for each pass (how far it is pushed x the pass's real time) is added to the mouse's move in the
+  same sum - one rest carried between frames, the same up / down limits (MM6.ini MaxMLookAngle / MaxMLookUpAngle),
+  the same moment in MM6's frame. With a free cursor the stick still looks around. Tested in MM6 under Wine.
+
 ==== v9.86 - the right stick turns from where the mouse look does ====
 - Right stick: your 9.85 log shows ddraw.dll handing the stick to the patch, yet the party did not turn. The patch
   turned by it only right before MM6's movement call (0x45C535 / 0x45C569) - if anything else takes those calls

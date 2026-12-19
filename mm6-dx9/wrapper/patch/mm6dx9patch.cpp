@@ -21,7 +21,7 @@
 #include <cctype>
 #include <cmath>
 
-#define PATCH_VERSION 986                                         // (9.30: told in the log and to ddraw.dll - an old copy shows up)
+#define PATCH_VERSION 987                                         // (9.30: told in the log and to ddraw.dll - an old copy shows up)
 static const char* MARK = "MM6DX9-OWNPATCH 1";   // (9.00: music, archives, strafing)   // (launch.exe tells this DLL from GrayFace's by this text)
 
 static std::string Dir() {
@@ -646,6 +646,26 @@ extern "C" __declspec(dllexport) int MM6DX9_PeekLook(float* dDir, float* dLook) 
     nl = std::max((float)-glLo, std::min((float)glHi, nl)); *dLook = nl - l;
     return 1;
 }
+// 9.87: the right stick through the mouse look itself - its turn for this pass (rate x the pass's real time) in the
+//  mouse look's own units (1/2048 steps), added to the mouse's move: one sum, one rest carried, the same limits
+static volatile float* plYaw_; static volatile float* plPit_; static volatile long* plOn_; static volatile DWORD* plStamp_;
+static long lkFresh_ = 0, lkStale_ = 0; static DWORD lkAge_ = 0;
+static void GfStick(double& ux, double& uy) {
+    static LARGE_INTEGER last = {}, fq = {};
+    if (!fq.QuadPart) QueryPerformanceFrequency(&fq);
+    LARGE_INTEGER now; QueryPerformanceCounter(&now);
+    double dt = last.QuadPart ? (double)(now.QuadPart - last.QuadPart) / fq.QuadPart : 0; last = now;
+    ux = uy = 0;
+    if (!plYaw_ || !plPit_ || !plOn_ || !plStamp_ || !*plOn_) return;
+    DWORD age = GetTickCount() - *plStamp_;
+    if (age > 250) { lkStale_++; if (age > lkAge_) lkAge_ = age; return; }   // (the stick not read lately)
+    lkFresh_++;
+    if (dt > 0.1) dt = 0.1;                                        // (a stall - a load, a menu - is not a long turn)
+    ux = -*plYaw_ * dt * 2048; uy = -*plPit_ * dt * 2048;         // (as the mouse: right / down positive)
+}
+static int GfPartialSt(int move, int factor, double stick, int& part) {   // (GfPartial with the stick's units added)
+    int x = part + move * factor + (int)lround(stick); int r = (x + 1024) & ~2047; part = x - r; return r / 2048;
+}
 static void GfMouseLook() {
     int& raw = glRaw; int& spX = glSpX; int& spY = glSpY; int& sp2X = glSp2X; int& sp2Y = glSp2Y; int& partX = glPartX; int& partY = glPartY;
     int& lo = glLo; int& hi = glHi; int& tempKey = glTempKey; static DWORD at = 0;
@@ -667,21 +687,26 @@ static void GfMouseLook() {
         if (!on) { HMODULE d = GetModuleHandleA("ddraw.dll"); if (d) { on = (volatile long*)GetProcAddress(d, "MM6DX9_MouseLookOn"); center = (MC_t)GetProcAddress(d, "MM6DX9_MouseCenter"); takeRaw = (MC_t)GetProcAddress(d, "MM6DX9_TakeRawMouse"); glPeekRaw = (GlMC_t)GetProcAddress(d, "MM6DX9_PeekRawMouse"); } }
     }
     int rdx = 0, rdy = 0; if (raw && takeRaw) takeRaw(&rdx, &rdy);                 // (raw counts since the last pass)
+    double sux, suy; GfStick(sux, suy);                                           // (9.87: the right stick's share)
+    volatile int32_t* d = (volatile int32_t*)0x908CA4; volatile int32_t* l = (volatile int32_t*)0x908CA8;
+    auto turn = [&](int dx, int dy, bool temp) {
+        *d = (*d - GfPartialSt(dx, temp ? sp2X : spX, sux, partX)) & 2047;
+        *l = std::max(-lo, std::min(hi, (int)*l - GfPartialSt(dy, temp ? sp2Y : spY, suy, partY)));
+    };
     HWND w = *(HWND volatile*)0x61076C;
     POINT p; GetCursorPos(&p);
-    if (!on || !center || !*on || !w || GetForegroundWindow() != w) { had = false; lastPos = p; return; }
-    int cx, cy; if (!center(&cx, &cy)) { lastPos = p; return; }
-    if (!had) { had = true; SetCursorPos(cx, cy); lastPos = {cx, cy}; return; }   // (turned on: from the middle)
+    bool stick = sux != 0 || suy != 0;
+    if (!on || !center || !*on || !w || GetForegroundWindow() != w) { had = false; lastPos = p; if (stick) turn(0, 0, false); return; }   // (free cursor: the stick still looks)
+    int cx, cy; if (!center(&cx, &cy)) { lastPos = p; if (stick) turn(0, 0, false); return; }
+    if (!had) { had = true; SetCursorPos(cx, cy); lastPos = {cx, cy}; if (stick) turn(0, 0, false); return; }   // (turned on: from the middle)
     bool temp = tempKey > 0 && tempKey < 256 && (GetAsyncKeyState(tempKey) & 0x8000);
     int dx = raw ? rdx : p.x - lastPos.x, dy = raw ? rdy : p.y - lastPos.y;
-    volatile int32_t* d = (volatile int32_t*)0x908CA4; volatile int32_t* l = (volatile int32_t*)0x908CA8;
-    *d = (*d - GfPartial(dx, partX, temp ? sp2X : spX)) & 2047;
-    *l = std::max(-lo, std::min(hi, (int)*l - GfPartial(dy, partY, temp ? sp2Y : spY)));
+    turn(dx, dy, temp);
     if (dx || dy) { SetCursorPos(cx, cy); p = {cx, cy}; }
     lastPos = p;
 }
 static void PadLookFrame(); static void LookStepsKeys();
-extern "C" void __cdecl MM6DX9_KeysProc() { GfMouseLook(); PadLookFrame(); LookStepsKeys(); }   // (9.86: the stick turns here too)
+extern "C" void __cdecl MM6DX9_KeysProc() { GfMouseLook(); LookStepsKeys(); }   // (9.87: the stick turns inside the mouse look)
 extern "C" void GF_KeysHook();
 asm(".globl _GF_KeysHook\n_GF_KeysHook:\n  call _MM6DX9_KeysProc\n  movl $0x42ADA0,%eax\n  jmp *%eax\n");
 static bool HookKeysProc() {   // (his "My keys handler": the call to MM6's 0x42ADA0 at 0x453AD3)
@@ -722,6 +747,7 @@ static volatile float* plYaw = nullptr; static volatile float* plPit = nullptr; 
 extern "C" __declspec(dllexport) int MM6DX9_PadLookAttach(volatile float* yaw, volatile float* pit, volatile long* on, volatile DWORD* stamp) {
     if (!yaw || !pit || !on || !stamp) return 0;
     plYaw = yaw; plPit = pit; plOn = on; plStamp = stamp;
+    if (keysHooked) { plYaw_ = yaw; plPit_ = pit; plOn_ = on; plStamp_ = stamp; }   // (9.87: the mouse look turns by the stick)
     static bool logged = false; if (!logged) { logged = true; Log("controller look: the right stick turns the party on MM6's thread, once a frame"); }
     return (lookHooked || keysHooked) ? 1 : 0;                     // (1: the patch turns by them - ddraw leaves it)
 }
@@ -751,14 +777,15 @@ static void LookDiag() {   // (every 10 s while the stick is used: what ran, wha
     static DWORD at = 0; DWORD now = GetTickCount();
     if (!at) at = now;
     if (now - at < 10000) return;
-    if (lkFresh || lkStale) Log("controller look: last %u s - keys hook %ld, movement hook %ld runs; stick values fresh %ld, stale %ld (oldest %u ms); turned %ld steps",
-        (now - at) / 1000, lkKeys, lkMove, lkFresh, lkStale, lkAge, lkSteps);
-    at = now; lkKeys = lkMove = lkFresh = lkStale = lkSteps = 0; lkAge = 0;
+    lkFresh += lkFresh_; lkStale += lkStale_; if (lkAge_ > lkAge) lkAge = lkAge_;
+    if (lkFresh || lkStale) Log("controller look: last %u s - keys hook (mouse look) %ld, movement hook %ld runs; stick values fresh %ld, stale %ld (oldest %u ms)",
+        (now - at) / 1000, lkKeys, lkMove, lkFresh, lkStale, lkAge);
+    at = now; lkKeys = lkMove = lkFresh = lkStale = lkSteps = 0; lkAge = 0; lkFresh_ = lkStale_ = 0; lkAge_ = 0;
 }
 extern "C" void __cdecl MM6DX9_ApplyLook() {
     PatchMotionLog();
     lkMove++;
-    PadLookFrame();
+    if (!keysHooked) PadLookFrame();                               // (9.87: else the mouse look turns by the stick)
     LookSteps();
 }
 static void LookSteps() {
