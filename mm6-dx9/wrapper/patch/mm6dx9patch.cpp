@@ -21,7 +21,7 @@
 #include <cctype>
 #include <cmath>
 
-#define PATCH_VERSION 985                                         // (9.30: told in the log and to ddraw.dll - an old copy shows up)
+#define PATCH_VERSION 986                                         // (9.30: told in the log and to ddraw.dll - an old copy shows up)
 static const char* MARK = "MM6DX9-OWNPATCH 1";   // (9.00: music, archives, strafing)   // (launch.exe tells this DLL from GrayFace's by this text)
 
 static std::string Dir() {
@@ -680,7 +680,8 @@ static void GfMouseLook() {
     if (dx || dy) { SetCursorPos(cx, cy); p = {cx, cy}; }
     lastPos = p;
 }
-extern "C" void __cdecl MM6DX9_KeysProc() { GfMouseLook(); }
+static void PadLookFrame(); static void LookStepsKeys();
+extern "C" void __cdecl MM6DX9_KeysProc() { GfMouseLook(); PadLookFrame(); LookStepsKeys(); }   // (9.86: the stick turns here too)
 extern "C" void GF_KeysHook();
 asm(".globl _GF_KeysHook\n_GF_KeysHook:\n  call _MM6DX9_KeysProc\n  movl $0x42ADA0,%eax\n  jmp *%eax\n");
 static bool HookKeysProc() {   // (his "My keys handler": the call to MM6's 0x42ADA0 at 0x453AD3)
@@ -715,13 +716,14 @@ static void PatchMotionLog() {
 // 9.85: ddraw.dll hands its stick values over itself (MM6DX9_PadLookAttach) - 9.84 looked ddraw.dll up by name, and
 //  with DxWrapper Windows' own ddraw.dll is loaded too: the name could give that one, the patch found no stick values, and
 //  ddraw had already left the turning to the patch - the right stick did not look around at all.
-static bool lookHooked = false;
+static bool lookHooked = false; static bool keysHooked = false;
+static long lkKeys = 0, lkMove = 0, lkFresh = 0, lkStale = 0, lkSteps = 0; static DWORD lkAge = 0;   // (9.86: the stick turns from either)
 static volatile float* plYaw = nullptr; static volatile float* plPit = nullptr; static volatile long* plOn = nullptr; static volatile DWORD* plStamp = nullptr;
 extern "C" __declspec(dllexport) int MM6DX9_PadLookAttach(volatile float* yaw, volatile float* pit, volatile long* on, volatile DWORD* stamp) {
     if (!yaw || !pit || !on || !stamp) return 0;
     plYaw = yaw; plPit = pit; plOn = on; plStamp = stamp;
     static bool logged = false; if (!logged) { logged = true; Log("controller look: the right stick turns the party on MM6's thread, once a frame"); }
-    return lookHooked ? 1 : 0;                                     // (1: the patch turns by them - ddraw leaves it)
+    return (lookHooked || keysHooked) ? 1 : 0;                     // (1: the patch turns by them - ddraw leaves it)
 }
 static void PadLookFrame() {
     volatile float* yaw = plYaw; volatile float* pit = plPit; volatile long* on = plOn; volatile DWORD* stamp = plStamp;
@@ -729,7 +731,9 @@ static void PadLookFrame() {
     if (!fq.QuadPart) QueryPerformanceFrequency(&fq);
     LARGE_INTEGER now; QueryPerformanceCounter(&now);
     double dt = last.QuadPart ? (double)(now.QuadPart - last.QuadPart) / fq.QuadPart : 0; last = now;
-    if (!yaw || !pit || !on || !*on || !stamp || GetTickCount() - *stamp > 150) return;   // (the stick not read lately: no turning)
+    if (!yaw || !pit || !on || !*on || !stamp) return;
+    { DWORD age = GetTickCount() - *stamp; if (age > 250) { lkStale++; if (age > lkAge) lkAge = age; return; } }   // (the stick not read lately: no turning)
+    lkFresh++;
     if (dt > 0.1) dt = 0.1;                                        // (a stall - a load, a menu - is not a long turn)
     float y = *yaw, p = *pit;
     if (y == 0 && p == 0) return;
@@ -739,9 +743,26 @@ static void PadLookFrame() {
     if (lookMax <= 0) lookMax = 460;
     LeaveCriticalSection(&lookCs);
 }
+// 9.86: whole steps of the look put into MM6's facing - from MM6's keys handler (0x453AD3, where the mouse look runs)
+//  and from right before its movement; the stick's turn is integrated by real time, so two places a frame still turn
+//  each frame by exactly its own time
+static void LookSteps();
+static void LookDiag() {   // (every 10 s while the stick is used: what ran, what came)
+    static DWORD at = 0; DWORD now = GetTickCount();
+    if (!at) at = now;
+    if (now - at < 10000) return;
+    if (lkFresh || lkStale) Log("controller look: last %u s - keys hook %ld, movement hook %ld runs; stick values fresh %ld, stale %ld (oldest %u ms); turned %ld steps",
+        (now - at) / 1000, lkKeys, lkMove, lkFresh, lkStale, lkAge, lkSteps);
+    at = now; lkKeys = lkMove = lkFresh = lkStale = lkSteps = 0; lkAge = 0;
+}
 extern "C" void __cdecl MM6DX9_ApplyLook() {
     PatchMotionLog();
+    lkMove++;
     PadLookFrame();
+    LookSteps();
+}
+static void LookSteps() {
+    LookDiag();
     if (!lookUsed) return;
     EnterCriticalSection(&lookCs);
     int id = (int)lookDir, ip = (int)lookPitch;                    // (whole steps now; the rest stays)
@@ -749,6 +770,7 @@ extern "C" void __cdecl MM6DX9_ApplyLook() {
     volatile int32_t* d = (volatile int32_t*)0x908CA4; volatile int32_t* l = (volatile int32_t*)0x908CA8;
     if (id) *d = ((*d + id) % 2048 + 2048) % 2048;
     if (ip) *l = std::max(-lookMax, std::min(lookMax, (int)*l + ip));
+    lkSteps += abs(id) + abs(ip);
     LeaveCriticalSection(&lookCs);
 }
 extern "C" void MM6DX9_LookIn(); extern "C" void MM6DX9_LookOut();
@@ -768,6 +790,7 @@ static bool HookLook() {
     return Patch(0x45C536, &r1, 4) && Patch(0x45C56A, &r2, 4);
 }
 extern "C" __declspec(dllexport) int MM6DX9_LookReady() { return lookHooked ? 1 : 0; }
+static void LookStepsKeys() { lkKeys++; LookSteps(); }
 
 // ---- 9.42: AlwaysRun (Mok's patch / GrayFace's, default on): the party runs, Shift walks. MM6.exe 1.2 as GOG ships it
 //  has Mok's running code built in (0x4B8E6E, called after MM6 reads Shift at 0x42ADE7): it runs when the dword at
@@ -1006,7 +1029,8 @@ extern "C" int __cdecl MM6DX9_Strafe() {
     typedef SHORT (WINAPI* G_t)(int); G_t g = *(G_t*)0x4B916C;
     bool ctrl = (g(VK_CONTROL) & 0x8000) != 0;
     static volatile long* ml = nullptr; static bool tried = false;
-    if (!tried) { tried = true; HMODULE d = GetModuleHandleA("ddraw.dll"); if (d) ml = (volatile long*)GetProcAddress(d, "MM6DX9_MouseLookOn"); }
+    static DWORD mlAt = 0; (void)tried;   // (9.86: again every 2 s until found)
+    if (!ml && GetTickCount() - mlAt > 2000) { mlAt = GetTickCount(); HMODULE d = GetModuleHandleA("ddraw.dll"); if (d) ml = (volatile long*)GetProcAddress(d, "MM6DX9_MouseLookOn"); }
     bool look = ml && *ml;
     bool strafe = (strafeAlways || (look && !strafeNormal)) ? !ctrl : ctrl;
     return strafe ? 1 : 0;
@@ -2105,7 +2129,8 @@ static int FixBlackPotion() {
 //  0x6296C8), sideways its half speed.
 static volatile float* pmF = nullptr; static volatile float* pmR = nullptr; static volatile long* pmOn = nullptr; static bool pmTried = false;
 extern "C" __declspec(dllexport) void __cdecl MM6DX9_Analog(int* vx, int* vy, int dir) {
-    if (!pmTried) { pmTried = true; HMODULE d = GetModuleHandleA("ddraw.dll");
+    static DWORD pmAt = 0;   // (9.86: tried again every 2 s until found - once only could miss ours for the whole game)
+    if (!pmF && GetTickCount() - pmAt > 2000) { pmAt = GetTickCount(); HMODULE d = GetModuleHandleA("ddraw.dll");
         if (d) { pmF = (volatile float*)GetProcAddress(d, "MM6DX9_PadMoveF"); pmR = (volatile float*)GetProcAddress(d, "MM6DX9_PadMoveR"); pmOn = (volatile long*)GetProcAddress(d, "MM6DX9_PadMoveOn"); } }
     if (!pmF || !pmR || !pmOn || !*pmOn) return;
     double x = *vx, y = *vy, mag = sqrt(x * x + y * y);
@@ -2128,7 +2153,8 @@ extern "C" __declspec(dllexport) void __cdecl MM6DX9_FlyCore(int* vx, int* vy, i
     static int on = -1; if (on < 0) on = Ini("MouseLookFly", 1) ? 1 : 0;
     if (!on || (*vx == 0 && *vy == 0) || *(volatile int32_t*)0x908CE8 == 0) return;
     static volatile long* ml = nullptr; static bool tried = false;
-    if (!tried) { tried = true; HMODULE d = GetModuleHandleA("ddraw.dll"); if (d) ml = (volatile long*)GetProcAddress(d, "MM6DX9_MouseLookOn"); }
+    static DWORD mlAt = 0; (void)tried;   // (9.86: again every 2 s until found)
+    if (!ml && GetTickCount() - mlAt > 2000) { mlAt = GetTickCount(); HMODULE d = GetModuleHandleA("ddraw.dll"); if (d) ml = (volatile long*)GetProcAddress(d, "MM6DX9_MouseLookOn"); }
     if (!ml || !*ml) return;
     double a = *(volatile int32_t*)0x908CA4 * 3.14159265358979 / 1024, x = cos(a), y = sin(a);
     double f = x * *vx + y * *vy, b = *(volatile int32_t*)0x908CA8 * 3.14159265358979 / 1024;
@@ -2572,7 +2598,7 @@ BOOL WINAPI DllMain(HINSTANCE self, DWORD why, LPVOID) {
         Log("right button as Esc in houses / talks / entrances / messages: %s (ExitDialogsWithRightButton); simple messages closed only by Esc, Enter, Space or a click: %s (DontSkipSimpleMessage)", exitRmb > 0 ? "on" : "off", keepMsg > 0 ? "on" : "off");
         if (own) { int mb = MorePoolMemory(); if (mb > 0) Log("memory: MM6's memory block %d MB instead of 25 MB (MemoryPoolMB)", mb); else Log(mb == 0 ? "memory: MM6's own 25 MB block (MemoryPoolMB)" : "memory: MM6's memory block not as expected (or no room) - left at 25 MB"); }
         MoreMemoryHacks();
-        if (own) Log(HookKeysProc() ? "mouse look: GrayFace's, from MM6's main loop before its keys (0x453AD3) - cursor or raw (MouseSensitivityDirectMul), his sensitivity, limits and rounding" : "mouse look: MM6's main loop not as expected at 0x453AD3");
+        if (own) Log((keysHooked = HookKeysProc()) ? "mouse look: GrayFace's, from MM6's main loop before its keys (0x453AD3) - cursor or raw (MouseSensitivityDirectMul), his sensitivity, limits and rounding" : "mouse look: MM6's main loop not as expected at 0x453AD3");
         lookHooked = HookLook(); Log(lookHooked ? "mouse / controller look: put into MM6's facing on MM6's own thread, right before its movement (nothing lost)" : "mouse / controller look: MM6's movement calls not as expected - written from outside as before");
         if (own) { int r = FixAlwaysRun(); Log(r == 1 ? "running: the party runs, Shift walks (AlwaysRun%s)" : r == 0 ? "running: the party walks, Shift runs (AlwaysRun = 0)%s" : "running: MM6's running code not as expected - left alone%s", Ini("CapsLockToggleRun", 0) ? "; Caps Lock turns it around (CapsLockToggleRun)" : ""); }
         if (own) Log(FixBlasterRecovery() ? "fix: bows and blasters keep a least recovery of %d (BlasterRecovery)" : "fix: bow / blaster recovery left as MM6 has it", Ini("BlasterRecovery", 5));

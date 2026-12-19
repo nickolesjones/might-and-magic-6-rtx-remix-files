@@ -1,4 +1,4 @@
-MM6 DX9 v9.85 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v9.86 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -5380,6 +5380,17 @@ BUILDING FROM SOURCE
     src/forward.cpp    pass-through of ddraw.dll's internal exports
     lua/MM6DX9Bridge.lua  MMExtension script for the Graphics tab
     launcher/       launch.exe (embeds bin/ddraw.dll and the bridge script)
+==== v9.86 - the right stick turns from where the mouse look does ====
+- Right stick: your 9.85 log shows ddraw.dll handing the stick to the patch, yet the party did not turn. The patch
+  turned by it only right before MM6's movement call (0x45C535 / 0x45C569) - if anything else takes those calls
+  over, nothing turns. Now it also turns from MM6's keys handler (0x453AD3), where the mouse look runs (and works for
+  you). The turn is integrated by real time, so with both places running each frame still turns by its own time.
+  Tested in MM6 under Wine with MM6Rebuilt.dll: the stick turns at exactly its set rate.
+- MM6_DX9_patch.log: every 10 s while the stick is used, one line - which hook ran, whether the stick's values
+  were fresh, how far it turned. The render log says once whether the patch took the stick.
+- The patch's other lookups of ddraw.dll (left-stick analog movement, strafing, mouse-look flying) are tried again
+  every 2 s until found, not once for the whole game.
+
 ==== v9.85 - the right stick looks around again ====
 - 9.84 broke the right stick's look: MM6DX9.dll looked ddraw.dll up by name to read the stick, and with DxWrapper
   Windows' own ddraw.dll is loaded too - the name could find that one, the patch found no stick, and ddraw had already

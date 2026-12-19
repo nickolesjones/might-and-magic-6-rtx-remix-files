@@ -254,6 +254,9 @@ static bool PatchTurnsStick() {
         typedef int (*A)(volatile float*, volatile float*, volatile long*, volatile DWORD*);
         A att = m ? (A)GetProcAddress(m, "MM6DX9_PadLookAttach") : nullptr;
         v = att && att(&MM6DX9_PadLookYaw, &MM6DX9_PadLookPitch, &MM6DX9_PadLookOn, &MM6DX9_PadLookStamp) ? 1 : 0;
+        static int said = -1; if (said != v) { said = v; Log(v ? "controller look: the right stick handed to MM6 DX9's patch (it turns the party on MM6's thread)"
+            : !m ? "controller look: MM6DX9.dll not loaded - the right stick turns from here" : !att ? "controller look: MM6DX9.dll has no stick handshake (an old one?) - the right stick turns from here"
+            : "controller look: the patch has no place to turn from yet - the right stick turns from here"); }
     }
     return v == 1;
 }
