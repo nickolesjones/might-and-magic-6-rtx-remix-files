@@ -701,17 +701,14 @@ static void AdjustDisplay(int row, int dir) {
     case D_DX9: c.dx9Output = c.dx9Output == 2 ? 1 : 2; Cfg_Save();     // Normal (Direct3D 9) or RTX (RTX Remix)
         { void Diag(const char*, ...); Diag("Graphics output set to %s in Settings - MM6_DX9.ini DirectX9Output=%d now", c.dx9Output == 2 ? "RTX" : "Normal", GetPrivateProfileIntA("General", "DirectX9Output", -1, (ExeDirPath() + "MM6_DX9.ini").c_str())); }
         Log("Graphics output set to %s - written to MM6_DX9.ini [General] DirectX9Output=%d (used from the next start)", c.dx9Output == 2 ? "RTX (RTX Remix)" : "Normal (Direct3D 9)", c.dx9Output); break;
-    case D_PATCHSEL: {   // (9.72: three ways - GrayFace's engine with MM6 DX9 on top / MM6 DX9's own alone / GrayFace's alone)
+    case D_PATCHSEL: {   // (9.74: two ways again - MM6 DX9's own / GrayFace's alone, for comparing with your own copy of his)
         std::string ini = ExeDirPath() + "MM6_DX9.ini";
-        bool gfOnly = GetPrivateProfileIntA("General", "PatchChoice", 0, ini.c_str()) == 1, engine = GetPrivateProfileIntA("General", "GrayFaceEngine", 1, ini.c_str()) != 0;
-        int cur = gfOnly ? 2 : engine ? 0 : 1, nx = (cur + 1) % 3;
-        bool haveGf = GetFileAttributesA((ExeDirPath() + "MM6patch.dll.grayface").c_str()) != INVALID_FILE_ATTRIBUTES || GetFileAttributesA((ExeDirPath() + "MM6patch.dll").c_str()) != INVALID_FILE_ATTRIBUTES;
-        haveGf = true;   // (9.73: MM6DX9.dll carries his MM6patch.dll and puts it in place)
-        if (nx != 1 && !haveGf) nx = 1;
-        if (nx == cur) { status = "GrayFace's MM6patch.dll is not there - put it next to MM6.exe (as MM6patch.dll or MM6patch.dll.grayface)."; return; }
-        WritePrivateProfileStringA("General", "PatchChoice", nx == 2 ? "1" : "0", ini.c_str());
-        WritePrivateProfileStringA("General", "GrayFaceEngine", nx == 0 ? "1" : "0", ini.c_str());
-        Log("Game patch switched to %s - restarting", nx == 0 ? "GrayFace's engine with MM6 DX9 on top" : nx == 1 ? "MM6 DX9's own alone" : "GrayFace's MM6patch.dll alone");
+        int now = GetPrivateProfileIntA("General", "PatchChoice", 0, ini.c_str()) == 1 ? 0 : 1;
+        if (now == 1 && GetFileAttributesA((ExeDirPath() + "MM6patch.dll.grayface").c_str()) == INVALID_FILE_ATTRIBUTES && GetFileAttributesA((ExeDirPath() + "MM6patch.dll").c_str()) == INVALID_FILE_ATTRIBUTES) {
+            status = "GrayFace's MM6patch.dll is not there - put it next to MM6.exe (as MM6patch.dll or MM6patch.dll.grayface)."; return; }
+        WritePrivateProfileStringA("General", "PatchChoice", now ? "1" : "0", ini.c_str());
+        WritePrivateProfileStringA("General", "GrayFaceEngine", NULL, ini.c_str());
+        Log("Game patch switched to %s - restarting", now ? "GrayFace's MM6patch.dll" : "MM6 DX9's own");
         RestartNow(); return; }
     case D_RESTART:
         if (RestartPending()) RestartNow();
@@ -1188,9 +1185,7 @@ static std::string DisplayValue(int row) {
         return v;
     }
     case D_RESTART: return RestartPending() ? "Restart now  (else used from the next start)" : "Nothing waits for a new start";
-    case D_PATCHSEL: { std::string ini = ExeDirPath() + "MM6_DX9.ini";
-        if (GetPrivateProfileIntA("General", "PatchChoice", 0, ini.c_str()) == 1) return "GrayFace's alone  (select: next, restarts)";
-        return GetPrivateProfileIntA("General", "GrayFaceEngine", 1, ini.c_str()) ? "GrayFace's engine + MM6 DX9  (select: next, restarts)" : "MM6 DX9's own alone  (select: next, restarts)"; }
+    case D_PATCHSEL: return GetPrivateProfileIntA("General", "PatchChoice", 0, (ExeDirPath() + "MM6_DX9.ini").c_str()) == 1 ? "GrayFace's MM6patch.dll  (select: MM6 DX9's, restarts)" : "MM6 DX9's own  (select: GrayFace's, restarts)";
     case D_RENDERRES: {
         if (!c.renderH) return "Fit to screen";
         static const char* n[] = {"640 x 480", "1280 x 720", "1920 x 1080", "2560 x 1440", "3840 x 2160"};
@@ -1234,7 +1229,7 @@ static std::string DisplayHelp(int row) {
     case D_GPUWORLD: return "Terrain, buildings, dungeons, monsters, trees and items drawn as real 3D on the graphics card - what RTX Remix captures. Needs Full HD.";
     case D_HIHZ: return "Highest: launch.exe switches the display to its highest refresh rate (e.g. 144 Hz) while the game runs; Windows puts it back after.";
     case D_RENDERRES: return "Fit to screen: drawn with as many pixels as the screen / window shows. 640x480 - 3840x2160: drawn at that size and scaled to the screen (4K on a smaller screen = sharper). Resolution sets the display mode itself.";
-    case D_PATCHSEL: return "Which patch runs the game: GrayFace's engine with MM6 DX9's additions on top (his timing, movement, mouse look and fixes; MM6 DX9's moved keys, analog controller, memory and extras), MM6 DX9's own patch alone, or GrayFace's MM6patch.dll alone. Restarts the game at once - save first. The picture, menus and controller stay on every way.";
+    case D_PATCHSEL: return "For comparing: MM6 DX9's own patch (with GrayFace's mouse look and movement built in) or your own copy of GrayFace's MM6patch.dll (MM6patch.dll.grayface next to MM6.exe). Restarts the game at once - save first.";
     case D_RESTART: return "Never needed: display and resolution changes are used at once (Normal mode). Mode, aspect ratio, frame rate and RTX picture size are used from the next start - this restarts now (unsaved progress is lost).";
     case D_SNAPDPAD: return "In menus (character screen, spellbook, shops ...) the D-pad jumps the cursor between buttons. Game view: hold LB + D-pad.";
     case D_SNAPMAG: return "When you let go of the right stick, the cursor settles onto a button right next to it.";

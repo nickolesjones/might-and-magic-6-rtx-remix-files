@@ -7,8 +7,7 @@ WINDRES=${WINDRES:-i686-w64-mingw32-windres}
 cd "$(dirname "$0")"
 mkdir -p bin
 # MM6 DX9's own patch (MM6DX9.dll) first - ddraw.dll and launch.exe both carry it
-(cd patch && $WINDRES mm6dx9patch.rc -O coff -o ../bin/mm6dx9patch.res)   # (9.73: GrayFace's engine inside)
-$CXX -O2 -std=c++17 -shared -static -static-libgcc -static-libstdc++ -Wall -o bin/MM6DX9.dll patch/mm6dx9patch.cpp bin/mm6dx9patch.res -s
+$CXX -O2 -std=c++17 -shared -static -static-libgcc -static-libstdc++ -Wall -o bin/MM6DX9.dll patch/mm6dx9patch.cpp -s
 (cd src && $WINDRES ddraw.rc -O coff -o ../bin/ddraw.res)
 $CXX -O2 -msse2 -mfpmath=sse -std=c++17 -shared -static -static-libgcc -static-libstdc++ -Wall -Wno-misleading-indentation -Wno-delete-non-virtual-dtor \
   -o bin/ddraw.dll src/main.cpp src/ddraw.cpp src/render.cpp src/pad.cpp src/menu.cpp src/config.cpp src/companion.cpp src/forward.cpp src/display.cpp src/gepresent.cpp src/gpuworld.cpp src/hud.cpp src/regworld.cpp src/widemenu.cpp src/diag.cpp src/crash.cpp src/night.cpp src/sound.cpp src/ddraw.def bin/ddraw.res \

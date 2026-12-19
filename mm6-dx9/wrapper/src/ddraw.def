@@ -46,6 +46,7 @@ MM6DX9_NightTick=MM6DX9_NightTick@0
 MM6DX9_WxSoundTick=MM6DX9_WxSoundTick@0
 MM6DX9_MouseLookOn DATA
 MM6DX9_MouseCenter
+MM6DX9_TakeRawMouse
 MM6DX9_PadMoveF DATA
 MM6DX9_PadMoveR DATA
 MM6DX9_PadMoveOn DATA

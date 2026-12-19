@@ -1,4 +1,4 @@
-MM6 DX9 v9.73 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v9.74 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -5380,6 +5380,18 @@ BUILDING FROM SOURCE
     src/forward.cpp    pass-through of ddraw.dll's internal exports
     lua/MM6DX9Bridge.lua  MMExtension script for the Graphics tab
     launcher/       launch.exe (embeds bin/ddraw.dll and the bridge script)
+==== v9.74 - GrayFace's DLL gone: his mouse look and movement built into MM6 DX9's patch ====
+- His MM6patch.dll is no longer carried, put in place or loaded (9.71 - 9.73 undone; a copy 9.73 put next to MM6.exe
+  is moved aside to MM6patch.dll.grayface and never loaded). MM6 DX9's own patch runs the game again.
+- His mouse look is now in MM6 DX9's patch, all of it and where he runs it: from MM6's main loop at 0x453AD3, right
+  before MM6 handles keys and actions, every pass of the loop (his "keys handler" - 9.69 ran it from the movement code,
+  9.60 from another thread). Cursor mode (MouseSensitivityDirectMul = 0, yours) and raw mode (> 0) as in his patch;
+  MouseSensitivityX / Y x 32, MouseSensitivityAltModeX / Y while MouseLookTempKey is held, his rounding (the part
+  below a step kept), his limits (MaxMLookAngle 240 down, MaxMLookUpAngle 300 up), the cursor put back in the middle.
+- His movement is built in as before: rounding for the party, monsters and missiles (9.63), timing on MM6's own clock
+  with his double speed / turn-based hook (9.70), his turn speeds, strafing and jump, mouse-look flying (9.64).
+- Settings > Game patch: MM6 DX9's own / your own copy of GrayFace's (for comparing) - two ways again.
+
 ==== v9.73 - GrayFace's patch built into MM6 DX9's ====
 - MM6DX9.dll now carries GrayFace's patch inside it (his MM6patch.dll 2.5.7 and his Data\00 add.icons.lod, unchanged,
   GPL-2.0-or-later - source\third_party\grayface: licence, source link). At each start, if his DLL is not next to

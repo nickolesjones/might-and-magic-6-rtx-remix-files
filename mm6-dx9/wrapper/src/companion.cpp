@@ -653,6 +653,8 @@ static void PerfBoost() {
 // cursor (hidden). MM6_DX9.ini [Controls] MouseLook=0 turns it off, MouseLookSpeed (100 = normal), MouseLookInvert,
 // MouseLookMaxPitch (MM6's look-angle units, 2048 a full turn; 128 = MM6's own keys' limit, 200 by default).
 static bool RenderRect(RECT& r);
+static volatile LONG mlRawX = 0, mlRawY = 0;   // (9.74: raw counts for the patch's mouse look, GrayFace's raw mode)
+extern "C" __declspec(dllexport) int MM6DX9_TakeRawMouse(int* x, int* y) { *x = (int)InterlockedExchange(&mlRawX, 0); *y = (int)InterlockedExchange(&mlRawY, 0); return 1; }
 static volatile LONG mlDx = 0, mlDy = 0; static volatile bool mlRight = false; static volatile LONG mlToggles = 0;
 // 9.60: the mouse look straight from the raw mouse, on a thread of its own: the moves were gathered and handed on by the
 //  companion thread's loop, which also does the HUD, the hints and more - the motion log showed the facing changing only
@@ -667,6 +669,7 @@ static LRESULT CALLBACK MlWnd(HWND h, UINT m, WPARAM w, LPARAM l) {
         if (GetRawInputData((HRAWINPUT)l, RID_INPUT, &ri, &sz, sizeof(RAWINPUTHEADER)) != (UINT)-1 && ri.header.dwType == RIM_TYPEMOUSE) {
             const RAWMOUSE& rm = ri.data.mouse;
             if (!(rm.usFlags & MOUSE_MOVE_ABSOLUTE) && (rm.lLastX || rm.lLastY)) {
+                InterlockedExchangeAdd(&mlRawX, rm.lLastX); InterlockedExchangeAdd(&mlRawY, rm.lLastY);
                 if (mlDirect && Look_Add(-rm.lLastX * mlKx, -rm.lLastY * mlKy, mlMaxP)) g_mlStamp = GetTickCount();   // (9.60: at once)
                 else { InterlockedExchangeAdd(&mlDx, rm.lLastX); InterlockedExchangeAdd(&mlDy, rm.lLastY); }
             }
@@ -1048,6 +1051,10 @@ static void MouseLook_Tick() {
         GetPrivateProfileStringA("Settings", "MouseSensitivityDirectMul", "0", b, sizeof b, mi.c_str()); float dm = (float)atof(b); if (dm <= 0) dm = 1;
         gfX = sx * dm / 64.0f; gfY = sy * dm / 64.0f;
         Diag("Mouse look: GrayFace's sensitivity - MouseSensitivityX %.1f, Y %.1f, DirectMul %.2f -> %.3f / %.3f of MM6's steps a mouse count (x MouseLookSpeed %d %%)", sx, sy, dm, gfX, gfY, speed);
+    }
+    {   // 9.74: the patch has GrayFace's mouse look (MM6DX9_GfLook) and reads the mouse itself on MM6's thread, both ways
+        static int pl = -1; if (pl < 0) { HMODULE m = GetModuleHandleA("MM6DX9.dll"); pl = m && GetProcAddress(m, "MM6DX9_GfLook") ? 1 : (m ? 0 : -1); }
+        if (pl == 1) { mlDirect = false; return; }
     }
     if (GfCursorMode()) { mlDirect = false; return; }   // (9.69: the patch reads the cursor on MM6's thread, GrayFace's way)
     float kx = gfX * speed / 100.0f, ky = gfY * speed / 100.0f * (invert ? -1.0f : 1.0f);

@@ -21,7 +21,7 @@
 #include <cctype>
 #include <cmath>
 
-#define PATCH_VERSION 973                                         // (9.30: told in the log and to ddraw.dll - an old copy shows up)
+#define PATCH_VERSION 974                                         // (9.30: told in the log and to ddraw.dll - an old copy shows up)
 static const char* MARK = "MM6DX9-OWNPATCH 1";   // (9.00: music, archives, strafing)   // (launch.exe tells this DLL from GrayFace's by this text)
 
 static std::string Dir() {
@@ -615,35 +615,60 @@ extern "C" __declspec(dllexport) void MM6DX9_LookFine(float* dir, float* look) {
 //  "like turning with keys". MM6_DX9.ini [Controls] MouseLookSpeed / MouseLookInvert still apply on top.
 //  MouseSensitivityDirectMul > 0 (or MM6_DX9.ini [Controls] RawMouseLook = 1): the raw mouse, as before.
 static int GfPartial(int move, int& part, int factor) { int x = part + move * factor; int r = (x + 1024) & ~2047; part = x - r; return r / 2048; }
-static void GfCursorLook() {
-    static int mode = -1, spX = 1120, spY = 1120, partX = 0, partY = 0, maxP = 460; static DWORD at = 0; static bool had = false; static POINT lastPos;
-    static volatile long* on = nullptr; typedef int (*MC_t)(int*, int*); static MC_t center = nullptr;
-    if (mode < 0 || GetTickCount() - at > 2000) {
+// 9.74: GrayFace's mouse look, all of it, in MM6 DX9's patch (MMCommon MMHooks.pas ProcessMouseLook / CheckMouseLook,
+//  MMCommon.pas options - GPL-2.0-or-later, Sergey Rozhenko - ported), run where he runs it: from MM6's main loop at
+//  0x453AD3, right before MM6 handles its keys and actions (0x42ADA0), once every pass of the loop - not from the
+//  movement code (9.69) or another thread (9.60). Cursor mode (MM6.ini MouseSensitivityDirectMul = 0): the cursor's
+//  move from where it was put, times MouseSensitivityX / Y x 32 (MouseSensitivityAltModeX / Y while MouseLookTempKey
+//  is held); raw mode (DirectMul > 0): the raw mouse counts since the last pass x the same x DirectMul. 1/2048 turns,
+//  the part below a step kept (his Partial), up / down kept within MaxMLookAngle (240) down and MaxMLookUpAngle (300)
+//  up; the cursor put back in the middle of the view whenever the mouse moved. MM6 DX9's ddraw decides when mouse
+//  look is on (his keys: middle button, Caps Lock, MouseLookTempKey / PermKey, alt mode, the right button) and hides
+//  the cursor; MM6_DX9.ini [Controls] MouseLookSpeed / MouseLookInvert on top.
+extern "C" __declspec(dllexport) int MM6DX9_GfLook() { return 1; }   // (ddraw: the patch does the looking)
+static void GfMouseLook() {
+    static int raw = -1, spX = 1120, spY = 1120, sp2X = 2400, sp2Y = 2400, partX = 0, partY = 0, lo = 240, hi = 300, tempKey = 0; static DWORD at = 0;
+    static bool had = false; static POINT lastPos;
+    static volatile long* on = nullptr; typedef int (*MC_t)(int*, int*); static MC_t center = nullptr, takeRaw = nullptr;
+    if (raw < 0 || GetTickCount() - at > 2000) {
         at = GetTickCount(); std::string mi = Dir() + "MM6.ini", di = Dir() + "MM6_DX9.ini"; char b[32];
-        GetPrivateProfileStringA("Settings", "MouseSensitivityDirectMul", "0", b, sizeof b, mi.c_str()); float dm = (float)atof(b);
-        mode = dm <= 0 && GetPrivateProfileIntA("Controls", "RawMouseLook", 0, di.c_str()) == 0 ? 1 : 0;
-        GetPrivateProfileStringA("Settings", "MouseSensitivityX", "35", b, sizeof b, mi.c_str()); float sx = (float)atof(b); if (sx == 0) sx = 35;
-        GetPrivateProfileStringA("Settings", "MouseSensitivityY", "", b, sizeof b, mi.c_str()); float sy = b[0] ? (float)atof(b) : sx;
+        auto rf = [&](const char* k, const char* d) { GetPrivateProfileStringA("Settings", k, d, b, sizeof b, mi.c_str()); return (double)atof(b); };
+        double dm = rf("MouseSensitivityDirectMul", "0");
+        raw = dm > 0 || GetPrivateProfileIntA("Controls", "RawMouseLook", 0, di.c_str()) ? 1 : 0; if (dm <= 0) dm = 1; if (!raw) dm = 1;
+        double sx = rf("MouseSensitivityX", "35"), sy; GetPrivateProfileStringA("Settings", "MouseSensitivityY", "", b, sizeof b, mi.c_str()); sy = b[0] ? atof(b) : sx;
+        double ax = rf("MouseSensitivityAltModeX", "75"), ay; GetPrivateProfileStringA("Settings", "MouseSensitivityAltModeY", "", b, sizeof b, mi.c_str()); ay = b[0] ? atof(b) : ax;
         int spd = std::max(10, std::min(400, (int)GetPrivateProfileIntA("Controls", "MouseLookSpeed", 100, di.c_str())));
-        int inv = GetPrivateProfileIntA("Controls", "MouseLookInvert", 0, di.c_str());
-        maxP = std::max(32, std::min(500, (int)GetPrivateProfileIntA("Controls", "MouseLookMaxPitch", 460, di.c_str())));
-        spX = (int)lround(sx * 32 * spd / 100.0); spY = (int)lround(sy * 32 * spd / 100.0) * (inv ? -1 : 1);
-        if (!on) { HMODULE d = GetModuleHandleA("ddraw.dll"); if (d) { on = (volatile long*)GetProcAddress(d, "MM6DX9_MouseLookOn"); center = (MC_t)GetProcAddress(d, "MM6DX9_MouseCenter"); } }
+        int inv = GetPrivateProfileIntA("Controls", "MouseLookInvert", 0, di.c_str()) ? -1 : 1;
+        spX = (int)lround(lround(sx * 32) * dm * spd / 100); spY = (int)lround(lround(sy * 32) * dm * spd / 100) * inv;
+        sp2X = (int)lround(lround(ax * 32) * dm * spd / 100); sp2Y = (int)lround(lround(ay * 32) * dm * spd / 100) * inv;
+        lo = GetPrivateProfileIntA("Settings", "MaxMLookAngle", 240, mi.c_str()); hi = std::max(lo, (int)GetPrivateProfileIntA("Settings", "MaxMLookUpAngle", 300, mi.c_str()));
+        tempKey = GetPrivateProfileIntA("Settings", "MouseLookTempKey", 0, mi.c_str());
+        if (!on) { HMODULE d = GetModuleHandleA("ddraw.dll"); if (d) { on = (volatile long*)GetProcAddress(d, "MM6DX9_MouseLookOn"); center = (MC_t)GetProcAddress(d, "MM6DX9_MouseCenter"); takeRaw = (MC_t)GetProcAddress(d, "MM6DX9_TakeRawMouse"); } }
     }
+    int rdx = 0, rdy = 0; if (raw && takeRaw) takeRaw(&rdx, &rdy);                 // (raw counts since the last pass)
     HWND w = *(HWND volatile*)0x61076C;
-    if (mode != 1 || !on || !center || !*on || !w || GetForegroundWindow() != w) { had = false; partX = partY = 0; return; }
-    int cx, cy; if (!center(&cx, &cy)) { had = false; return; }
-    POINT p; if (!GetCursorPos(&p)) return;
-    if (!had) { SetCursorPos(cx, cy); lastPos = {cx, cy}; had = true; return; }   // (the first frame: just put it in the middle)
-    int dx = p.x - lastPos.x, dy = p.y - lastPos.y;
+    POINT p; GetCursorPos(&p);
+    if (!on || !center || !*on || !w || GetForegroundWindow() != w) { had = false; lastPos = p; return; }
+    int cx, cy; if (!center(&cx, &cy)) { lastPos = p; return; }
+    if (!had) { had = true; SetCursorPos(cx, cy); lastPos = {cx, cy}; return; }   // (turned on: from the middle)
+    bool temp = tempKey > 0 && tempKey < 256 && (GetAsyncKeyState(tempKey) & 0x8000);
+    int dx = raw ? rdx : p.x - lastPos.x, dy = raw ? rdy : p.y - lastPos.y;
     volatile int32_t* d = (volatile int32_t*)0x908CA4; volatile int32_t* l = (volatile int32_t*)0x908CA8;
-    int md = GfPartial(dx, partX, spX), mp = GfPartial(dy, partY, spY);
-    if (md) *d = (*d - md) & 2047;
-    if (mp) *l = std::max(-maxP, std::min(maxP, (int)*l - mp));
-    if (dx || dy || p.x != cx || p.y != cy) { SetCursorPos(cx, cy); lastPos = {cx, cy}; } else lastPos = p;
+    *d = (*d - GfPartial(dx, partX, temp ? sp2X : spX)) & 2047;
+    *l = std::max(-lo, std::min(hi, (int)*l - GfPartial(dy, partY, temp ? sp2Y : spY)));
+    if (dx || dy) { SetCursorPos(cx, cy); p = {cx, cy}; }
+    lastPos = p;
+}
+extern "C" void __cdecl MM6DX9_KeysProc() { GfMouseLook(); }
+extern "C" void GF_KeysHook();
+asm(".globl _GF_KeysHook\n_GF_KeysHook:\n  call _MM6DX9_KeysProc\n  movl $0x42ADA0,%eax\n  jmp *%eax\n");
+static bool HookKeysProc() {   // (his "My keys handler": the call to MM6's 0x42ADA0 at 0x453AD3)
+    const uint8_t want[5] = {0xE8, 0xC8, 0x72, 0xFD, 0xFF};
+    if (IsBadReadPtr((void*)0x453AD3, 5) || memcmp((void*)0x453AD3, want, 5)) return false;
+    uint8_t c[5] = {0xE8}; *(int32_t*)(c + 1) = (int32_t)((uintptr_t)GF_KeysHook - (0x453AD3 + 5));
+    return Patch(0x453AD3, c, 5);
 }
 extern "C" void __cdecl MM6DX9_ApplyLook() {
-    if (!g_hybrid) GfCursorLook();
     if (!lookUsed) return;
     EnterCriticalSection(&lookCs);
     int id = (int)lookDir, ip = (int)lookPitch;                    // (whole steps now; the rest stays)
@@ -2321,15 +2346,6 @@ extern "C" __declspec(dllexport) int MM6DX9_Hybrid() { return g_hybrid ? 1 : 0; 
 //  Put next to MM6.exe when not there (a copy of his you already have is used first - MM6patch.dll or the
 //  MM6patch.dll.grayface kept aside), so the game always runs on his engine, nothing to download or keep.
 static HMODULE g_self = nullptr;
-static bool WriteRes(int id, const std::string& to) {
-    HRSRC r = FindResourceA(g_self, MAKEINTRESOURCEA(id), (LPCSTR)RT_RCDATA); if (!r) return false;
-    HGLOBAL g = LoadResource(g_self, r); DWORD n = SizeofResource(g_self, r); const void* d = g ? LockResource(g) : nullptr; if (!d || !n) return false;
-    std::string tmp = to + ".new";
-    HANDLE h = CreateFileA(tmp.c_str(), GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL); if (h == INVALID_HANDLE_VALUE) return false;
-    DWORD w = 0; bool ok = WriteFile(h, d, n, &w, NULL) && w == n; CloseHandle(h);
-    if (!ok || !MoveFileExA(tmp.c_str(), to.c_str(), MOVEFILE_REPLACE_EXISTING)) { DeleteFileA(tmp.c_str()); return false; }
-    return true;
-}
 static int IsHisPatch(const std::string& f) {   // (1 his, 0 MM6 DX9's own under that name, -1 none)
     HANDLE h = CreateFileA(f.c_str(), GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
     if (h == INVALID_HANDLE_VALUE) return -1;
@@ -2338,16 +2354,15 @@ static int IsHisPatch(const std::string& f) {   // (1 his, 0 MM6 DX9's own under
     CloseHandle(h); return his;
 }
 static bool LoadGrayFaceEngine() {
-    if (!GetPrivateProfileIntA("General", "GrayFaceEngine", 1, (Dir() + "MM6_DX9.ini").c_str())) return false;
+    return false;   // (9.74: his DLL is not used any more - his mouse look and movement are built into this patch)
+    if (!GetPrivateProfileIntA("General", "GrayFaceEngine", 0, (Dir() + "MM6_DX9.ini").c_str())) return false;   // (9.74: off - his DLL is no longer used)
     std::string gf = Dir() + "MM6patch.dll", kept = gf + ".grayface";
     const char* from = "yours";
     if (IsHisPatch(gf) != 1) {
         if (IsHisPatch(kept) == 1 && CopyFileA(kept.c_str(), gf.c_str(), FALSE)) from = "yours (MM6patch.dll.grayface)";
-        else if (WriteRes(300, gf)) from = "the one inside MM6DX9.dll (2.5.7)";
         else { Log("engine: GrayFace's MM6patch.dll could not be put next to MM6.exe (error %lu) - MM6 DX9's own patch alone", GetLastError()); return false; }
     }
     std::string lod = Dir() + "Data\\00 add.icons.lod";
-    if (GetFileAttributesA(lod.c_str()) == INVALID_FILE_ATTRIBUTES && WriteRes(301, lod)) Log("engine: his Data\\00 add.icons.lod put in place");
     // free mouse look on (his MouseLook, the middle button still switches it) - once, so a later choice of yours stays
     std::string mi = Dir() + "MM6.ini", di = Dir() + "MM6_DX9.ini";
     if (!GetPrivateProfileIntA("General", "FreeLookSet", 0, di.c_str())) {
@@ -2456,6 +2471,7 @@ BOOL WINAPI DllMain(HINSTANCE self, DWORD why, LPVOID) {
         Log("right button as Esc in houses / talks / entrances / messages: %s (ExitDialogsWithRightButton); simple messages closed only by Esc, Enter, Space or a click: %s (DontSkipSimpleMessage)", exitRmb > 0 ? "on" : "off", keepMsg > 0 ? "on" : "off");
         if (own) { int mb = MorePoolMemory(); if (mb > 0) Log("memory: MM6's memory block %d MB instead of 25 MB (MemoryPoolMB)", mb); else Log(mb == 0 ? "memory: MM6's own 25 MB block (MemoryPoolMB)" : "memory: MM6's memory block not as expected (or no room) - left at 25 MB"); }
         MoreMemoryHacks();
+        if (own) Log(HookKeysProc() ? "mouse look: GrayFace's, from MM6's main loop before its keys (0x453AD3) - cursor or raw (MouseSensitivityDirectMul), his sensitivity, limits and rounding" : "mouse look: MM6's main loop not as expected at 0x453AD3");
         lookHooked = HookLook(); Log(lookHooked ? "mouse / controller look: put into MM6's facing on MM6's own thread, right before its movement (nothing lost)" : "mouse / controller look: MM6's movement calls not as expected - written from outside as before");
         if (own) { int r = FixAlwaysRun(); Log(r == 1 ? "running: the party runs, Shift walks (AlwaysRun%s)" : r == 0 ? "running: the party walks, Shift runs (AlwaysRun = 0)%s" : "running: MM6's running code not as expected - left alone%s", Ini("CapsLockToggleRun", 0) ? "; Caps Lock turns it around (CapsLockToggleRun)" : ""); }
         if (own) Log(FixBlasterRecovery() ? "fix: bows and blasters keep a least recovery of %d (BlasterRecovery)" : "fix: bow / blaster recovery left as MM6 has it", Ini("BlasterRecovery", 5));

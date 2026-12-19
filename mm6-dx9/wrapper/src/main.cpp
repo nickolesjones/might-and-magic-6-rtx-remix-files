@@ -480,7 +480,7 @@ void Hooks_Install() {
     PatchImport(exe, "GDI32.dll", "SetDIBitsToDevice", (void*)Hk_SetDIBitsToDevice);
 }
 
-extern "C" __attribute__((used)) const char g_marker[] = "MM6DX9-WRAPPER v9.73";
+extern "C" __attribute__((used)) const char g_marker[] = "MM6DX9-WRAPPER v9.74";
 
 // MM6 reads its "-nomovie" flag (skip 3DO, JVC and intro videos) at 0x4A6B1F: mov eax,[0x6A5F64].
 // Only touch it if this is exactly that exe.
@@ -565,7 +565,7 @@ static void EnsureOwnPatch(HINSTANCE inst) {
     const char* gfWhat = "";
     // 9.71: GrayFace's engine (MM6_DX9.ini [General] GrayFaceEngine, 1): his MM6patch.dll kept / put back next to MM6.exe -
     //  MM6DX9.dll loads it first and lets it run the game (see the patch). Not moved aside then.
-    bool engine = GetPrivateProfileIntA("General", "GrayFaceEngine", 1, (dir + "MM6_DX9.ini").c_str()) != 0;
+    bool engine = false;   // (9.74: his DLL no longer used)
     if (engine) {
         auto isOurs = [](const std::string& f) { bool o = false; HANDLE h = CreateFileA(f.c_str(), GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
             if (h != INVALID_HANDLE_VALUE) { DWORD sz = GetFileSize(h, NULL), got = 0; if (sz && sz < (64u << 20)) { std::vector<char> b(sz); if (ReadFile(h, b.data(), sz, &got, NULL) && got == sz) { static const char m[] = "MM6DX9-OWNPATCH"; o = std::search(b.begin(), b.end(), m, m + sizeof m - 1) != b.end(); } } CloseHandle(h); }
