@@ -125,6 +125,23 @@ static void WriteLog(EXCEPTION_POINTERS* ep) {
             if (next <= bp) break;
             bp = next;
         }
+        // 9.83: the stack itself around ESP (every word, with the module a code address is in) and what the memory at EIP
+        //  is (free / reserved / committed, its protection and allocation) - a jump into freed hook code shows here
+        W(f, "");
+        {
+            MEMORY_BASIC_INFORMATION mi = {};
+            if (VirtualQuery((void*)c->Eip, &mi, sizeof mi))
+                W(f, "MEMORY AT EIP  base %08X, allocated at %08X, size %X, state %s, protection %X (allocated as %X), type %s", (unsigned)(uintptr_t)mi.BaseAddress, (unsigned)(uintptr_t)mi.AllocationBase, (unsigned)mi.RegionSize,
+                  mi.State == MEM_FREE ? "free" : mi.State == MEM_RESERVE ? "reserved" : mi.State == MEM_COMMIT ? "committed" : "?", (unsigned)mi.Protect, (unsigned)mi.AllocationProtect,
+                  mi.Type == MEM_IMAGE ? "image" : mi.Type == MEM_MAPPED ? "mapped" : mi.Type == MEM_PRIVATE ? "private" : "-");
+        }
+        W(f, "STACK WORDS (ESP-20 .. ESP+9C)");
+        for (int i = -8; i < 40; i++) {
+            uintptr_t a2 = c->Esp + i * 4;
+            if (!Readable(a2, 4)) continue;
+            uintptr_t v = *(uintptr_t*)a2;
+            W(f, "  ESP%c%04X  %08X%s%s", i < 0 ? '-' : '+', (unsigned)(i < 0 ? -i * 4 : i * 4), (unsigned)v, v >= 0x10000 && Executable(v) ? "  " : "", v >= 0x10000 && Executable(v) ? Where(v).c_str() : "");
+        }
         W(f, "");
         W(f, "RETURN ADDRESSES ON THE STACK (from ESP; also where the frame chain is missing)");
         uintptr_t sp = c->Esp; int found = 0;

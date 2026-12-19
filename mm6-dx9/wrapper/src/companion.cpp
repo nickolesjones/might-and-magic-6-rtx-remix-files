@@ -418,12 +418,35 @@ static LRESULT CALLBACK LLMouse(int code, WPARAM w, LPARAM l) {
     }
     return CallNextHookEx(msHook, code, w, l);
 }
+// 9.83: the low-level mouse hook on a thread of its own that does nothing but answer it. Windows holds every mouse
+//  movement - the cursor itself - until the thread that put the hook answers; on the companion thread (20-odd jobs a
+//  pass: the HUD, menus, display, logs) a slow pass held the cursor still and then let it jump: the cursor seen moving
+//  ~10 times a second, and in mouse look whole frames where the mouse had not moved at all for MM6 (the motion log: one
+//  MM6 frame in four with the facing unchanged while turning, the turn lost). The hook only notes "mouse used".
+static DWORD msHookTid = 0;
+static DWORD WINAPI MouseHookThread(LPVOID) {
+    msHook = SetWindowsHookExA(WH_MOUSE_LL, LLMouse, GetModuleHandleA(NULL), 0);
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
+    MSG m;
+    while (GetMessageA(&m, NULL, 0, 0) > 0) {
+        if (m.message == WM_APP + 1) {   // (put the hook in again - asked from the companion thread)
+            if (msHook) UnhookWindowsHookEx(msHook);
+            msHook = SetWindowsHookExA(WH_MOUSE_LL, LLMouse, GetModuleHandleA(NULL), 0);
+            continue;
+        }
+        TranslateMessage(&m); DispatchMessageA(&m);
+    }
+    return 0;
+}
+static void StartMouseHook() {
+    HANDLE t = CreateThread(NULL, 0, MouseHookThread, NULL, 0, &msHookTid);
+    if (t) CloseHandle(t);
+}
 static void ReinstallKeyboardHook() {
     if (kbHook) UnhookWindowsHookEx(kbHook);
     kbHook = SetWindowsHookExA(WH_KEYBOARD_LL, LLKeyboard, GetModuleHandleA(NULL), 0);
     if (!kbHook) Log("keyboard hook could not be installed again (%lu)", GetLastError());
-    if (msHook) UnhookWindowsHookEx(msHook);
-    msHook = SetWindowsHookExA(WH_MOUSE_LL, LLMouse, GetModuleHandleA(NULL), 0);
+    if (msHookTid) PostThreadMessageA(msHookTid, WM_APP + 1, 0, 0);
 }
 
 // ------------------------------------------------------------------ finding the game window
@@ -1087,8 +1110,8 @@ static DWORD WINAPI CompanionThread(LPVOID) {
     companionTid = GetCurrentThreadId();
     PerfBoost();
     kbHook = SetWindowsHookExA(WH_KEYBOARD_LL, LLKeyboard, GetModuleHandleA(NULL), 0);
-    msHook = SetWindowsHookExA(WH_MOUSE_LL, LLMouse, GetModuleHandleA(NULL), 0);
-    Log("companion thread started, keyboard hook %s, mouse hook %s", kbHook ? "ok" : "failed", msHook ? "ok" : "failed");
+    StartMouseHook(); Sleep(20);
+    Log("companion thread started, keyboard hook %s, mouse hook %s (on its own thread)", kbHook ? "ok" : "failed", msHook ? "ok" : "failed");
     MouseLook_Init();
     DWORD lastFind = 0;
     // 1 ms timer resolution so the stick is read every ~2 ms: camera turning from the stick then reaches the game

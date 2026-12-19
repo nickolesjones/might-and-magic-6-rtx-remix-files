@@ -1,4 +1,4 @@
-MM6 DX9 v9.82 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v9.83 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -5380,6 +5380,19 @@ BUILDING FROM SOURCE
     src/forward.cpp    pass-through of ddraw.dll's internal exports
     lua/MM6DX9Bridge.lua  MMExtension script for the Graphics tab
     launcher/       launch.exe (embeds bin/ddraw.dll and the bridge script)
+==== v9.83 - the mouse no longer waits for MM6 DX9's companion thread ====
+- MM6 DX9 watches the mouse with a Windows low-level mouse hook (to switch the interface between controller and
+  mouse). Windows holds every mouse movement - the cursor itself - until the thread that put that hook answers, and it
+  sat on the companion thread, which does twenty-odd jobs each pass (HUD, menus, display, logs): a slow pass held the
+  cursor still, then it jumped. That is the cursor seen moving ~10 times a second, and in mouse look the frames where
+  the mouse "had not moved" for MM6 - your motion log: one MM6 frame in four with the facing unchanged while turning,
+  that bit of the turn lost (the turn steps around it 165, 156, 151 ... a frame of 0 between). The hook now has a
+  thread of its own that does nothing else, at top priority. GrayFace's patch has no such hook - one more reason his
+  felt smoother with the same game.
+- Crash log: the stack words around the crash and what the memory at the crash address is (free / reserved / hook
+  code), so a crash like the one entering the Abandoned Temple names what jumped there. (That crash does not happen
+  with MM6DX9.dll 9.82 alone on plain MM6 - the same door, Enter, autosave, into the temple was tested here.)
+
 ==== v9.82 - the view walks with the party again (as with GrayFace's patch) ====
 - Walking while looking around stuttered, turning while standing did not. With GrayFace's MM6patch.dll running the
   game, this same renderer drew exactly MM6's facing - the direction the party walks - and it felt right; with MM6 DX9's
