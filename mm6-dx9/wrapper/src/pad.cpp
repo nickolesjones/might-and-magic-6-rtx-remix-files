@@ -249,8 +249,11 @@ static bool PatchTurnsStick() {
     static int v = -1; static DWORD at = 0;
     if (v < 0 || (v == 0 && GetTickCount() - at > 3000)) {
         at = GetTickCount(); HMODULE m = GetModuleHandleA("MM6DX9.dll");
-        typedef int (*F)(); F own = m ? (F)GetProcAddress(m, "MM6DX9_PadLookOwn") : nullptr, rdy = m ? (F)GetProcAddress(m, "MM6DX9_LookReady") : nullptr;
-        v = own && rdy && own() && rdy() ? 1 : 0;
+        // 9.85: the stick values are handed to the patch itself (no lookup of ddraw.dll by name, which DxWrapper's
+        //  system ddraw.dll could answer); only when the patch takes them does ddraw leave the turning to it
+        typedef int (*A)(volatile float*, volatile float*, volatile long*, volatile DWORD*);
+        A att = m ? (A)GetProcAddress(m, "MM6DX9_PadLookAttach") : nullptr;
+        v = att && att(&MM6DX9_PadLookYaw, &MM6DX9_PadLookPitch, &MM6DX9_PadLookOn, &MM6DX9_PadLookStamp) ? 1 : 0;
     }
     return v == 1;
 }

@@ -21,7 +21,7 @@
 #include <cctype>
 #include <cmath>
 
-#define PATCH_VERSION 984                                         // (9.30: told in the log and to ddraw.dll - an old copy shows up)
+#define PATCH_VERSION 985                                         // (9.30: told in the log and to ddraw.dll - an old copy shows up)
 static const char* MARK = "MM6DX9-OWNPATCH 1";   // (9.00: music, archives, strafing)   // (launch.exe tells this DLL from GrayFace's by this text)
 
 static std::string Dir() {
@@ -712,13 +712,21 @@ static void PatchMotionLog() {
 //  ddraw's companion thread added "tilt x the time since its last pass" itself; that thread runs unevenly (a slow pass
 //  of its HUD / menu / display jobs), so how much turn fell into each MM6 frame went up and down - a short step, then a
 //  double one: the stick's look stuttered, most of all while walking. Now every frame turns by exactly its own time.
-extern "C" __declspec(dllexport) int MM6DX9_PadLookOwn() { return 1; }   // (ddraw: the patch turns by the stick)
+// 9.85: ddraw.dll hands its stick values over itself (MM6DX9_PadLookAttach) - 9.84 looked ddraw.dll up by name, and
+//  with DxWrapper Windows' own ddraw.dll is loaded too: the name could give that one, the patch found no stick values, and
+//  ddraw had already left the turning to the patch - the right stick did not look around at all.
+static bool lookHooked = false;
+static volatile float* plYaw = nullptr; static volatile float* plPit = nullptr; static volatile long* plOn = nullptr; static volatile DWORD* plStamp = nullptr;
+extern "C" __declspec(dllexport) int MM6DX9_PadLookAttach(volatile float* yaw, volatile float* pit, volatile long* on, volatile DWORD* stamp) {
+    if (!yaw || !pit || !on || !stamp) return 0;
+    plYaw = yaw; plPit = pit; plOn = on; plStamp = stamp;
+    static bool logged = false; if (!logged) { logged = true; Log("controller look: the right stick turns the party on MM6's thread, once a frame"); }
+    return lookHooked ? 1 : 0;                                     // (1: the patch turns by them - ddraw leaves it)
+}
 static void PadLookFrame() {
-    static volatile float* yaw = nullptr; static volatile float* pit = nullptr; static volatile long* on = nullptr; static volatile DWORD* stamp = nullptr; static bool tried = false;
+    volatile float* yaw = plYaw; volatile float* pit = plPit; volatile long* on = plOn; volatile DWORD* stamp = plStamp;
     static LARGE_INTEGER last = {}, fq = {};
-    if (!tried) { tried = true; HMODULE d = GetModuleHandleA("ddraw.dll");
-        if (d) { yaw = (volatile float*)GetProcAddress(d, "MM6DX9_PadLookYaw"); pit = (volatile float*)GetProcAddress(d, "MM6DX9_PadLookPitch"); on = (volatile long*)GetProcAddress(d, "MM6DX9_PadLookOn"); stamp = (volatile DWORD*)GetProcAddress(d, "MM6DX9_PadLookStamp"); }
-        QueryPerformanceFrequency(&fq); }
+    if (!fq.QuadPart) QueryPerformanceFrequency(&fq);
     LARGE_INTEGER now; QueryPerformanceCounter(&now);
     double dt = last.QuadPart ? (double)(now.QuadPart - last.QuadPart) / fq.QuadPart : 0; last = now;
     if (!yaw || !pit || !on || !*on || !stamp || GetTickCount() - *stamp > 150) return;   // (the stick not read lately: no turning)
@@ -759,7 +767,6 @@ static bool HookLook() {
     int32_t r1 = (int32_t)((uintptr_t)MM6DX9_LookIn - 0x45C53A), r2 = (int32_t)((uintptr_t)MM6DX9_LookOut - 0x45C56E);
     return Patch(0x45C536, &r1, 4) && Patch(0x45C56A, &r2, 4);
 }
-static bool lookHooked = false;
 extern "C" __declspec(dllexport) int MM6DX9_LookReady() { return lookHooked ? 1 : 0; }
 
 // ---- 9.42: AlwaysRun (Mok's patch / GrayFace's, default on): the party runs, Shift walks. MM6.exe 1.2 as GOG ships it

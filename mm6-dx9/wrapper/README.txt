@@ -1,4 +1,4 @@
-MM6 DX9 v9.84 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v9.85 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -5380,6 +5380,14 @@ BUILDING FROM SOURCE
     src/forward.cpp    pass-through of ddraw.dll's internal exports
     lua/MM6DX9Bridge.lua  MMExtension script for the Graphics tab
     launcher/       launch.exe (embeds bin/ddraw.dll and the bridge script)
+==== v9.85 - the right stick looks around again ====
+- 9.84 broke the right stick's look: MM6DX9.dll looked ddraw.dll up by name to read the stick, and with DxWrapper
+  Windows' own ddraw.dll is loaded too - the name could find that one, the patch found no stick, and ddraw had already
+  left the turning to the patch: nothing turned. ddraw.dll now hands its stick values to the patch itself
+  (MM6DX9_PadLookAttach), and only leaves the turning to it once the patch has taken them; otherwise it turns as before.
+  The 9.84 way stays: once a frame, on MM6's thread, by the frame's own time. The log says "controller look: the right
+  stick turns the party on MM6's thread, once a frame".
+
 ==== v9.84 - the controller's look turns once a frame, on the game's own thread ====
 - The right stick's look stuttered (most of all while walking). MM6 DX9's companion thread read the stick and added
   "tilt x the time since its last pass" to the turn - and that thread runs unevenly (the same thread that held the
