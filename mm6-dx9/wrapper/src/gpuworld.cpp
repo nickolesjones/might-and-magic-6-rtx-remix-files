@@ -660,7 +660,12 @@ static inline void Dp(UINT n) { dpCalls++; prims += n; }
 }
 int PerfLog_Get() { return perf::Enabled() ? 1 : 0; }
 void PerfLog_Toggle() { perf::enabledV = perf::Enabled() ? 0 : 1; WritePrivateProfileStringA("Display", "PerfLog", perf::enabledV ? "1" : "0", (ExeDirPath() + "MM6_DX9.ini").c_str()); perf::t0 = 0; }
-static inline HRESULT PerfUP(IDirect3DDevice9* d, D3DPRIMITIVETYPE t, UINT n, const void* p, UINT stride) { perf::Up(t, n, stride); return d->DrawPrimitiveUP(t, n, p, stride); }
+// 9.78: which drawing sends the vertices from memory - bytes per source line of this file, the biggest in the log
+double g_upByLine[12000];
+static inline HRESULT PerfUP_(IDirect3DDevice9* d, D3DPRIMITIVETYPE t, UINT n, const void* p, UINT stride, int line) {
+    perf::Up(t, n, stride); if (line > 0 && line < 12000 && C == &ctxMain) g_upByLine[line] += (double)perf::Verts(t, n) * stride;
+    return d->DrawPrimitiveUP(t, n, p, stride); }
+#define PerfUP(d, t, n, p, s) PerfUP_(d, t, n, p, s, __LINE__)
 static inline HRESULT PerfDP(IDirect3DDevice9* d, D3DPRIMITIVETYPE t, UINT start, UINT n) { perf::Dp(n); return d->DrawPrimitive(t, start, n); }
 namespace perf {
 // the card's own time (Direct3D 9 timestamps, read a few frames later - never waited for)
@@ -723,6 +728,14 @@ static void FrameEnd(IDirect3DDevice9* d, double drawMs) {
     L("memory -> card each frame: %.2f MB of vertices drawn from memory in %.0f draws; %.0f draws from the card (kept vertex buffers); %.0f draw calls, %.2f M triangles a frame",
       upMB, upCalls / F, dpCalls / F, (upCalls + dpCalls) / F, prims / F / 1e6);
     L("kept on the card by themselves (AutoKeep): %.0f draws a frame; still sent from memory because they changed: %.0f a frame", g_autoHits / F, g_autoMiss / F);
+    {   // 9.78: the biggest senders from memory (gpuworld.cpp line - MM6 DX9's own reference)
+        extern double g_upByLine[12000]; std::vector<std::pair<double, int>> v;
+        for (int i = 0; i < 12000; i++) if (g_upByLine[i] > 0) { v.push_back({g_upByLine[i], i}); }
+        std::sort(v.rbegin(), v.rend()); std::string o;
+        for (size_t i = 0; i < v.size() && i < 8; i++) { char b[64]; snprintf(b, sizeof b, "%sline %d %.2f MB", i ? ", " : "", v[i].second, v[i].first / F / 1048576.0); o += b; }
+        if (!o.empty()) L("sent from memory a frame, by source: %s", o.c_str());
+        for (double& x : g_upByLine) x = 0;
+    }
     g_autoHits = g_autoMiss = 0;
     L("textures uploaded: %.0f (%.1f MB) in these %.0f s", texCount, texBytes / 1048576.0, secs);
     L("processor use: the whole game %.0f%% of the machine (%.1f of %d threads busy), the drawing thread %.0f%% busy", wall > 0 ? 100.0 * procCpu / wall / cores : 0, wall > 0 ? procCpu / wall : 0, cores, wall > 0 ? 100.0 * thrCpu / wall : 0);

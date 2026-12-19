@@ -1,4 +1,4 @@
-MM6 DX9 v9.77 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v9.78 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -5380,6 +5380,11 @@ BUILDING FROM SOURCE
     src/forward.cpp    pass-through of ddraw.dll's internal exports
     lua/MM6DX9Bridge.lua  MMExtension script for the Graphics tab
     launcher/       launch.exe (embeds bin/ddraw.dll and the bridge script)
+==== v9.78 - the performance log names what sends geometry every frame ====
+- MM6_DX9_perf.log now lists the biggest senders of vertices from memory each frame by their place in MM6 DX9's
+  drawing code ("sent from memory a frame, by source") - your log showed 48 MB a frame that RTX Remix has to take in
+  again every frame; this says which part of the world it is, so that part can be kept on the card.
+
 ==== v9.77 - the cursor moves with the mouse at full speed ====
 - Your video: the cursor moved about 10 times a second, sliding after the mouse. With "Game cursor, scaled" (the
   default) MM6 DX9 drew MM6's cursor into the picture, so it could only move when a new picture was shown. Now MM6's
