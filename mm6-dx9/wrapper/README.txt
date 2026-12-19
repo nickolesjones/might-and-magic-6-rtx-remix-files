@@ -1,4 +1,4 @@
-MM6 DX9 v9.78 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v9.79 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -5380,6 +5380,10 @@ BUILDING FROM SOURCE
     src/forward.cpp    pass-through of ddraw.dll's internal exports
     lua/MM6DX9Bridge.lua  MMExtension script for the Graphics tab
     launcher/       launch.exe (embeds bin/ddraw.dll and the bridge script)
+==== v9.79 - MM6 DX9's patch also runs with a plain MM6.exe ====
+- A plain MM6.exe (GOG's / the CD's, never patched by GrayFace's installer) has no patch loader: MM6 DX9's patch never
+  ran with it. ddraw.dll now loads MM6DX9.dll itself then (found while starting the game under Wine for testing).
+
 ==== v9.78 - the performance log names what sends geometry every frame ====
 - MM6_DX9_perf.log now lists the biggest senders of vertices from memory each frame by their place in MM6 DX9's
   drawing code ("sent from memory a frame, by source") - your log showed 48 MB a frame that RTX Remix has to take in

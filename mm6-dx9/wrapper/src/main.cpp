@@ -522,7 +522,7 @@ void Hooks_Install() {
     PatchImport(exe, "GDI32.dll", "SetDIBitsToDevice", (void*)Hk_SetDIBitsToDevice);
 }
 
-extern "C" __attribute__((used)) const char g_marker[] = "MM6DX9-WRAPPER v9.78";
+extern "C" __attribute__((used)) const char g_marker[] = "MM6DX9-WRAPPER v9.79";
 
 // MM6 reads its "-nomovie" flag (skip 3DO, JVC and intro videos) at 0x4A6B1F: mov eax,[0x6A5F64].
 // Only touch it if this is exactly that exe.
@@ -566,7 +566,16 @@ static void EnsureOwnPatch(HINSTANCE inst) {
     char* nm = (char*)0x4C0E60;
     if (IsBadReadPtr(nm, 13)) { g_ownPatchNote = "MM6.exe not as expected (no patch name at 0x4C0E60)"; return; }
     bool wantsGf = !memcmp(nm, "MM6patch.dll", 13), wantsOwn = !memcmp(nm, "MM6DX9.dll", 11);
-    if (!wantsGf && !wantsOwn) { g_ownPatchNote = "MM6.exe not as expected (another patch name at 0x4C0E60)"; return; }
+    if (!wantsGf && !wantsOwn) {
+        // 9.79: a plain MM6.exe (GOG's / the CD's, never patched by GrayFace's installer) has no patch loader at all -
+        //  only the import name GetKeyState at 0x4C0E60 - and MM6 DX9's patch never ran: MM6DX9.dll is loaded from here then.
+        if (!memcmp(nm, "GetKeyState", 12)) {   // (the plain exe has this import name there; GrayFace's installer writes its patch's name over it)
+            char exe[MAX_PATH]; GetModuleFileNameA(NULL, exe, MAX_PATH); char* sl = strrchr(exe, '\\'); if (sl) sl[1] = 0; else exe[0] = 0;
+            std::string own = std::string(exe) + "MM6DX9.dll";
+            g_ownPatchNote = LoadLibraryA(own.c_str()) ? "plain MM6.exe (no patch loader) - MM6DX9.dll loaded by ddraw.dll" : "plain MM6.exe (no patch loader) and MM6DX9.dll could not be loaded";
+            return;
+        }
+        g_ownPatchNote = "MM6.exe not as expected (another patch name at 0x4C0E60)"; return; }
     char exe[MAX_PATH]; GetModuleFileNameA(NULL, exe, MAX_PATH); char* sl = strrchr(exe, '\\'); if (sl) sl[1] = 0; else exe[0] = 0;
     std::string dir = exe, own = dir + "MM6DX9.dll", gf = dir + "MM6patch.dll";
     HRSRC r = FindResourceA(inst, MAKEINTRESOURCEA(201), MAKEINTRESOURCEA(10)); HGLOBAL g = r ? LoadResource(inst, r) : NULL;
