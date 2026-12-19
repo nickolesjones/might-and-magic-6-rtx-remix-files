@@ -1,4 +1,4 @@
-MM6 DX9 v9.80 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v9.81 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -5380,6 +5380,15 @@ BUILDING FROM SOURCE
     src/forward.cpp    pass-through of ddraw.dll's internal exports
     lua/MM6DX9Bridge.lua  MMExtension script for the Graphics tab
     launcher/       launch.exe (embeds bin/ddraw.dll and the bridge script)
+==== v9.81 - room for the rebuilt game code ====
+- MM6DX9.dll loads MM6Rebuilt.dll when it is next to MM6.exe (it is not part of this package): MM6's own functions
+  rebuilt in C from the decompile, put in place of the game's after all of this patch's fixes are in. First one: the
+  party's movement outdoors, with GrayFace's rounding fix, the controller's analog movement and mouse-look flying
+  written into it - checked against MM6's own code with those fixes on a snapshot of the running game, 3000 random
+  cases, every byte the same. The log says what it replaced ("rebuilt: ..."). MM6_DX9.ini [General] Rebuilt = 0
+  keeps MM6's own code. Without the file nothing changes.
+- (for it: MM6DX9.dll exports its analog movement, mouse-look flying and movement rounding state)
+
 ==== v9.80 - a movement log from the patch itself ====
 - MM6_DX9.ini [Controls] PatchMotionLog = 1: MM6_DX9_patchmotion.log - one line each time the game moves the party,
   written by MM6 DX9's patch (works with any renderer): precise time, place, facing, the frame's step. Only while

@@ -21,7 +21,7 @@
 #include <cctype>
 #include <cmath>
 
-#define PATCH_VERSION 980                                         // (9.30: told in the log and to ddraw.dll - an old copy shows up)
+#define PATCH_VERSION 981                                         // (9.30: told in the log and to ddraw.dll - an old copy shows up)
 static const char* MARK = "MM6DX9-OWNPATCH 1";   // (9.00: music, archives, strafing)   // (launch.exe tells this DLL from GrayFace's by this text)
 
 static std::string Dir() {
@@ -909,6 +909,10 @@ asm(".globl _MM6DX9_Strafe1\n_MM6DX9_Strafe1:\n  movl %ecx,%eax\n  movl _MM6DX9_
     GF_IDX("MM6DX9_StrafeObj1", "0x24", "MM6DX9_ObjectRem", "1000")
     GF_IDX("MM6DX9_StrafeObj2", "0x1C", "MM6DX9_ObjectRem", "1000")
     ".globl _MM6DX9_MoveNerf\n_MM6DX9_MoveNerf:\n  shll $3,%eax\n  subl %eax,%ecx\n  shll $3,%eax\n  addl %eax,%ecx\n  ret\n");
+static int g_fixMoveN = 0;
+extern "C" __declspec(dllexport) int MM6DX9_FixMovementOn() { return g_fixMoveN > 0 ? 1 : 0; }
+extern "C" __declspec(dllexport) int32_t* MM6DX9_PlayerRemPtr() { return MM6DX9_PlayerRem; }
+extern "C" __declspec(dllexport) int32_t** MM6DX9_CurRemPtr() { return &MM6DX9_CurRem; }
 static int FixMovement() {
     if (!Ini("FixMovement", 1)) return 0;
     struct H { uintptr_t at; void (*fn)(); };
@@ -2068,7 +2072,7 @@ static int FixBlackPotion() {
 //  is pushed - any direction, any speed, as in a modern game. Backwards uses MM6's own backward rate (0x6296CC against
 //  0x6296C8), sideways its half speed.
 static volatile float* pmF = nullptr; static volatile float* pmR = nullptr; static volatile long* pmOn = nullptr; static bool pmTried = false;
-extern "C" void __cdecl MM6DX9_Analog(int* vx, int* vy, int dir) {
+extern "C" __declspec(dllexport) void __cdecl MM6DX9_Analog(int* vx, int* vy, int dir) {
     if (!pmTried) { pmTried = true; HMODULE d = GetModuleHandleA("ddraw.dll");
         if (d) { pmF = (volatile float*)GetProcAddress(d, "MM6DX9_PadMoveF"); pmR = (volatile float*)GetProcAddress(d, "MM6DX9_PadMoveR"); pmOn = (volatile long*)GetProcAddress(d, "MM6DX9_PadMoveOn"); } }
     if (!pmF || !pmR || !pmOn || !*pmOn) return;
@@ -2088,14 +2092,12 @@ extern "C" void __cdecl MM6DX9_Analog(int* vx, int* vy, int dir) {
 //  look is split into the flat part and the height part (sin of the look angle x the frame's time / 128), the height
 //  kept under MM6's ceiling of the sky (0x465243) and, under a ceiling, the party lands as he has it. MM6.ini
 //  MouseLookFly (1, his name and default).
-extern "C" void __cdecl MM6DX9_Fly(int* vx, int* vy, char* st) {
+extern "C" __declspec(dllexport) void __cdecl MM6DX9_FlyCore(int* vx, int* vy, int32_t* z, int32_t* z2, int32_t hasCeil, int32_t ceilH) {
     static int on = -1; if (on < 0) on = Ini("MouseLookFly", 1) ? 1 : 0;
     if (!on || (*vx == 0 && *vy == 0) || *(volatile int32_t*)0x908CE8 == 0) return;
     static volatile long* ml = nullptr; static bool tried = false;
     if (!tried) { tried = true; HMODULE d = GetModuleHandleA("ddraw.dll"); if (d) ml = (volatile long*)GetProcAddress(d, "MM6DX9_MouseLookOn"); }
     if (!ml || !*ml) return;
-    char* ebp = st + 0x88;                                    // (his frame: [esp+0x8C] at the call = MM6's esp + 0x88)
-    int32_t* z = (int32_t*)(ebp - 0x6C); int32_t* z2 = (int32_t*)(ebp - 0x60); int32_t hasCeil = *(int32_t*)(ebp - 0x24), ceilH = *(int32_t*)(ebp - 0x3C);
     double a = *(volatile int32_t*)0x908CA4 * 3.14159265358979 / 1024, x = cos(a), y = sin(a);
     double f = x * *vx + y * *vy, b = *(volatile int32_t*)0x908CA8 * 3.14159265358979 / 1024;
     int dz = (int)lround(f * sin(b) * *(volatile int32_t*)0x4D519C / 128);
@@ -2110,6 +2112,12 @@ extern "C" void __cdecl MM6DX9_Fly(int* vx, int* vy, char* st) {
         *(volatile int32_t*)0x908CE8 = 0; *(volatile int32_t*)0x90E838 |= 1;
         *vx = 0; *vy = 0;
     }
+}
+// (9.81: the hook's entry - MM6's frame at 0x465B14: [esp+0x8C] at the call = MM6's esp + 0x88; the rebuilt movement
+//  in MM6Rebuilt.dll calls MM6DX9_FlyCore with its own variables)
+extern "C" void __cdecl MM6DX9_Fly(int* vx, int* vy, char* st) {
+    char* ebp = st + 0x88;
+    MM6DX9_FlyCore(vx, vy, (int32_t*)(ebp - 0x6C), (int32_t*)(ebp - 0x60), *(int32_t*)(ebp - 0x24), *(int32_t*)(ebp - 0x3C));
 }
 
 // 9.64: more of GrayFace's fixes, his addresses and values (MM6Patch Hooks.pas, GPL - ported), each checked against
@@ -2386,6 +2394,22 @@ extern "C" __declspec(dllexport) int MM6DX9_Hybrid() { return g_hybrid ? 1 : 0; 
 //  Put next to MM6.exe when not there (a copy of his you already have is used first - MM6patch.dll or the
 //  MM6patch.dll.grayface kept aside), so the game always runs on his engine, nothing to download or keep.
 static HMODULE g_self = nullptr;
+// 9.81: MM6Rebuilt.dll - the game's own functions rebuilt in C (from the decompile; kept private, not in this package):
+//  when it is next to MM6.exe it is loaded here, after all of this patch's fixes are in place, and puts its functions in
+//  place of MM6's (now: the party's movement outdoors, 0x464E40, with this patch's movement fixes written into it -
+//  checked byte for byte against MM6's own code with these fixes on the game's memory). MM6_DX9.ini [General]
+//  Rebuilt = 0: MM6's own code.
+static void LoadRebuilt() {
+    std::string f = Dir() + "MM6Rebuilt.dll";
+    if (GetFileAttributesA(f.c_str()) == INVALID_FILE_ATTRIBUTES) return;
+    if (!GetPrivateProfileIntA("General", "Rebuilt", 1, (Dir() + "MM6_DX9.ini").c_str())) { Log("rebuilt: MM6Rebuilt.dll there, not used (MM6_DX9.ini [General] Rebuilt = 0)"); return; }
+    HMODULE h = LoadLibraryA(f.c_str());
+    typedef int (__cdecl* Inst)(HMODULE, char*, int);
+    Inst in = h ? (Inst)GetProcAddress(h, "MM6R_Install") : nullptr;
+    if (!in) { Log("rebuilt: MM6Rebuilt.dll could not be loaded (error %lu) - MM6's own code", GetLastError()); return; }
+    char msg[512] = ""; int n = in(g_self, msg, sizeof msg);
+    Log("rebuilt: %d of MM6's functions replaced by MM6Rebuilt.dll's - %s", n, msg);
+}
 static int IsHisPatch(const std::string& f) {   // (1 his, 0 MM6 DX9's own under that name, -1 none)
     HANDLE h = CreateFileA(f.c_str(), GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
     if (h == INVALID_HANDLE_VALUE) return -1;
@@ -2531,10 +2555,11 @@ BOOL WINAPI DllMain(HINSTANCE self, DWORD why, LPVOID) {
         if (own) { int n = FixTimers(); Log(n == 4 ? "fix: GrayFace's timer fix - map refills, wells and daily events keep their countdown across visits, kept in the save (FixTimers)" : "fix: map timers left as MM6 has them (FixTimers = 0, or not as expected - %d of 4)", n); }
         if (own) { int t = 0, n = FixGrayFaceHooks(&t); Log("fix: %d of %d of GrayFace's hook fixes (facet bounds, facets without vertexes, door toggle, map change and exit crashes, global.txt / intro.str bounds, blasters and spells hitting rats, shops buying blasters, travel gold, flying travel dialog, Lloyd / Town Portal autosaves, Hive quick save, Charm at Master, buying with no one active, monsters walking into lava, tiny sprite crash, Prismatic Light beam)", n, t); }
         if (own) { int n = FixGrayFaceSmall(); Log("fix: %d of 26 of GrayFace's small MM6.exe fixes (snow and strafing, dungeon view distance, TFT animation, right button and time, indoor overflow crash, games.lod search, red broken items, evt skills, txt bounds, map cleared twice, leak, unskippable movies, scroll targets, Town Portal autosave, smooth turning default)", n); }
-        if (own) { int n = FixMovement(); Log(n ? "fix: GrayFace's movement rounding fix - the party, monsters and flying objects keep what is below a unit from frame to frame, the jump lowered to match (FixMovement, %d of 38 places)" : "fix: movement rounding left as MM6 has it (FixMovement = 0, or not as expected)", n); }
+        if (own) { int n = g_fixMoveN = FixMovement(); Log(n ? "fix: GrayFace's movement rounding fix - the party, monsters and flying objects keep what is below a unit from frame to frame, the jump lowered to match (FixMovement, %d of 38 places)" : "fix: movement rounding left as MM6 has it (FixMovement = 0, or not as expected)", n); }
         if (own) Log(FixPlaceItemsVertically() ? "items go into the backpack down the columns (PlaceItemsVertically)" : "items go into the backpack along the rows, as MM6 has it");
         if (own) Log(FixSmoothTurn() ? "turning: smooth (keys, controller, mouse look - SmoothTurn)" : "turning: MM6's own turn steps (SmoothTurn = 0, or MM6 not as expected)");
         if (own) Log(HookStrafe() ? "strafing: %s; in mouse look %s (AlwaysStrafe / NormalStrafe)" : "strafing: MM6's key handler not as expected - as MM6 has it%s%s", strafeAlways ? "left / right step sideways, Ctrl turns" : "left / right turn, Ctrl steps sideways", strafeAlways || !strafeNormal ? "always sideways" : "as the keys");
+        if (own) LoadRebuilt();
         if (HookAfterLoad()) Log("MM6.exe 1.2 as expected - ExeMods loaded right after this patch");
         else Log("MM6.exe not as expected at 0x4B8DEA - ExeMods not loaded by this patch");
     }
