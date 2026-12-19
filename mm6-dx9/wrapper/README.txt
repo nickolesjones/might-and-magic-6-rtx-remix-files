@@ -1,4 +1,4 @@
-MM6 DX9 v9.81 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v9.82 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -5380,6 +5380,14 @@ BUILDING FROM SOURCE
     src/forward.cpp    pass-through of ddraw.dll's internal exports
     lua/MM6DX9Bridge.lua  MMExtension script for the Graphics tab
     launcher/       launch.exe (embeds bin/ddraw.dll and the bridge script)
+==== v9.82 - the view walks with the party again (as with GrayFace's patch) ====
+- Walking while looking around stuttered, turning while standing did not. With GrayFace's MM6patch.dll running the
+  game, this same renderer drew exactly MM6's facing - the direction the party walks - and it felt right; with MM6 DX9's
+  own patch it drew the view AHEAD of that facing (the mouse / stick movement MM6 had not taken yet, 9.68 and 9.76):
+  the picture turned first and the party's walk followed a frame later, catching up in a jump every MM6 frame - at
+  RTX's 13 - 21 frames a second, a jerk you see whenever W is held while turning. The view is MM6's facing again,
+  as with his patch. [Display] ViewAhead = 1 in MM6_DX9.ini: the view ahead as in 9.68 - 9.81.
+
 ==== v9.81 - room for the rebuilt game code ====
 - MM6DX9.dll loads MM6Rebuilt.dll when it is next to MM6.exe (it is not part of this package): MM6's own functions
   rebuilt in C from the decompile, put in place of the game's after all of this patch's fixes are in. First one: the

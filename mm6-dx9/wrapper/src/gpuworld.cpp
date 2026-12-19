@@ -8691,7 +8691,12 @@ static bool DrawImpl(IDirect3DDevice9* d, int vx, int vy, int vw, int vh, int fw
         //  up to two pictures (~110 ms), the "lag". Now every raw mouse count already received is in the picture (MM6's
         //  facing plus what is still to be handed to it - Look_Fine), the walking follows on MM6's next frame as in any
         //  game. [Display] LookAhead = 0: 9.57's way (MM6's facing only).
-        static int lookAhead = -1; if (lookAhead < 0) lookAhead = GetPrivateProfileIntA("Display", "LookAhead", 1, (ExeDirPath() + "MM6_DX9.ini").c_str()) ? 1 : 0;
+        // 9.82: back to GrayFace's way by default - the view drawn is MM6's own facing, the one the party walks by. With
+        //  his MM6patch.dll running the game this same renderer drew exactly that (neither the fine look nor the patch's
+        //  late look exist there) and walking while turning felt right; with the view ahead of the facing (9.68, 9.76)
+        //  the picture turned before the walk did and the party caught up in a jump every MM6 frame - the stutter when
+        //  W is held while looking around, none when standing. [Display] ViewAhead = 1: the view ahead as in 9.68-9.81.
+        static int lookAhead = -1; if (lookAhead < 0) lookAhead = GetPrivateProfileIntA("Display", "ViewAhead", 0, (ExeDirPath() + "MM6_DX9.ini").c_str()) ? 1 : 0;
         if (!lookAhead) { /* MM6's own facing, as read above */ }
         else if (Look_Fine(lfD, lfL)) { yaw = lfD * 3.14159265f / 1024; pitch = lfL * 3.14159265f / 1024; }   // (9.40: MM6's facing with what is still to come)
         else if (lookAhead && GetTickCount() - g_mlStamp < 250) {
@@ -8705,7 +8710,8 @@ static bool DrawImpl(IDirect3DDevice9* d, int vx, int vy, int vw, int vh, int fw
         //  where the hand is at this moment
         typedef int (*PL_t)(float*, float*); static PL_t pl = nullptr; static bool tried = false;
         if (!tried) { tried = true; HMODULE m = GetModuleHandleA("MM6DX9.dll"); if (m) pl = (PL_t)GetProcAddress(m, "MM6DX9_PeekLook"); }
-        float pd = 0, pp = 0; if (pl && pl(&pd, &pp)) { yaw += pd * 3.14159265f / 1024; pitch += pp * 3.14159265f / 1024; }
+        static int va = -1; if (va < 0) va = GetPrivateProfileIntA("Display", "ViewAhead", 0, (ExeDirPath() + "MM6_DX9.ini").c_str()) ? 1 : 0;
+        float pd = 0, pp = 0; if (va && pl && pl(&pd, &pp)) { yaw += pd * 3.14159265f / 1024; pitch += pp * 3.14159265f / 1024; }
     }
     pitch = std::max(-1.45f, std::min(1.45f, pitch));   // (9.39: up to 83 degrees up / down)
     if (!eyeCam) {   // (9.68: the eye's step back along the view drawn, not MM6's facing - it turns with the view)
