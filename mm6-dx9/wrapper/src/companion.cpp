@@ -654,6 +654,7 @@ static void PerfBoost() {
 // MouseLookMaxPitch (MM6's look-angle units, 2048 a full turn; 128 = MM6's own keys' limit, 200 by default).
 static bool RenderRect(RECT& r);
 static volatile LONG mlRawX = 0, mlRawY = 0;   // (9.74: raw counts for the patch's mouse look, GrayFace's raw mode)
+extern "C" __declspec(dllexport) int MM6DX9_PeekRawMouse(int* x, int* y) { *x = (int)mlRawX; *y = (int)mlRawY; return 1; }
 extern "C" __declspec(dllexport) int MM6DX9_TakeRawMouse(int* x, int* y) { *x = (int)InterlockedExchange(&mlRawX, 0); *y = (int)InterlockedExchange(&mlRawY, 0); return 1; }
 static volatile LONG mlDx = 0, mlDy = 0; static volatile bool mlRight = false; static volatile LONG mlToggles = 0;
 // 9.60: the mouse look straight from the raw mouse, on a thread of its own: the moves were gathered and handed on by the
@@ -1321,6 +1322,8 @@ static LRESULT CALLBACK StretchProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         return 0;
     }
     if (m == WM_SETCURSOR && mlHideNow && LOWORD(l) == HTCLIENT) { SetCursor(NULL); return TRUE; }
+    if (m == WM_SETCURSOR && LOWORD(l) == HTCLIENT && g_cfg.softCursor && !Menu_IsOpen()) {   // (9.77: MM6's cursor, scaled, shown by Windows)
+        HCURSOR Cursor_Scaled(HWND); HCURSOR c = Cursor_Scaled(h); if (c) { SetCursor(c); return TRUE; } }
     if (WideChar_Active() && m >= WM_MOUSEMOVE && m <= WM_MOUSEWHEEL) {   // 7.99: the redrawn character screen takes the mouse
         RECT cr; GetClientRect(h, &cr);
         if (m == WM_MOUSEWHEEL) WideChar_Mouse(m, 0, 0, (short)HIWORD(w), cr.bottom);

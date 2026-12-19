@@ -381,7 +381,7 @@ bool R_Present(const PresentSource& s) {
                 Quad(gr, (float)texW / texAllocW, (float)texH / texAllocH);
             }
         }
-        if (!mp && g_cfg.softCursor && g_gameCursorCount >= 0) {
+        if (false && !mp && g_cfg.softCursor && g_gameCursorCount >= 0) {   // (9.77: Windows shows the scaled cursor itself - main.cpp Cursor_Scaled)
             HCURSOR hc = (HCURSOR)GetClassLongA(g_hwnd, GCL_HCURSOR);
             POINT p; Real_GetCursorPos(&p);
             if (hc && (WindowFromPoint(p) == g_hwnd || Win_AppActive()) && BuildCursor(hc)) {

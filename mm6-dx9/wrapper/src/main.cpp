@@ -1,5 +1,7 @@
 // Window management, import-table hooks and the window procedure wrapper.
 #include "common.h"
+HCURSOR Cursor_Scaled(HWND h);   // (9.77)
+extern int g_gameCursorCount;
 #include <algorithm>
 
 HWND g_hwnd = 0;
@@ -239,7 +241,7 @@ static LRESULT CALLBACK HookProc(HWND h, UINT m, WPARAM w, LPARAM l) {
             if (Menu_IsOpen()) { SetCursor(LoadCursor(NULL, IDC_ARROW)); return TRUE; }
             // MM6 uses a real Windows cursor (its class cursor). Either draw it ourselves,
             // scaled with the picture, or let Windows show it.
-            if (g_cfg.softCursor) { SetCursor(NULL); return TRUE; }
+            if (g_cfg.softCursor) { SetCursor(g_gameCursorCount >= 0 ? Cursor_Scaled(h) : NULL); return TRUE; }   // (9.77: a real cursor, scaled)
             SetCursor(g_gameCursorCount >= 0 ? (HCURSOR)GetClassLongA(h, GCL_HCURSOR) : NULL);
             return TRUE;
         }
@@ -401,6 +403,46 @@ static int WINAPI Hk_ShowCursor(BOOL show) {
     return ShowCursor(show);
 }
 
+
+// 9.77: the game's cursor, scaled, as a real Windows cursor. It used to be drawn into the picture (ScaledCursor = 1), so it
+//  could only move when a new picture was shown - in your video about 10 times a second, sliding after the mouse. Windows
+//  moves its own cursor at the mouse's full rate however slowly the picture comes: MM6's cursor (its window class cursor)
+//  is now made into a Windows cursor the size the picture shows it (nearest-pixel, MM6's pixel art), and nothing is drawn.
+static HCURSOR s_scaledSrc = NULL, s_scaledMade = NULL; static int s_scaledK = 0;
+HCURSOR Cursor_Scaled(HWND h) {
+    HCURSOR hc = (HCURSOR)GetClassLongA(h, GCL_HCURSOR);
+    if (!hc) return NULL;
+    RECT gr = Win_GameRect(); int gw = gr.right - gr.left;
+    int k = gw > 0 ? (int)(gw * 100.0 / 640 + 0.5) : 100; k = std::max(100, std::min(600, k));
+    if (hc == s_scaledSrc && k == s_scaledK && s_scaledMade) return s_scaledMade;
+    ICONINFO ii = {}; if (!GetIconInfo(hc, &ii)) return hc;
+    BITMAP bm = {}; GetObjectA(ii.hbmColor ? ii.hbmColor : ii.hbmMask, sizeof bm, &bm);
+    int w = bm.bmWidth, hh = ii.hbmColor ? bm.bmHeight : bm.bmHeight / 2;
+    int nw = std::max(1, std::min(256, w * k / 100)), nh = std::max(1, std::min(256, hh * k / 100));
+    HDC sdc = GetDC(NULL), a = CreateCompatibleDC(sdc), b = CreateCompatibleDC(sdc);
+    HBITMAP nm = CreateBitmap(nw, ii.hbmColor ? nh : nh * 2, 1, 1, NULL), nc = ii.hbmColor ? CreateCompatibleBitmap(sdc, nw, nh) : NULL;
+    SetStretchBltMode(b, COLORONCOLOR);
+    HGDIOBJ oa = SelectObject(a, ii.hbmMask), ob = SelectObject(b, nm);
+    StretchBlt(b, 0, 0, nw, ii.hbmColor ? nh : nh * 2, a, 0, 0, w, ii.hbmColor ? hh : hh * 2, SRCCOPY);
+    if (nc) { SelectObject(a, ii.hbmColor); SelectObject(b, nc); SetStretchBltMode(b, COLORONCOLOR); StretchBlt(b, 0, 0, nw, nh, a, 0, 0, w, hh, SRCCOPY); }
+    SelectObject(a, oa); SelectObject(b, ob); DeleteDC(a); DeleteDC(b); ReleaseDC(NULL, sdc);
+    ICONINFO ni = {FALSE, (DWORD)(ii.xHotspot * k / 100), (DWORD)(ii.yHotspot * k / 100), nm, nc};
+    HCURSOR made = (HCURSOR)CreateIconIndirect(&ni);
+    DeleteObject(nm); if (nc) DeleteObject(nc); if (ii.hbmMask) DeleteObject(ii.hbmMask); if (ii.hbmColor) DeleteObject(ii.hbmColor);
+    if (!made) return hc;
+    if (s_scaledMade) DestroyCursor(s_scaledMade);
+    s_scaledMade = made; s_scaledSrc = hc; s_scaledK = k;
+    return made;
+}
+// keeps the shown cursor right when MM6 changes its cursor (a target cursor for a spell) between mouse moves
+void Cursor_Tick() {
+    if (!g_cfg.softCursor || !g_hwnd || g_gameCursorCount < 0 || Menu_IsOpen()) return;
+    static HCURSOR last = NULL; HCURSOR hc = (HCURSOR)GetClassLongA(g_hwnd, GCL_HCURSOR);
+    if (hc == last) return; last = hc;
+    POINT p; if (!Real_GetCursorPos(&p) || WindowFromPoint(p) != g_hwnd) return;
+    HCURSOR c = Cursor_Scaled(g_hwnd); if (c && GetCursor() != NULL) SetCursor(c);
+}
+
 static BOOL WINAPI Hk_InvalidateRect(HWND h, const RECT* r, BOOL e) {
     if (g_hwnd && h == g_hwnd) { Present_MarkDirty(false); return TRUE; }
     return InvalidateRect(h, r, e);
@@ -480,7 +522,7 @@ void Hooks_Install() {
     PatchImport(exe, "GDI32.dll", "SetDIBitsToDevice", (void*)Hk_SetDIBitsToDevice);
 }
 
-extern "C" __attribute__((used)) const char g_marker[] = "MM6DX9-WRAPPER v9.75";
+extern "C" __attribute__((used)) const char g_marker[] = "MM6DX9-WRAPPER v9.77";
 
 // MM6 reads its "-nomovie" flag (skip 3DO, JVC and intro videos) at 0x4A6B1F: mov eax,[0x6A5F64].
 // Only touch it if this is exactly that exe.

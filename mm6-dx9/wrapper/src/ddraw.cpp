@@ -437,7 +437,8 @@ void Frame_Tick() {
     if (now - lastPad >= 4) { lastPad = now; Pad_Poll(); }
     Win_Watchdog();
     Win_KeepGameActive();
-    if (g_cfg.softCursor && g_hwnd) {     // the drawn cursor needs a new frame when it moves or changes
+    { void Cursor_Tick(); Cursor_Tick(); }   // (9.77: the scaled cursor is a Windows cursor - no picture needed when it moves)
+    if (false && g_cfg.softCursor && g_hwnd) {     // the drawn cursor needs a new frame when it moves or changes
         static POINT lastPt; static LONG lastCur;
         POINT p; Real_GetCursorPos(&p);
         LONG c = GetClassLongA(g_hwnd, GCL_HCURSOR) ^ (g_gameCursorCount >= 0);

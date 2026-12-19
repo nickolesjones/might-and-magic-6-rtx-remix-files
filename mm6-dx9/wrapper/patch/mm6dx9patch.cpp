@@ -21,7 +21,7 @@
 #include <cctype>
 #include <cmath>
 
-#define PATCH_VERSION 975                                         // (9.30: told in the log and to ddraw.dll - an old copy shows up)
+#define PATCH_VERSION 977                                         // (9.30: told in the log and to ddraw.dll - an old copy shows up)
 static const char* MARK = "MM6DX9-OWNPATCH 1";   // (9.00: music, archives, strafing)   // (launch.exe tells this DLL from GrayFace's by this text)
 
 static std::string Dir() {
@@ -626,10 +626,31 @@ static int GfPartial(int move, int& part, int factor) { int x = part + move * fa
 //  look is on (his keys: middle button, Caps Lock, MouseLookTempKey / PermKey, alt mode, the right button) and hides
 //  the cursor; MM6_DX9.ini [Controls] MouseLookSpeed / MouseLookInvert on top.
 extern "C" __declspec(dllexport) int MM6DX9_GfLook() { return 1; }   // (ddraw: the patch does the looking)
+static int glRaw = -1, glSpX = 1120, glSpY = 1120, glSp2X = 2400, glSp2Y = 2400, glPartX = 0, glPartY = 0, glLo = 240, glHi = 300, glTempKey = 0;
+static bool glHad = false; static POINT glLastPos; static volatile long* glOn = nullptr;
+typedef int (*GlMC_t)(int*, int*); static GlMC_t glPeekRaw = nullptr;
+// 9.76: what the mouse has turned the view by since the last pass of MM6's loop - for the picture (drawn on MM6's thread,
+//  at the end of its frame): the view drawn where the mouse is now, not where it was at the start of the frame (at 13 -
+//  20 pictures a second that was most of a frame behind the hand - the "slug"). MM6's next pass takes the same move, so
+//  the view never jumps back. Nothing is changed here.
+extern "C" __declspec(dllexport) int MM6DX9_PeekLook(float* dDir, float* dLook) {
+    *dDir = 0; *dLook = 0;
+    HWND w = *(HWND volatile*)0x61076C;
+    if (!glHad || !glOn || !*glOn || !w || GetForegroundWindow() != w) return 0;
+    int dx = 0, dy = 0;
+    if (glRaw == 1) { if (!glPeekRaw || !glPeekRaw(&dx, &dy)) return 0; }
+    else { POINT p; if (!GetCursorPos(&p)) return 0; dx = p.x - glLastPos.x; dy = p.y - glLastPos.y; }
+    bool temp = glTempKey > 0 && glTempKey < 256 && (GetAsyncKeyState(glTempKey) & 0x8000);
+    *dDir = -(float)(glPartX + (double)dx * (temp ? glSp2X : glSpX)) / 2048.0f;
+    float l = (float)*(volatile int32_t*)0x908CA8, nl = l - (float)(glPartY + (double)dy * (temp ? glSp2Y : glSpY)) / 2048.0f;
+    nl = std::max((float)-glLo, std::min((float)glHi, nl)); *dLook = nl - l;
+    return 1;
+}
 static void GfMouseLook() {
-    static int raw = -1, spX = 1120, spY = 1120, sp2X = 2400, sp2Y = 2400, partX = 0, partY = 0, lo = 240, hi = 300, tempKey = 0; static DWORD at = 0;
-    static bool had = false; static POINT lastPos;
-    static volatile long* on = nullptr; typedef int (*MC_t)(int*, int*); static MC_t center = nullptr, takeRaw = nullptr;
+    int& raw = glRaw; int& spX = glSpX; int& spY = glSpY; int& sp2X = glSp2X; int& sp2Y = glSp2Y; int& partX = glPartX; int& partY = glPartY;
+    int& lo = glLo; int& hi = glHi; int& tempKey = glTempKey; static DWORD at = 0;
+    bool& had = glHad; POINT& lastPos = glLastPos;
+    volatile long*& on = glOn; typedef int (*MC_t)(int*, int*); static MC_t center = nullptr, takeRaw = nullptr;
     if (raw < 0 || GetTickCount() - at > 2000) {
         at = GetTickCount(); std::string mi = Dir() + "MM6.ini", di = Dir() + "MM6_DX9.ini"; char b[32];
         auto rf = [&](const char* k, const char* d) { GetPrivateProfileStringA("Settings", k, d, b, sizeof b, mi.c_str()); return (double)atof(b); };
@@ -643,7 +664,7 @@ static void GfMouseLook() {
         sp2X = (int)lround(lround(ax * 32) * dm * spd / 100); sp2Y = (int)lround(lround(ay * 32) * dm * spd / 100) * inv;
         lo = GetPrivateProfileIntA("Settings", "MaxMLookAngle", 240, mi.c_str()); hi = std::max(lo, (int)GetPrivateProfileIntA("Settings", "MaxMLookUpAngle", 300, mi.c_str()));
         tempKey = GetPrivateProfileIntA("Settings", "MouseLookTempKey", 0, mi.c_str());
-        if (!on) { HMODULE d = GetModuleHandleA("ddraw.dll"); if (d) { on = (volatile long*)GetProcAddress(d, "MM6DX9_MouseLookOn"); center = (MC_t)GetProcAddress(d, "MM6DX9_MouseCenter"); takeRaw = (MC_t)GetProcAddress(d, "MM6DX9_TakeRawMouse"); } }
+        if (!on) { HMODULE d = GetModuleHandleA("ddraw.dll"); if (d) { on = (volatile long*)GetProcAddress(d, "MM6DX9_MouseLookOn"); center = (MC_t)GetProcAddress(d, "MM6DX9_MouseCenter"); takeRaw = (MC_t)GetProcAddress(d, "MM6DX9_TakeRawMouse"); glPeekRaw = (GlMC_t)GetProcAddress(d, "MM6DX9_PeekRawMouse"); } }
     }
     int rdx = 0, rdy = 0; if (raw && takeRaw) takeRaw(&rdx, &rdy);                 // (raw counts since the last pass)
     HWND w = *(HWND volatile*)0x61076C;

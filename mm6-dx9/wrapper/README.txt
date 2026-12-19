@@ -1,4 +1,4 @@
-MM6 DX9 v9.75 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
+MM6 DX9 v9.77 - Direct3D 9, resolutions, controller & modern menus for Might and Magic VI
 =========================================================================================
 
 INSTALL AND PLAY
@@ -5380,6 +5380,24 @@ BUILDING FROM SOURCE
     src/forward.cpp    pass-through of ddraw.dll's internal exports
     lua/MM6DX9Bridge.lua  MMExtension script for the Graphics tab
     launcher/       launch.exe (embeds bin/ddraw.dll and the bridge script)
+==== v9.77 - the cursor moves with the mouse at full speed ====
+- Your video: the cursor moved about 10 times a second, sliding after the mouse. With "Game cursor, scaled" (the
+  default) MM6 DX9 drew MM6's cursor into the picture, so it could only move when a new picture was shown. Now MM6's
+  cursor is made into a real Windows cursor the size the picture shows it (pixel for pixel, like before) and Windows
+  moves it at the mouse's own rate, however few pictures a second the game gets. Changes of MM6's cursor (the target
+  cursor for spells) follow at once.
+
+==== v9.76 - more pictures a second again; the mouse view where the hand is ====
+- 9.68's "d3d9.maxFrameLatency = 1" (rtx.conf) is taken out again: with one picture in line the processor waited for
+  the graphics card every frame - the game's frame, the world's drawing and the card's picture ran one after another
+  instead of side by side: fewer pictures a second, everything slow and stuttering while moving. launch.exe removes
+  the line when it is exactly the one 9.68 wrote.
+- The picture is drawn with the mouse's move since the start of the frame already in (GrayFace's mouse look takes it at
+  the start of each pass of the game's loop; at the low frame rates path tracing gives, that was most of a frame
+  behind the hand). The next pass takes the same move, so the view never jumps back.
+- Your motion logs (GrayFace's and MM6 DX9's alike) show about 13 pictures a second under RTX: at that rate no motion
+  is smooth; the card's path tracing is the limit (MM6_DX9_perf.log shows how much).
+
 ==== v9.75 - walking smooth: each frame moves the party by that frame's exact time ====
 - Pushing W while looking around stuttered, looking around standing still was smooth: MM6 times its frames with
   GetTickCount, which only moves in 15.6 ms steps, and moves the party by whole 1/128 s ticks a frame - at a steady

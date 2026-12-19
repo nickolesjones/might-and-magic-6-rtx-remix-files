@@ -8688,6 +8688,12 @@ static bool DrawImpl(IDirect3DDevice9* d, int vx, int vy, int vw, int vh, int fw
             if (fabsf(pf - pu) <= 1.5f) pitch = pf * 3.14159265f / 1024;
         }
     }
+    {   // 9.76: plus what the mouse turned since MM6's loop last took it (GrayFace's mouse look in the patch) - the view
+        //  where the hand is at this moment
+        typedef int (*PL_t)(float*, float*); static PL_t pl = nullptr; static bool tried = false;
+        if (!tried) { tried = true; HMODULE m = GetModuleHandleA("MM6DX9.dll"); if (m) pl = (PL_t)GetProcAddress(m, "MM6DX9_PeekLook"); }
+        float pd = 0, pp = 0; if (pl && pl(&pd, &pp)) { yaw += pd * 3.14159265f / 1024; pitch += pp * 3.14159265f / 1024; }
+    }
     pitch = std::max(-1.45f, std::min(1.45f, pitch));   // (9.39: up to 83 degrees up / down)
     if (!eyeCam) {   // (9.68: the eye's step back along the view drawn, not MM6's facing - it turns with the view)
         float back = (float)Rd<int32_t>(0x908C84); if (back < 0 || back > 400) back = 0;
